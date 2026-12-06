@@ -55,7 +55,13 @@ class SyncManager(
                 val merged = service.doSync(local)
                     ?: throw WebDavSettingsException("Sync backend is not configured")
 
-                if (merged !== local && merged.backupManga.isNotEmpty()) {
+                logcat(LogPriority.DEBUG) {
+                    "Sync result: local=${local.backupManga.size} merged=${merged.backupManga.size}"
+                }
+                // Value comparison on purpose: a merge always returns a new Backup instance, so an
+                // identity check restored the whole library after every sync even when nothing had
+                // changed, which blocked the UI for seconds on each read-triggered sync.
+                if (merged != local && merged.backupManga.isNotEmpty()) {
                     val file = writeToCache(merged)
                     try {
                         BackupRestorer(context, BackupNotifier(context), true)

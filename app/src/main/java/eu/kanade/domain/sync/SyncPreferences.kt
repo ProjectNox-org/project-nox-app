@@ -44,7 +44,12 @@ class SyncPreferences(
     fun lastPushedHash() = preferenceStore.getString(Preference.appStateKey("pref_sync_pushed_hash"), "")
 
     fun syncOnAppStart() = preferenceStore.getBoolean("pref_sync_on_app_start", false)
-    fun syncOnChapterRead() = preferenceStore.getBoolean("pref_sync_on_chapter_read", true)
+
+    /**
+     * Off by default: every read would otherwise schedule a full backup and a round trip, which
+     * measurably slows the app down while the user is reading. Manual and on-app-start syncs remain.
+     */
+    fun syncOnChapterRead() = preferenceStore.getBoolean("pref_sync_on_chapter_read", false)
 
     fun isEnabled(): Boolean = syncService().get() != SYNC_NONE
 

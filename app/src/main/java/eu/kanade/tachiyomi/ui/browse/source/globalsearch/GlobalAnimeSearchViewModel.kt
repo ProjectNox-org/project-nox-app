@@ -33,6 +33,7 @@ class GlobalAnimeSearchViewModel(
 
     override fun getEnabledSources(): List<Source> {
         return sourceManager.getAll()
+            .distinctBy { it.id }
             .filter {
                 it is eu.kanade.tachiyomi.animesource.AnimeSource ||
                     it.javaClass.name.contains("anime", ignoreCase = true)

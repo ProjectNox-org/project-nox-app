@@ -89,18 +89,11 @@ class SetReadStatus(
     private suspend fun propagateReadToGroupCopies(chapters: List<Chapter>) {
         if (chapters.isEmpty()) return
 
-        val memberships = buildMap<Long, Pair<ContentType, Long>> {
-            ContentType.entries.filter { it != ContentType.ALL }.forEach { type ->
-                mergeGroupRepository.getAllMemberships(type).forEach { (entryId, groupId) ->
-                    put(entryId, type to groupId)
-                }
-            }
-        }
-        if (memberships.isEmpty()) return
-
-        chapters.groupBy { memberships[it.mangaId] }.forEach { (group, copies) ->
-            if (group == null) return@forEach
-            val (type, groupId) = group
+        // Resolve the group of each affected entry only. Loading every membership of every media
+        // type made marking a chapter read scale with the whole library.
+        chapters.groupBy { it.mangaId }.forEach { (entryId, copies) ->
+            val groupId = mergeGroupRepository.getGroupId(entryId) ?: return@forEach
+            val type = mergeGroupRepository.getGroup(groupId)?.contentType ?: return@forEach
             val chapterIds = copies.mapTo(HashSet()) { it.id }
             val stitch = mergedChapterUnitRepository.getStitch(type, groupId)
             val units = stitch.filter { it.chapterId in chapterIds }.mapNotNull { it.unit }.toSet()
