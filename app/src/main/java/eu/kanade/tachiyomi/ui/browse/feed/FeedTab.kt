@@ -77,8 +77,10 @@ fun feedTab(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val availableSources by viewModel.availableSources.collectAsState()
     var popular by rememberSaveable { mutableStateOf(false) }
-    var showConfig by remember { mutableStateOf(false) }
-    var showAdd by remember { mutableStateOf(false) }
+    // Held by the ViewModel: the tab content can be recomposed or recreated right after the click,
+    // which used to drop a local `remember` state before the sheet was ever composed.
+    val showConfig by viewModel.configVisible.collectAsState()
+    val showAdd by viewModel.addVisible.collectAsState()
 
     val sections = remember(state) { viewModel.sectionsFor(media) }
 
@@ -89,7 +91,7 @@ fun feedTab(
     }
 
     val layoutDirection = LocalLayoutDirection.current
-    return TabContent(
+    val tab = TabContent(
         titleRes = MR.strings.feed,
         searchEnabled = true,
         content = { contentPadding, _ ->
@@ -140,8 +142,8 @@ fun feedTab(
                         )
                     }
                     IconButton(onClick = {
+                        viewModel.setConfigVisible(true)
                         viewModel.refreshSources(media)
-                        showConfig = true
                     }) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
@@ -160,8 +162,8 @@ fun feedTab(
                         navigator.push(BrowseSourceScreen(section.sourceId, section.listingQuery()))
                     },
                     onConfigure = {
+                        viewModel.setConfigVisible(true)
                         viewModel.refreshSources(media)
-                        showConfig = true
                     },
                     onUseEnabledSources = { viewModel.useEnabledSources(media) },
                 )
@@ -174,9 +176,9 @@ fun feedTab(
             media = media,
             sources = availableSources,
             sections = sections,
-            onDismiss = { showConfig = false },
+            onDismiss = { viewModel.setConfigVisible(false) },
             onToggle = { source, enabled -> viewModel.toggleSource(media, source, enabled) },
-            onAddAdvanced = { showAdd = true },
+            onAddAdvanced = { viewModel.setAddVisible(true) },
             onMove = { sectionId, delta ->
                 viewModel.moveSection(sectionId, delta, media)
             },
@@ -186,14 +188,16 @@ fun feedTab(
     if (showAdd) {
         AddFeedSectionDialog(
             sources = availableSources,
-            onDismiss = { showAdd = false },
+            onDismiss = { viewModel.setAddVisible(false) },
             onConfirm = { source, kind, query ->
                 viewModel.addSection(source, kind, query)
-                showAdd = false
-                showConfig = false
+                viewModel.setAddVisible(false)
+                viewModel.setConfigVisible(false)
             },
         )
     }
+
+    return tab
 }
 
 @Composable

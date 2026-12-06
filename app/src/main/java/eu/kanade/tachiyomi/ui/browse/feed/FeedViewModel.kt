@@ -143,6 +143,22 @@ class FeedViewModel(
     private var lastKey: Pair<String, Boolean>? = null
     private val cache = mutableMapOf<Pair<String, Boolean>, CachedFeed>()
 
+    private val _configVisible = MutableStateFlow(false)
+    val configVisible: StateFlow<Boolean> = _configVisible.asStateFlow()
+
+    private val _addVisible = MutableStateFlow(false)
+    val addVisible: StateFlow<Boolean> = _addVisible.asStateFlow()
+
+    fun setConfigVisible(visible: Boolean) {
+        _configVisible.value = visible
+        if (!visible) _addVisible.value = false
+    }
+
+    fun setAddVisible(visible: Boolean) {
+        _addVisible.value = visible
+        if (visible) _configVisible.value = true
+    }
+
     fun search(query: String?) {
         _searchQuery.value = query
         val key = lastKey ?: return
