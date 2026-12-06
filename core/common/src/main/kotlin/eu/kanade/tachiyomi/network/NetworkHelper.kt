@@ -60,6 +60,9 @@ class NetworkHelper(
         if (preferences.verboseLogging.get()) {
             val httpLoggingInterceptor = HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.HEADERS
+                if (preferences.redactSensitiveHeaders.get()) {
+                    REDACTED_HEADERS.forEach(::redactHeader)
+                }
             }
             builder.addNetworkInterceptor(httpLoggingInterceptor)
         }
@@ -103,3 +106,13 @@ class NetworkHelper(
 
     fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
 }
+
+/** Headers that carry credentials; logged as `██` when redaction is enabled. */
+private val REDACTED_HEADERS = listOf(
+    "Authorization",
+    "Cookie",
+    "Set-Cookie",
+    "X-API-Token",
+    "X-Auth-Token",
+    "Proxy-Authorization",
+)

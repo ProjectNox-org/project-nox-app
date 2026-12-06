@@ -2176,4 +2176,6 @@
     <string name="pref_content_rating_safe">Safe</string>
     <string name="pref_content_rating_mixed">Mixed</string>
     <string name="pref_content_rating_18">18+</string>
+    <string name="pref_redact_sensitive_headers">Redact sensitive headers</string>
+    <string name="pref_redact_sensitive_headers_summary">Hide tokens and cookies from HTTP logs</string>
 </resources>

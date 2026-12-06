@@ -1960,4 +1960,6 @@
     <string name="pref_content_rating_safe">Seguro</string>
     <string name="pref_content_rating_mixed">Misto</string>
     <string name="pref_content_rating_18">18+</string>
+    <string name="pref_redact_sensitive_headers">Ocultar cabeçalhos sensíveis</string>
+    <string name="pref_redact_sensitive_headers_summary">Esconde tokens e cookies dos logs HTTP</string>
 </resources>
