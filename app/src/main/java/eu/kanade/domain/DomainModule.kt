@@ -137,7 +137,10 @@ class DomainModule : InjektModule {
         addFactory { DeleteCategory(get(), get(), get()) }
 
         addSingletonFactory<MangaRepository> { MangaRepositoryImpl(get()) }
-        addFactory { GetDuplicateLibraryManga(get()) }
+        addFactory { GetDuplicateLibraryManga(get(), get()) }
+        addSingletonFactory<tachiyomi.domain.manga.service.MediaTypeResolver> {
+            eu.kanade.domain.manga.AndroidMediaTypeResolver(get(), get())
+        }
         addFactory { GetFavorites(get()) }
         addFactory { GetLibraryManga(get()) }
         addFactory { GetMangaWithChapters(get(), get()) }
