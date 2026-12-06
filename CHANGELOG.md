@@ -3,6 +3,24 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.4
+
+### 🇧🇷 Português (Brasil)
+
+#### 📰 Feed
+- **Cada cartão mostra um selo quando a obra já está na sua biblioteca**, com o mesmo tratamento de capa usado na Biblioteca e no Navegar. Nada é escondido: a obra continua no feed, só fica diferenciada.
+- **Gerenciador de fontes mais visual**: cada fonte aparece com a **bandeira do idioma** e o **ícone da fonte**, para mangá, anime e novel.
+- **Fim do "pulo" ao desmarcar uma fonte**: a lista era reordenada a cada toque (ligadas primeiro) e a tela descia até a nova posição. A ordem agora é fixada ao abrir a folha; as setas continuam reordenando e salvando.
+
+---
+
+### 🇺🇸 English
+
+#### 📰 Feed
+- **Every card shows a badge when the entry is already in your library**, with the same cover treatment used by the Library and Browse screens. Nothing is hidden: the entry stays in the feed, just marked.
+- **More visual source manager**: each source shows its **language flag** and **source icon**, for manga, anime and novels.
+- **No more jumping when unchecking a source**: the list re-sorted on every tap (enabled first) and the screen scrolled to the new position. The order is now captured when the sheet opens; the arrows still reorder and persist.
+
 ## 0.3.3
 
 ### 🇧🇷 Português (Brasil)

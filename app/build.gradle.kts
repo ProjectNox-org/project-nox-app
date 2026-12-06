@@ -44,8 +44,8 @@ android {
     defaultConfig {
         applicationId = "org.projectnox.nox"
 
-        versionCode = 23
-        versionName = "0.3.3"
+        versionCode = 24
+        versionName = "0.3.4"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getLatestCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getLatestCommitSha()}\"")
