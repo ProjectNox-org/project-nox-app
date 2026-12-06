@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -46,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -57,6 +59,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.feed.FeedSection
 import eu.kanade.domain.feed.FeedSectionKind
 import eu.kanade.presentation.browse.FeedScreen
+import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -64,6 +67,7 @@ import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.FlagEmoji
 import tachiyomi.presentation.core.util.collectAsState
 
 @Composable
@@ -245,16 +249,16 @@ private fun FeedConfigSheet(
     onAddAdvanced: () -> Unit,
 ) {
     val enabledBySource = remember(sections) { sections.associateBy { it.sourceId } }
-    // Enabled sources first, in feed order, then the rest alphabetically, so the arrows move rows
-    // the same way the feed is rendered.
-    val orderedSources = remember(sources, sections) {
+    // Captured once per loaded source list. Re-sorting on every toggle made the row jump to the
+    // end of the list, because the lazy list keeps its pixel offset while the item changes index.
+    val orderedSources = remember(sources) {
         val enabledIds = sections.mapTo(HashSet()) { it.sourceId }
         // distinctBy is required: one source can own several sections (latest + a saved search),
         // and listing it twice crashed the sheet with a repeated lazy key.
         (
             sections.mapNotNull { section -> sources.firstOrNull { it.id == section.sourceId } } +
                 sources.filterNot { it.id in enabledIds }
-            ).distinctBy { it.id }
+            ).distinctBy { it.id }.toMutableStateList()
     }
 
     ModalBottomSheet(
@@ -288,26 +292,59 @@ private fun FeedConfigSheet(
                 items(orderedSources, key = { it.id }) { source ->
                     val section = enabledBySource[source.id]
                     ListItem(
-                        headlineContent = { Text(source.name) },
+                        headlineContent = {
+                            Text(
+                                text = "${FlagEmoji.getEmojiLangFlag(source.source?.lang.orEmpty())} ${source.name}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                         supportingContent = {
                             Text(section?.label() ?: source.media)
                         },
                         leadingContent = {
-                            Switch(
-                                checked = section != null,
-                                onCheckedChange = { onToggle(source, it) },
-                            )
+                            val liveSource = source.source
+                            if (liveSource != null) {
+                                SourceIcon(source = liveSource, modifier = Modifier.size(32.dp))
+                            } else {
+                                Text(
+                                    text = FlagEmoji.getEmojiLangFlag(""),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
                         },
                         trailingContent = {
-                            if (section != null) {
-                                Row {
-                                    IconButton(onClick = { onMove(section.id, -1) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Switch(
+                                    checked = section != null,
+                                    onCheckedChange = { onToggle(source, it) },
+                                )
+                                if (section != null) {
+                                    IconButton(
+                                        onClick = {
+                                            val index = orderedSources.indexOfFirst { it.id == source.id }
+                                            val target = (index + -1).coerceIn(0, orderedSources.lastIndex)
+                                            if (index >= 0 && target != index) {
+                                                orderedSources.add(target, orderedSources.removeAt(index))
+                                            }
+                                            onMove(section.id, -1)
+                                        },
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Outlined.KeyboardArrowUp,
                                             contentDescription = stringResource(MR.strings.action_move_up),
                                         )
                                     }
-                                    IconButton(onClick = { onMove(section.id, 1) }) {
+                                    IconButton(
+                                        onClick = {
+                                            val index = orderedSources.indexOfFirst { it.id == source.id }
+                                            val target = (index + 1).coerceIn(0, orderedSources.lastIndex)
+                                            if (index >= 0 && target != index) {
+                                                orderedSources.add(target, orderedSources.removeAt(index))
+                                            }
+                                            onMove(section.id, 1)
+                                        },
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Outlined.KeyboardArrowDown,
                                             contentDescription = stringResource(MR.strings.action_move_down),
