@@ -1962,4 +1962,9 @@
     <string name="pref_content_rating_18">18+</string>
     <string name="pref_redact_sensitive_headers">Ocultar cabeçalhos sensíveis</string>
     <string name="pref_redact_sensitive_headers_summary">Esconde tokens e cookies dos logs HTTP</string>
+    <string name="feed_sources_title">Fontes do feed</string>
+    <string name="feed_sources_hint">Ligue uma fonte para incluí-la no feed. Use as setas para mudar a ordem.</string>
+    <string name="feed_empty_sources">Nenhuma fonte disponível para este tipo de mídia ainda.</string>
+    <string name="feed_add_advanced">Linha de populares / busca</string>
+    <string name="feed_media_hint">Editando o feed de %1$s</string>
 </resources>

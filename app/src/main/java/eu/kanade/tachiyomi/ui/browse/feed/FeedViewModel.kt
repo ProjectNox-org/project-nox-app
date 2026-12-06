@@ -143,6 +143,22 @@ class FeedViewModel(
     private var lastKey: Pair<String, Boolean>? = null
     private val cache = mutableMapOf<Pair<String, Boolean>, CachedFeed>()
 
+    private val _configVisible = MutableStateFlow(false)
+    val configVisible: StateFlow<Boolean> = _configVisible.asStateFlow()
+
+    private val _addVisible = MutableStateFlow(false)
+    val addVisible: StateFlow<Boolean> = _addVisible.asStateFlow()
+
+    fun setConfigVisible(visible: Boolean) {
+        _configVisible.value = visible
+        if (!visible) _addVisible.value = false
+    }
+
+    fun setAddVisible(visible: Boolean) {
+        _addVisible.value = visible
+        if (visible) _configVisible.value = true
+    }
+
     fun search(query: String?) {
         _searchQuery.value = query
         val key = lastKey ?: return
@@ -496,6 +512,36 @@ class FeedViewModel(
     }
 
     fun sectionsFor(media: String): List<FeedSection> = feedPreferences.sections().filter { it.media == media }
+
+    /** Loads the source list shown by the feed manager, for the given media. */
+    fun refreshSources(media: String) {
+        viewModelScope.launchIO { refreshAvailableSources(media) }
+    }
+
+    /**
+     * Adds or removes a source from the feed. Enabling keeps any existing section for that source
+     * (its kind and query) and only creates a "Latest" one when there is none.
+     */
+    fun toggleSource(media: String, source: AvailableSource, enabled: Boolean) {
+        val existing = feedPreferences.sections().filter { it.media == media && it.sourceId == source.id }
+        if (enabled) {
+            if (existing.isEmpty()) {
+                feedPreferences.add(
+                    FeedSection(
+                        id = UUID.randomUUID().toString(),
+                        sourceId = source.id,
+                        sourceName = source.name,
+                        media = media,
+                        kind = FeedSectionKind.LATEST,
+                    ),
+                )
+            }
+        } else {
+            existing.forEach { feedPreferences.remove(it.id) }
+        }
+        invalidateMediaCache(media)
+        load(media, forceRefresh = true)
+    }
 
     private companion object {
         const val BATCH_SIZE = 16
