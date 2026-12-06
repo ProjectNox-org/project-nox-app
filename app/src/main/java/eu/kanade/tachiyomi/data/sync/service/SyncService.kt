@@ -2,10 +2,12 @@ package eu.kanade.tachiyomi.data.sync.service
 
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupMergeGroup
+import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -59,9 +61,19 @@ abstract class SyncService(
 
     /** Merges [remote] into [local] and returns the backup to keep on both sides. */
     protected fun mergeSyncData(local: Backup, remote: Backup): Backup {
+        val (categories, categoryRemap) = mergeCategoriesWithRemap(
+            local.backupCategories,
+            remote.backupCategories,
+        )
+        // Remote mangas still point at the remote category order; translate before merging.
+        val remoteMangas = remote.backupManga.map { manga ->
+            manga.categories = manga.categories.mapNotNull { categoryRemap[it] }
+            manga
+        }
+
         return Backup(
-            backupManga = mergeMangas(local.backupManga, remote.backupManga),
-            backupCategories = mergeCategories(local, remote),
+            backupManga = mergeMangas(local.backupManga, remoteMangas),
+            backupCategories = categories,
             backupSources = (local.backupSources + remote.backupSources).distinctBy { it.sourceId },
             backupPreferences = (local.backupPreferences + remote.backupPreferences).distinctBy { it.key },
             backupSourcePreferences = (local.backupSourcePreferences + remote.backupSourcePreferences)
@@ -78,8 +90,44 @@ abstract class SyncService(
         )
     }
 
-    private fun mergeCategories(local: Backup, remote: Backup) =
-        (local.backupCategories + remote.backupCategories).distinctBy { it.order }
+    /**
+     * Merges categories by name and media flags, keeping the local order when both sides have the
+     * same category and remapping the remote order otherwise. Deduplicating by `order` used to drop
+     * a real category whenever two devices created one at the same position.
+     */
+    private fun mergeCategoriesWithRemap(
+        local: List<BackupCategory>,
+        remote: List<BackupCategory>,
+    ): Pair<List<BackupCategory>, Map<Long, Long>> {
+        val merged = local.toMutableList()
+        var nextOrder = (local.maxOfOrNull { it.order } ?: -1L) + 1L
+        val remap = HashMap<Long, Long>()
+
+        remote.forEach { candidate ->
+            val existing = merged.firstOrNull { it.name == candidate.name && it.flags == candidate.flags }
+            if (existing != null) {
+                remap[candidate.order] = existing.order
+            } else {
+                remap[candidate.order] = nextOrder
+                merged.add(BackupCategory(candidate.name, nextOrder, candidate.id, candidate.flags))
+                nextOrder++
+            }
+        }
+        return merged to remap
+    }
+
+    /** Tracker progress is unioned: the furthest chapter read wins, other fields follow the newer side. */
+    private fun mergeTracking(
+        local: List<BackupTracking>,
+        remote: List<BackupTracking>,
+    ): List<BackupTracking> = (local + remote)
+        .groupBy { it.syncId }
+        .map { (_, copies) ->
+            copies.maxByOrNull { it.lastChapterRead }!!.apply {
+                lastChapterRead = copies.maxOf { it.lastChapterRead }
+            }
+        }
+        .sortedBy { it.syncId }
 
     /**
      * Groups are the same when they share a content type and member set. A group that only exists
@@ -139,6 +187,7 @@ abstract class SyncService(
             categories = (local.categories + remote.categories).distinct()
             excludedScanlators = (local.excludedScanlators + remote.excludedScanlators).distinct()
             history = mergeHistory(local.history, remote.history)
+            tracking = mergeTracking(local.tracking, remote.tracking)
             lastModifiedAt = maxOf(local.lastModifiedAt, remote.lastModifiedAt)
             favoriteModifiedAt = listOfNotNull(local.favoriteModifiedAt, remote.favoriteModifiedAt).maxOrNull()
         }

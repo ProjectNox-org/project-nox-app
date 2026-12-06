@@ -188,7 +188,8 @@ class MangaRestorer(
                         read = true,
                         lastPageRead = dbChapter.lastPageRead,
                     )
-                } else if (updatedChapter.lastPageRead == 0L && dbChapter.lastPageRead != 0L) {
+                } else if (dbChapter.lastPageRead > updatedChapter.lastPageRead) {
+                    // Keep the furthest page read: an older backup must not rewind progress.
                     updatedChapter = updatedChapter.copy(
                         lastPageRead = dbChapter.lastPageRead,
                     )
@@ -314,6 +315,10 @@ class MangaRestorer(
         categories: List<Long>,
         backupCategories: List<BackupCategory>,
     ) {
+        // A backup restored without its category list (option off, or an old backup) carries no
+        // categories at all. Deleting the local links in that case wiped the user's organisation.
+        if (backupCategories.isEmpty()) return
+
         val dbCategories = getCategories.await()
         val dbCategoriesByName = dbCategories.associateBy { it.name }
         val dbCategoriesByNameAndType = dbCategories.associateBy { it.name to it.mediaType }

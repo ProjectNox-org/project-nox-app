@@ -81,8 +81,8 @@ import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.more.settings.screen.localizedTranslatorLabel
 import eu.kanade.presentation.util.AssistContentScreen
-import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.presentation.util.DefaultNavigatorScreenTransition
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
@@ -105,6 +105,7 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
+import eu.kanade.translation.translator.TextTranslators
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -599,6 +600,13 @@ class MainActivity : BaseActivity() {
     }
 
     private fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
+        // Benchmark/e2e hooks write files and run OCR; they must not be reachable from another app
+        // in a release build.
+        if (!BuildConfig.DEBUG && intent.action?.startsWith("org.projectnox.nox.RUN_") == true) {
+            logcat(LogPriority.WARN) { "Ignoring benchmark intent on a release build" }
+            return false
+        }
+
         val notificationId = intent.getIntExtra("notificationId", -1)
         if (notificationId > -1) {
             NotificationReceiver.dismissNotification(
@@ -800,9 +808,14 @@ class MainActivity : BaseActivity() {
                         if (targetMangaId != null && openUi) {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                 if (mode == "novel_e2e") {
-                                    val chId = eu.kanade.translation.benchmark.GoogleTranslateE2eHarness.lastLaunchedNovelChapterId ?: -1L
+                                    val chId =
+                                        eu.kanade.translation.benchmark.GoogleTranslateE2eHarness
+                                            .lastLaunchedNovelChapterId ?: -1L
                                     startActivity(
-                                        Intent(applicationContext, eu.kanade.tachiyomi.ui.reader.NovelReaderActivity::class.java).apply {
+                                        Intent(
+                                            applicationContext,
+                                            eu.kanade.tachiyomi.ui.reader.NovelReaderActivity::class.java,
+                                        ).apply {
                                             putExtra("manga_id", targetMangaId)
                                             putExtra("chapter_id", chId)
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -880,7 +893,9 @@ class MainActivity : BaseActivity() {
                                     discordPrefs.oauthAccessToken().set(
                                         eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.encryptToken(token),
                                     )
-                                    eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.fetchCurrentUser(token)?.let { user ->
+                                    eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.fetchCurrentUser(
+                                        token,
+                                    )?.let { user ->
                                         discordPrefs.discordUsername().set(user.username)
                                         discordPrefs.discordAvatarUrl().set(user.avatarUrl.orEmpty())
                                     }

@@ -27,6 +27,8 @@ data class BackupTracking(
     @ProtoNumber(11) var finishedReadingDate: Long = 0,
     @ProtoNumber(12) var private: Boolean = false,
     @ProtoNumber(100) var mediaId: Long = 0,
+    /** Media family of the tracked entry: manga, novel or anime. */
+    @ProtoNumber(13) var mediaType: Long = 0,
 ) {
 
     @Suppress("DEPRECATION")
@@ -50,6 +52,7 @@ data class BackupTracking(
             finishDate = this@BackupTracking.finishedReadingDate,
             remoteUrl = this@BackupTracking.trackingUrl,
             private = this@BackupTracking.private,
+            mediaType = tachiyomi.domain.merge.model.ContentType.fromId(this@BackupTracking.mediaType),
         )
     }
 }
@@ -69,7 +72,7 @@ val backupTrackMapper = {
         startDate: Long,
         finishDate: Long,
         private: Boolean,
-        _: Long,
+        mediaType: Long,
     ->
     BackupTracking(
         syncId = syncId.toInt(),
@@ -85,5 +88,6 @@ val backupTrackMapper = {
         finishedReadingDate = finishDate,
         trackingUrl = remoteUrl,
         private = private,
+        mediaType = mediaType,
     )
 }

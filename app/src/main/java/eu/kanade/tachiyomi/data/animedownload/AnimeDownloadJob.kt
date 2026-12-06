@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.lifecycle.asFlow
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -62,6 +64,12 @@ class AnimeDownloadJob(context: Context, workerParams: WorkerParameters) : Corou
         var active = networkCheck && downloadManager.downloaderStart()
 
         if (!active) {
+            // Without a resume the anime queue stalled until the user opened the app again.
+            if (!networkCheck && downloadManager.queueState.value.isNotEmpty() &&
+                !DownloadPauseState.isPaused(applicationContext)
+            ) {
+                scheduleNetworkResume(applicationContext, downloadPreferences.downloadOnlyOverWifi.get())
+            }
             return Result.failure()
         }
 
@@ -93,6 +101,11 @@ class AnimeDownloadJob(context: Context, workerParams: WorkerParameters) : Corou
             }
         }
 
+        if (!networkCheck && downloadManager.queueState.value.isNotEmpty() &&
+            !DownloadPauseState.isPaused(applicationContext)
+        ) {
+            scheduleNetworkResume(applicationContext, downloadPreferences.downloadOnlyOverWifi.get())
+        }
         return Result.success()
     }
 
@@ -113,6 +126,7 @@ class AnimeDownloadJob(context: Context, workerParams: WorkerParameters) : Corou
 
     companion object {
         private const val TAG = "AnimeDownloader"
+        private const val RESUME_TAG = "AnimeDownloaderResume"
 
         fun start(context: Context) {
             val request = OneTimeWorkRequestBuilder<AnimeDownloadJob>()
@@ -125,6 +139,20 @@ class AnimeDownloadJob(context: Context, workerParams: WorkerParameters) : Corou
         fun stop(context: Context) {
             WorkManager.getInstance(context)
                 .cancelUniqueWork(TAG)
+        }
+
+        /** Re-enqueues the worker once the network matches the download preference. */
+        fun scheduleNetworkResume(context: Context, requireWifi: Boolean) {
+            val request = OneTimeWorkRequestBuilder<AnimeDownloadJob>()
+                .addTag(RESUME_TAG)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(if (requireWifi) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                        .build(),
+                )
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(RESUME_TAG, ExistingWorkPolicy.REPLACE, request)
         }
 
         fun isRunning(context: Context): Boolean {
