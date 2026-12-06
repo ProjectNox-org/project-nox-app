@@ -1037,12 +1037,15 @@ class AnimeDownloader(
     }
 
     private fun addAllToQueue(downloads: List<AnimeDownload>) {
-        _queueState.update {
-            downloads.forEach { download ->
+        _queueState.update { current ->
+            val queuedEpisodeIds = current.mapTo(HashSet()) { it.episode.id }
+            // Enqueueing the same episode twice used to run two writers over the same temp target.
+            val additions = downloads.filterNot { it.episode.id in queuedEpisodeIds }
+            additions.forEach { download ->
                 download.status = AnimeDownload.State.QUEUE
             }
-            store.addAll(downloads)
-            it + downloads
+            store.addAll(additions)
+            current + additions
         }
     }
 

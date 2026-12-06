@@ -118,8 +118,10 @@ class Downloader(
     @Volatile
     var isPaused: Boolean = false
 
-    private val restoreJob = launchNow {
-        val chapters = async { store.restore() }
+    // store.restore() reads one row per queued download with runBlocking; running it on the
+    // Main.immediate dispatcher stalled startup on big queues.
+    private val restoreJob = scope.launch {
+        val chapters = async(Dispatchers.IO) { store.restore() }
         addAllToQueue(chapters.await())
     }
 

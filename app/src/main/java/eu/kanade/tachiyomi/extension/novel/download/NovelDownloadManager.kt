@@ -60,7 +60,12 @@ object NovelDownloadManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
-    private val baseDir: File by lazy { resolveBaseDir() }
+
+    // Resolved lazily but invalidated when the storage root changes: a lazy val kept writing
+    // novels into the old (possibly removed) volume after the user switched folders.
+    private var baseDirCache: File? = null
+    private val baseDir: File
+        get() = baseDirCache ?: resolveBaseDir().also { baseDirCache = it }
     private val activeJobs = ConcurrentHashMap<Long, Job>()
 
     private val _downloadedChapters = MutableStateFlow<Set<Long>>(emptySet())
@@ -72,6 +77,12 @@ object NovelDownloadManager {
     init {
         refreshDownloadedCache()
         sweepStaleTempFiles()
+        scope.launch {
+            storageManager.changes.collect {
+                baseDirCache = null
+                refreshDownloadedCache()
+            }
+        }
     }
 
     /**
@@ -351,7 +362,9 @@ object NovelDownloadManager {
                     progressPercent = 0,
                 )
                 val sourceForTranslation = if (translationPreferences.novelTranslationPreserveHtml().get() &&
-                    eu.kanade.tachiyomi.extension.novel.translation.NovelTranslationFragmentPlanner.containsHtmlMarkup(rawContent)
+                    eu.kanade.tachiyomi.extension.novel.translation.NovelTranslationFragmentPlanner.containsHtmlMarkup(
+                        rawContent,
+                    )
                 ) {
                     rawContent
                 } else {
