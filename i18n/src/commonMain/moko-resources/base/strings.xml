@@ -1359,6 +1359,15 @@
 
     <!-- Nox library sync -->
     <string name="pref_sync">Synchronization</string>
+    <string name="pref_sync_provider">Method</string>
+    <string name="pref_sync_provider_webdav">WebDAV</string>
+    <string name="pref_sync_provider_s3">S3 / R2</string>
+    <string name="pref_sync_s3_endpoint">Endpoint URL</string>
+    <string name="pref_sync_s3_region">Region</string>
+    <string name="pref_sync_s3_bucket">Bucket</string>
+    <string name="pref_sync_s3_access_key">Access key</string>
+    <string name="pref_sync_s3_secret_key">Secret key</string>
+    <string name="pref_sync_s3_object">Object key</string>
     <string name="pref_sync_summary">Sync your library across devices</string>
     <string name="pref_sync_enable">Enable library sync</string>
     <string name="pref_sync_webdav_url">WebDAV URL</string>

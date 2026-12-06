@@ -1944,4 +1944,13 @@
     <string name="import_action_start">Converter e importar</string>
     <string name="import_in_progress">Convertendo e importando…</string>
     <string name="import_result_summary">Importadas %1$d obras em %2$d categorias em %3$d ms (erros/avisos: %4$d).</string>
+    <string name="pref_sync_provider">Método</string>
+    <string name="pref_sync_provider_webdav">WebDAV</string>
+    <string name="pref_sync_provider_s3">S3 / R2</string>
+    <string name="pref_sync_s3_endpoint">URL do endpoint</string>
+    <string name="pref_sync_s3_region">Região</string>
+    <string name="pref_sync_s3_bucket">Bucket</string>
+    <string name="pref_sync_s3_access_key">Chave de acesso</string>
+    <string name="pref_sync_s3_secret_key">Chave secreta</string>
+    <string name="pref_sync_s3_object">Caminho do objeto</string>
 </resources>

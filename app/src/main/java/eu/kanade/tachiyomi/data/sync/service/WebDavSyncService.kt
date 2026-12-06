@@ -18,6 +18,7 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
+import java.security.MessageDigest
 
 /** Invalid WebDAV configuration (URL scheme or empty credentials). */
 class WebDavSettingsException(message: String) : IOException(message)
@@ -56,15 +57,12 @@ class WebDavSyncService(
         try {
             ensureFolder()
 
+            val localHash = hashOf(local)
             var attempt = 1
             var outcome: Backup? = null
             while (outcome == null) {
                 val lastEtag = syncPreferences.lastSyncEtag().get()
                 val pulled = pull(lastEtag)
-                if (pulled.status == PullStatus.NOT_MODIFIED) {
-                    // Not modified since the last successful sync.
-                    return@withIOContext local
-                }
                 if (pulled.status == PullStatus.NOT_FOUND && lastEtag.isNotEmpty()) {
                     // The remote copy was deleted or replaced elsewhere: the stored validator is
                     // stale, so drop it and republish the local data.
@@ -73,9 +71,19 @@ class WebDavSyncService(
 
                 val remote = pulled.backup
                 val etagToMatch = if (pulled.status == PullStatus.NOT_FOUND) "" else lastEtag
-                val merged = if (remote == null) local else mergeSyncData(local, remote)
+                val merged = when {
+                    // 304 means the remote did not change, not that the local copy is unchanged.
+                    // Publishing only when our own payload changed keeps the remote current without
+                    // hammering the server on every app start.
+                    pulled.status == PullStatus.NOT_MODIFIED -> {
+                        if (localHash == syncPreferences.lastPushedHash().get()) return@withIOContext local
+                        local
+                    }
+                    remote == null -> local
+                    else -> mergeSyncData(local, remote)
+                }
 
-                if (remote != null && merged == local && attempt == 1) {
+                if (pulled.status == PullStatus.LOADED && merged == local && attempt == 1) {
                     // Nothing changed on either side; the remote copy is already up to date.
                     return@withIOContext merged
                 }
@@ -170,6 +178,7 @@ class WebDavSyncService(
             .header("Authorization", authorization)
         if (etag.isNotEmpty()) builder.header("If-Match", etag)
 
+        val payloadHash = hashOf(backup)
         client.newCall(builder.build()).execute().use { response ->
             return when {
                 response.isSuccessful -> {
@@ -177,6 +186,7 @@ class WebDavSyncService(
                     response.header("ETag")?.trim('"')?.takeIf { it.isNotEmpty() }?.let {
                         syncPreferences.lastSyncEtag().set(it)
                     }
+                    syncPreferences.lastPushedHash().set(payloadHash)
                     PushResult.SUCCESS
                 }
                 response.code == 412 -> PushResult.PRECONDITION_FAILED
@@ -187,6 +197,11 @@ class WebDavSyncService(
             }
         }
     }
+
+    private fun hashOf(backup: Backup): String = hashOf(protoBuf.encodeToByteArray(Backup.serializer(), backup))
+
+    private fun hashOf(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private enum class PullStatus { NOT_MODIFIED, NOT_FOUND, LOADED }
 

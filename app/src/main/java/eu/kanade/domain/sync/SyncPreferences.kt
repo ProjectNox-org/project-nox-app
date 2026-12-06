@@ -21,8 +21,23 @@ class SyncPreferences(
     fun webDavUsername() = preferenceStore.getString("pref_sync_webdav_username", "")
     fun webDavPassword() = preferenceStore.getString("pref_sync_webdav_password", "")
 
+    // S3-compatible object storage (AWS S3, Cloudflare R2, Backblaze B2, MinIO, ...).
+    fun s3Endpoint() = preferenceStore.getString("pref_sync_s3_endpoint", "")
+    fun s3Region() = preferenceStore.getString("pref_sync_s3_region", "auto")
+    fun s3Bucket() = preferenceStore.getString("pref_sync_s3_bucket", "")
+    fun s3AccessKey() = preferenceStore.getString("pref_sync_s3_access_key", "")
+    fun s3SecretKey() = preferenceStore.getString("pref_sync_s3_secret_key", "")
+    fun s3ObjectKey() = preferenceStore.getString("pref_sync_s3_object", "nox/nox_sync.proto")
+
     fun lastSyncTimestamp() = preferenceStore.getLong(Preference.appStateKey("pref_sync_last_timestamp"), 0L)
     fun lastSyncEtag() = preferenceStore.getString(Preference.appStateKey("pref_sync_webdav_etag"), "")
+
+    /**
+     * SHA-256 of the payload we last published. The server answers 304 when the remote copy did not
+     * change, and that response says nothing about local edits, so the hash is what tells a no-op
+     * sync apart from one that only has local changes to push.
+     */
+    fun lastPushedHash() = preferenceStore.getString(Preference.appStateKey("pref_sync_pushed_hash"), "")
 
     fun syncOnAppStart() = preferenceStore.getBoolean("pref_sync_on_app_start", false)
     fun syncOnChapterRead() = preferenceStore.getBoolean("pref_sync_on_chapter_read", true)
@@ -39,6 +54,9 @@ class SyncPreferences(
 
     companion object {
         const val SYNC_NONE = 0
+        const val SYNC_GOOGLE_DRIVE = 1
+        const val SYNC_SYNCYOMI = 2
         const val SYNC_WEBDAV = 3
+        const val SYNC_S3 = 4
     }
 }

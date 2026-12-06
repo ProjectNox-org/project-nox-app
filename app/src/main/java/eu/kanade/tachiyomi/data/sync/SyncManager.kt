@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestorer
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
+import eu.kanade.tachiyomi.data.sync.service.S3SyncService
 import eu.kanade.tachiyomi.data.sync.service.SyncService
 import eu.kanade.tachiyomi.data.sync.service.WebDavSettingsException
 import eu.kanade.tachiyomi.data.sync.service.WebDavSyncService
@@ -71,6 +72,7 @@ class SyncManager(
 
     private fun createService(): SyncService? = when (syncPreferences.syncService().get()) {
         SyncPreferences.SYNC_WEBDAV -> WebDavSyncService(syncPreferences)
+        SyncPreferences.SYNC_S3 -> S3SyncService(syncPreferences)
         else -> null
     }
 
