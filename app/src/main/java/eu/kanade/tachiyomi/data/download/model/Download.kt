@@ -47,8 +47,10 @@ data class Download(
     val progressFlow = flow {
         if (pages == null) {
             emit(0)
+            // Polling every 50ms for every queued item kept the CPU awake: with N queued
+            // downloads that was 20*N wakeups per second for no visible progress.
             while (pages == null) {
-                delay(50.milliseconds)
+                delay(250.milliseconds)
             }
         }
 
