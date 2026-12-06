@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -135,7 +139,10 @@ fun feedTab(
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    IconButton(onClick = { showConfig = true }) {
+                    IconButton(onClick = {
+                        viewModel.refreshSources(media)
+                        showConfig = true
+                    }) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
                             contentDescription = stringResource(MR.strings.feed_manage_title),
@@ -152,7 +159,10 @@ fun feedTab(
                     onOpenSection = { section ->
                         navigator.push(BrowseSourceScreen(section.sourceId, section.listingQuery()))
                     },
-                    onConfigure = { showConfig = true },
+                    onConfigure = {
+                        viewModel.refreshSources(media)
+                        showConfig = true
+                    },
                     onUseEnabledSources = { viewModel.useEnabledSources(media) },
                 )
             }
@@ -161,17 +171,14 @@ fun feedTab(
 
     if (showConfig) {
         FeedConfigSheet(
+            media = media,
+            sources = availableSources,
             sections = sections,
             onDismiss = { showConfig = false },
-            onAdd = { showAdd = true },
-            onRemove = { sectionId ->
-                viewModel.removeSection(sectionId, media)
-            },
+            onToggle = { source, enabled -> viewModel.toggleSource(media, source, enabled) },
+            onAddAdvanced = { showAdd = true },
             onMove = { sectionId, delta ->
                 viewModel.moveSection(sectionId, delta, media)
-            },
-            onUseEnabledSources = {
-                viewModel.useEnabledSources(media)
             },
         )
     }
@@ -221,55 +228,79 @@ private fun FeedHeader(
 
 @Composable
 private fun FeedConfigSheet(
+    media: String,
+    sources: List<FeedViewModel.AvailableSource>,
     sections: List<FeedSection>,
     onDismiss: () -> Unit,
-    onAdd: () -> Unit,
-    onRemove: (String) -> Unit,
+    onToggle: (FeedViewModel.AvailableSource, Boolean) -> Unit,
     onMove: (String, Int) -> Unit,
-    onUseEnabledSources: () -> Unit,
+    onAddAdvanced: () -> Unit,
 ) {
+    val enabledBySource = remember(sections) { sections.associateBy { it.sourceId } }
+    // Enabled sources first, in feed order, then the rest alphabetically, so the arrows move rows
+    // the same way the feed is rendered.
+    val orderedSources = remember(sources, sections) {
+        val enabledIds = sections.mapTo(HashSet()) { it.sourceId }
+        sections.mapNotNull { section -> sources.firstOrNull { it.id == section.sourceId } } +
+            sources.filterNot { it.id in enabledIds }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(modifier = Modifier.padding(bottom = 24.dp)) {
             Text(
-                text = stringResource(MR.strings.feed_manage_title),
+                text = stringResource(MR.strings.feed_sources_title),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium, vertical = 12.dp),
             )
-            if (sections.isEmpty()) {
+            Text(
+                text = stringResource(MR.strings.feed_sources_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (sources.isEmpty()) {
                 Text(
-                    text = stringResource(MR.strings.feed_empty_sections),
+                    text = stringResource(MR.strings.feed_empty_sources),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+                    modifier = Modifier.padding(MaterialTheme.padding.medium),
                 )
             }
+
             LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                items(sections, key = { it.id }) { section ->
+                items(orderedSources, key = { it.id }) { source ->
+                    val section = enabledBySource[source.id]
                     ListItem(
-                        headlineContent = { Text(section.sourceName) },
-                        supportingContent = { Text(section.label()) },
+                        headlineContent = { Text(source.name) },
+                        supportingContent = {
+                            Text(section?.label() ?: source.media)
+                        },
+                        leadingContent = {
+                            Switch(
+                                checked = section != null,
+                                onCheckedChange = { onToggle(source, it) },
+                            )
+                        },
                         trailingContent = {
-                            Row {
-                                IconButton(onClick = { onMove(section.id, -1) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.KeyboardArrowUp,
-                                        contentDescription = stringResource(MR.strings.action_move_up),
-                                    )
-                                }
-                                IconButton(onClick = { onMove(section.id, 1) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                                        contentDescription = stringResource(MR.strings.action_move_down),
-                                    )
-                                }
-                                IconButton(onClick = { onRemove(section.id) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = stringResource(MR.strings.action_delete),
-                                    )
+                            if (section != null) {
+                                Row {
+                                    IconButton(onClick = { onMove(section.id, -1) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.KeyboardArrowUp,
+                                            contentDescription = stringResource(MR.strings.action_move_up),
+                                        )
+                                    }
+                                    IconButton(onClick = { onMove(section.id, 1) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                                            contentDescription = stringResource(MR.strings.action_move_down),
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -277,23 +308,32 @@ private fun FeedConfigSheet(
                     HorizontalDivider()
                 }
             }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = MaterialTheme.padding.medium, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
             ) {
-                Button(onClick = onAdd, modifier = Modifier.weight(1f)) {
-                    Icon(imageVector = Icons.Outlined.Add, contentDescription = null)
-                    Text(text = stringResource(MR.strings.feed_add_section))
+                TextButton(onClick = onAddAdvanced) {
+                    Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
+                    Text(text = stringResource(MR.strings.feed_add_advanced))
                 }
-                TextButton(onClick = onUseEnabledSources) {
-                    Text(text = stringResource(MR.strings.feed_use_sources))
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) {
+                    Text(text = stringResource(MR.strings.action_close))
                 }
             }
+            Text(
+                text = stringResource(MR.strings.feed_media_hint, media),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+            )
         }
     }
 }
+
 
 @Composable
 private fun AddFeedSectionDialog(

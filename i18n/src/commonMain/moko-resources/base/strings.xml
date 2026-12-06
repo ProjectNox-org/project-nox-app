@@ -2178,4 +2178,9 @@
     <string name="pref_content_rating_18">18+</string>
     <string name="pref_redact_sensitive_headers">Redact sensitive headers</string>
     <string name="pref_redact_sensitive_headers_summary">Hide tokens and cookies from HTTP logs</string>
+    <string name="feed_sources_title">Feed sources</string>
+    <string name="feed_sources_hint">Turn a source on to include it in the feed. Use the arrows to change the order.</string>
+    <string name="feed_empty_sources">No sources available for this media type yet.</string>
+    <string name="feed_add_advanced">Popular / search row</string>
+    <string name="feed_media_hint">Editing the %1$s feed</string>
 </resources>

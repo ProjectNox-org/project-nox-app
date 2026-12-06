@@ -497,6 +497,36 @@ class FeedViewModel(
 
     fun sectionsFor(media: String): List<FeedSection> = feedPreferences.sections().filter { it.media == media }
 
+    /** Loads the source list shown by the feed manager, for the given media. */
+    fun refreshSources(media: String) {
+        viewModelScope.launchIO { refreshAvailableSources(media) }
+    }
+
+    /**
+     * Adds or removes a source from the feed. Enabling keeps any existing section for that source
+     * (its kind and query) and only creates a "Latest" one when there is none.
+     */
+    fun toggleSource(media: String, source: AvailableSource, enabled: Boolean) {
+        val existing = feedPreferences.sections().filter { it.media == media && it.sourceId == source.id }
+        if (enabled) {
+            if (existing.isEmpty()) {
+                feedPreferences.add(
+                    FeedSection(
+                        id = UUID.randomUUID().toString(),
+                        sourceId = source.id,
+                        sourceName = source.name,
+                        media = media,
+                        kind = FeedSectionKind.LATEST,
+                    ),
+                )
+            }
+        } else {
+            existing.forEach { feedPreferences.remove(it.id) }
+        }
+        invalidateMediaCache(media)
+        load(media, forceRefresh = true)
+    }
+
     private companion object {
         const val BATCH_SIZE = 16
         const val ENTRIES_PER_ROW = 12
