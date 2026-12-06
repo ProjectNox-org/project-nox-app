@@ -8,7 +8,6 @@ import eu.kanade.tachiyomi.data.backup.BackupDecoder
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
-import eu.kanade.tachiyomi.data.backup.universal.UniversalRestoreSummary
 import eu.kanade.tachiyomi.data.backup.models.BackupEntryMediaType
 import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
@@ -21,6 +20,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
+import eu.kanade.tachiyomi.data.backup.universal.UniversalRestoreSummary
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionManager
@@ -166,7 +166,12 @@ class BackupRestorer(
                 restoreCategories(backup.backupCategories).join()
             }
             if (options.appSettings) {
-                restoreAppPreferences(backup.backupPreferences, backup.backupCategories.takeIf { options.categories }).join()
+                restoreAppPreferences(
+                    backup.backupPreferences,
+                    backup.backupCategories.takeIf {
+                        options.categories
+                    },
+                ).join()
             }
             if (options.sourceSettings) {
                 restoreSourcePreferences(backup.backupSourcePreferences).join()
@@ -177,7 +182,10 @@ class BackupRestorer(
                 restoreExtensionStores(backup.backupExtensionStores).join()
             }
             if (options.libraryEntries) {
-                restoreManga(backup.backupManga, if (options.categories) backup.backupCategories else emptyList()).join()
+                restoreManga(
+                    backup.backupManga,
+                    if (options.categories) backup.backupCategories else emptyList(),
+                ).join()
             }
         }
 
@@ -400,14 +408,16 @@ class BackupRestorer(
             ensureActive()
             try {
                 val safeName = if (ext.name.endsWith(".ext", ignoreCase = true)) ext.name else "${ext.name}.ext"
-                val target = resolveSafeRestoreFile(extsDir, safeName)
-                if (target.exists()) {
-                    target.setWritable(true)
-                    target.delete()
+                val staging = resolveSafeRestoreFile(extsDir, ".restore_${System.nanoTime()}_$safeName")
+                staging.writeBytes(ext.data)
+                // Install through the loader so signature and version are validated: writing the
+                // bytes straight into files/exts made a crafted backup executable and trusted.
+                val installed = eu.kanade.tachiyomi.extension.util.ExtensionLoader
+                    .installPrivateExtensionPackage(context, staging, notifyBroadcast = true)
+                staging.delete()
+                if (installed == null) {
+                    throw IllegalStateException("Assinatura inválida ou versão incompatível")
                 }
-                target.writeBytes(ext.data)
-                target.setReadOnly()
-                ExtensionInstallReceiver.notifyAdded(context, target.nameWithoutExtension)
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to restore private extension ${ext.name}" }
                 errors.add(Date() to "Error restoring extension ${ext.name}: ${e.message}")

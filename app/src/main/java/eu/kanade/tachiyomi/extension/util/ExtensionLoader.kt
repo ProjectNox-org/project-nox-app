@@ -149,8 +149,12 @@ internal object ExtensionLoader {
 
             val extensionSignatures = getSignatures(extension)
             val currentSignatures = getSignatures(currentExtension)
-            if (!extensionSignatures.isNullOrEmpty() && !currentSignatures.isNullOrEmpty()) {
-                if (!extensionSignatures.containsAll(currentSignatures)) {
+            // A signed extension can only be replaced by the same signer set. Accepting an unsigned
+            // package here let anyone swap a trusted extension for modified code.
+            if (!currentSignatures.isNullOrEmpty()) {
+                if (extensionSignatures.isNullOrEmpty() ||
+                    extensionSignatures.toSet() != currentSignatures.toSet()
+                ) {
                     logcat(LogPriority.ERROR) { "Installed extension signature is not matched." }
                     return null
                 }
@@ -514,7 +518,9 @@ internal object ExtensionLoader {
                         }
                     } catch (e: Throwable) {
                         if (e is LinkageError || e is ClassNotFoundException || e.cause is LinkageError) {
-                            logcat(LogPriority.ERROR, e) { "Extension linkage/class error (no duplicate DEX retry): $extName ($it): ${e.message}" }
+                            logcat(LogPriority.ERROR, e) {
+                                "Extension linkage/class error (no duplicate DEX retry): $extName ($it): ${e.message}"
+                            }
                             return LoadResult.Error
                         }
                         try {

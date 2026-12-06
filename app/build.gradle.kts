@@ -191,6 +191,17 @@ baselineProfile {
     mergeIntoMain = true
 }
 
+// The release build type inherits the debug signing config. CI passes the real keystore through
+// secrets and release.yml fails when they are missing, but a local release build without
+// keystore.properties would be signed with the public debug key, which cannot be trusted.
+val releaseSigningConfigured =
+    System.getenv("MIHON_GITHUB_RELEASE").toBoolean() || keystorePropertiesFile.exists()
+if (!releaseSigningConfigured) {
+    logger.warn(
+        "Aviso: builds de release sem keystore.properties serão assinados com a chave de debug pública.",
+    )
+}
+
 dependencies {
     implementation(libs.compose.constraintlayout)
     implementation(libs.mpv.lib)
