@@ -90,9 +90,6 @@ abstract class SyncService(
         )
     }
 
-    private fun mergeCategories(local: Backup, remote: Backup) =
-        mergeCategoriesWithRemap(local.backupCategories, remote.backupCategories).first
-
     /**
      * Merges categories by name and media flags, keeping the local order when both sides have the
      * same category and remapping the remote order otherwise. Deduplicating by `order` used to drop
