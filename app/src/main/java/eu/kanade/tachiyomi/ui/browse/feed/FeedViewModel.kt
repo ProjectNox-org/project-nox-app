@@ -100,6 +100,8 @@ class FeedViewModel(
         val name: String,
         val media: String,
         val supportsLatest: Boolean,
+        /** Source metadata when available, so the manager can show its icon and language flag. */
+        val source: tachiyomi.domain.source.model.Source? = null,
     )
 
     sealed interface State {
@@ -396,6 +398,7 @@ class FeedViewModel(
                         name = source.name,
                         media = media,
                         supportsLatest = source.supportsLatest,
+                        source = null,
                     )
                 }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -471,7 +474,13 @@ class FeedViewModel(
             is CatalogueSource -> extension.supportsLatest
             else -> false
         }
-        return AvailableSource(id = id, name = name, media = media, supportsLatest = supportsLatest)
+        return AvailableSource(
+            id = id,
+            name = name,
+            media = media,
+            supportsLatest = supportsLatest,
+            source = this,
+        )
     }
 
     private suspend fun loadSection(section: FeedSection): Row? {
