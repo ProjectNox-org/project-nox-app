@@ -64,6 +64,7 @@ import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
 
 @Composable
 fun feedTab(
@@ -82,7 +83,10 @@ fun feedTab(
     val showConfig by viewModel.configVisible.collectAsState()
     val showAdd by viewModel.addVisible.collectAsState()
 
-    val sections = remember(state) { viewModel.sectionsFor(media) }
+    // Observed, not derived from the feed state: editing a switch must update the sheet even
+    // though the feed itself is only reloaded when the sheet closes.
+    val rawSections by viewModel.rawSections.collectAsState()
+    val sections = remember(rawSections) { viewModel.sectionsFor(media) }
 
     LaunchedEffect(media, popular, isActive) {
         if (isActive) {
@@ -245,8 +249,12 @@ private fun FeedConfigSheet(
     // the same way the feed is rendered.
     val orderedSources = remember(sources, sections) {
         val enabledIds = sections.mapTo(HashSet()) { it.sourceId }
-        sections.mapNotNull { section -> sources.firstOrNull { it.id == section.sourceId } } +
-            sources.filterNot { it.id in enabledIds }
+        // distinctBy is required: one source can own several sections (latest + a saved search),
+        // and listing it twice crashed the sheet with a repeated lazy key.
+        (
+            sections.mapNotNull { section -> sources.firstOrNull { it.id == section.sourceId } } +
+                sources.filterNot { it.id in enabledIds }
+            ).distinctBy { it.id }
     }
 
     ModalBottomSheet(
@@ -337,7 +345,6 @@ private fun FeedConfigSheet(
         }
     }
 }
-
 
 @Composable
 private fun AddFeedSectionDialog(

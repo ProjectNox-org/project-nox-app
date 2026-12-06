@@ -149,9 +149,25 @@ class FeedViewModel(
     private val _addVisible = MutableStateFlow(false)
     val addVisible: StateFlow<Boolean> = _addVisible.asStateFlow()
 
+    /** Media whose feed must be reloaded once the configuration sheet closes. */
+    private var pendingReloadMedia: String? = null
+
     fun setConfigVisible(visible: Boolean) {
         _configVisible.value = visible
-        if (!visible) _addVisible.value = false
+        if (!visible) {
+            _addVisible.value = false
+            // Editing the sheet changes many sections in a row; reloading once on close keeps the
+            // switches responsive instead of refetching every source on each tap.
+            pendingReloadMedia?.let { media ->
+                pendingReloadMedia = null
+                load(media, forceRefresh = true)
+            }
+        }
+    }
+
+    private fun markConfigChanged(media: String) {
+        invalidateMediaCache(media)
+        pendingReloadMedia = media
     }
 
     fun setAddVisible(visible: Boolean) {
@@ -504,20 +520,17 @@ class FeedViewModel(
                 query = query,
             ),
         )
-        invalidateMediaCache(source.media)
-        load(source.media, forceRefresh = true)
+        markConfigChanged(source.media)
     }
 
     fun removeSection(sectionId: String, media: String) {
         feedPreferences.remove(sectionId)
-        invalidateMediaCache(media)
-        load(media, forceRefresh = true)
+        markConfigChanged(media)
     }
 
     fun moveSection(sectionId: String, delta: Int, media: String) {
         feedPreferences.move(sectionId, delta)
-        invalidateMediaCache(media)
-        load(media, forceRefresh = true)
+        markConfigChanged(media)
     }
 
     /** Seeds one "Latest" row per enabled source, capped so the first setup stays fast. */
@@ -553,6 +566,9 @@ class FeedViewModel(
 
     fun sectionsFor(media: String): List<FeedSection> = feedPreferences.sections().filter { it.media == media }
 
+    /** Raw stored sections, observed by the manager sheet so edits show up immediately. */
+    val rawSections get() = feedPreferences.rawSections
+
     /** Loads the source list shown by the feed manager, for the given media. */
     fun refreshSources(media: String) {
         viewModelScope.launchIO { refreshAvailableSources(media) }
@@ -579,8 +595,7 @@ class FeedViewModel(
         } else {
             existing.forEach { feedPreferences.remove(it.id) }
         }
-        invalidateMediaCache(media)
-        load(media, forceRefresh = true)
+        markConfigChanged(media)
     }
 
     private companion object {
