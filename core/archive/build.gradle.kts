@@ -10,6 +10,9 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.bundles.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
+
     implementation(libs.jsoup)
     implementation(libs.archive)
     implementation(libs.unifile)

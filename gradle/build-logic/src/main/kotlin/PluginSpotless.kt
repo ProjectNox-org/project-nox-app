@@ -16,6 +16,11 @@ class PluginSpotless : Plugin<Project> {
         // Configuration should be synced with [/gradle/build-logic/build.gradle.kts]
         val ktlintVersion = libs.ktlint.bom.get().version
         spotless {
+            // Only files changed since main must be formatted. The existing tree has a large
+            // formatting backlog that would otherwise fail every build; new and modified code is
+            // enforced from now on. CI checks out full history so this ref exists.
+            ratchetFrom("origin/main")
+
             kotlin {
                 target("src/**/*.kt")
                 ktlint(ktlintVersion)
