@@ -2172,4 +2172,8 @@
     <string name="pref_sync_provider_syncyomi">SyncYomi</string>
     <string name="pref_sync_syncyomi_host">SyncYomi host</string>
     <string name="pref_sync_syncyomi_token">SyncYomi API token</string>
+    <string name="pref_content_rating">Content preferences</string>
+    <string name="pref_content_rating_safe">Safe</string>
+    <string name="pref_content_rating_mixed">Mixed</string>
+    <string name="pref_content_rating_18">18+</string>
 </resources>

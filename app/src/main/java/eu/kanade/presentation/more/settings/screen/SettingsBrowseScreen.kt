@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.source.model.ContentRating
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
@@ -33,6 +34,8 @@ object SettingsBrowseScreen : SearchableSettings {
         val navigator = LocalNavigator.currentOrThrow
 
         val sourcePreferences = remember { Injekt.get<SourcePreferences>() }
+        // Migrates the legacy NSFW boolean before the selector renders, so it never shows a blank.
+        remember { sourcePreferences.contentRatingValue() }
         val getExtensionStoreCountAsFlow = remember { Injekt.get<GetExtensionStoreCountAsFlow>() }
 
         val reposCount by getExtensionStoreCountAsFlow().collectAsState(0)
@@ -57,10 +60,14 @@ object SettingsBrowseScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.pref_category_nsfw_content),
                 preferenceItems = listOf(
-                    Preference.PreferenceItem.SwitchPreference(
-                        preference = sourcePreferences.showNsfwSource,
-                        title = stringResource(MR.strings.pref_show_nsfw_source),
-                        subtitle = stringResource(MR.strings.requires_app_restart),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = sourcePreferences.contentRating,
+                        title = stringResource(MR.strings.pref_content_rating),
+                        entries = mapOf(
+                            ContentRating.SAFE.ordinal to stringResource(MR.strings.pref_content_rating_safe),
+                            ContentRating.MIXED.ordinal to stringResource(MR.strings.pref_content_rating_mixed),
+                            ContentRating.EIGHTEEN_PLUS.ordinal to stringResource(MR.strings.pref_content_rating_18),
+                        ),
                         onValueChanged = {
                             (context as FragmentActivity).authenticate(
                                 title = context.stringResource(MR.strings.pref_category_nsfw_content),

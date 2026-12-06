@@ -1956,4 +1956,8 @@
     <string name="pref_sync_provider_syncyomi">SyncYomi</string>
     <string name="pref_sync_syncyomi_host">Host do SyncYomi</string>
     <string name="pref_sync_syncyomi_token">Token de API do SyncYomi</string>
+    <string name="pref_content_rating">Preferências de conteúdo</string>
+    <string name="pref_content_rating_safe">Seguro</string>
+    <string name="pref_content_rating_mixed">Misto</string>
+    <string name="pref_content_rating_18">18+</string>
 </resources>
