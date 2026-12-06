@@ -57,7 +57,6 @@ class WebDavSyncService(
         try {
             ensureFolder()
 
-            val localHash = hashOf(local)
             var attempt = 1
             var outcome: Backup? = null
             while (outcome == null) {
@@ -75,16 +74,24 @@ class WebDavSyncService(
                     // 304 means the remote did not change, not that the local copy is unchanged.
                     // Publishing only when our own payload changed keeps the remote current without
                     // hammering the server on every app start.
+                    // 304 means the server still holds what this device published last, so the
+                    // local copy wins and must be uploaded. A content-hash shortcut is not viable
+                    // here: the sync pipeline itself rewrites volatile fields (restore timestamps,
+                    // versions), so the payload legitimately differs between two runs.
                     pulled.status == PullStatus.NOT_MODIFIED -> {
-                        if (localHash == syncPreferences.lastPushedHash().get()) return@withIOContext local
+                        logcat(LogPriority.DEBUG) {
+                            "Sync 304: publishing local copy (${local.backupManga.size} entries)"
+                        }
                         local
                     }
                     remote == null -> local
                     else -> mergeSyncData(local, remote)
                 }
 
-                if (pulled.status == PullStatus.LOADED && merged == local && attempt == 1) {
-                    // Nothing changed on either side; the remote copy is already up to date.
+                // Compare against the remote, not the local copy: `merged == local` only means the
+                // merge added nothing from the server, while the server may still be missing the
+                // local changes. Comparing with local skipped the upload of every local edit.
+                if (remote != null && merged == remote && attempt == 1) {
                     return@withIOContext merged
                 }
 
@@ -120,7 +127,12 @@ class WebDavSyncService(
         }
     }
 
-    private fun String.isLoopbackHost(): Boolean = this == "localhost" || this == "127.0.0.1" || this == "::1" || this == "[::1]"
+    /** Legacy rows stored the tag without its mandatory quotes. */
+    private fun String.asEntityTag(): String =
+        if (startsWith("\"") || startsWith("W/")) this else "\"$this\""
+
+    private fun String.isLoopbackHost(): Boolean =
+        this == "localhost" || this == "127.0.0.1" || this == "::1" || this == "[::1]"
 
     private fun ensureFolder() {
         if (folder.isEmpty()) return
@@ -146,7 +158,7 @@ class WebDavSyncService(
         val builder = Request.Builder()
             .url(fileUrl)
             .header("Authorization", authorization)
-        if (lastEtag.isNotEmpty()) builder.header("If-None-Match", lastEtag)
+        if (lastEtag.isNotEmpty()) builder.header("If-None-Match", lastEtag.asEntityTag())
 
         client.newCall(builder.build()).execute().use { response ->
             return when {
@@ -178,23 +190,27 @@ class WebDavSyncService(
     }
 
     private fun push(backup: Backup, etag: String): PushResult {
-        val body = protoBuf.encodeToByteArray(Backup.serializer(), backup)
-            .toRequestBody("application/octet-stream".toMediaType())
+        val body = payloadOf(backup).toRequestBody("application/octet-stream".toMediaType())
         val builder = Request.Builder()
             .url(fileUrl)
             .put(body)
             .header("Authorization", authorization)
-        if (etag.isNotEmpty()) builder.header("If-Match", etag)
+        if (etag.isNotEmpty()) builder.header("If-Match", etag.asEntityTag())
 
         val payloadHash = hashOf(backup)
         client.newCall(builder.build()).execute().use { response ->
             return when {
                 response.isSuccessful -> {
                     // Only a successful PUT establishes the validator for the next sync.
-                    response.header("ETag")?.trim('"')?.takeIf { it.isNotEmpty() }?.let {
+                    // Store the validator verbatim: entity tags are quoted, and sending them back
+                    // unquoted makes the server answer 200 instead of 304 on every sync.
+                    response.header("ETag")?.takeIf { it.isNotBlank() }?.let {
                         syncPreferences.lastSyncEtag().set(it)
                     }
                     syncPreferences.lastPushedHash().set(payloadHash)
+                    logcat(LogPriority.INFO) {
+                        "Sync pushed ${backup.backupManga.size} entries hash=${payloadHash.take(8)}"
+                    }
                     PushResult.SUCCESS
                 }
                 response.code == 412 -> PushResult.PRECONDITION_FAILED
@@ -207,6 +223,11 @@ class WebDavSyncService(
     }
 
     private fun hashOf(backup: Backup): String = hashOf(protoBuf.encodeToByteArray(Backup.serializer(), backup))
+
+    private fun payloadOf(backup: Backup): ByteArray = protoBuf.encodeToByteArray(
+        Backup.serializer(),
+        normalize(backup),
+    )
 
     private fun hashOf(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

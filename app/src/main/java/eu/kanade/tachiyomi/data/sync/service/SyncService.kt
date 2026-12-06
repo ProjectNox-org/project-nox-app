@@ -24,6 +24,39 @@ abstract class SyncService(
 ) {
     abstract suspend fun doSync(local: Backup): Backup?
 
+    /**
+     * Puts every list in a stable order.
+     *
+     * Several backup lists are built from database maps, whose iteration order is not guaranteed.
+     * Without this the serialized payload differs run to run, so the content hash never matches
+     * and every sync uploads the same data again.
+     */
+    protected fun normalize(backup: Backup): Backup = Backup(
+        backupManga = backup.backupManga
+            .sortedWith(compareBy({ it.source }, { it.url }))
+            .onEach { manga ->
+                manga.chapters = manga.chapters.sortedBy { it.url }
+                manga.history = manga.history.sortedBy { it.url }
+                manga.tracking = manga.tracking.sortedBy { it.syncId }
+                manga.excludedScanlators = manga.excludedScanlators.sorted()
+                manga.categories = manga.categories.sorted()
+            },
+        backupCategories = backup.backupCategories.sortedBy { it.order },
+        backupSources = backup.backupSources.sortedBy { it.sourceId },
+        backupPreferences = backup.backupPreferences.sortedBy { it.key },
+        backupSourcePreferences = backup.backupSourcePreferences.sortedBy { it.sourceKey },
+        backupExtensionStores = backup.backupExtensionStores.sortedBy { it.indexUrl },
+        backupPrivateExtensions = backup.backupPrivateExtensions.sortedBy { it.name },
+        backupNovelPlugins = backup.backupNovelPlugins.sortedBy { it.id },
+        backupMergeGroups = backup.backupMergeGroups
+            .onEach { group -> group.members = group.members.sortedWith(compareBy({ it.source }, { it.url })) }
+            .sortedWith(
+                compareBy({ it.contentType }, { it.members.joinToString(",") { member -> member.source.toString() } }),
+            ),
+        backupEntryMediaTypes = backup.backupEntryMediaTypes
+            .sortedWith(compareBy({ it.source }, { it.url })),
+    )
+
     /** Merges [remote] into [local] and returns the backup to keep on both sides. */
     protected fun mergeSyncData(local: Backup, remote: Backup): Backup {
         return Backup(
