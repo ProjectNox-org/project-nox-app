@@ -44,8 +44,8 @@ android {
     defaultConfig {
         applicationId = "org.projectnox.nox"
 
-        versionCode = 21
-        versionName = "0.3.1"
+        versionCode = 22
+        versionName = "0.3.2"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getLatestCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getLatestCommitSha()}\"")
@@ -96,14 +96,22 @@ android {
             buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLatestCommitTime = true)}\"")
         }
         val commonMatchingFallbacks = listOf(release.name)
-        create("foss") { initWith(release); applicationIdSuffix = ".foss"; matchingFallbacks.addAll(commonMatchingFallbacks) }
+        create("foss") {
+            initWith(release)
+            applicationIdSuffix = ".foss"
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
         create("preview") {
-            initWith(release); applicationIdSuffix = ".debug"; versionNameSuffix = debug.versionNameSuffix
+            initWith(release)
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = debug.versionNameSuffix
             matchingFallbacks.addAll(commonMatchingFallbacks)
             buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLatestCommitTime = false)}\"")
         }
         create("benchmark") {
-            initWith(release); versionNameSuffix = "-benchmark"; applicationIdSuffix = ".benchmark"
+            initWith(release)
+            versionNameSuffix = "-benchmark"
+            applicationIdSuffix = ".benchmark"
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
     }
@@ -112,7 +120,14 @@ android {
         getByName("preview").res.directories.add("src/debug/res")
         getByName("benchmark").res.directories.add("src/debug/res")
     }
-    splits { abi { isEnable = true; isUniversalApk = true; reset(); include("armeabi-v7a", "arm64-v8a", "x86", "x86_64") } }
+    splits {
+        abi {
+            isEnable = true
+            isUniversalApk = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        }
+    }
     packaging {
         jniLibs {
             pickFirsts += listOf("**/libc++_shared.so")
@@ -121,12 +136,34 @@ android {
             useLegacyPackaging = true
         }
         resources {
-            excludes += setOf("kotlin-tooling-metadata.json", "LICENSE.txt", "META-INF/**/*.properties", "META-INF/**/LICENSE.txt", "META-INF/*.properties", "META-INF/*.version", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST", "META-INF/LICENSE", "META-INF/NOTICE", "META-INF/README.md")
+            excludes += setOf(
+                "kotlin-tooling-metadata.json",
+                "LICENSE.txt",
+                "META-INF/**/*.properties",
+                "META-INF/**/LICENSE.txt",
+                "META-INF/*.properties",
+                "META-INF/*.version",
+                "META-INF/DEPENDENCIES",
+                "META-INF/INDEX.LIST",
+                "META-INF/LICENSE",
+                "META-INF/NOTICE",
+                "META-INF/README.md",
+            )
         }
     }
-    dependenciesInfo { includeInApk = Config.includeDependencyInfo; includeInBundle = Config.includeDependencyInfo }
-    buildFeatures { viewBinding = true; buildConfig = true; aidl = true }
-    lint { abortOnError = false; checkReleaseBuilds = false }
+    dependenciesInfo {
+        includeInApk = Config.includeDependencyInfo
+        includeInBundle = Config.includeDependencyInfo
+    }
+    buildFeatures {
+        viewBinding = true
+        buildConfig = true
+        aidl = true
+    }
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
     testOptions { unitTests.all { it.maxHeapSize = "2048m" } }
 }
 
@@ -149,7 +186,10 @@ kotlin {
     }
 }
 
-baselineProfile { baselineProfileOutputDir = "baselineProfiles"; mergeIntoMain = true }
+baselineProfile {
+    baselineProfileOutputDir = "baselineProfiles"
+    mergeIntoMain = true
+}
 
 dependencies {
     implementation(libs.compose.constraintlayout)
@@ -159,7 +199,21 @@ dependencies {
     implementation(libs.nanohttpd)
     implementation(libs.bundles.cast)
     baselineProfile(projects.baselineProfile)
-    implementation(projects.i18n); implementation(projects.i18nAniyomi); implementation(projects.i18nAt); implementation(projects.core.archive); implementation(projects.core.common); implementation(projects.core.viewmodel); implementation(projects.coreMetadata); implementation(projects.sourceApi); implementation(projects.sourceLocal); implementation(projects.data); implementation(projects.domain); implementation(projects.presentationCore); implementation(projects.presentationWidget); implementation(projects.telemetry); implementation(projects.flagkit)
+    implementation(projects.i18n)
+    implementation(projects.i18nAniyomi)
+    implementation(projects.i18nAt)
+    implementation(projects.core.archive)
+    implementation(projects.core.common)
+    implementation(projects.core.viewmodel)
+    implementation(projects.coreMetadata)
+    implementation(projects.sourceApi)
+    implementation(projects.sourceLocal)
+    implementation(projects.data)
+    implementation(projects.domain)
+    implementation(projects.presentationCore)
+    implementation(projects.presentationWidget)
+    implementation(projects.telemetry)
+    implementation(projects.flagkit)
     implementation(projects.dbnetNative)
     implementation(projects.ppocrSdk)
     androidTestImplementation(libs.androidx.test.runner)
@@ -167,22 +221,90 @@ dependencies {
     // Telegram TDLib (MTProto)
     implementation(libs.tdlib)
     implementation(libs.androidx.palette)
-    implementation(libs.androidx.activity.compose); implementation(libs.androidx.compose.foundation); implementation(libs.androidx.compose.material3); implementation(libs.androidx.compose.materialIcons); implementation(libs.androidx.compose.animation); implementation(libs.androidx.compose.animationGraphics); debugImplementation(libs.androidx.compose.uiTooling); implementation(libs.androidx.compose.uiToolingPreview); implementation(libs.androidx.compose.uiUtil); implementation(libs.androidx.interpolator); implementation(libs.androidx.paging.runtime); implementation(libs.androidx.paging.compose); implementation(libs.androidx.sqlite.bundled); implementation(libs.kotlin.reflect); implementation(libs.bundles.kotlinx.coroutines); implementation(libs.sqldelight.async); implementation(libs.kotlinx.datetime); implementation(libs.androidx.annotation); implementation(libs.androidx.appCompat); implementation(libs.androidx.biometric); implementation(libs.androidx.constraintLayout); implementation(libs.androidx.core); implementation(libs.androidx.coreSplashScreen); implementation(libs.androidx.recyclerView); implementation(libs.androidx.viewPager); implementation(libs.androidx.profileInstaller); implementation(libs.androidx.navigationevent); implementation(libs.androidx.navigationevent.compose); implementation(libs.bundles.androidx.lifecycle); implementation(libs.androidx.work); implementation(libs.rxJava); implementation(libs.bundles.okhttp); implementation(libs.okio); implementation(libs.conscrypt); implementation(libs.bundles.serialization); implementation(libs.jsoup); implementation(libs.diskLruCache); implementation(libs.unifile); implementation(libs.androidx.preference); implementation(libs.injekt); implementation(libs.bundles.coil)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.materialIcons)
+    implementation(libs.androidx.compose.animation)
+    implementation(libs.androidx.compose.animationGraphics)
+    debugImplementation(libs.androidx.compose.uiTooling)
+    implementation(libs.androidx.compose.uiToolingPreview)
+    implementation(libs.androidx.compose.uiUtil)
+    implementation(libs.androidx.interpolator)
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
+    implementation(libs.androidx.sqlite.bundled)
+    implementation(libs.kotlin.reflect)
+    implementation(libs.bundles.kotlinx.coroutines)
+    implementation(libs.sqldelight.async)
+    implementation(libs.kotlinx.datetime)
+    implementation(libs.androidx.annotation)
+    implementation(libs.androidx.appCompat)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.constraintLayout)
+    implementation(libs.androidx.core)
+    implementation(libs.androidx.coreSplashScreen)
+    implementation(libs.androidx.recyclerView)
+    implementation(libs.androidx.viewPager)
+    implementation(libs.androidx.profileInstaller)
+    implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.navigationevent.compose)
+    implementation(libs.bundles.androidx.lifecycle)
+    implementation(libs.androidx.work)
+    implementation(libs.rxJava)
+    implementation(libs.bundles.okhttp)
+    implementation(libs.okio)
+    implementation(libs.conscrypt)
+    implementation(libs.bundles.serialization)
+    implementation(libs.jsoup)
+    implementation(libs.diskLruCache)
+    implementation(libs.unifile)
+    implementation(libs.androidx.preference)
+    implementation(libs.injekt)
+    implementation(libs.bundles.coil)
     implementation(libs.subsamplingScaleImageView) { exclude(module = "image-decoder") }
-    implementation(libs.image.decoder); implementation(libs.material); implementation(libs.flexibleAdapter); implementation(libs.photoView)
+    implementation(libs.image.decoder)
+    implementation(libs.material)
+    implementation(libs.flexibleAdapter)
+    implementation(libs.photoView)
     implementation(libs.directionalViewPager) { exclude(group = "androidx.viewpager", module = "viewpager") }
-    implementation(libs.composeRichEditor); implementation(libs.aboutLibraries.compose); implementation(libs.bundles.voyager); implementation(libs.composeMaterialMotion); implementation(libs.swipe); implementation(libs.composeWebview); implementation(libs.composeGrid); implementation(libs.reorderable); implementation(libs.bundles.markdown); implementation(libs.materialKolor); implementation(libs.logcat); implementation(libs.bundles.shizuku); implementation(libs.stringSimilarity); testImplementation(libs.bundles.test); testImplementation("org.json:json:20240303"); testRuntimeOnly(libs.junit.platform.launcher); implementation(libs.leakCanary.plumber); testImplementation(libs.kotlinx.coroutines.test); implementation(libs.mlkit.text.recognition); implementation(libs.mlkit.text.recognition.japanese); implementation(libs.mlkit.text.recognition.korean); implementation(libs.mlkit.text.recognition.chinese); implementation(libs.mlkit.text.translate)
+    implementation(libs.composeRichEditor)
+    implementation(libs.aboutLibraries.compose)
+    implementation(libs.bundles.voyager)
+    implementation(libs.composeMaterialMotion)
+    implementation(libs.swipe)
+    implementation(libs.composeWebview)
+    implementation(libs.composeGrid)
+    implementation(libs.reorderable)
+    implementation(libs.bundles.markdown)
+    implementation(libs.materialKolor)
+    implementation(libs.logcat)
+    implementation(libs.bundles.shizuku)
+    implementation(libs.stringSimilarity)
+    testImplementation(libs.bundles.test)
+    testImplementation("org.json:json:20240303")
+    testRuntimeOnly(libs.junit.platform.launcher)
+    implementation(libs.leakCanary.plumber)
+    testImplementation(libs.kotlinx.coroutines.test)
+    implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.text.recognition.japanese)
+    implementation(libs.mlkit.text.recognition.korean)
+    implementation(libs.mlkit.text.recognition.chinese)
+    implementation(libs.mlkit.text.translate)
 }
 
 androidComponents {
     onVariants { variant ->
         val resSource = variant.sources.res ?: return@onVariants
         val variantName = variant.name.replaceFirstChar { it.uppercase() }
-        val replaceShortcutsPlaceholderTask = tasks.register<ReplaceShortcutsPlaceholderTask>("replace${variantName}ShortcutPlaceholder") {
-            applicationId.set(variant.applicationId)
-            shortcutsFile.set(projectDir.resolve("src/main/shortcuts.xml"))
-        }
+        val replaceShortcutsPlaceholderTask =
+            tasks.register<ReplaceShortcutsPlaceholderTask>("replace${variantName}ShortcutPlaceholder") {
+                applicationId.set(variant.applicationId)
+                shortcutsFile.set(projectDir.resolve("src/main/shortcuts.xml"))
+            }
         resSource.addGeneratedSourceDirectory(replaceShortcutsPlaceholderTask) { it.outputDir }
     }
-    onVariants(selector().withFlavor("default" to "standard")) { it.packaging.resources.excludes.add("META-INF/*.version") }
+    onVariants(selector().withFlavor("default" to "standard")) {
+        it.packaging.resources.excludes.add("META-INF/*.version")
+    }
 }

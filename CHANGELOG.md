@@ -3,6 +3,60 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.2
+
+### 🇧🇷 Português (Brasil)
+
+#### 🔄 Sincronização
+- **WebDAV voltou a atualizar.** Depois do primeiro envio o app recebia `304` e parava de publicar as mudanças locais; agora ele publica quando o conteúdo local muda, sem repetir envio quando nada mudou.
+- **Arquivo remoto vazio não é mais aceito como backup válido** — era o que fazia o sync "concluir" sem nada (e podia apagar o remoto).
+- **Aparelho novo consegue baixar a biblioteca**: antes o sync abortava com "Nenhuma entrada na biblioteca para fazer backup" antes de qualquer download.
+- A tela de sincronização mostra o **caminho remoto exato** que será lido/gravado, então uma pasta vazia apontando para o arquivo errado fica visível.
+- Novos métodos: **S3 / R2** (AWS S3, Cloudflare R2, Backblaze B2, MinIO, com assinatura SigV4) e **SyncYomi**, com seletor na tela.
+
+#### 📚 Biblioteca
+- **Mangá, anime e novel com o mesmo nome não são mais duplicados.** Adicionar "Berserk" anime com "Berserk" mangá na biblioteca funciona; duplicata só é detectada dentro do mesmo tipo de mídia.
+- **Feed com escolha de fontes**: a folha de configuração nunca abria (código inalcançável); agora lista todas as fontes da mídia atual com liga/desliga e ordem, para mangá, anime e novel.
+- Histórico não duplica mais registros a cada restauração de backup.
+- Sessão de leitura não conta o tempo duas vezes.
+- Fonte stub não é mais reescrita a cada recarga.
+- Data de início do tracker usa a leitura mais antiga válida.
+
+#### 🔒 Privacidade e conteúdo
+- **Preferências de conteúdo**: Seguro / Misto / 18+ no lugar do switch "mostrar NSFW", com migração automática do valor antigo.
+- **Cabeçalhos sensíveis ocultos no log HTTP** por padrão (`Authorization`, `Cookie`, `X-API-Token`), para log compartilhado não vazar login.
+
+#### 🛠️ Interno
+- CI roda testes de **todos os módulos** com `--continue`, tem timeout de 60 min e cobra formatação dos arquivos alterados.
+- `:core:archive` ganhou 9 testes cobrindo a proteção de Zip Slip.
+
+---
+
+### 🇺🇸 English
+
+#### 🔄 Sync
+- **WebDAV updates again.** After the first upload the app received `304` and stopped publishing local changes; it now publishes when local content changes and skips the request when nothing did.
+- **A zero-byte remote file is no longer accepted as a valid backup**, which made sync "succeed" with nothing (and could wipe the remote).
+- **A fresh device can download the library**: sync used to abort with "no library entries to back up" before any pull.
+- The sync screen shows the **exact remote path** it reads and writes, so an empty folder pointing at a stale file is visible.
+- New backends: **S3 / R2** (AWS S3, Cloudflare R2, Backblaze B2, MinIO, SigV4) and **SyncYomi**, with a provider selector.
+
+#### 📚 Library
+- **A manga, an anime and a novel with the same title are no longer duplicates.** Duplicate detection now stays inside one media type.
+- **Feed source picker**: the configuration sheet never opened (unreachable code); it now lists every source for the current media with on/off and ordering, for manga, anime and novel.
+- History no longer duplicates rows on every backup restore.
+- Reading sessions no longer count time twice.
+- Stub sources are no longer rewritten on every reload.
+- Tracker start date uses the earliest valid read.
+
+#### 🔒 Privacy and content
+- **Content preferences**: Safe / Mixed / 18+ replacing the NSFW switch, migrating the previous value.
+- **Sensitive headers are redacted from HTTP logs** by default (`Authorization`, `Cookie`, `X-API-Token`).
+
+#### 🛠️ Internal
+- CI runs **every module's** tests with `--continue`, has a 60 minute timeout and enforces formatting on changed files.
+- `:core:archive` gained nine tests covering the Zip Slip guard.
+
 ## 0.3.1
 
 ### 🇧🇷 Português (Brasil)
