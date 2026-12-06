@@ -187,8 +187,9 @@ fun FeedScreen(
                                     horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                                 ) {
                                     items(
-                                        row.entries,
-                                        key = { "${row.rowKey}_${it.id}" },
+                                        // Sources can repeat an entry; the url is the stable identity.
+                                        row.entries.distinctBy { it.url },
+                                        key = { "${row.rowKey}_${it.url}" },
                                         contentType = { "feed_card" },
                                     ) { manga ->
                                         FeedCard(manga = manga, onClick = { onOpenManga(manga) })

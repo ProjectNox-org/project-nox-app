@@ -170,7 +170,8 @@ private fun HubSection(
             contentPadding = PaddingValues(horizontal = MaterialTheme.padding.medium),
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
         ) {
-            items(entries, key = { it.id }) { manga ->
+            // A source can return the same entry twice; the url is the stable per-source identity.
+            items(entries.distinctBy { it.url }, key = { it.url }) { manga ->
                 MangaPreviewCard(manga = manga, onClick = { onMangaClick(manga) })
             }
         }
