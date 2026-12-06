@@ -72,6 +72,8 @@ class SyncSettingsScreen : Screen() {
         var s3AccessKey by remember { mutableStateOf(preferences.s3AccessKey().get()) }
         var s3SecretKey by remember { mutableStateOf(preferences.s3SecretKey().get()) }
         var s3Object by remember { mutableStateOf(preferences.s3ObjectKey().get()) }
+        var yomiHost by remember { mutableStateOf(preferences.syncYomiHost().get()) }
+        var yomiToken by remember { mutableStateOf(preferences.syncYomiToken().get()) }
         var status by remember { mutableStateOf<String?>(null) }
         var syncing by remember { mutableStateOf(false) }
 
@@ -132,12 +134,39 @@ class SyncSettingsScreen : Screen() {
                         label = { Text(stringResource(MR.strings.pref_sync_provider_webdav)) },
                     )
                     FilterChip(
+                        selected = provider == SyncPreferences.SYNC_SYNCYOMI,
+                        onClick = {
+                            provider = SyncPreferences.SYNC_SYNCYOMI
+                            if (enabled) preferences.syncService().set(SyncPreferences.SYNC_SYNCYOMI)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_provider_syncyomi)) },
+                    )
+                    FilterChip(
                         selected = provider == SyncPreferences.SYNC_S3,
                         onClick = {
                             provider = SyncPreferences.SYNC_S3
                             if (enabled) preferences.syncService().set(SyncPreferences.SYNC_S3)
                         },
                         label = { Text(stringResource(MR.strings.pref_sync_provider_s3)) },
+                    )
+                }
+
+                if (provider == SyncPreferences.SYNC_SYNCYOMI) {
+                    OutlinedTextField(
+                        value = yomiHost,
+                        onValueChange = { yomiHost = it; preferences.syncYomiHost().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_syncyomi_host)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = yomiToken,
+                        onValueChange = { yomiToken = it; preferences.syncYomiToken().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_syncyomi_token)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 

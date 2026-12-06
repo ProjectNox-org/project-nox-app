@@ -21,6 +21,10 @@ class SyncPreferences(
     fun webDavUsername() = preferenceStore.getString("pref_sync_webdav_username", "")
     fun webDavPassword() = preferenceStore.getString("pref_sync_webdav_password", "")
 
+    // SyncYomi: self-hostable REST service used by TachiyomiSY.
+    fun syncYomiHost() = preferenceStore.getString("pref_sync_syncyomi_host", "")
+    fun syncYomiToken() = preferenceStore.getString("pref_sync_syncyomi_token", "")
+
     // S3-compatible object storage (AWS S3, Cloudflare R2, Backblaze B2, MinIO, ...).
     fun s3Endpoint() = preferenceStore.getString("pref_sync_s3_endpoint", "")
     fun s3Region() = preferenceStore.getString("pref_sync_s3_region", "auto")
