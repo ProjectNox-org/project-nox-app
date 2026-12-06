@@ -155,12 +155,20 @@ class WebDavSyncService(
                 response.isSuccessful -> {
                     // Never persist the ETag here: a failing merge/PUT would leave the new
                     // validator stored and the next run would get 304 and skip the remote changes.
-                    val backup = runCatching {
-                        protoBuf.decodeFromByteArray(Backup.serializer(), response.body.bytes())
-                    }.onFailure {
-                        logcat(LogPriority.ERROR, it) { "Remote sync file is not a valid backup" }
-                    }.getOrNull()
-                    Pulled(PullStatus.LOADED, backup)
+                    val bytes = response.body.bytes()
+                    if (bytes.isEmpty()) {
+                        // A zero-byte object is what an interrupted upload leaves behind; treating
+                        // it as a valid empty backup silently wiped the remote library.
+                        logcat(LogPriority.WARN) { "Remote sync file is empty; treating it as absent" }
+                        Pulled(PullStatus.NOT_FOUND, null)
+                    } else {
+                        val backup = runCatching {
+                            protoBuf.decodeFromByteArray(Backup.serializer(), bytes)
+                        }.onFailure {
+                            logcat(LogPriority.ERROR, it) { "Remote sync file is not a valid backup" }
+                        }.getOrNull()
+                        Pulled(if (backup == null) PullStatus.NOT_FOUND else PullStatus.LOADED, backup)
+                    }
                 }
                 response.code == 401 || response.code == 403 ->
                     throw WebDavAuthException("WebDAV download denied: HTTP ${response.code}")

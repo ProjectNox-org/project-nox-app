@@ -218,6 +218,17 @@ class SyncSettingsScreen : Screen() {
                 }
 
                 if (provider == SyncPreferences.SYNC_WEBDAV) {
+                    val effectiveUrl = buildString {
+                        append(preferences.webDavUrl().get().trim().trimEnd('/'))
+                        val folder = preferences.webDavFolder().get().trim().trim('/')
+                        if (folder.isNotEmpty()) append('/').append(folder)
+                        append("/nox_sync.proto")
+                    }
+                    Text(
+                        text = effectiveUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     OutlinedTextField(
                         value = url,
                         onValueChange = {

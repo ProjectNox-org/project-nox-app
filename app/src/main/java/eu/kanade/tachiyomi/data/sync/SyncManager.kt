@@ -24,6 +24,7 @@ import okio.gzip
 import okio.sink
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.manga.interactor.GetLibraryManga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -41,6 +42,7 @@ class SyncManager(
     private val context: Context,
     private val syncPreferences: SyncPreferences = Injekt.get(),
     private val protoBuf: ProtoBuf = Injekt.get(),
+    private val getLibraryManga: GetLibraryManga = Injekt.get(),
 ) {
 
     suspend fun syncData(): Result<Unit> = withIOContext {
@@ -79,6 +81,10 @@ class SyncManager(
     }
 
     private suspend fun createLocalBackup(): Backup {
+        // A fresh install has nothing to back up, and BackupCreator refuses to write an empty
+        // archive. That used to abort every sync before the remote library could be pulled down.
+        if (getLibraryManga.await().isEmpty()) return Backup(backupManga = emptyList())
+
         // Per-run file name: a concurrent run must never clobber the backup being decoded.
         val file = File(context.cacheDir, "nox_sync_local_${UUID.randomUUID()}.proto.gz")
         try {
