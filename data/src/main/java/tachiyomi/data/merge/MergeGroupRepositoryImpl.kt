@@ -25,7 +25,9 @@ class MergeGroupRepositoryImpl(
     override suspend fun getAllGroups(): List<MergeGroup> =
         queries.allGroups(::mapGroup).awaitAsList()
 
-    override suspend fun getGroupId(contentType: ContentType, entryId: Long): Long? =
+    override suspend fun getGroupId(contentType: ContentType, entryId: Long): Long? = getGroupId(entryId)
+
+    override suspend fun getGroupId(entryId: Long): Long? =
         queries.mangaGroupId(entryId).awaitAsOneOrNull()
 
     override suspend fun getMembers(contentType: ContentType, groupId: Long): List<Long> =

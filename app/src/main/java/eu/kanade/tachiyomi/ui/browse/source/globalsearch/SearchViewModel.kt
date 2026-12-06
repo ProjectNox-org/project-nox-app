@@ -92,6 +92,9 @@ abstract class SearchViewModel(
 
     open fun getEnabledSources(): List<Source> {
         return sourceManager.getAll()
+            // A source can be listed twice when an installed extension and its stored stub share the
+            // id; the duplicate reached the results list and crashed it with a repeated lazy key.
+            .distinctBy { it.id }
             .filter {
                 it !is eu.kanade.tachiyomi.source.INovelSource &&
                     it !is eu.kanade.tachiyomi.animesource.AnimeSource

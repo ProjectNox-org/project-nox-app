@@ -13,6 +13,9 @@ interface MergeGroupRepository {
 
     suspend fun getGroupId(contentType: ContentType, entryId: Long): Long?
 
+    /** Group of [entryId], whatever its media type. */
+    suspend fun getGroupId(entryId: Long): Long?
+
     suspend fun getMembers(contentType: ContentType, groupId: Long): List<Long>
 
     suspend fun getFavoriteMembers(contentType: ContentType, groupId: Long): List<Long>

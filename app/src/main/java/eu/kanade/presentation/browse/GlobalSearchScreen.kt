@@ -76,7 +76,9 @@ internal fun GlobalSearchContent(
     LazyColumn(
         contentPadding = contentPadding,
     ) {
-        items.forEach { (source, result) ->
+        // The same source id can reach the map as two instances (installed and stub), which used to
+        // crash the list with a duplicate key while scrolling.
+        items.entries.distinctBy { it.key.id }.forEach { (source, result) ->
             item(key = source.id) {
                 GlobalSearchResultItem(
                     title = fromSourceId?.let {
