@@ -3,6 +3,70 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.3
+
+### 🇧🇷 Português (Brasil)
+
+#### 🔄 Sincronização
+- **Agora publica de verdade.** A checagem de "nada a enviar" comparava a mescla com a cópia **local**, então toda edição feita só neste aparelho era descartada antes do envio. Passa a comparar com a cópia remota.
+- **ETag com aspas**: o validador era salvo sem as aspas e o servidor respondia `200` em vez de `304` em todo sync. Agora é guardado como o servidor manda, e um `304` publica a cópia local.
+- Sync ocioso não restaura mais a biblioteca inteira (a comparação era por referência, não por conteúdo).
+- Progresso de tracker do outro aparelho não é mais descartado no merge; categorias com a mesma posição em aparelhos diferentes não se perdem e as obras continuam apontando para a categoria certa.
+- Sync automático ao marcar capítulo como lido vem **desligado** (cada leitura custava ~3,4 s de backup + ida ao servidor).
+
+#### 📚 Biblioteca e feed
+- Feed **desenha fonte por fonte** em vez de esperar a mais lenta; lote inicial de 8 fontes, 6 simultâneas, timeout de 8 s.
+- Gerenciador de fontes do feed corrigido: abria e crashava com fonte tendo duas seções, os switches não refletiam o estado e cada toque recarregava tudo.
+- Busca global não crasha mais com fonte duplicada (extensão + stub).
+
+#### 📦 Backups
+- Restaurar backup **sem** a lista de categorias não apaga mais a organização local.
+- Página lida só avança no restore; backup antigo não rebobina progresso.
+- Tipo de mídia do tracker (mangá/anime/novel) sobrevive ao backup e ao restore.
+
+#### 🔒 Segurança
+- Extensão privada vinda de backup passa por validação de assinatura/versão; antes era gravada em diretório confiável e executada.
+- Extensão assinada não pode mais ser substituída por um APK não assinado.
+- Ações de benchmark/diagnóstico ignoradas em builds de release (eram acionáveis por qualquer app).
+- Aviso no build quando um release sairia assinado com a chave de debug.
+
+#### ⚡ Desempenho e correções
+- Marcar capítulos como lidos não carrega mais todas as associações de obras mescladas da biblioteca.
+- Fila de downloads restaurada fora da thread principal; download de anime volta sozinho após queda de rede; episódios duplicados não entram duas vezes na fila; troca de pasta de armazenamento invalida a raiz de novels.
+- Trocar categorias na biblioteca mostra o conteúdo correto; polling de progresso dos downloads 5× menor.
+
+---
+
+### 🇺🇸 English
+
+#### 🔄 Sync
+- **It publishes for real now.** The "nothing to push" check compared the merge with the *local* copy, so any edit made only on this device was discarded before upload. It now compares with the remote copy.
+- **ETag quoting**: the validator was stored without its quotes, so the server answered `200` instead of `304` on every sync. It is stored verbatim now, and a `304` publishes the local copy.
+- An idle sync no longer restores the whole library (the comparison was by reference, not by content).
+- Tracker progress from the other device is no longer dropped by the merge; categories created at the same position on two devices survive, and entries keep pointing at the right one.
+- The read-triggered sync is **off by default** (each read cost about 3.4s of backup plus a round trip).
+
+#### 📚 Library and feed
+- The feed **renders source by source** instead of waiting for the slowest one; first batch of 8 sources, 6 concurrent, 8s timeout.
+- Feed source manager fixed: it crashed when a source owned two sections, the switches did not reflect state, and every tap reloaded the feed.
+- Global search no longer crashes on a duplicated source (installed extension plus stub).
+
+#### 📦 Backups
+- Restoring a backup **without** its category list no longer wipes local organisation.
+- Page read only moves forward on restore; an old backup cannot rewind progress.
+- Tracker media type (manga/anime/novel) survives backup and restore.
+
+#### 🔒 Security
+- A private extension coming from a backup is validated (signature and version); it used to be written into the trusted directory and executed.
+- A signed extension can no longer be replaced by an unsigned APK.
+- Benchmark/diagnostic actions are ignored on release builds (any app could trigger them).
+- The build warns when a release would be signed with the debug key.
+
+#### ⚡ Performance and fixes
+- Marking chapters read no longer loads every merged-entry membership in the library.
+- The download queue is restored off the main thread; anime downloads resume after a network drop; duplicate episodes no longer enter the queue twice; changing the storage folder invalidates the novel root.
+- Reordering library categories shows the right content; download progress polling is 5x lighter.
+
 ## 0.3.2
 
 ### 🇧🇷 Português (Brasil)
