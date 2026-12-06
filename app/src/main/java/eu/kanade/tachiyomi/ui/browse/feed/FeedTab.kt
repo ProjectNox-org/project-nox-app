@@ -86,7 +86,7 @@ fun feedTab(
     // Observed, not derived from the feed state: editing a switch must update the sheet even
     // though the feed itself is only reloaded when the sheet closes.
     val rawSections by viewModel.rawSections.collectAsState()
-    val sections = remember(rawSections) { viewModel.sectionsFor(media) }
+    val sections = remember(rawSections, media) { viewModel.sectionsFor(media) }
 
     LaunchedEffect(media, popular, isActive) {
         if (isActive) {
