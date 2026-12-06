@@ -10,6 +10,12 @@ class NetworkPreferences(
 
     val verboseLogging: Preference<Boolean> = preferenceStore.getBoolean("verbose_logging", verboseLoggingDefault)
 
+    /**
+     * Hides tokens and cookies from the HTTP log, so a log pasted into a bug report cannot leak a
+     * tracker or source login. On by default; only useful to turn off when debugging auth itself.
+     */
+    val redactSensitiveHeaders: Preference<Boolean> = preferenceStore.getBoolean("redact_sensitive_headers", true)
+
     val dohProvider: Preference<Int> = preferenceStore.getInt("doh_provider", -1)
 
     /** External Cloudflare solver (Solverr/Byparr/FlareSolverr). */

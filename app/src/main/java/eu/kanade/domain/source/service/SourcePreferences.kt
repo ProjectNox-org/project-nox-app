@@ -3,6 +3,7 @@ package eu.kanade.domain.source.service
 import eu.kanade.domain.source.interactor.SetMigrateSorting
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import mihon.domain.migration.models.MigrationFlag
+import eu.kanade.domain.source.model.ContentRating
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
@@ -52,6 +53,22 @@ class SourcePreferences(
     )
 
     val showNsfwSource: Preference<Boolean> = preferenceStore.getBoolean("show_nsfw_source", true)
+
+    /**
+     * Tri-state replacement for [showNsfwSource]. The stored value starts at -1 so the first read
+     * can migrate the legacy boolean instead of silently resetting the user's choice.
+     */
+    val contentRating: Preference<Int> = preferenceStore.getInt("pref_content_rating", -1)
+
+    fun contentRatingValue(): ContentRating {
+        val stored = contentRating.get()
+        if (stored >= 0) {
+            return ContentRating.entries.getOrElse(stored) { ContentRating.MIXED }
+        }
+        val migrated = if (showNsfwSource.get()) ContentRating.MIXED else ContentRating.SAFE
+        contentRating.set(migrated.ordinal)
+        return migrated
+    }
 
     val migrationSortingMode: Preference<SetMigrateSorting.Mode> = preferenceStore.getEnum(
         "pref_migration_sorting",

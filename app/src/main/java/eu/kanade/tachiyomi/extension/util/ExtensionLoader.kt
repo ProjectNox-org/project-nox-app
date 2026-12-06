@@ -48,7 +48,7 @@ internal object ExtensionLoader {
     private val storeRepository: ExtensionStoreRepository by injectLazy()
     private val app: android.app.Application by injectLazy()
     private val loadNsfwSource: Boolean
-        get() = preferences.showNsfwSource.get()
+        get() = preferences.contentRatingValue().allowsNsfw
 
     private val extensionLoadDispatcher by lazy {
         val parallelism = if (eu.kanade.domain.ui.model.DevicePerformanceTier.isEntryLevelDevice(app)) 2 else 4

@@ -15,7 +15,7 @@ class GetExtensionsByType(
 ) {
 
     fun subscribe(): Flow<Extensions> {
-        val showNsfwSources = preferences.showNsfwSource.get()
+        val showNsfwSources = preferences.contentRatingValue().allowsNsfw
 
         return combine(
             preferences.enabledLanguages.changes(),

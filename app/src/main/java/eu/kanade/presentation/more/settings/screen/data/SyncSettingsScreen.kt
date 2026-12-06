@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -59,6 +60,20 @@ class SyncSettingsScreen : Screen() {
         var password by remember { mutableStateOf(preferences.webDavPassword().get()) }
         var syncOnStart by remember { mutableStateOf(preferences.syncOnAppStart().get()) }
         var syncOnRead by remember { mutableStateOf(preferences.syncOnChapterRead().get()) }
+        var provider by remember {
+            mutableStateOf(
+                preferences.syncService().get().takeIf { it != SyncPreferences.SYNC_NONE }
+                    ?: SyncPreferences.SYNC_WEBDAV,
+            )
+        }
+        var s3Endpoint by remember { mutableStateOf(preferences.s3Endpoint().get()) }
+        var s3Region by remember { mutableStateOf(preferences.s3Region().get()) }
+        var s3Bucket by remember { mutableStateOf(preferences.s3Bucket().get()) }
+        var s3AccessKey by remember { mutableStateOf(preferences.s3AccessKey().get()) }
+        var s3SecretKey by remember { mutableStateOf(preferences.s3SecretKey().get()) }
+        var s3Object by remember { mutableStateOf(preferences.s3ObjectKey().get()) }
+        var yomiHost by remember { mutableStateOf(preferences.syncYomiHost().get()) }
+        var yomiToken by remember { mutableStateOf(preferences.syncYomiToken().get()) }
         var status by remember { mutableStateOf<String?>(null) }
         var syncing by remember { mutableStateOf(false) }
 
@@ -101,55 +116,162 @@ class SyncSettingsScreen : Screen() {
                         checked = enabled,
                         onCheckedChange = {
                             enabled = it
-                            preferences.syncService().set(
-                                if (it) SyncPreferences.SYNC_WEBDAV else SyncPreferences.SYNC_NONE,
-                            )
+                            preferences.syncService().set(if (it) provider else SyncPreferences.SYNC_NONE)
                         },
                     )
                 }
 
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = {
-                        url = it
-                        preferences.webDavUrl().set(it)
-                    },
-                    label = { Text(stringResource(MR.strings.pref_sync_webdav_url)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = folder,
-                    onValueChange = {
-                        folder = it
-                        preferences.webDavFolder().set(it)
-                    },
-                    label = { Text(stringResource(MR.strings.pref_sync_webdav_folder)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = {
-                        username = it
-                        preferences.webDavUsername().set(it)
-                    },
-                    label = { Text(stringResource(MR.strings.pref_sync_webdav_username)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        password = it
-                        preferences.webDavPassword().set(it)
-                    },
-                    label = { Text(stringResource(MR.strings.pref_sync_webdav_password)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = provider == SyncPreferences.SYNC_WEBDAV,
+                        onClick = {
+                            provider = SyncPreferences.SYNC_WEBDAV
+                            if (enabled) preferences.syncService().set(SyncPreferences.SYNC_WEBDAV)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_provider_webdav)) },
+                    )
+                    FilterChip(
+                        selected = provider == SyncPreferences.SYNC_SYNCYOMI,
+                        onClick = {
+                            provider = SyncPreferences.SYNC_SYNCYOMI
+                            if (enabled) preferences.syncService().set(SyncPreferences.SYNC_SYNCYOMI)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_provider_syncyomi)) },
+                    )
+                    FilterChip(
+                        selected = provider == SyncPreferences.SYNC_S3,
+                        onClick = {
+                            provider = SyncPreferences.SYNC_S3
+                            if (enabled) preferences.syncService().set(SyncPreferences.SYNC_S3)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_provider_s3)) },
+                    )
+                }
+
+                if (provider == SyncPreferences.SYNC_SYNCYOMI) {
+                    OutlinedTextField(
+                        value = yomiHost,
+                        onValueChange = { yomiHost = it; preferences.syncYomiHost().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_syncyomi_host)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = yomiToken,
+                        onValueChange = { yomiToken = it; preferences.syncYomiToken().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_syncyomi_token)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (provider == SyncPreferences.SYNC_S3) {
+                    OutlinedTextField(
+                        value = s3Endpoint,
+                        onValueChange = { s3Endpoint = it; preferences.s3Endpoint().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_s3_endpoint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = s3Bucket,
+                        onValueChange = { s3Bucket = it; preferences.s3Bucket().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_s3_bucket)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = s3Region,
+                        onValueChange = { s3Region = it; preferences.s3Region().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_s3_region)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = s3Object,
+                        onValueChange = { s3Object = it; preferences.s3ObjectKey().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_s3_object)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = s3AccessKey,
+                        onValueChange = { s3AccessKey = it; preferences.s3AccessKey().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_s3_access_key)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = s3SecretKey,
+                        onValueChange = { s3SecretKey = it; preferences.s3SecretKey().set(it) },
+                        label = { Text(stringResource(MR.strings.pref_sync_s3_secret_key)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (provider == SyncPreferences.SYNC_WEBDAV) {
+                    val effectiveUrl = buildString {
+                        append(preferences.webDavUrl().get().trim().trimEnd('/'))
+                        val folder = preferences.webDavFolder().get().trim().trim('/')
+                        if (folder.isNotEmpty()) append('/').append(folder)
+                        append("/nox_sync.proto")
+                    }
+                    Text(
+                        text = effectiveUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = {
+                            url = it
+                            preferences.webDavUrl().set(it)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_webdav_url)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = folder,
+                        onValueChange = {
+                            folder = it
+                            preferences.webDavFolder().set(it)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_webdav_folder)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = {
+                            username = it
+                            preferences.webDavUsername().set(it)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_webdav_username)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            preferences.webDavPassword().set(it)
+                        },
+                        label = { Text(stringResource(MR.strings.pref_sync_webdav_password)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
