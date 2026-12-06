@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
@@ -192,7 +193,11 @@ fun FeedScreen(
                                         key = { "${row.rowKey}_${it.url}" },
                                         contentType = { "feed_card" },
                                     ) { manga ->
-                                        FeedCard(manga = manga, onClick = { onOpenManga(manga) })
+                                        FeedCard(
+                                            manga = manga,
+                                            inLibrary = "${row.sourceId}|${manga.url}" in state.libraryKeys,
+                                            onClick = { onOpenManga(manga) },
+                                        )
                                     }
                                 }
                             }
@@ -279,16 +284,39 @@ private fun FeedLoadMoreFooter(
 }
 
 @Composable
-private fun FeedCard(manga: Manga, onClick: () -> Unit) {
+private fun FeedCard(manga: Manga, inLibrary: Boolean, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .width(112.dp)
             .clickable(onClick = onClick),
     ) {
-        MangaCover.Book(
-            data = manga,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Box {
+            MangaCover.Book(
+                // The cover reads the favourite flag to tint the placeholder the same way the
+                // library and browse screens do.
+                data = if (inLibrary) manga.copy(favorite = true) else manga,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (inLibrary) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = MaterialTheme.shapes.extraSmall,
+                        )
+                        .padding(2.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BookmarkAdded,
+                        contentDescription = stringResource(MR.strings.in_library),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
         Text(
             text = manga.title,
             style = MaterialTheme.typography.bodySmall,

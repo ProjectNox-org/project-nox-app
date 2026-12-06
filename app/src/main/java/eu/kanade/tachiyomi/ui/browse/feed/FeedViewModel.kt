@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import mihon.domain.manga.model.toDomainManga
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.model.Pin
@@ -43,6 +44,7 @@ import java.util.UUID
  */
 class FeedViewModel(
     private val getEnabledSources: GetEnabledSources = Injekt.get(),
+    private val getLibraryManga: GetLibraryManga = Injekt.get(),
     private val getEnabledAnimeSources: GetEnabledAnimeSources = Injekt.get(),
     private val getEnabledNovelSources: GetEnabledNovelSources = Injekt.get(),
     private val novelExtensionManager: NovelExtensionManager = Injekt.get(),
@@ -116,6 +118,8 @@ class FeedViewModel(
             val totalSourcesCount: Int = 0,
             val failedSources: Int = 0,
             val searchQuery: String? = null,
+            /** `source|url` of every entry already in the library, so the cards can be marked. */
+            val libraryKeys: Set<String> = emptySet(),
         ) : State
     }
 
@@ -141,6 +145,7 @@ class FeedViewModel(
     private val _availableSources = MutableStateFlow<List<AvailableSource>>(emptyList())
     val availableSources: StateFlow<List<AvailableSource>> = _availableSources.asStateFlow()
 
+    private var libraryKeys: Set<String> = emptySet()
     private var job: Job? = null
     private var lastKey: Pair<String, Boolean>? = null
     private val cache = mutableMapOf<Pair<String, Boolean>, CachedFeed>()
@@ -202,6 +207,9 @@ class FeedViewModel(
         lastKey = key
         job?.cancel()
         job = viewModelScope.launchIO {
+            libraryKeys = runCatching {
+                getLibraryManga.await().mapTo(HashSet()) { "${it.manga.source}|${it.manga.url}" }
+            }.getOrDefault(emptySet())
             val previous = cache[key]
             if (forceRefresh && previous != null && previous.rows.isNotEmpty()) {
                 emitSuccess(previous, isRefreshing = true, isLoadingMore = false)
@@ -384,6 +392,7 @@ class FeedViewModel(
             totalSourcesCount = cached.allSources.size,
             failedSources = cached.failedSources,
             searchQuery = query,
+            libraryKeys = libraryKeys,
         )
     }
 
