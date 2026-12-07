@@ -211,7 +211,7 @@ jobs:
           '
           fi
       - name: Criar ou atualizar Release do Project Nox
-        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
         with:
           tag_name: ${{ needs.get_tag.outputs.tag }}
           target_commitish: main
