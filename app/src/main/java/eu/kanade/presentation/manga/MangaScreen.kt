@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
@@ -46,11 +47,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.dp
-import tachiyomi.core.common.i18n.stringResource as ctxStringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastMap
@@ -94,8 +92,14 @@ import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.shouldExpandFAB
 import tachiyomi.source.local.isLocal
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
+
+/** Room kept under the chapter list for the "Start / Resume" extended FAB. */
+private val MangaChapterListFabClearance = 80.dp
 
 @Composable
 fun MangaScreen(
@@ -158,7 +162,8 @@ fun MangaScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val cloudManager = remember { uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.telegram.TelegramCloudManager>() }
+    val cloudManager =
+        remember { uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.telegram.TelegramCloudManager>() }
     val onCopyTagToClipboard: (tag: String) -> Unit = {
         if (it.isNotEmpty()) {
             context.copyToClipboard(it, it)
@@ -207,14 +212,20 @@ fun MangaScreen(
                     )
                     if (preview.duplicateCount > 0) {
                         androidx.compose.material3.Text(
-                            text = stringResource(MR.strings.telegram_cloud_send_duplicates_hint, preview.duplicateCount),
+                            text = stringResource(
+                                MR.strings.telegram_cloud_send_duplicates_hint,
+                                preview.duplicateCount,
+                            ),
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                             color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (preview.over20MbCount > 0) {
                         androidx.compose.material3.Text(
-                            text = stringResource(MR.strings.telegram_cloud_send_over20mb_notice, preview.over20MbCount),
+                            text = stringResource(
+                                MR.strings.telegram_cloud_send_over20mb_notice,
+                                preview.over20MbCount,
+                            ),
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                             color = androidx.compose.material3.MaterialTheme.colorScheme.tertiary,
                         )
@@ -233,7 +244,11 @@ fun MangaScreen(
                         pendingCloudChapters = null
                         pendingCloudPreview = null
                         scope.launch {
-                            val queued = cloudManager.enqueueLocalChaptersUpload(state.manga, targets, skipDuplicates = true)
+                            val queued = cloudManager.enqueueLocalChaptersUpload(
+                                state.manga,
+                                targets,
+                                skipDuplicates = true,
+                            )
                             val count = queued.count { it.status == "PENDING" }
                             onAllChapterSelected(false)
                             snackbarHostState.showSnackbar(
@@ -543,7 +558,8 @@ private fun MangaScreenSmallImpl(
                     contentPadding = PaddingValues(
                         start = contentPadding.calculateStartPadding(layoutDirection),
                         end = contentPadding.calculateEndPadding(layoutDirection),
-                        bottom = contentPadding.calculateBottomPadding(),
+                        // The extended FAB floats over the last rows; leave room so they stay reachable.
+                        bottom = contentPadding.calculateBottomPadding() + MangaChapterListFabClearance,
                     ),
                 ) {
                     item(
@@ -852,7 +868,9 @@ fun MangaScreenLargeImpl(
                     Column(
                         modifier = Modifier
                             .verticalScroll(rememberScrollState())
-                            .padding(bottom = contentPadding.calculateBottomPadding()),
+                            // Scrolls to its end above the system navigation bar (edge-to-edge in landscape).
+                            .padding(bottom = contentPadding.calculateBottomPadding())
+                            .padding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues()),
                     ) {
                         MangaInfoBox(
                             isTabletUi = true,
@@ -896,7 +914,7 @@ fun MangaScreenLargeImpl(
                             state = chapterListState,
                             contentPadding = PaddingValues(
                                 top = contentPadding.calculateTopPadding(),
-                                bottom = contentPadding.calculateBottomPadding(),
+                                bottom = contentPadding.calculateBottomPadding() + MangaChapterListFabClearance,
                             ),
                         ) {
                             if (state.mergeSources.size > 1 && onSelectMergeSource != null &&
