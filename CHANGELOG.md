@@ -3,6 +3,30 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.5
+
+### 🇧🇷 Português (Brasil)
+
+#### 🗂️ Categorias
+- **Editar categorias agora separa por tipo**: use as abas **Todas / Mangás / Animes / Light Novels** no topo para ver e organizar só as categorias de cada tipo. Reordenar dentro de uma aba respeita a ordem geral, e "Todas" continua igual a antes. (#56)
+
+#### 📱 Layout no celular e no tablet
+- **A barra inferior flutuante não cobre mais o fim das listas** na Home do celular: os últimos itens ficam acima dela.
+- **Detalhes da obra**: a lista de capítulos reserva espaço para o botão **Iniciar/Continuar**, e no tablet a descrição rola até ficar acima da barra de navegação do sistema.
+- **Rótulos sem corte**: "Atualizações" na barra inferior e "Light Novels" nas abas de Atualizações, Histórico e Categorias aparecem inteiros no celular.
+
+---
+
+### 🇺🇸 English
+
+#### 🗂️ Categories
+- **Edit categories now separates by type**: use the **All / Manga / Anime / Light Novels** tabs at the top to see and organize only the categories of each type. Reordering inside a tab respects the global order, and "All" behaves as before. (#56)
+
+#### 📱 Phone and tablet layout
+- **The floating bottom bar no longer covers the end of lists** on the phone Home: the last items now sit above it.
+- **Entry details**: the chapter list reserves room for the **Start/Resume** button, and on tablets the description scrolls up above the system navigation bar.
+- **No more clipped labels**: "Updates" in the bottom bar and "Light Novels" in the Updates, History and Categories tabs now show in full on phones.
+
 ## 0.3.4
 
 ### 🇧🇷 Português (Brasil)
