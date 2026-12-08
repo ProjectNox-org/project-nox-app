@@ -1,5 +1,6 @@
 package eu.kanade.presentation.components
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,9 @@ fun MediaFilterChips(
                     filters.size,
                 ),
                 icon = {},
+                // Four equal segments on a phone leave ~95dp each; the default 12dp side padding
+                // made "Light Novels" ellipsize.
+                contentPadding = PaddingValues(horizontal = 4.dp),
                 colors = SegmentedButtonDefaults.colors(
                     activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,

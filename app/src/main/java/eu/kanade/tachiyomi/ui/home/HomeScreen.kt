@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
@@ -63,6 +64,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.presentation.components.GlobalProgressBanner
+import eu.kanade.presentation.layout.HomeChromeLayout
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.more.YokaiOverflowDialog
@@ -70,6 +72,7 @@ import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
+import eu.kanade.tachiyomi.data.GlobalProgressBus
 import eu.kanade.tachiyomi.data.discord.DiscordAppScreen
 import eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
@@ -78,7 +81,6 @@ import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.history.HistoryTab
 import eu.kanade.tachiyomi.ui.library.LibraryTab
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
-import eu.kanade.tachiyomi.data.GlobalProgressBus
 import eu.kanade.tachiyomi.ui.more.MoreTab
 import eu.kanade.tachiyomi.ui.recents.RecentsTab
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
@@ -162,7 +164,10 @@ object HomeScreen : Screen() {
             }
             LaunchedEffect(layoutStyle) {
                 if (layoutStyle == AppLayoutStyle.YOKAI &&
-                    (tabNavigator.current == UpdatesTab || tabNavigator.current == HistoryTab || tabNavigator.current == MoreTab)
+                    (
+                        tabNavigator.current == UpdatesTab || tabNavigator.current == HistoryTab ||
+                            tabNavigator.current == MoreTab
+                        )
                 ) {
                     if (tabNavigator.current == HistoryTab) RecentsTab.selectHistory() else RecentsTab.selectUpdates()
                     tabNavigator.current = if (tabNavigator.current == MoreTab) LibraryTab else RecentsTab
@@ -213,15 +218,15 @@ object HomeScreen : Screen() {
                                         GlobalProgressBanner(state = progress)
                                     }
                                 }
-                            if (!isTabletUi()) {
-                                val bottomNavVisible by produceState(initialValue = true) {
-                                    showBottomNavEvent.receiveAsFlow().collectLatest { value = it }
-                                }
-                                AnimatedVisibility(
-                                    visible = bottomNavVisible,
-                                    enter = expandVertically(),
-                                    exit = shrinkVertically(),
-                                ) {
+                                if (!isTabletUi()) {
+                                    val bottomNavVisible by produceState(initialValue = true) {
+                                        showBottomNavEvent.receiveAsFlow().collectLatest { value = it }
+                                    }
+                                    AnimatedVisibility(
+                                        visible = bottomNavVisible,
+                                        enter = expandVertically(),
+                                        exit = shrinkVertically(),
+                                    ) {
                                         HomeBottomBar(
                                             layoutStyle = layoutStyle,
                                             tabs = activeTabs,
@@ -232,9 +237,15 @@ object HomeScreen : Screen() {
                         },
                         contentWindowInsets = WindowInsets(0),
                     ) { contentPadding ->
-                        val homeBottomInset = if (isTabletUi()) 0.dp else contentPadding.calculateBottomPadding()
+                        // Phone: the floating bottom bar sits over the bottom of the content, so reserve its
+                        // height here. The consumed inset would otherwise let the last list rows slide under it.
+                        val homeBottomInset = HomeChromeLayout.contentBottomInset(
+                            isTablet = isTabletUi(),
+                            barBottomPadding = contentPadding.calculateBottomPadding(),
+                        )
+                        // The space is already reserved above, so snackbars must not add it again.
                         CompositionLocalProvider(
-                            eu.kanade.presentation.layout.LocalHomeBottomBarPadding provides homeBottomInset,
+                            eu.kanade.presentation.layout.LocalHomeBottomBarPadding provides 0.dp,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -243,6 +254,7 @@ object HomeScreen : Screen() {
                                         // content by its width or the rail draws over the screen.
                                         start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
                                         top = contentPadding.calculateTopPadding(),
+                                        bottom = homeBottomInset,
                                     )
                                     .consumeWindowInsets(contentPadding),
                             ) {
@@ -250,7 +262,10 @@ object HomeScreen : Screen() {
                                 AnimatedContent(
                                     targetState = tabNavigator.current,
                                     transitionSpec = {
-                                        materialFadeThroughIn(initialScale = 1f, durationMillis = TabFadeDuration) togetherWith
+                                        materialFadeThroughIn(
+                                            initialScale = 1f,
+                                            durationMillis = TabFadeDuration,
+                                        ) togetherWith
                                             materialFadeThroughOut(durationMillis = TabFadeDuration)
                                     },
                                     label = "tabContent",
@@ -462,6 +477,8 @@ object HomeScreen : Screen() {
     private fun RowScope.NavigationBarItem(
         tab: eu.kanade.presentation.util.Tab,
         alwaysShowLabel: Boolean = false,
+        // Five tabs share the bar width; labelLarge truncated "Atualizações" on phones.
+        labelStyle: TextStyle = MaterialTheme.typography.labelSmall,
     ) {
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
@@ -480,7 +497,7 @@ object HomeScreen : Screen() {
             label = {
                 Text(
                     text = tab.options.title,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = labelStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
