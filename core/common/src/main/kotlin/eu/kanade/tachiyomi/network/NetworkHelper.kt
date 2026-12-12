@@ -88,6 +88,12 @@ class NetworkHelper(
         builder.dns(FallbackDns(builder.build().dns, dohFallback))
     }
 
+    @Volatile
+    var projectNoxAuthTokenProvider: (() -> String?)? = null
+
+    @Volatile
+    var projectNoxAuthRefreshProvider: ((failedToken: String) -> String?)? = null
+
     val client = clientBuilder
         .addInterceptor(
             SolverrInterceptor(preferences, cookieJar, ::defaultUserAgentProvider),
@@ -95,6 +101,35 @@ class NetworkHelper(
         .addInterceptor(
             CloudflareInterceptor(context, cookieJar, ::defaultUserAgentProvider),
         )
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val url = req.url
+            val isSafeNoxApi = url.scheme.equals("https", ignoreCase = true) &&
+                url.host.equals("projectnox.org", ignoreCase = true) &&
+                url.encodedPath.startsWith("/api/mihon/") &&
+                !url.encodedPath.startsWith("/api/mihon/v1/auth/")
+            if (!isSafeNoxApi || req.header("Authorization") != null) {
+                return@addInterceptor chain.proceed(req)
+            }
+            val bearer = projectNoxAuthTokenProvider?.invoke()?.takeIf { it.isNotBlank() }
+                ?: return@addInterceptor chain.proceed(req)
+            val authedReq = req.newBuilder()
+                .header("Authorization", "Bearer $bearer")
+                .build()
+            val resp = chain.proceed(authedReq)
+            if (resp.code == 401) {
+                val refreshed = projectNoxAuthRefreshProvider?.invoke(bearer)?.takeIf { it.isNotBlank() }
+                if (refreshed != null) {
+                    resp.close()
+                    return@addInterceptor chain.proceed(
+                        req.newBuilder()
+                            .header("Authorization", "Bearer $refreshed")
+                            .build(),
+                    )
+                }
+            }
+            resp
+        }
         .build()
 
     /**

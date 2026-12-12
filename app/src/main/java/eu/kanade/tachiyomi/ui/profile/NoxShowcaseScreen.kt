@@ -105,10 +105,12 @@ class NoxShowcaseScreen : Screen() {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val manager = remember { Injekt.get<NoxGamificationManager>() }
+        val noxSiteManager = remember { Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>() }
 
         val state by manager.state.collectAsState()
         val profile by manager.profile.collectAsState()
         val gamificationEnabled by manager.enabledPref.collectAsState()
+        val noxSession by noxSiteManager.session.collectAsState()
 
         var selectedCategory by remember { mutableStateOf<AchievementCategory?>(null) }
         var detailAchievement by remember { mutableStateOf<AchievementDef?>(null) }
@@ -273,14 +275,22 @@ class NoxShowcaseScreen : Screen() {
                         val bannerFile = remember(profile.bannerPath) {
                             profile.bannerPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
                         }
+                        val remoteBanner = noxSession?.bannerUrl?.takeIf { it.isNotBlank() }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(160.dp)
                                 .clickable { openEditDialog() },
                         ) {
-                            key(profile.bannerPath) {
-                                if (bannerFile != null) {
+                            key(remoteBanner ?: profile.bannerPath) {
+                                if (remoteBanner != null) {
+                                    AsyncImage(
+                                        model = remoteBanner,
+                                        contentDescription = stringResource(MR.strings.showcase_pick_banner),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else if (bannerFile != null) {
                                     val bannerReq = remember(bannerFile, context) {
                                         ImageRequest.Builder(context)
                                             .data(bannerFile)
@@ -347,6 +357,13 @@ class NoxShowcaseScreen : Screen() {
                                 val avatarFile = remember(profile.avatarPath) {
                                     profile.avatarPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
                                 }
+                                val remoteAvatar = noxSession?.avatarUrl?.takeIf { it.isNotBlank() }
+                                val effectiveFrameColor = remember(noxSession?.frameColor) {
+                                    runCatching {
+                                        val hex = noxSession?.frameColor.orEmpty()
+                                        if (hex.startsWith("#")) Color(android.graphics.Color.parseColor(hex)) else null
+                                    }.getOrNull()
+                                } ?: MaterialTheme.colorScheme.tertiary
                                 Box(
                                     modifier = Modifier
                                         .size(96.dp)
@@ -357,11 +374,19 @@ class NoxShowcaseScreen : Screen() {
                                             .fillMaxSize()
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                            .border(3.dp, MaterialTheme.colorScheme.tertiary, CircleShape),
+                                            .border(3.dp, effectiveFrameColor, CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        key(profile.avatarPath) {
-                                            if (avatarFile != null) {
+                                        key(remoteAvatar ?: profile.avatarPath) {
+                                            if (remoteAvatar != null) {
+                                                AsyncImage(
+                                                    model = remoteAvatar,
+                                                    contentDescription = noxSession?.displayName
+                                                        ?: stringResource(MR.strings.showcase_pick_avatar),
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else if (avatarFile != null) {
                                                 val avatarReq = remember(avatarFile, context) {
                                                     ImageRequest.Builder(context)
                                                         .data(avatarFile)
@@ -371,12 +396,17 @@ class NoxShowcaseScreen : Screen() {
                                                 }
                                                 AsyncImage(
                                                     model = avatarReq,
-                                                    contentDescription = stringResource(MR.strings.showcase_pick_avatar),
+                                                    contentDescription = stringResource(
+                                                        MR.strings.showcase_pick_avatar,
+                                                    ),
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
                                             } else {
-                                                val initial = profile.displayName.ifBlank { "N" }.take(1).uppercase()
+                                                val effectiveName = noxSession?.displayName?.ifBlank {
+                                                    noxSession?.username
+                                                } ?: profile.displayName
+                                                val initial = effectiveName.ifBlank { "N" }.take(1).uppercase()
                                                 Text(
                                                     text = initial,
                                                     style = MaterialTheme.typography.headlineLarge,
@@ -407,15 +437,33 @@ class NoxShowcaseScreen : Screen() {
                             }
                             if (profile.showName) {
                                 Spacer(Modifier.height(8.dp))
+                                val heroName = noxSession?.let { s ->
+                                    s.displayName.ifBlank { s.username }
+                                } ?: profile.displayName.ifBlank {
+                                    stringResource(MR.strings.showcase_default_name)
+                                }
                                 Text(
-                                    text = profile.displayName.ifBlank { stringResource(MR.strings.showcase_default_name) },
+                                    text = heroName,
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
+                                noxSession?.let { s ->
+                                    val titlePart = s.equippedTitle.takeIf {
+                                        it.isNotBlank()
+                                    }?.let { " · $it" }.orEmpty()
+                                    Text(
+                                        text = "@${s.username}$titlePart",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                             if (profile.showBio) {
+                                val heroBio = noxSession?.bio?.takeIf { it.isNotBlank() }
+                                    ?: profile.bio.ifBlank { stringResource(MR.strings.showcase_default_bio) }
                                 Text(
-                                    text = profile.bio.ifBlank { stringResource(MR.strings.showcase_default_bio) },
+                                    text = heroBio,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp),
@@ -423,6 +471,10 @@ class NoxShowcaseScreen : Screen() {
                             }
                         }
                     }
+                }
+
+                item(key = "nox_cloud_account") {
+                    eu.kanade.presentation.nox.NoxShowcaseCloudSection()
                 }
 
                 if (!gamificationEnabled) {
@@ -441,7 +493,7 @@ class NoxShowcaseScreen : Screen() {
                             )
                         }
                     }
-                } else if (profile.showLevelXp) {
+                } else if (profile.showLevelXp && noxSession == null) {
                     item(key = "xp_card") {
                         Surface(
                             modifier = Modifier
@@ -459,18 +511,29 @@ class NoxShowcaseScreen : Screen() {
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "${stringResource(MR.strings.gamification_level, state.level)} • ${stringResource(state.levelNameRes)}",
+                                        text = "${stringResource(
+                                            MR.strings.gamification_level,
+                                            state.level,
+                                        )} • ${stringResource(state.levelNameRes)}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.tertiary,
                                     )
                                     Text(
-                                        text = stringResource(MR.strings.gamification_xp_progress, state.currentLevelXp, state.xpToNextLevel),
+                                        text = stringResource(
+                                            MR.strings.gamification_xp_progress,
+                                            state.currentLevelXp,
+                                            state.xpToNextLevel,
+                                        ),
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                val progress = (state.currentLevelXp.toFloat() / state.xpToNextLevel.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val progress = (
+                                    state.currentLevelXp.toFloat() / state.xpToNextLevel.coerceAtLeast(
+                                        1,
+                                    )
+                                    ).coerceIn(0f, 1f)
                                 LinearProgressIndicator(
                                     progress = { progress },
                                     drawStopIndicator = {},
@@ -522,7 +585,9 @@ class NoxShowcaseScreen : Screen() {
                                     }
                                     Column {
                                         Text(
-                                            text = "${stringResource(MR.strings.streak_title)}: ${stringResource(MR.strings.streak_days, state.currentStreak)}",
+                                            text = "${stringResource(
+                                                MR.strings.streak_title,
+                                            )}: ${stringResource(MR.strings.streak_days, state.currentStreak)}",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -541,7 +606,13 @@ class NoxShowcaseScreen : Screen() {
                                                 .size(22.dp)
                                                 .clip(CircleShape)
                                                 .background(
-                                                    if (isDone) Color(0xFFF97316) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                    if (isDone) {
+                                                        Color(
+                                                            0xFFF97316,
+                                                        )
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                                    },
                                                 ),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -572,11 +643,13 @@ class NoxShowcaseScreen : Screen() {
                             )
                             val statItems = listOf(
                                 stringResource(MR.strings.showcase_stat_library) to state.libraryCount.toString(),
-                                stringResource(MR.strings.showcase_stat_completed) to (state.mangaCompleted + state.animeCompleted + state.novelCompleted).toString(),
+                                stringResource(MR.strings.showcase_stat_completed) to
+                                    (state.mangaCompleted + state.animeCompleted + state.novelCompleted).toString(),
                                 stringResource(MR.strings.showcase_stat_chapters) to state.chaptersRead.toString(),
                                 stringResource(MR.strings.showcase_stat_episodes) to state.episodesWatched.toString(),
                                 stringResource(MR.strings.showcase_stat_novels) to state.novelChaptersRead.toString(),
-                                stringResource(MR.strings.showcase_stat_achievements) to "${state.unlockedAt.size}/${NoxGamificationManager.ACHIEVEMENTS.size}",
+                                stringResource(MR.strings.showcase_stat_achievements) to
+                                    "${state.unlockedAt.size}/${NoxGamificationManager.ACHIEVEMENTS.size}",
                             )
                             statItems.chunked(2).forEach { pair ->
                                 Row(
@@ -709,7 +782,13 @@ class NoxShowcaseScreen : Screen() {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Text(
-                                            text = if (hideSecret) stringResource(MR.strings.ach_secret_hidden_title) else stringResource(def.titleRes),
+                                            text = if (hideSecret) {
+                                                stringResource(
+                                                    MR.strings.ach_secret_hidden_title,
+                                                )
+                                            } else {
+                                                stringResource(def.titleRes)
+                                            },
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier.weight(1f, fill = false),
@@ -729,7 +808,13 @@ class NoxShowcaseScreen : Screen() {
                                         }
                                     }
                                     Text(
-                                        text = if (hideSecret) stringResource(MR.strings.ach_secret_hidden_desc) else stringResource(def.descRes),
+                                        text = if (hideSecret) {
+                                            stringResource(
+                                                MR.strings.ach_secret_hidden_desc,
+                                            )
+                                        } else {
+                                            stringResource(def.descRes)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -801,7 +886,9 @@ class NoxShowcaseScreen : Screen() {
                         )
 
                         // Avatar preview + explicit Alterar / Remover controls
-                        val draftAvatarFile = draftAvatarPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+                        val draftAvatarFile = draftAvatarPath.takeIf {
+                            it.isNotBlank()
+                        }?.let(::File)?.takeIf { it.exists() }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -865,7 +952,9 @@ class NoxShowcaseScreen : Screen() {
                         }
 
                         // Banner preview + explicit Alterar / Remover controls
-                        val draftBannerFile = draftBannerPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+                        val draftBannerFile = draftBannerPath.takeIf {
+                            it.isNotBlank()
+                        }?.let(::File)?.takeIf { it.exists() }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(
                                 modifier = Modifier
@@ -996,12 +1085,20 @@ class NoxShowcaseScreen : Screen() {
                         )
                         Column {
                             Text(
-                                text = if (hideSecret) stringResource(MR.strings.ach_secret_hidden_title) else stringResource(selectedDetail.titleRes),
+                                text = if (hideSecret) {
+                                    stringResource(
+                                        MR.strings.ach_secret_hidden_title,
+                                    )
+                                } else {
+                                    stringResource(selectedDetail.titleRes)
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${stringResource(selectedDetail.rarity.titleRes)} • +${selectedDetail.xpReward} XP",
+                                text = "${stringResource(
+                                    selectedDetail.rarity.titleRes,
+                                )} • +${selectedDetail.xpReward} XP",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = rarityColor,
                             )
@@ -1011,7 +1108,13 @@ class NoxShowcaseScreen : Screen() {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = if (hideSecret) stringResource(MR.strings.ach_secret_hidden_desc) else stringResource(selectedDetail.descRes),
+                            text = if (hideSecret) {
+                                stringResource(
+                                    MR.strings.ach_secret_hidden_desc,
+                                )
+                            } else {
+                                stringResource(selectedDetail.descRes)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
@@ -1053,22 +1156,30 @@ class NoxShowcaseScreen : Screen() {
                         PrivacyToggleRow(
                             label = stringResource(MR.strings.showcase_privacy_avatar),
                             checked = profile.showAvatar,
-                            onCheckedChange = { v -> scope.launch { manager.updateProfile { it.copy(showAvatar = v) } } },
+                            onCheckedChange = { v ->
+                                scope.launch { manager.updateProfile { it.copy(showAvatar = v) } }
+                            },
                         )
                         PrivacyToggleRow(
                             label = stringResource(MR.strings.showcase_privacy_level),
                             checked = profile.showLevelXp,
-                            onCheckedChange = { v -> scope.launch { manager.updateProfile { it.copy(showLevelXp = v) } } },
+                            onCheckedChange = { v ->
+                                scope.launch { manager.updateProfile { it.copy(showLevelXp = v) } }
+                            },
                         )
                         PrivacyToggleRow(
                             label = stringResource(MR.strings.showcase_privacy_stats),
                             checked = profile.showStats,
-                            onCheckedChange = { v -> scope.launch { manager.updateProfile { it.copy(showStats = v) } } },
+                            onCheckedChange = { v ->
+                                scope.launch { manager.updateProfile { it.copy(showStats = v) } }
+                            },
                         )
                         PrivacyToggleRow(
                             label = stringResource(MR.strings.showcase_privacy_achievements),
                             checked = profile.showAchievements,
-                            onCheckedChange = { v -> scope.launch { manager.updateProfile { it.copy(showAchievements = v) } } },
+                            onCheckedChange = { v ->
+                                scope.launch { manager.updateProfile { it.copy(showAchievements = v) } }
+                            },
                         )
                     }
                 },

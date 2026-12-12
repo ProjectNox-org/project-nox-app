@@ -160,6 +160,9 @@ class HistoryViewModel(
         viewModelScope.launchIO {
             val result = removeHistory.awaitAll()
             if (!result) return@launchIO
+            runCatching {
+                Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().clearHistoryRemote(null)
+            }
             _events.send(Event.HistoryCleared)
         }
     }

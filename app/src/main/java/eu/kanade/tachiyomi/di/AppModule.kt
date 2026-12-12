@@ -165,7 +165,30 @@ class AppModule(
         addSingletonFactory { StorageManager(app, get(), get<AndroidStorageFolderProvider>()) }
         addSingletonFactory { eu.kanade.tachiyomi.data.telegram.TelegramCloudManager(app) }
         addSingletonFactory { eu.kanade.tachiyomi.data.telegram.TelegramExtensionManager(app, get()) }
-        addSingletonFactory { eu.kanade.domain.gamification.NoxGamificationManager(app, get(), get(), get(), get(), get(), get(), get(), get()) }
+        addSingletonFactory {
+            eu.kanade.domain.gamification.NoxGamificationManager(
+                app,
+                get(),
+                get(),
+                get(),
+                get(),
+                get(),
+                get(),
+                get(),
+                get(),
+            )
+        }
+        addSingletonFactory {
+            eu.kanade.domain.nox.NoxSiteAccountManager(app, get(), get(), get()).also { manager ->
+                val nh = get<NetworkHelper>()
+                nh.projectNoxAuthTokenProvider = {
+                    manager.currentAccessTokenForInterceptor()
+                }
+                nh.projectNoxAuthRefreshProvider = { failedToken ->
+                    manager.refreshAccessTokenBlocking(failedToken)
+                }
+            }
+        }
         addSingletonFactory {
             eu.kanade.tachiyomi.data.telegram.drive.TelegramDriveManager(
                 app,

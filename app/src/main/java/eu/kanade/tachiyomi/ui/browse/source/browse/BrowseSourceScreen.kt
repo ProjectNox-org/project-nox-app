@@ -16,7 +16,6 @@ import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,10 +45,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.core.util.ifSourceReady
+import eu.kanade.domain.nox.NoxDeviceAuthState
+import eu.kanade.domain.nox.NoxSiteAccountManager
+import eu.kanade.domain.nox.ProjectNoxConstants
 import eu.kanade.presentation.browse.BrowseSourceContent
 import eu.kanade.presentation.browse.BrowseSourceHub
 import eu.kanade.presentation.browse.MissingSourceScreen
 import eu.kanade.presentation.browse.components.BrowseSourceToolbar
+import eu.kanade.presentation.browse.components.NoxDeviceAuthDialog
+import eu.kanade.presentation.browse.components.NoxSeasonRankingDialog
+import eu.kanade.presentation.browse.components.NoxSourceBrandHeader
 import eu.kanade.presentation.browse.components.RemoveMangaDialog
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
@@ -65,6 +70,7 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import tachiyomi.core.common.Constants
@@ -76,6 +82,8 @@ import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.LocalSource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 data class BrowseSourceScreen(
     val sourceId: Long,
@@ -104,6 +112,17 @@ data class BrowseSourceScreen(
         val hubState by viewModel.hub.collectAsState()
         val savedSearches by viewModel.savedSearches.collectAsState()
         var showSaveDialog by remember { mutableStateOf(false) }
+        val noxManager = remember { Injekt.get<NoxSiteAccountManager>() }
+        val isOfficialNox = remember(sourceId) { noxManager.isOfficialProjectNoxSource(sourceId) }
+        val noxSession by noxManager.session.collectAsState()
+        val noxAdultEnabled by noxManager.adultCatalogEnabled.collectAsState()
+        val noxAdultMode by noxManager.adultCatalogMode.collectAsState()
+        val noxPendingSync by noxManager.pendingSyncCount.collectAsState()
+        val noxHistory by noxManager.history.collectAsState()
+        val noxAuthState by noxManager.deviceAuthState.collectAsState()
+        val noxRanking by noxManager.ranking.collectAsState()
+        var showNoxAuthDialog by remember { mutableStateOf(false) }
+        var showNoxRankingDialog by remember { mutableStateOf(false) }
         val currentSearchQuery = (state.listing as? Listing.Search)?.query?.takeIf { it.isNotBlank() }
             ?: state.toolbarQuery?.takeIf { it.isNotBlank() }
 
@@ -176,6 +195,44 @@ data class BrowseSourceScreen(
                         onSettingsClick = { navigator.push(SourcePreferencesScreen(sourceId)) },
                         onSearch = viewModel::search,
                     )
+
+                    if (isOfficialNox) {
+                        NoxSourceBrandHeader(
+                            session = noxSession,
+                            adultEnabled = noxAdultEnabled,
+                            adultMode = noxAdultMode,
+                            pendingSyncCount = noxPendingSync,
+                            latestHistory = noxHistory.firstOrNull(),
+                            onConnectClick = { showNoxAuthDialog = true },
+                            onOpenProfileClick = {
+                                val targetProfileUrl = noxSession?.profileUrl?.takeIf { it.isNotBlank() }
+                                    ?: noxSession?.username?.takeIf { it.isNotBlank() }?.let { uname ->
+                                        "${ProjectNoxConstants.OFFICIAL_SITE_URL}/u/${android.net.Uri.encode(uname)}"
+                                    }
+                                    ?: "${ProjectNoxConstants.OFFICIAL_SITE_URL}/perfil"
+                                runCatching { uriHandler.openUri(targetProfileUrl) }
+                            },
+                            onOpenRankingClick = { showNoxRankingDialog = true },
+                            onContinueLastReadClick = { item ->
+                                viewModel.openNoxHistoryWork(item) { localId ->
+                                    navigator.push(MangaScreen(localId, true))
+                                }
+                            },
+                            onToggleAdultCatalog = {
+                                if (noxSession == null) {
+                                    showNoxAuthDialog = true
+                                } else {
+                                    val (nextEnabled, nextMode) = when {
+                                        !noxAdultEnabled -> true to "adult"
+                                        noxAdultMode == "adult" -> true to "all"
+                                        else -> false to "normal"
+                                    }
+                                    noxManager.setAdultCatalogConfig(enabled = nextEnabled, mode = nextMode)
+                                    viewModel.refreshNoxCatalog()
+                                }
+                            },
+                        )
+                    }
 
                     if (!state.showHub) {
                         Row(
@@ -397,6 +454,32 @@ data class BrowseSourceScreen(
                         is SearchType.Text -> viewModel.search(it.txt)
                     }
                 }
+        }
+
+        if (isOfficialNox) {
+            LaunchedEffect(noxAuthState) {
+                if (noxAuthState is NoxDeviceAuthState.Authorized) {
+                    viewModel.refreshNoxCatalog()
+                }
+            }
+            if (showNoxAuthDialog) {
+                NoxDeviceAuthDialog(
+                    onDirectLogin = noxManager::loginWithCredentials,
+                    onRecoverPassword = noxManager::requestPasswordRecovery,
+                    onLoginSuccess = {
+                        showNoxAuthDialog = false
+                        viewModel.refreshNoxCatalog()
+                    },
+                    onDismiss = { showNoxAuthDialog = false },
+                )
+            }
+            if (showNoxRankingDialog) {
+                NoxSeasonRankingDialog(
+                    ranking = noxRanking,
+                    onRefresh = { scope.launch { noxManager.refreshRanking() } },
+                    onDismiss = { showNoxRankingDialog = false },
+                )
+            }
         }
     }
 
