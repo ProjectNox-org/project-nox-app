@@ -3,6 +3,26 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.6
+
+### 🇧🇷 Português (Brasil)
+
+#### 🔗 Integração oficial com o site Project Nox
+- **Conta e login direto na extensão Project Nox**: entre com e-mail/@usuário e senha diretamente no aplicativo, com suporte a 2FA, recuperação de senha e persistência segura em keystore.
+- **Perfil, avatar e banner sincronizados**: exibição do cartão oficial no catálogo com o mesmo enquadramento de avatar e banner do site (`avatar_crop` e `banner_crop`), barra de XP, nível, títulos e ranking da temporada, além de abertura direta do perfil no site.
+- **Sincronização de leitura e sistema oficial de XP**: envio de progresso e histórico bidirecional com o site e validação real de sessões de leitura no leitor para ganhar XP com proteção antifraude.
+- **Catálogo +18 controlado pela conta**: alternância de catálogo normal/+18 respeitando as permissões etárias e preferências do servidor.
+
+---
+
+### 🇺🇸 English
+
+#### 🔗 Official Project Nox site integration
+- **Direct account sign-in inside the Project Nox extension**: sign in with email/username and password directly in the app, including 2FA support, password recovery, and encrypted token storage.
+- **Synced profile, avatar and banner**: official catalog header featuring the same avatar/banner framing as the website (`avatar_crop` & `banner_crop`), XP bar, level, title, season rank badge, and direct web profile link.
+- **Bidirectional reading progress & official XP engine**: synced reading history/progress and foreground reader session tracking to award verified reading XP with server-side antifraud protection.
+- **Account-gated +18 catalog toggle**: switches normal/+18 catalog modes in full compliance with server-side age verification.
+
 ## 0.3.5
 
 ### 🇧🇷 Português (Brasil)

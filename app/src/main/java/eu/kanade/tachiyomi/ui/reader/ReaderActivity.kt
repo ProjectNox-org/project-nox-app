@@ -30,12 +30,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.getSystemService
 import androidx.core.graphics.Insets
 import androidx.core.net.toUri
@@ -49,7 +53,10 @@ import com.google.android.material.transition.platform.MaterialContainerTransfor
 import com.hippo.unifile.UniFile
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.domain.nox.NoxRewardFeedback
+import eu.kanade.domain.nox.NoxSiteAccountManager
 import eu.kanade.presentation.reader.DisplayRefreshHost
+import eu.kanade.presentation.reader.NoxReaderXpToastOverlay
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
@@ -86,6 +93,7 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import eu.kanade.translation.model.ManualTranslationPosition
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -122,6 +130,7 @@ class ReaderActivity : BaseActivity() {
 
     private val readerPreferences = Injekt.get<ReaderPreferences>()
     private val preferences = Injekt.get<BasePreferences>()
+    private val noxSiteManager by lazy { Injekt.get<NoxSiteAccountManager>() }
 
     lateinit var binding: ReaderActivityBinding
 
@@ -266,6 +275,19 @@ class ReaderActivity : BaseActivity() {
             )
         }
 
+        var activeReward by remember { mutableStateOf<NoxRewardFeedback?>(null) }
+        LaunchedEffect(Unit) {
+            noxSiteManager.rewardEvents.collect { feedback ->
+                activeReward = feedback
+            }
+        }
+        LaunchedEffect(activeReward) {
+            if (activeReward != null) {
+                delay(6_500L)
+                activeReward = null
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
             if (!state.menuVisible && showPageNumber) {
                 ReaderPageIndicator(
@@ -278,6 +300,13 @@ class ReaderActivity : BaseActivity() {
             }
 
             ContentOverlay(state = state)
+
+            NoxReaderXpToastOverlay(
+                reward = activeReward,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(20f),
+            )
 
             AppBars(state = state)
         }
@@ -352,6 +381,7 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is destroyed. Cleans up the viewer, configuration and any view.
      */
     override fun onDestroy() {
+        noxSiteManager.onReaderClosed()
         runCatching {
             val isIncognito = preferences.incognitoMode.get()
             uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
@@ -365,6 +395,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        noxSiteManager.onReaderForegroundChanged(false)
         if (isFinishing) {
             runCatching {
                 val isIncognito = preferences.incognitoMode.get()
@@ -384,6 +415,7 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onResume() {
         super.onResume()
+        noxSiteManager.onReaderForegroundChanged(true)
         viewModel.restartReadTimer()
         setMenuVisibility(viewModel.state.value.menuVisible)
     }
