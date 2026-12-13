@@ -848,6 +848,28 @@ class TelegramExtensionManager(
         Result.success(topics)
     }
 
+    /**
+     * Read-only forum topic discovery for Telegram Cloud using the active user TDLib session
+     * when already authenticated. Bots cannot execute `GetForumTopics` on Telegram MTProto.
+     */
+    suspend fun discoverForumTopicsForCloud(chatId: Long): Result<List<TelegramForumTopicSummary>> =
+        withContext(Dispatchers.IO) {
+            if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+                return@withContext Result.failure(IllegalStateException("NEEDS_USER_AUTH"))
+            }
+            val chat = sendTdObject(TdApi.GetChat(chatId)) as? TdApi.Chat
+                ?: return@withContext Result.failure(IllegalStateException("CHAT_UNAVAILABLE"))
+            val isForum = when (val t = chat.type) {
+                is TdApi.ChatTypeSupergroup -> {
+                    val sg = sendTdObject(TdApi.GetSupergroup(t.supergroupId)) as? TdApi.Supergroup
+                    sg?.isForum == true
+                }
+                else -> false
+            }
+            if (!isForum) return@withContext Result.success(emptyList())
+            Result.success(fetchForumTopics(chatId))
+        }
+
     suspend fun addConfiguredSource(
         rawLink: String,
         importScope: TelegramImportScope,

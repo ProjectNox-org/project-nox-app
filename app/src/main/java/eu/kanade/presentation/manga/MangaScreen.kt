@@ -181,6 +181,8 @@ fun MangaScreen(
 
     var pendingCloudChapters by remember { mutableStateOf<List<Chapter>?>(null) }
     var pendingCloudPreview by remember { mutableStateOf<eu.kanade.tachiyomi.data.telegram.LocalBatchPreview?>(null) }
+    var cloudDestVersion by remember { mutableStateOf(0) }
+    var showWorkTopicInput by remember { mutableStateOf(false) }
 
     val triggerLocalCloudUpload: (() -> Unit)? = if (state.manga.isLocal()) {
         {
@@ -203,10 +205,23 @@ fun MangaScreen(
         val targets = chaptersSnapshot
         val preview = previewSnapshot
         val totalMb = String.format(java.util.Locale.US, "%.1f MB", preview.uploadableBytes / (1024.0 * 1024.0))
+        val telegramPrefs = remember { uy.kohesive.injekt.Injekt.get<tachiyomi.domain.telegram.TelegramPreferences>() }
+        val effectiveDest = remember(state.manga.id, state.manga.title, cloudDestVersion) {
+            eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.resolveDestination(
+                telegramPrefs,
+                state.manga.id,
+                state.manga.title,
+            )
+        }
+        var topicField by remember(state.manga.id, cloudDestVersion) {
+            mutableStateOf(effectiveDest?.topicId?.toString().orEmpty())
+        }
+        var topicErr by remember(state.manga.id) { mutableStateOf<String?>(null) }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
                 pendingCloudChapters = null
                 pendingCloudPreview = null
+                showWorkTopicInput = false
             },
             title = { androidx.compose.material3.Text(stringResource(MR.strings.telegram_cloud_send_confirm_title)) },
             text = {
@@ -219,6 +234,93 @@ fun MangaScreen(
                             totalMb,
                         ),
                     )
+                    val destLabel = when {
+                        effectiveDest == null -> "Destino Telegram não configurado"
+                        effectiveDest.topicId != null -> "Destino efetivo: Chat ${effectiveDest.chatId} • Tópico #${effectiveDest.topicId}" +
+                            (effectiveDest.topicTitle?.let { " ($it)" } ?: "")
+                        telegramPrefs.cloudChatIsForum.get() -> {
+                            val mode = eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.fromPref(
+                                telegramPrefs.cloudTopicOrganizeMode.get(),
+                            )
+                            "Destino efetivo: Chat ${effectiveDest.chatId} • " + when (mode) {
+                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_WORK -> "Auto por obra (${state.manga.title})"
+                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_MEDIA -> "Auto por mídia"
+                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL -> "Tópico Geral / padrão"
+                            }
+                        }
+                        else -> "Destino efetivo: Chat ${effectiveDest.chatId}"
+                    }
+                    androidx.compose.material3.Text(
+                        text = destLabel,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = { showWorkTopicInput = !showWorkTopicInput },
+                    ) {
+                        androidx.compose.material3.Text(
+                            if (showWorkTopicInput) "Ocultar tópico da obra" else "Alterar tópico desta obra",
+                        )
+                    }
+                    if (showWorkTopicInput) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = topicField,
+                            onValueChange = { raw ->
+                                topicErr = null
+                                val parsed = eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.parseTopicInput(raw)
+                                topicField = if (parsed != null && raw.contains("t.me/", ignoreCase = true)) {
+                                    parsed.topicId.toString()
+                                } else raw
+                            },
+                            label = { androidx.compose.material3.Text("Tópico ID ou link t.me/c/.../123") },
+                            singleLine = true,
+                        )
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                val trimmed = topicField.trim()
+                                val parsed = if (trimmed.isEmpty()) null else {
+                                    eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.parseTopicInput(trimmed)?.topicId
+                                        ?: run {
+                                            topicErr = "ID ou link t.me inválido"
+                                            return@OutlinedButton
+                                        }
+                                }
+                                if (parsed == null) {
+                                    eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.clearWorkDestination(
+                                        telegramPrefs,
+                                        state.manga.id,
+                                        state.manga.title,
+                                    )
+                                } else {
+                                    val knownTitle = eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination
+                                        .loadKnownTopicsForChat(telegramPrefs, effectiveDest?.chatId?.toString().orEmpty())
+                                        .firstOrNull { it.topicId == parsed }
+                                        ?.title
+                                    eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.upsertWorkDestination(
+                                        telegramPrefs,
+                                        eu.kanade.tachiyomi.data.telegram.TelegramWorkDestination(
+                                            mangaId = state.manga.id,
+                                            mangaTitle = state.manga.title,
+                                            chatId = effectiveDest?.chatId?.toString().orEmpty(),
+                                            topicId = parsed,
+                                            topicTitle = knownTitle,
+                                        ),
+                                    )
+                                }
+                                cloudDestVersion++
+                                showWorkTopicInput = false
+                            },
+                        ) {
+                            androidx.compose.material3.Text("Aplicar tópico")
+                        }
+                        if (topicErr != null) {
+                            androidx.compose.material3.Text(
+                                text = topicErr!!,
+                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                     if (preview.duplicateCount > 0) {
                         androidx.compose.material3.Text(
                             text = stringResource(

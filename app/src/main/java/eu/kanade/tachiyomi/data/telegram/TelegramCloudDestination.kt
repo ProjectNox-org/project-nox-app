@@ -209,6 +209,12 @@ object TelegramCloudDestination {
         return null
     }
 
+    sealed interface TopicTitleMatchResult {
+        data class Matched(val topic: TelegramKnownTopic) : TopicTitleMatchResult
+        data object NotFound : TopicTitleMatchResult
+        data class Ambiguous(val candidates: List<TelegramKnownTopic>) : TopicTitleMatchResult
+    }
+
     fun loadKnownTopics(preferences: TelegramPreferences): List<TelegramKnownTopic> {
         val raw = preferences.cloudKnownTopicsJson.get().trim()
         if (raw.isBlank() || raw == "[]") return emptyList()
@@ -217,25 +223,42 @@ object TelegramCloudDestination {
             .sortedByDescending { it.lastUsedEpochMs }
     }
 
+    fun loadKnownTopicsForChat(preferences: TelegramPreferences, chatId: String): List<TelegramKnownTopic> {
+        val cleanChat = chatId.trim()
+        if (cleanChat.isEmpty()) return emptyList()
+        return loadKnownTopics(preferences).filter { it.chatId.trim() == cleanChat }
+    }
+
     fun recordKnownTopic(
         preferences: TelegramPreferences,
         chatId: String,
         topicId: Long,
         title: String,
     ) {
-        if (chatId.isBlank() || topicId <= 0L) return
+        val cleanChat = chatId.trim()
+        if (cleanChat.isBlank() || topicId <= 0L) return
         val existing = loadKnownTopics(preferences).toMutableList()
-        existing.removeAll { it.chatId == chatId && it.topicId == topicId }
+        existing.removeAll { it.chatId.trim() == cleanChat && it.topicId == topicId }
         existing.add(
             0,
             TelegramKnownTopic(
-                chatId = chatId.trim(),
+                chatId = cleanChat,
                 topicId = topicId,
                 title = title.trim().ifBlank { "Tópico #$topicId" },
                 lastUsedEpochMs = System.currentTimeMillis(),
             ),
         )
-        preferences.cloudKnownTopicsJson.set(json.encodeToString(existing.take(64)))
+        // Preserve up to 256 topics per chat so multi-group forums do not evict each other.
+        val perChatCounts = HashMap<String, Int>()
+        val bounded = existing.filter { entry ->
+            val count = perChatCounts[entry.chatId] ?: 0
+            if (count >= 256) false
+            else {
+                perChatCounts[entry.chatId] = count + 1
+                true
+            }
+        }
+        preferences.cloudKnownTopicsJson.set(json.encodeToString(bounded))
     }
 
     fun mediaTopicName(
@@ -249,19 +272,32 @@ object TelegramCloudDestination {
         else -> "Mangás"
     }
 
+    fun findUniqueTopicByNormalizedTitle(
+        preferences: TelegramPreferences,
+        chatId: String,
+        title: String,
+    ): TopicTitleMatchResult {
+        val normTarget = normTitle(title)
+        if (normTarget.isEmpty()) return TopicTitleMatchResult.NotFound
+        val cleanChat = chatId.trim()
+        val matches = loadKnownTopics(preferences).filter { topic ->
+            topic.topicId > 1L &&
+                (cleanChat.isEmpty() || topic.chatId.trim() == cleanChat) &&
+                normTitle(topic.title) == normTarget
+        }
+        return when (matches.size) {
+            0 -> TopicTitleMatchResult.NotFound
+            1 -> TopicTitleMatchResult.Matched(matches.first())
+            else -> TopicTitleMatchResult.Ambiguous(matches)
+        }
+    }
+
     fun findTopicByNormalizedTitle(
         preferences: TelegramPreferences,
         chatId: String,
         title: String,
-    ): TelegramKnownTopic? {
-        val normTarget = normTitle(title)
-        if (normTarget.isEmpty()) return null
-        val cleanChat = chatId.trim()
-        return loadKnownTopics(preferences).firstOrNull { topic ->
-            (cleanChat.isEmpty() || topic.chatId == cleanChat) &&
-                normTitle(topic.title) == normTarget
-        }
-    }
+    ): TelegramKnownTopic? =
+        (findUniqueTopicByNormalizedTitle(preferences, chatId, title) as? TopicTitleMatchResult.Matched)?.topic
 
     /**
      * Extracts forum topics visible in a Bot API `getUpdates` JSON response (`message`,
@@ -345,6 +381,7 @@ object TelegramCloudDestination {
         chatId: Long,
         name: String,
         preferences: TelegramPreferences? = null,
+        baseUrl: String = "https://api.telegram.org",
     ): Result<TelegramKnownTopic> = withContext(Dispatchers.IO) {
         val cleanToken = botToken.trim()
         val cleanName = name.trim().take(128)
@@ -357,7 +394,7 @@ object TelegramCloudDestination {
                 .add("name", cleanName)
                 .build()
             val req = Request.Builder()
-                .url("https://api.telegram.org/bot$cleanToken/createForumTopic")
+                .url("${baseUrl.trimEnd('/')}/bot$cleanToken/createForumTopic")
                 .post(body)
                 .build()
             client.newCall(req).execute().use { resp ->

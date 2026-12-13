@@ -92,11 +92,16 @@ internal fun TelegramCloudAssistantCard(
 
     val isVerified by preferences.cloudSetupVerified.changes().collectAsState(initial = preferences.cloudSetupVerified.get())
     val verifiedBot by preferences.cloudVerifiedBotUsername.changes().collectAsState(initial = preferences.cloudVerifiedBotUsername.get())
+    val chatIdPref by preferences.chatId.changes().collectAsState(initial = preferences.chatId.get())
     val chatTitle by preferences.cloudChatTitle.changes().collectAsState(initial = preferences.cloudChatTitle.get())
     val isForum by preferences.cloudChatIsForum.changes().collectAsState(initial = preferences.cloudChatIsForum.get())
     val topicsJson by preferences.cloudKnownTopicsJson.changes().collectAsState(initial = preferences.cloudKnownTopicsJson.get())
-    val knownTopicCount = remember(topicsJson) {
-        eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopics(preferences).size
+    val knownTopicCount = remember(topicsJson, chatIdPref) {
+        if (chatIdPref.isNotBlank()) {
+            eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopicsForChat(preferences, chatIdPref).size
+        } else {
+            eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopics(preferences).size
+        }
     }
     val history by cloudManager.transferHistory.collectAsState()
 
@@ -104,6 +109,7 @@ internal fun TelegramCloudAssistantCard(
     var showHistory by remember { mutableStateOf(false) }
     var runningQuickCheck by remember { mutableStateOf(false) }
     var discoveringTopics by remember { mutableStateOf(false) }
+    var discoveryStatusNote by remember { mutableStateOf<String?>(null) }
     var quickDiag by remember { mutableStateOf<CloudConfigDiagnostic?>(null) }
 
     Surface(
@@ -160,6 +166,14 @@ internal fun TelegramCloudAssistantCard(
                 }
             }
 
+            if (!discoveryStatusNote.isNullOrBlank()) {
+                Text(
+                    text = discoveryStatusNote!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             if (quickDiag != null) {
                 val diag = quickDiag!!
                 Surface(
@@ -201,9 +215,17 @@ internal fun TelegramCloudAssistantCard(
                     onClick = {
                         scope.launch {
                             discoveringTopics = true
-                            val found = cloudManager.discoverForumTopics()
+                            val res = cloudManager.discoverForumTopicsWithStatus()
                             discoveringTopics = false
-                            context.toast("Tópicos encontrados: ${found.size}")
+                            discoveryStatusNote = when (res.source) {
+                                eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.USER_TDLIB_COMPLETE ->
+                                    "Tópicos sincronizados via sessão de usuário: ${res.topics.size}"
+                                eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.BOT_API_PARTIAL ->
+                                    "${res.errorMessage} Conhecidos: ${res.topics.size}."
+                                eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.ERROR ->
+                                    res.errorMessage
+                            }
+                            context.toast(discoveryStatusNote!!)
                         }
                     },
                 ) {
@@ -220,7 +242,7 @@ internal fun TelegramCloudAssistantCard(
                     onClick = {
                         scope.launch {
                             runningQuickCheck = true
-                            val result = cloudManager.runFullConfigurationDiagnostic()
+                            val result = cloudManager.runReadOnlyConnectivityTest()
                             quickDiag = result
                             runningQuickCheck = false
                             val okMsg = context.ctxStringResource(MR.strings.tg_cloud_diag_ok_toast)
@@ -293,6 +315,13 @@ private fun TelegramCloudGuidedWizardDialog(
     var chatsChecked by remember { mutableStateOf(false) }
 
     var runningDiag by remember { mutableStateOf(false) }
+    var runningReadOnlyCheck by remember { mutableStateOf(false) }
+    var testTopicInput by remember {
+        mutableStateOf(
+            eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.resolveDestination(preferences)?.topicId?.toString().orEmpty(),
+        )
+    }
+    var allowGeneralTest by remember { mutableStateOf(false) }
     var diagnosticResult by remember { mutableStateOf<CloudConfigDiagnostic?>(null) }
 
     AlertDialog(
@@ -523,38 +552,121 @@ private fun TelegramCloudGuidedWizardDialog(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Button(
-                            enabled = !runningDiag && tokenInput.isNotBlank(),
-                            onClick = {
-                                scope.launch {
-                                    runningDiag = true
-                                    preferences.botToken.set(tokenInput.trim())
-                                    preferences.chatId.set(chatIdInput.trim())
-                                    preferences.enableTelegramCloud.set(true)
-                                    val result = cloudManager.runFullConfigurationDiagnostic(
-                                        rawToken = tokenInput.trim(),
-                                        rawChatId = chatIdInput.trim(),
-                                    )
-                                    if (result.resolvedChatId.isNotBlank()) {
-                                        chatIdInput = result.resolvedChatId
-                                        preferences.chatId.set(result.resolvedChatId)
-                                        cloudManager.discoverForumTopics(result.resolvedChatId, tokenInput.trim())
+                        val knownWizardTopics = remember(chatIdInput, diagnosticResult) {
+                            eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopicsForChat(
+                                preferences,
+                                chatIdInput.trim().ifBlank { preferences.chatId.get().trim() },
+                            )
+                        }
+                        OutlinedTextField(
+                            value = testTopicInput,
+                            onValueChange = { raw ->
+                                val parsed = eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.parseTopicInput(raw)
+                                if (parsed != null && raw.contains("t.me/", ignoreCase = true)) {
+                                    testTopicInput = parsed.topicId.toString()
+                                    if (!parsed.chatIdHint.isNullOrBlank() && parsed.chatIdHint.startsWith("-100")) {
+                                        chatIdInput = parsed.chatIdHint
                                     }
-                                    diagnosticResult = result
-                                    runningDiag = false
+                                } else {
+                                    testTopicInput = raw
                                 }
                             },
+                            label = { Text("Tópico alvo para envio de teste (ID ou t.me/c/.../123)") },
+                            placeholder = { Text("Ex.: 2 (obrigatório para fóruns)") },
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (runningDiag) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
+                        )
+                        if (knownWizardTopics.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                knownWizardTopics.take(8).forEach { kt ->
+                                    FilterChip(
+                                        selected = testTopicInput.trim() == kt.topicId.toString(),
+                                        onClick = {
+                                            testTopicInput = kt.topicId.toString()
+                                            allowGeneralTest = kt.topicId == 1L
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (kt.topicId == 1L) "#1 Geral" else "#${kt.topicId} ${kt.title.take(18)}",
+                                                maxLines = 1,
+                                            )
+                                        },
+                                    )
+                                }
                             }
-                            Text(
-                                text = stringResource(MR.strings.tg_cloud_run_diagnostic),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                enabled = !runningReadOnlyCheck && !runningDiag && tokenInput.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        runningReadOnlyCheck = true
+                                        preferences.botToken.set(tokenInput.trim())
+                                        preferences.chatId.set(chatIdInput.trim())
+                                        val result = cloudManager.runReadOnlyConnectivityTest(
+                                            rawToken = tokenInput.trim(),
+                                            rawChatId = chatIdInput.trim(),
+                                        )
+                                        if (result.resolvedChatId.isNotBlank()) {
+                                            chatIdInput = result.resolvedChatId
+                                            preferences.chatId.set(result.resolvedChatId)
+                                        }
+                                        diagnosticResult = result
+                                        runningReadOnlyCheck = false
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (runningReadOnlyCheck) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text("Conexão (leitura)", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                enabled = !runningDiag && !runningReadOnlyCheck && tokenInput.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        runningDiag = true
+                                        preferences.botToken.set(tokenInput.trim())
+                                        preferences.chatId.set(chatIdInput.trim())
+                                        preferences.enableTelegramCloud.set(true)
+                                        val chosenTopic = eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination
+                                            .parseTopicInput(testTopicInput)
+                                            ?.topicId
+                                        val result = cloudManager.runFullConfigurationDiagnostic(
+                                            rawToken = tokenInput.trim(),
+                                            rawChatId = chatIdInput.trim(),
+                                            targetTopicId = chosenTopic,
+                                            allowGeneralTopic = allowGeneralTest || chosenTopic == 1L,
+                                        )
+                                        if (result.resolvedChatId.isNotBlank()) {
+                                            chatIdInput = result.resolvedChatId
+                                            preferences.chatId.set(result.resolvedChatId)
+                                            cloudManager.discoverForumTopicsWithStatus(result.resolvedChatId, tokenInput.trim())
+                                        }
+                                        diagnosticResult = result
+                                        runningDiag = false
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (runningDiag) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = stringResource(MR.strings.tg_cloud_run_diagnostic),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         diagnosticResult?.steps?.forEach { (k, v) ->
                             Row(
@@ -575,18 +687,17 @@ private fun TelegramCloudGuidedWizardDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (step < 1) {
-                    TextButton(
-                        onClick = {
-                            if (tokenInput.isNotBlank()) preferences.botToken.set(tokenInput.trim())
-                            if (chatIdInput.isNotBlank()) preferences.chatId.set(chatIdInput.trim())
-                            step += 1
-                        },
-                    ) {
-                        Text(stringResource(MR.strings.tg_cloud_next))
-                    }
+            if (step < 1) {
+                Button(
+                    onClick = {
+                        if (tokenInput.isNotBlank()) preferences.botToken.set(tokenInput.trim())
+                        if (chatIdInput.isNotBlank()) preferences.chatId.set(chatIdInput.trim())
+                        step += 1
+                    },
+                ) {
+                    Text(stringResource(MR.strings.tg_cloud_next))
                 }
+            } else {
                 Button(
                     onClick = {
                         if (tokenInput.isNotBlank()) preferences.botToken.set(tokenInput.trim())
@@ -594,14 +705,19 @@ private fun TelegramCloudGuidedWizardDialog(
                         onDismiss()
                     },
                 ) {
-                    Text(stringResource(MR.strings.action_close))
+                    Text(stringResource(MR.strings.tg_cloud_wizard_finish))
                 }
             }
         },
         dismissButton = {
-            if (step > 0) {
-                TextButton(onClick = { step -= 1 }) {
-                    Text(stringResource(MR.strings.tg_cloud_back))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(MR.strings.action_close))
+                }
+                if (step > 0) {
+                    OutlinedButton(onClick = { step -= 1 }) {
+                        Text(stringResource(MR.strings.tg_cloud_back))
+                    }
                 }
             }
         },
@@ -651,7 +767,7 @@ private fun TelegramCloudTransferHistoryDialog(
                                 )
                                 val mb = String.format("%.2f MB", item.sizeBytes / (1024f * 1024f))
                                 Text(
-                                    text = "${item.status} • $mb • ${formatter.format(Date(item.timestamp))}",
+                                    text = "${item.status} • ${item.artifactKind} • $mb • ${formatter.format(Date(item.timestamp))}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (item.status == "FAILED") {
                                         MaterialTheme.colorScheme.error
@@ -659,6 +775,21 @@ private fun TelegramCloudTransferHistoryDialog(
                                         MaterialTheme.colorScheme.primary
                                     },
                                 )
+                                if (item.chatId.isNotBlank() || item.topicId != null) {
+                                    val destText = buildString {
+                                        if (item.chatId.isNotBlank()) append("Chat ${item.chatId}")
+                                        if (item.topicId != null) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append("Tópico #${item.topicId}")
+                                            if (item.topicTitle.isNotBlank()) append(" (${item.topicTitle})")
+                                        }
+                                    }
+                                    Text(
+                                        text = destText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Text(
                                     text = if (item.localPreserved) {
                                         stringResource(MR.strings.tg_cloud_local_kept_badge)

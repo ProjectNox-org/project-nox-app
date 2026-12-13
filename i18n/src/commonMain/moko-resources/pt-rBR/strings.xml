@@ -1845,6 +1845,7 @@
     <string name="tg_cloud_local_removed_badge">Local liberado (verificado)</string>
     <string name="tg_cloud_next">Próximo</string>
     <string name="tg_cloud_back">Voltar</string>
+    <string name="tg_cloud_wizard_finish">Concluir</string>
     <string name="tg_cloud_show_token">Mostrar</string>
     <string name="tg_cloud_hide_token">Ocultar</string>
     <string name="tg_auth_continue">Continuar login</string>

@@ -1530,6 +1530,7 @@
     <string name="feed_failed_sources">%1$d fuente(s) fallaron o agotaron el tiempo</string>
     <string name="tg_cloud_next">Siguiente</string>
     <string name="tg_cloud_back">Atrás</string>
+    <string name="tg_cloud_wizard_finish">Finalizar</string>
     <string name="tg_cloud_show_token">Mostrar</string>
     <string name="tg_cloud_hide_token">Ocultar</string>
     <string name="tg_cloud_wizard_button">Asistente guiado (5 pasos)</string>

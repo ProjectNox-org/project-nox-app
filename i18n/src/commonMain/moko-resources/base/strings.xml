@@ -2025,6 +2025,7 @@
     <string name="tg_cloud_local_removed_badge">Local freed (verified)</string>
     <string name="tg_cloud_next">Next</string>
     <string name="tg_cloud_back">Back</string>
+    <string name="tg_cloud_wizard_finish">Finish</string>
     <string name="tg_cloud_show_token">Show</string>
     <string name="tg_cloud_hide_token">Hide</string>
     <string name="tg_auth_continue">Resume login</string>

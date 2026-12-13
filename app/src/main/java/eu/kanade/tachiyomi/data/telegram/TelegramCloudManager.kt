@@ -48,6 +48,20 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.MessageDigest
 
+enum class TopicDiscoverySource {
+    USER_TDLIB_COMPLETE,
+    BOT_API_PARTIAL,
+    ERROR,
+}
+
+data class TopicDiscoveryResult(
+    val topics: List<TelegramKnownTopic>,
+    val isCompleteList: Boolean,
+    val source: TopicDiscoverySource,
+    val isForum: Boolean = false,
+    val errorMessage: String = "",
+)
+
 data class CloudTransferRecord(
     val id: String,
     val title: String,
@@ -58,6 +72,10 @@ data class CloudTransferRecord(
     val localPreserved: Boolean = true,
     val recoverable: Boolean = false,
     val errorReason: String = "",
+    val chatId: String = "",
+    val topicId: Long? = null,
+    val topicTitle: String = "",
+    val artifactKind: String = "ORIGINAL",
 )
 
 data class BotValidationResult(
@@ -101,6 +119,17 @@ data class PendingUpload(
     val allowDeleteLocal: Boolean = true,
     val isTranslated: Boolean = false,
     val onVerifiedDeleteExtraFile: UniFile? = null,
+    val chatId: Long = 0L,
+    val topicTitle: String = "",
+)
+
+private data class DeferredBothState(
+    val originalCompleted: Boolean = false,
+    val originalFailed: Boolean = false,
+    val translatedCompleted: Boolean = false,
+    val pendingDeleteOriginal: UniFile? = null,
+    val pendingDeleteManga: Manga? = null,
+    val pendingDeleteChapter: Chapter? = null,
 )
 
 private data class DeferredTranslationUpload(
@@ -201,6 +230,11 @@ class TelegramCloudManager(
 
     private val pendingUploads = ConcurrentHashMap<Long, PendingUpload>()
     private val deferredTranslationUploads = ConcurrentHashMap<Pair<Long, Long>, DeferredTranslationUpload>()
+    private val awaitingOriginalForBoth = ConcurrentHashMap<Pair<Long, Long>, DeferredBothState>()
+    @Volatile
+    internal var botApiBaseUrlOverride: String? = null
+    internal val botBaseUrl: String
+        get() = (botApiBaseUrlOverride ?: "https://api.telegram.org").trimEnd('/')
     private val pendingDownloads = ConcurrentHashMap<Int, ConcurrentHashMap<Long, CompletableDeferred<String>>>()
     private val downloadRequestTokens = java.util.concurrent.atomic.AtomicLong()
     private val indexMutex = Mutex()
@@ -262,7 +296,7 @@ class TelegramCloudManager(
         cleanFilename: String,
         caption: String,
         contentType: String = "application/octet-stream",
-        baseUrl: String = "https://api.telegram.org",
+        baseUrl: String = botBaseUrl,
     ): Request {
         val bodyBuilder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
@@ -563,7 +597,52 @@ class TelegramCloudManager(
                         }
                     }
 
-                    if (pending != null && pending.allowDeleteLocal && preferences.deleteLocalAfterUpload.get()) {
+                    val bothKey = if (pending?.manga != null && pending.chapter != null) {
+                        pending.manga.id to pending.chapter.id
+                    } else null
+                    val bothState = bothKey?.let { awaitingOriginalForBoth[it] }
+                    val canTriggerImmediateDelete = if (pending != null && pending.allowDeleteLocal && preferences.deleteLocalAfterUpload.get()) {
+                        if (bothState != null && pending.isTranslated) {
+                            bothState.originalCompleted && !bothState.originalFailed
+                        } else {
+                            true
+                        }
+                    } else false
+
+                    if (bothKey != null && bothState != null && pending != null) {
+                        if (!pending.isTranslated) {
+                            val updatedBoth = if (confirmedRecoverable && integrityMatched) {
+                                bothState.copy(originalCompleted = true)
+                            } else {
+                                bothState.copy(originalFailed = true)
+                            }
+                            awaitingOriginalForBoth[bothKey] = updatedBoth
+                            if (updatedBoth.originalCompleted &&
+                                updatedBoth.translatedCompleted &&
+                                updatedBoth.pendingDeleteOriginal != null &&
+                                preferences.deleteLocalAfterUpload.get()
+                            ) {
+                                val deletedExtra = runCatching { updatedBoth.pendingDeleteOriginal.delete() }.getOrDefault(false)
+                                if (deletedExtra) localDeleted = true
+                                awaitingOriginalForBoth.remove(bothKey)
+                            } else if (updatedBoth.originalFailed || updatedBoth.translatedCompleted) {
+                                awaitingOriginalForBoth.remove(bothKey)
+                            }
+                        } else {
+                            if (confirmedRecoverable && !bothState.originalCompleted && !bothState.originalFailed) {
+                                awaitingOriginalForBoth[bothKey] = bothState.copy(
+                                    translatedCompleted = true,
+                                    pendingDeleteOriginal = pending.onVerifiedDeleteExtraFile,
+                                    pendingDeleteManga = pending.manga,
+                                    pendingDeleteChapter = pending.chapter,
+                                )
+                            } else {
+                                awaitingOriginalForBoth.remove(bothKey)
+                            }
+                        }
+                    }
+
+                    if (canTriggerImmediateDelete && pending != null) {
                         if (hasValidRemoteDocument && confirmedRecoverable && integrityMatched) {
                             localDeleted = runCatching { pending.file.delete() }.getOrDefault(false)
                             val extraDeleted = pending.onVerifiedDeleteExtraFile?.let { extra ->
@@ -589,6 +668,8 @@ class TelegramCloudManager(
                         }
                     } else if (pending != null && !pending.allowDeleteLocal) {
                         logcat(LogPriority.INFO) { "Arquivo local preservado (allowDeleteLocal=false aguardando variante complementar)" }
+                    } else if (bothState != null && pending?.isTranslated == true && !bothState.originalCompleted) {
+                        logcat(LogPriority.INFO) { "Original local preservado (aguardando confirmação de recuperabilidade do envio ORIGINAL no modo BOTH)" }
                     }
 
                     if (hasValidRemoteDocument && pending != null && pending.expectedSha256.isNotBlank()) {
@@ -632,6 +713,10 @@ class TelegramCloudManager(
                             } else {
                                 ""
                             },
+                            chatId = (pending?.chatId?.takeIf { it != 0L } ?: targetChatId).toString(),
+                            topicId = pending?.topicId,
+                            topicTitle = pending?.topicTitle.orEmpty(),
+                            artifactKind = if (pending?.isTranslated == true) "TRANSLATED" else "ORIGINAL",
                         ),
                     )
                 }
@@ -640,6 +725,16 @@ class TelegramCloudManager(
                 val messageId = update.oldMessageId
                 val pending = pendingUploads.remove(messageId)
                 cleanupStagedFile(pending?.tempFile)
+                if (pending?.manga != null && pending.chapter != null) {
+                    val bKey = pending.manga.id to pending.chapter.id
+                    awaitingOriginalForBoth[bKey]?.let { st ->
+                        if (!pending.isTranslated) {
+                            awaitingOriginalForBoth[bKey] = st.copy(originalFailed = true)
+                        } else {
+                            awaitingOriginalForBoth.remove(bKey)
+                        }
+                    }
+                }
                 val failReason = redactSecrets(update.error?.message).ifBlank {
                     "Falha confirmada pelo Telegram no envio"
                 }.let { base ->
@@ -671,6 +766,10 @@ class TelegramCloudManager(
                                 localPreserved = true,
                                 recoverable = false,
                                 errorReason = failReason,
+                                chatId = pending.chatId.takeIf { it != 0L }?.toString().orEmpty(),
+                                topicId = pending.topicId,
+                                topicTitle = pending.topicTitle,
+                                artifactKind = if (pending.isTranslated) "TRANSLATED" else "ORIGINAL",
                             ),
                         )
                     }
@@ -1178,6 +1277,7 @@ class TelegramCloudManager(
                             sizeBytes = 0L,
                             localPreserved = true,
                             errorReason = "Tradução não concluída; capítulo original preservado localmente.",
+                            artifactKind = "TRANSLATED",
                         ),
                     )
                     return
@@ -1193,6 +1293,7 @@ class TelegramCloudManager(
                             sizeBytes = 0L,
                             localPreserved = true,
                             errorReason = "Imagens traduzidas pré-renderizadas indisponíveis para $chapterTag.",
+                            artifactKind = "TRANSLATED",
                         ),
                     )
                     return
@@ -1213,6 +1314,12 @@ class TelegramCloudManager(
                 )
             }
             TelegramTranslationUploadMode.BOTH -> {
+                val pairKey = manga.id to chapter.id
+                if (translationSucceeded) {
+                    awaitingOriginalForBoth[pairKey] = DeferredBothState()
+                } else {
+                    awaitingOriginalForBoth.remove(pairKey)
+                }
                 uploadChapter(
                     manga = manga,
                     chapter = chapter,
@@ -1230,13 +1337,19 @@ class TelegramCloudManager(
                             sizeBytes = 0L,
                             localPreserved = true,
                             errorReason = "Original enviado; tradução falhou e original foi preservado.",
+                            artifactKind = "TRANSLATED",
                         ),
                     )
                     return
                 }
-                val translatedCbz = buildMaterializedTranslatedCbz(manga, chapter) ?: return
+                val translatedCbz = buildMaterializedTranslatedCbz(manga, chapter)
+                if (translatedCbz == null) {
+                    awaitingOriginalForBoth.remove(pairKey)
+                    return
+                }
                 val uTranslated = UniFile.fromFile(translatedCbz)
                 if (uTranslated == null) {
+                    awaitingOriginalForBoth.remove(pairKey)
                     cleanupStagedFile(translatedCbz)
                     return
                 }
@@ -1299,8 +1412,44 @@ class TelegramCloudManager(
         }
 
         val chatStr = base.chatId.toString()
-        TelegramCloudDestination.findTopicByNormalizedTitle(preferences, chatStr, desiredTitle)?.let { found ->
-            return base.copy(topicId = found.topicId, topicTitle = found.title)
+        when (val match = TelegramCloudDestination.findUniqueTopicByNormalizedTitle(preferences, chatStr, desiredTitle)) {
+            is TelegramCloudDestination.TopicTitleMatchResult.Matched -> {
+                return base.copy(topicId = match.topic.topicId, topicTitle = match.topic.title)
+            }
+            is TelegramCloudDestination.TopicTitleMatchResult.Ambiguous -> {
+                logcat(LogPriority.WARN) {
+                    "Associação automática ambígua para '$desiredTitle' (${match.candidates.size} tópicos candidatos); pause sem fallback para Geral."
+                }
+                return null
+            }
+            is TelegramCloudDestination.TopicTitleMatchResult.NotFound -> Unit
+        }
+
+        // Before creating a duplicate topic, check ready user TDLib session for existing forum topics.
+        val tdTopics = runCatching {
+            Injekt.get<TelegramExtensionManager>().discoverForumTopicsForCloud(base.chatId).getOrNull()
+        }.getOrNull()
+        if (!tdTopics.isNullOrEmpty()) {
+            tdTopics.forEach { ft ->
+                TelegramCloudDestination.recordKnownTopic(
+                    preferences = preferences,
+                    chatId = chatStr,
+                    topicId = ft.forumTopicId.toLong(),
+                    title = ft.title.ifBlank { if (ft.isGeneral) "Geral" else "Tópico #${ft.forumTopicId}" },
+                )
+            }
+            when (val match = TelegramCloudDestination.findUniqueTopicByNormalizedTitle(preferences, chatStr, desiredTitle)) {
+                is TelegramCloudDestination.TopicTitleMatchResult.Matched -> {
+                    return base.copy(topicId = match.topic.topicId, topicTitle = match.topic.title)
+                }
+                is TelegramCloudDestination.TopicTitleMatchResult.Ambiguous -> {
+                    logcat(LogPriority.WARN) {
+                        "Associação automática ambígua após atualizar tópicos para '$desiredTitle'; pause sem fallback."
+                    }
+                    return null
+                }
+                is TelegramCloudDestination.TopicTitleMatchResult.NotFound -> Unit
+            }
         }
 
         val token = normalizedBotToken()
@@ -1313,6 +1462,7 @@ class TelegramCloudManager(
                     chatId = base.chatId,
                     name = desiredTitle,
                     preferences = preferences,
+                    baseUrl = botBaseUrl,
                 ).getOrNull()
                 if (created != null) {
                     return base.copy(topicId = created.topicId, topicTitle = created.title)
@@ -1453,6 +1603,8 @@ class TelegramCloudManager(
                                 allowDeleteLocal = allowDeleteLocal,
                                 isTranslated = isTranslated,
                                 onVerifiedDeleteExtraFile = onVerifiedDeleteExtraFile,
+                                chatId = targetChatId,
+                                topicTitle = destination.topicTitle.orEmpty(),
                             )
                             val doc = (result.content as? TdApi.MessageDocument)?.document?.document
                             val fileId = doc?.id ?: 0
@@ -2497,6 +2649,8 @@ class TelegramCloudManager(
                                     allowDeleteLocal = allowDeleteLocal,
                                     isTranslated = isTranslated,
                                     onVerifiedDeleteExtraFile = onVerifiedDeleteExtraFile,
+                                    chatId = targetChatId,
+                                    topicTitle = destination.topicTitle.orEmpty(),
                                 )
                             } else {
                                 cleanupStagedFile(stagedNovelFile)
@@ -2654,6 +2808,10 @@ class TelegramCloudManager(
                             localPreserved = obj.optBoolean("localPreserved", true),
                             recoverable = obj.optBoolean("recoverable", false),
                             errorReason = obj.optString("errorReason"),
+                            chatId = obj.optString("chatId"),
+                            topicId = obj.optLong("topicId", -1L).takeIf { it > 0L },
+                            topicTitle = obj.optString("topicTitle"),
+                            artifactKind = obj.optString("artifactKind", "ORIGINAL").ifBlank { "ORIGINAL" },
                         ),
                     )
                 }
@@ -2680,7 +2838,11 @@ class TelegramCloudManager(
                         .put("timestamp", r.timestamp)
                         .put("localPreserved", r.localPreserved)
                         .put("recoverable", r.recoverable)
-                        .put("errorReason", redactSecrets(r.errorReason)),
+                        .put("errorReason", redactSecrets(r.errorReason))
+                        .put("chatId", r.chatId)
+                        .put("topicId", r.topicId ?: -1L)
+                        .put("topicTitle", r.topicTitle)
+                        .put("artifactKind", r.artifactKind),
                 )
             }
             preferences.cloudHistoryJson.set(arr.toString())
@@ -2712,7 +2874,7 @@ class TelegramCloudManager(
         return@withContext runCatching {
             val client = Injekt.get<NetworkHelper>().client
             val req = Request.Builder()
-                .url("https://api.telegram.org/bot$botToken/getFile?file_id=$remoteFileId")
+                .url("$botBaseUrl/bot$botToken/getFile?file_id=$remoteFileId")
                 .get()
                 .build()
             client.newCall(req).execute().use { res ->
@@ -2741,7 +2903,7 @@ class TelegramCloudManager(
             return@withContext try {
                 val client = Injekt.get<NetworkHelper>().client
                 val req = Request.Builder()
-                    .url("https://api.telegram.org/bot$clean/getMe")
+                    .url("$botBaseUrl/bot$clean/getMe")
                     .get()
                     .build()
                 client.newCall(req).execute().use { res ->
@@ -2794,7 +2956,7 @@ class TelegramCloudManager(
 
             runCatching {
                 val updatesReq = Request.Builder()
-                    .url("https://api.telegram.org/bot$clean/getUpdates?limit=100")
+                    .url("$botBaseUrl/bot$clean/getUpdates?limit=100")
                     .get()
                     .build()
                 client.newCall(updatesReq).execute().use { res ->
@@ -2822,7 +2984,7 @@ class TelegramCloudManager(
             if (configuredChat.isNotBlank()) {
                 runCatching {
                     val chatReq = Request.Builder()
-                        .url("https://api.telegram.org/bot$clean/getChat?chat_id=$configuredChat")
+                        .url("$botBaseUrl/bot$clean/getChat?chat_id=$configuredChat")
                         .get()
                         .build()
                     client.newCall(chatReq).execute().use { res ->
@@ -2840,24 +3002,31 @@ class TelegramCloudManager(
         }
 
     /**
-     * Discovers forum topics in [rawChatId] using Bot API (`getChat` + `getUpdates`) and TDLib
-     * (`GetForumTopics` when native lib & auth are active), persisting results in `cloudKnownTopicsJson`.
+     * Discovers forum topics in [rawChatId] using authenticated user TDLib session when ready
+     * (full paginated list), falling back honestly to Bot API `getUpdates` partial discovery
+     * and local persisted topics without falsely claiming a forum is empty.
      */
-    suspend fun discoverForumTopics(
+    suspend fun discoverForumTopicsWithStatus(
         rawChatId: String = preferences.chatId.get(),
         rawToken: String = preferences.botToken.get(),
-    ): List<TelegramKnownTopic> = withContext(Dispatchers.IO) {
+    ): TopicDiscoveryResult = withContext(Dispatchers.IO) {
         val cleanChat = rawChatId.trim()
-        val numericChat = cleanChat.toLongOrNull() ?: return@withContext emptyList()
+        val numericChat = cleanChat.toLongOrNull() ?: return@withContext TopicDiscoveryResult(
+            topics = emptyList(),
+            isCompleteList = false,
+            source = TopicDiscoverySource.ERROR,
+            errorMessage = "Chat ID inválido para descoberta de tópicos.",
+        )
         val cleanToken = rawToken.trim().let {
             if (it.startsWith("bot", ignoreCase = true)) it.substring(3).trim() else it
         }
         val client = Injekt.get<NetworkHelper>().client
+        var isForumDetected = preferences.cloudChatIsForum.get()
 
         if (cleanToken.isNotBlank()) {
             runCatching {
                 val chatReq = Request.Builder()
-                    .url("https://api.telegram.org/bot$cleanToken/getChat?chat_id=$cleanChat")
+                    .url("$botBaseUrl/bot$cleanToken/getChat?chat_id=$cleanChat")
                     .get()
                     .build()
                 client.newCall(chatReq).execute().use { res ->
@@ -2865,9 +3034,9 @@ class TelegramCloudManager(
                         val json = JSONObject(res.body.string())
                         if (json.optBoolean("ok")) {
                             val obj = json.optJSONObject("result")
-                            val isForum = obj?.optBoolean("is_forum", false) ?: false
+                            isForumDetected = obj?.optBoolean("is_forum", false) ?: false
                             val title = obj?.optString("title")?.ifBlank { obj.optString("username") }.orEmpty()
-                            preferences.cloudChatIsForum.set(isForum)
+                            preferences.cloudChatIsForum.set(isForumDetected)
                             if (title.isNotBlank()) preferences.cloudChatTitle.set(title)
                         }
                     }
@@ -2875,7 +3044,7 @@ class TelegramCloudManager(
             }
             runCatching {
                 val updatesReq = Request.Builder()
-                    .url("https://api.telegram.org/bot$cleanToken/getUpdates?limit=100")
+                    .url("$botBaseUrl/bot$cleanToken/getUpdates?limit=100")
                     .get()
                     .build()
                 client.newCall(updatesReq).execute().use { res ->
@@ -2890,42 +3059,164 @@ class TelegramCloudManager(
             }
         }
 
-        val activeTd = sharedClient
-        if (activeTd != null && isAuthReady.value) {
-            runCatching {
-                var offsetDate = 0
-                var offsetMsgId = 0L
-                var offsetTopicId = 0
-                repeat(4) {
-                    val res = withTimeoutOrNull(4_000L) {
-                        suspendCancellableCoroutine<TdApi.Object?> { cont ->
-                            activeTd.send(TdApi.GetForumTopics(numericChat, "", offsetDate, offsetMsgId, offsetTopicId, 100)) { obj ->
-                                if (cont.isActive) cont.resume(obj)
-                            }
-                        }
-                    } as? TdApi.ForumTopics ?: return@repeat
-                    val topics = res.topics ?: return@repeat
-                    if (topics.isEmpty()) return@repeat
-                    topics.forEach { ft ->
-                        val info = ft.info ?: return@forEach
-                        val topicId = info.forumTopicId.toLong()
-                        val title = info.name.orEmpty().ifBlank { "Tópico #$topicId" }
-                        TelegramCloudDestination.recordKnownTopic(preferences, numericChat.toString(), topicId, title)
-                    }
-                    if (topics.size < 100 || res.nextOffsetForumTopicId == offsetTopicId) return@repeat
-                    offsetDate = res.nextOffsetDate
-                    offsetMsgId = res.nextOffsetMessageId
-                    offsetTopicId = res.nextOffsetForumTopicId
-                }
+        // User TDLib session (via TelegramExtensionManager) is the only official Telegram client
+        // able to call GetForumTopics and return the full topic list. Bots receive BOT_METHOD_INVALID.
+        val userTdTopics = runCatching {
+            Injekt.get<TelegramExtensionManager>().discoverForumTopicsForCloud(numericChat)
+        }.getOrNull()
+
+        if (userTdTopics != null && userTdTopics.isSuccess) {
+            val summaries = userTdTopics.getOrNull().orEmpty()
+            if (summaries.isNotEmpty()) {
+                isForumDetected = true
+                preferences.cloudChatIsForum.set(true)
             }
+            summaries.forEach { ft ->
+                val topicId = ft.forumTopicId.toLong()
+                val title = ft.title.ifBlank { if (ft.isGeneral) "Geral" else "Tópico #$topicId" }
+                TelegramCloudDestination.recordKnownTopic(preferences, numericChat.toString(), topicId, title)
+            }
+            val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
+            return@withContext TopicDiscoveryResult(
+                topics = knownForChat,
+                isCompleteList = true,
+                source = TopicDiscoverySource.USER_TDLIB_COMPLETE,
+                isForum = isForumDetected,
+            )
         }
 
-        TelegramCloudDestination.loadKnownTopics(preferences).filter { it.chatId == numericChat.toString() }
+        val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
+        val authHint = "A Bot API não lista tópicos antigos automaticamente; exibindo apenas tópicos de eventos recentes e links importados."
+        return@withContext TopicDiscoveryResult(
+            topics = knownForChat,
+            isCompleteList = false,
+            source = TopicDiscoverySource.BOT_API_PARTIAL,
+            isForum = isForumDetected,
+            errorMessage = authHint,
+        )
+    }
+
+    suspend fun discoverForumTopics(
+        rawChatId: String = preferences.chatId.get(),
+        rawToken: String = preferences.botToken.get(),
+    ): List<TelegramKnownTopic> = discoverForumTopicsWithStatus(rawChatId, rawToken).topics
+
+    /**
+     * Read-only connectivity and permission verification (`getMe` + `getChat` + `getChatMember`).
+     * Never posts or uploads any message to the group or General topic.
+     */
+    suspend fun runReadOnlyConnectivityTest(
+        rawToken: String = preferences.botToken.get(),
+        rawChatId: String = preferences.chatId.get(),
+    ): CloudConfigDiagnostic = withContext(Dispatchers.IO) {
+        val steps = mutableListOf<Pair<String, String>>()
+        val cleanToken = rawToken.trim().let {
+            if (it.startsWith("bot", ignoreCase = true)) it.substring(3).trim() else it
+        }
+        val cleanChatId = rawChatId.trim()
+        val client = Injekt.get<NetworkHelper>().client
+
+        val botRes = validateBotToken(cleanToken)
+        if (!botRes.ok) {
+            steps += "getMe" to "Falha: ${botRes.error}"
+            return@withContext CloudConfigDiagnostic(
+                overallOk = false,
+                steps = steps,
+                botValidation = botRes,
+                errorSummary = botRes.error,
+            )
+        }
+        steps += "getMe" to "OK (@${botRes.botUsername.ifBlank { botRes.botName }})"
+
+        if (cleanChatId.isBlank()) {
+            steps += "getChat" to "Chat ID não informado"
+            return@withContext CloudConfigDiagnostic(
+                overallOk = false,
+                steps = steps,
+                botValidation = botRes,
+                errorSummary = "Informe ou detecte um Chat ID.",
+            )
+        }
+
+        var numericChatId = cleanChatId
+        val chatOk = runCatching {
+            val req = Request.Builder()
+                .url("$botBaseUrl/bot$cleanToken/getChat?chat_id=$cleanChatId")
+                .get()
+                .build()
+            client.newCall(req).execute().use { res ->
+                val json = JSONObject(res.body.string())
+                if (res.isSuccessful && json.optBoolean("ok")) {
+                    val chatObj = json.optJSONObject("result")
+                    val resolvedId = chatObj?.optLong("id", 0L) ?: 0L
+                    if (resolvedId != 0L) numericChatId = resolvedId.toString()
+                    val title = chatObj?.optString("title")?.ifBlank { chatObj.optString("username") }.orEmpty()
+                    val isForum = chatObj?.optBoolean("is_forum", false) ?: false
+                    preferences.cloudChatIsForum.set(isForum)
+                    if (title.isNotBlank()) preferences.cloudChatTitle.set(title)
+                    steps += "getChat" to "OK ($numericChatId${if (title.isNotBlank()) " - $title" else ""}${if (isForum) " · Fórum" else ""})"
+                    true
+                } else {
+                    val err = redactSecrets(json.optString("description", "HTTP ${res.code}"))
+                    steps += "getChat" to "Falha: $err"
+                    false
+                }
+            }
+        }.getOrElse { e ->
+            steps += "getChat" to "Falha: ${redactSecrets(e.message)}"
+            false
+        }
+
+        var memberOk = false
+        if (chatOk && botRes.botId > 0L) {
+            memberOk = runCatching {
+                val req = Request.Builder()
+                    .url("$botBaseUrl/bot$cleanToken/getChatMember?chat_id=$numericChatId&user_id=${botRes.botId}")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val json = JSONObject(res.body.string())
+                    if (res.isSuccessful && json.optBoolean("ok")) {
+                        val m = json.optJSONObject("result")
+                        val status = m?.optString("status").orEmpty()
+                        val allowed = status in setOf("administrator", "creator", "member")
+                        val canPost = m == null || !m.has("can_post_messages") || m.optBoolean("can_post_messages", true)
+                        val canTopics = m?.optBoolean("can_manage_topics", status == "creator") ?: false
+                        steps += "getChatMember" to if (allowed && canPost) {
+                            "OK ($status${if (canTopics) ", can_manage_topics" else ""})"
+                        } else {
+                            "Falha: status=$status, can_post_messages=$canPost"
+                        }
+                        allowed && canPost
+                    } else {
+                        val err = redactSecrets(json.optString("description", "HTTP ${res.code}"))
+                        steps += "getChatMember" to "Falha: $err"
+                        false
+                    }
+                }
+            }.getOrElse { e ->
+                steps += "getChatMember" to "Falha: ${redactSecrets(e.message)}"
+                false
+            }
+        } else if (chatOk) {
+            memberOk = true
+        }
+
+        val overallOk = botRes.ok && chatOk && memberOk
+        CloudConfigDiagnostic(
+            overallOk = overallOk,
+            steps = steps,
+            botValidation = botRes,
+            resolvedChatId = numericChatId,
+            errorSummary = if (overallOk) "" else steps.lastOrNull { it.second.startsWith("Falha") }?.second.orEmpty(),
+        )
     }
 
     suspend fun runFullConfigurationDiagnostic(
         rawToken: String = preferences.botToken.get(),
         rawChatId: String = preferences.chatId.get(),
+        targetTopicId: Long? = null,
+        allowGeneralTopic: Boolean = false,
     ): CloudConfigDiagnostic = withContext(Dispatchers.IO) {
         val steps = mutableListOf<Pair<String, String>>()
         val cleanToken = rawToken.trim().let {
@@ -2959,9 +3250,10 @@ class TelegramCloudManager(
         }
 
         var numericChatId = cleanChatId
+        var isForum = false
         val chatOk = runCatching {
             val req = Request.Builder()
-                .url("https://api.telegram.org/bot$cleanToken/getChat?chat_id=$cleanChatId")
+                .url("$botBaseUrl/bot$cleanToken/getChat?chat_id=$cleanChatId")
                 .get()
                 .build()
             client.newCall(req).execute().use { res ->
@@ -2971,7 +3263,7 @@ class TelegramCloudManager(
                     val resolvedId = chatObj?.optLong("id", 0L) ?: 0L
                     if (resolvedId != 0L) numericChatId = resolvedId.toString()
                     val title = chatObj?.optString("title")?.ifBlank { chatObj.optString("username") }.orEmpty()
-                    val isForum = chatObj?.optBoolean("is_forum", false) ?: false
+                    isForum = chatObj?.optBoolean("is_forum", false) ?: false
                     preferences.cloudChatIsForum.set(isForum)
                     if (title.isNotBlank()) preferences.cloudChatTitle.set(title)
                     steps += "getChat" to "OK ($numericChatId${if (title.isNotBlank()) " - $title" else ""}${if (isForum) " · Fórum" else ""})"
@@ -2998,6 +3290,26 @@ class TelegramCloudManager(
             )
         }
 
+        val effectiveTopicId = if (isForum) {
+            targetTopicId ?: TelegramCloudDestination.resolveDestination(preferences)?.topicId?.takeIf { it > 0L }
+        } else {
+            null
+        }
+        if (isForum && (effectiveTopicId == null || (effectiveTopicId == 1L && !allowGeneralTopic))) {
+            val err = "Fórum detectado sem tópico específico selecionado; envie apenas para um tópico escolhido ou confirme Geral explicitamente."
+            steps += "topicGuard" to "Falha: $err"
+            return@withContext CloudConfigDiagnostic(
+                overallOk = false,
+                steps = steps,
+                botValidation = botRes,
+                resolvedChatId = numericChatId,
+                errorSummary = err,
+            )
+        }
+        if (isForum && effectiveTopicId != null) {
+            steps += "topicGuard" to "OK (tópico alvo #$effectiveTopicId)"
+        }
+
         val payloadBytes = "NOX_CLOUD_DIAGNOSTIC_${System.currentTimeMillis()}_OK".encodeToByteArray()
         val expectedSha = MessageDigest.getInstance("SHA-256")
             .digest(payloadBytes)
@@ -3006,11 +3318,15 @@ class TelegramCloudManager(
         var sentMessageId = 0L
         var remoteFileId = ""
         val sendOk = runCatching {
-            val body = MultipartBody.Builder()
+            val bodyBuilder = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("chat_id", numericChatId)
                 .addFormDataPart("disable_notification", "true")
                 .addFormDataPart("caption", "Nox Cloud Check ($expectedSha)")
+            if (isForum && effectiveTopicId != null && effectiveTopicId > 1L) {
+                bodyBuilder.addFormDataPart("message_thread_id", effectiveTopicId.toString())
+            }
+            val body = bodyBuilder
                 .addFormDataPart(
                     "document",
                     "nox_cloud_check.txt",
@@ -3018,7 +3334,7 @@ class TelegramCloudManager(
                 )
                 .build()
             val req = Request.Builder()
-                .url("https://api.telegram.org/bot$cleanToken/sendDocument")
+                .url("$botBaseUrl/bot$cleanToken/sendDocument")
                 .post(body)
                 .build()
             client.newCall(req).execute().use { res ->
@@ -3027,8 +3343,14 @@ class TelegramCloudManager(
                     val msgObj = json.optJSONObject("result")
                     sentMessageId = msgObj?.optLong("message_id", 0L) ?: 0L
                     remoteFileId = msgObj?.optJSONObject("document")?.optString("file_id").orEmpty()
-                    steps += "sendDocument" to "OK (msg=$sentMessageId)"
-                    remoteFileId.isNotBlank()
+                    val observedThread = msgObj?.optLong("message_thread_id", 1L) ?: 1L
+                    if (isForum && effectiveTopicId != null && effectiveTopicId > 1L && observedThread != effectiveTopicId) {
+                        steps += "sendDocument" to "Falha estrita: esperado tópico #$effectiveTopicId, recebido #$observedThread"
+                        false
+                    } else {
+                        steps += "sendDocument" to "OK (msg=$sentMessageId${if (effectiveTopicId != null) ", tópico=#$effectiveTopicId" else ""})"
+                        remoteFileId.isNotBlank()
+                    }
                 } else {
                     val err = redactSecrets(json.optString("description", "HTTP ${res.code}"))
                     steps += "sendDocument" to "Falha: $err"
@@ -3044,7 +3366,7 @@ class TelegramCloudManager(
         val getFileOk = if (sendOk) {
             runCatching {
                 val req = Request.Builder()
-                    .url("https://api.telegram.org/bot$cleanToken/getFile?file_id=$remoteFileId")
+                    .url("$botBaseUrl/bot$cleanToken/getFile?file_id=$remoteFileId")
                     .get()
                     .build()
                 client.newCall(req).execute().use { res ->
@@ -3068,7 +3390,7 @@ class TelegramCloudManager(
         val shaOk = if (getFileOk) {
             runCatching {
                 val req = Request.Builder()
-                    .url("https://api.telegram.org/file/bot$cleanToken/$filePath")
+                    .url("$botBaseUrl/file/bot$cleanToken/$filePath")
                     .get()
                     .build()
                 client.newCall(req).execute().use { res ->
@@ -3094,7 +3416,7 @@ class TelegramCloudManager(
         if (sentMessageId > 0L) {
             runCatching {
                 val delReq = Request.Builder()
-                    .url("https://api.telegram.org/bot$cleanToken/deleteMessage?chat_id=$numericChatId&message_id=$sentMessageId")
+                    .url("$botBaseUrl/bot$cleanToken/deleteMessage?chat_id=$numericChatId&message_id=$sentMessageId")
                     .get()
                     .build()
                 client.newCall(delReq).execute().close()
@@ -3103,6 +3425,12 @@ class TelegramCloudManager(
 
         val overallOk = botRes.ok && chatOk && sendOk && getFileOk && shaOk
         preferences.cloudSetupVerified.set(overallOk)
+        val resolvedTopicTitle = effectiveTopicId?.let { tid ->
+            TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChatId)
+                .firstOrNull { it.topicId == tid }
+                ?.title
+                ?: if (tid == 1L) "Geral" else "Tópico #$tid"
+        }.orEmpty()
         recordTransferHistory(
             CloudTransferRecord(
                 id = "diag_${System.currentTimeMillis()}",
@@ -3113,6 +3441,10 @@ class TelegramCloudManager(
                 localPreserved = true,
                 recoverable = overallOk,
                 errorReason = if (overallOk) "" else steps.lastOrNull()?.second.orEmpty(),
+                chatId = numericChatId,
+                topicId = effectiveTopicId,
+                topicTitle = resolvedTopicTitle,
+                artifactKind = "DIAGNOSTIC",
             ),
         )
 
@@ -3592,9 +3924,25 @@ class TelegramCloudManager(
             updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Cliente Telegram Cloud não autenticado")
             return
         }
-        val destination = TelegramCloudDestination.resolveDestination(preferences, item.mangaId, item.mangaTitle)
+        val syntheticManga = Manga.create().copy(id = item.mangaId, title = item.mangaTitle, url = item.mangaUrl)
+        val syntheticChapter = Chapter.create().copy(id = item.chapterId, name = item.chapterName, url = item.chapterUrl)
+        val fallbackExtHint = if (uFile.isDirectory) {
+            "cbz"
+        } else {
+            detectChapterExtension(uFile.name.orEmpty(), item.chapterUrl).trimStart('.')
+        }
+        val initialIsNovel = fallbackExtHint.equals("epub", true) || fallbackExtHint.equals("txt", true)
+        val destination = resolveOrEnsureDestinationForUpload(
+            manga = syntheticManga,
+            isNovel = initialIsNovel,
+            isTranslated = false,
+        )
         if (destination == null || destination.chatId == 0L) {
-            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Chat ID inválido")
+            updateLocalQueueItemStatus(
+                item.id,
+                "FAILED",
+                errorReason = "Destino/tópico inválido ou ambíguo — selecione manualmente sem fallback silencioso",
+            )
             return
         }
         val targetChatId = destination.chatId
@@ -3662,8 +4010,6 @@ class TelegramCloudManager(
             updateLocalQueueItemStatus(item.id, "UPLOADING")
             val isNovelFile = fileToUpload.extension.equals("epub", true) || fileToUpload.extension.equals("txt", true)
             val textCaption = buildUploadCaption(item.mangaTitle, item.chapterName)
-            val syntheticManga = Manga.create().copy(id = item.mangaId, title = item.mangaTitle, url = item.mangaUrl)
-            val syntheticChapter = Chapter.create().copy(id = item.chapterId, name = item.chapterName, url = item.chapterUrl)
 
             val docInput = TdApi.InputMessageDocument(
                 TdApi.InputFileLocal(fileToUpload.absolutePath),
@@ -3693,6 +4039,8 @@ class TelegramCloudManager(
                     expectedSha256 = sha,
                     queueItemId = item.id,
                     topicId = targetTopicId,
+                    chatId = targetChatId,
+                    topicTitle = destination.topicTitle.orEmpty(),
                 )
                 updateLocalQueueItemStatus(item.id, "VERIFYING")
                 delay(1_200L)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -91,6 +92,7 @@ class TelegramCloudManagerScreen : Screen() {
         val snackbarHostState = remember { SnackbarHostState() }
 
         var mangas by remember { mutableStateOf(cloudManager.getCloudIndex()) }
+        var libraryMangaIds by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
         var searchQuery by remember { mutableStateOf<String?>(null) }
         var isSyncing by remember { mutableStateOf(false) }
         var downloadingManga by remember { mutableStateOf<String?>(null) }
@@ -118,6 +120,12 @@ class TelegramCloudManagerScreen : Screen() {
         LaunchedEffect(Unit) {
             cloudManager.initializeTdlib()
             mangas = cloudManager.getCloudIndex()
+            libraryMangaIds = runCatching {
+                Injekt.get<tachiyomi.domain.manga.interactor.GetLibraryManga>().await()
+                    .associate {
+                        tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(it.manga.title) to it.manga.id
+                    }
+            }.getOrDefault(emptyMap())
         }
 
         Scaffold(
@@ -340,9 +348,18 @@ class TelegramCloudManagerScreen : Screen() {
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
+                                        val resolvedMangaId = remember(manga.title, libraryMangaIds) {
+                                            libraryMangaIds[
+                                                tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(manga.title),
+                                            ] ?: 0L
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
-                                            val workDest = remember(manga.title, workDestinationsVersion) {
-                                                TelegramCloudDestination.findWorkDestination(telegramPrefs, mangaTitle = manga.title)
+                                            val workDest = remember(resolvedMangaId, manga.title, workDestinationsVersion) {
+                                                TelegramCloudDestination.findWorkDestination(
+                                                    telegramPrefs,
+                                                    mangaId = resolvedMangaId,
+                                                    mangaTitle = manga.title,
+                                                )
                                             }
                                             Text(
                                                 text = manga.title,
@@ -367,7 +384,7 @@ class TelegramCloudManagerScreen : Screen() {
                                             )
                                         }
                                         IconButton(
-                                            onClick = { topicTargetWork = 0L to manga.title },
+                                            onClick = { topicTargetWork = resolvedMangaId to manga.title },
                                             enabled = downloadingManga == null && downloadingChapterKey == null,
                                         ) {
                                             Icon(
@@ -632,9 +649,18 @@ class TelegramCloudManagerScreen : Screen() {
                                                 .padding(10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
+                                            val resolvedSeriesId = remember(series.title, libraryMangaIds) {
+                                                libraryMangaIds[
+                                                    tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(series.title),
+                                                ] ?: 0L
+                                            }
                                             Column(modifier = Modifier.weight(1f)) {
-                                                val seriesDest = remember(series.title, workDestinationsVersion) {
-                                                    TelegramCloudDestination.findWorkDestination(telegramPrefs, mangaTitle = series.title)
+                                                val seriesDest = remember(resolvedSeriesId, series.title, workDestinationsVersion) {
+                                                    TelegramCloudDestination.findWorkDestination(
+                                                        telegramPrefs,
+                                                        mangaId = resolvedSeriesId,
+                                                        mangaTitle = series.title,
+                                                    )
                                                 }
                                                 Text(
                                                     text = series.title,
@@ -652,7 +678,7 @@ class TelegramCloudManagerScreen : Screen() {
                                                 )
                                             }
                                             IconButton(
-                                                onClick = { topicTargetWork = 0L to series.title },
+                                                onClick = { topicTargetWork = resolvedSeriesId to series.title },
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.Forum,
@@ -713,10 +739,11 @@ class TelegramCloudManagerScreen : Screen() {
             val existingDest = remember(targetMangaId, targetMangaTitle, workDestinationsVersion) {
                 TelegramCloudDestination.findWorkDestination(telegramPrefs, targetMangaId, targetMangaTitle)
             }
-            val knownTopics = remember(workDestinationsVersion) {
-                TelegramCloudDestination.loadKnownTopics(telegramPrefs)
-            }
             var chatInput by remember(targetWork) { mutableStateOf(existingDest?.chatId.orEmpty()) }
+            val activeChatForTopics = chatInput.trim().ifBlank { telegramPrefs.chatId.get().trim() }
+            val knownTopics = remember(workDestinationsVersion, activeChatForTopics) {
+                TelegramCloudDestination.loadKnownTopicsForChat(telegramPrefs, activeChatForTopics)
+            }
             var topicInput by remember(targetWork) {
                 mutableStateOf(existingDest?.topicId?.toString().orEmpty())
             }
@@ -724,6 +751,7 @@ class TelegramCloudManagerScreen : Screen() {
                 mutableStateOf(existingDest?.topicTitle.orEmpty())
             }
             var topicError by remember(targetWork) { mutableStateOf<String?>(null) }
+            var discoveryNote by remember(targetWork) { mutableStateOf<String?>(null) }
             var creatingTopic by remember(targetWork) { mutableStateOf(false) }
             var discoveringTopics by remember(targetWork) { mutableStateOf(false) }
 
@@ -742,13 +770,19 @@ class TelegramCloudManagerScreen : Screen() {
                             onClick = {
                                 discoveringTopics = true
                                 topicError = null
+                                discoveryNote = null
                                 scope.launch {
                                     val effectiveChat = chatInput.trim().ifBlank { telegramPrefs.chatId.get().trim() }
-                                    val found = cloudManager.discoverForumTopics(rawChatId = effectiveChat)
+                                    val res = cloudManager.discoverForumTopicsWithStatus(rawChatId = effectiveChat)
                                     discoveringTopics = false
                                     workDestinationsVersion++
-                                    if (found.isEmpty()) {
-                                        topicError = "Nenhum tópico encontrado nas atualizações recentes do grupo."
+                                    discoveryNote = when (res.source) {
+                                        eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.USER_TDLIB_COMPLETE ->
+                                            "Lista completa sincronizada via sessão de usuário (${res.topics.size} tópico(s))."
+                                        eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.BOT_API_PARTIAL ->
+                                            "${res.errorMessage} Encontrados até agora: ${res.topics.size}. Cole um link t.me/c/.../ID ou conecte a sessão de usuário."
+                                        eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.ERROR ->
+                                            res.errorMessage
                                     }
                                 }
                             },
@@ -757,6 +791,13 @@ class TelegramCloudManagerScreen : Screen() {
                             Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (discoveringTopics) "Descobrindo tópicos..." else "Descobrir tópicos do fórum")
+                        }
+                        if (!discoveryNote.isNullOrBlank()) {
+                            Text(
+                                text = discoveryNote!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         OutlinedTextField(
                             value = chatInput,
@@ -792,18 +833,36 @@ class TelegramCloudManagerScreen : Screen() {
                         )
                         if (knownTopics.isNotEmpty()) {
                             Text(
-                                text = "Tópicos recentes:",
+                                text = "Tópicos do grupo (${knownTopics.size}):",
                                 style = MaterialTheme.typography.labelMedium,
                             )
-                            knownTopics.take(4).forEach { kt ->
-                                TextButton(
-                                    onClick = {
-                                        chatInput = kt.chatId
-                                        topicInput = kt.topicId.toString()
-                                        topicTitleInput = kt.title
-                                    },
-                                ) {
-                                    Text("#${kt.topicId} • ${kt.title} (${kt.chatId})")
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 160.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                items(knownTopics, key = { "${it.chatId}_${it.topicId}" }) { kt ->
+                                    val isGeneral = kt.topicId == 1L
+                                    TextButton(
+                                        onClick = {
+                                            chatInput = kt.chatId
+                                            topicInput = kt.topicId.toString()
+                                            topicTitleInput = kt.title
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = if (isGeneral) {
+                                                "#1 • ${kt.title} [Geral]"
+                                            } else {
+                                                "#${kt.topicId} • ${kt.title}"
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
                                 }
                             }
                         }
