@@ -127,6 +127,12 @@ object BackupPreferenceSanitizer {
         "pref_custom_accent_hex",
         "nox_showcase_profile_v1",
         "nox_gamification_state_v1",
+        "last_version_code",
+        "sync_service",
+        "extension_installer",
+        "discord_accounts",
+        "disabled_repos",
+        "show_translations",
     )
 
     private val foreignQuarantinedPrefixes = listOf(
@@ -141,6 +147,11 @@ object BackupPreferenceSanitizer {
         "discord_",
         "telegram_",
         "pref_telegram_",
+        "pref_connections_",
+        "pref_discord_rpc_",
+        "pref_mangasync_",
+        "track_token_",
+        "eh_",
         "__APP_STATE_",
     )
 

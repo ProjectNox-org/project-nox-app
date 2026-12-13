@@ -12,10 +12,13 @@ class ExtensionStoreRestorer(
     suspend operator fun invoke(
         backupStore: BackupExtensionStore,
     ) {
+        val cleanUrl = backupStore.indexUrl.trim()
+        if (cleanUrl.isBlank()) return
+        val cleanName = backupStore.name.ifBlank { cleanUrl }
         database.extension_storeQueries.upsert(
-            indexUrl = backupStore.indexUrl,
-            name = backupStore.name,
-            badgeLabel = backupStore.badgeLabel ?: backupStore.name,
+            indexUrl = cleanUrl,
+            name = cleanName,
+            badgeLabel = backupStore.badgeLabel?.takeIf { it.isNotBlank() } ?: cleanName,
             signingKey = backupStore.signingKey,
             contactWebsite = backupStore.contactWebsite,
             contactDiscord = backupStore.contactDiscord,
