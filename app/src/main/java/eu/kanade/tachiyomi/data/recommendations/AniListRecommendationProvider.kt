@@ -6,11 +6,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,13 +29,23 @@ class AniListRecommendationProvider(
         title: String,
         mediaKind: RecommendationMediaKind,
         linkedRemoteId: Long? = null,
+    ): List<RecommendationItem> = fetch(
+        candidateQueries = listOf(title),
+        mediaKind = mediaKind,
+        linkedRemoteId = linkedRemoteId,
+    )
+
+    suspend fun fetch(
+        candidateQueries: List<String>,
+        mediaKind: RecommendationMediaKind,
+        linkedRemoteId: Long? = null,
     ): List<RecommendationItem> = withContext(Dispatchers.IO) {
         val aniMediaType = if (mediaKind == RecommendationMediaKind.ANIME) "ANIME" else "MANGA"
         if (linkedRemoteId != null && linkedRemoteId > 0L) {
             fetchById(linkedRemoteId, aniMediaType)
         } else {
-            val cleanTitle = title.trim()
-            if (cleanTitle.isEmpty()) emptyList() else fetchBySearch(cleanTitle, aniMediaType)
+            val cleanQueries = candidateQueries.map { it.trim() }.filter { it.length >= 2 }.distinct()
+            if (cleanQueries.isEmpty()) emptyList() else fetchBySearch(cleanQueries, mediaKind, aniMediaType)
         }
     }
 
@@ -46,6 +54,8 @@ class AniListRecommendationProvider(
             query Recommendations(${'$'}id: Int!, ${'$'}type: MediaType!) {
               Page {
                 media(id: ${'$'}id, type: ${'$'}type) {
+                  title { romaji english native }
+                  synonyms
                   recommendations(perPage: 20, sort: [RATING_DESC, ID]) {
                     edges {
                       node {
@@ -67,14 +77,28 @@ class AniListRecommendationProvider(
             put("id", id)
             put("type", aniMediaType)
         }
-        return executeGraphQl(query, variables)
+        return parseRecommendations(
+            root = executeRawGraphQl(query, variables),
+            queriesForFilter = null,
+        )
     }
 
-    private fun fetchBySearch(search: String, aniMediaType: String): List<RecommendationItem> {
+    private fun fetchBySearch(
+        queries: List<String>,
+        mediaKind: RecommendationMediaKind,
+        aniMediaType: String,
+    ): List<RecommendationItem> {
+        val formatClause = when (mediaKind) {
+            RecommendationMediaKind.NOVEL -> ", format_in: [NOVEL]"
+            RecommendationMediaKind.MANGA -> ", format_not: NOVEL"
+            RecommendationMediaKind.ANIME -> ""
+        }
         val query = """
             query Recommendations(${'$'}search: String!, ${'$'}type: MediaType!) {
-              Page(perPage: 3) {
-                media(search: ${'$'}search, type: ${'$'}type) {
+              Page(perPage: 10) {
+                media(search: ${'$'}search, type: ${'$'}type$formatClause) {
+                  title { romaji english native }
+                  synonyms
                   recommendations(perPage: 20, sort: [RATING_DESC, ID]) {
                     edges {
                       node {
@@ -92,14 +116,22 @@ class AniListRecommendationProvider(
               }
             }
         """.trimIndent()
-        val variables = buildJsonObject {
-            put("search", search)
-            put("type", aniMediaType)
+
+        for (q in queries.take(3)) {
+            val variables = buildJsonObject {
+                put("search", q)
+                put("type", aniMediaType)
+            }
+            val matches = parseRecommendations(
+                root = executeRawGraphQl(query, variables),
+                queriesForFilter = queries,
+            )
+            if (matches.isNotEmpty()) return matches
         }
-        return executeGraphQl(query, variables)
+        return emptyList()
     }
 
-    private fun executeGraphQl(query: String, variables: JsonObject): List<RecommendationItem> {
+    private fun executeRawGraphQl(query: String, variables: JsonObject): JsonObject {
         val payload = buildJsonObject {
             put("query", query)
             put("variables", variables)
@@ -108,28 +140,56 @@ class AniListRecommendationProvider(
             .url(endpoint)
             .post(payload)
             .build()
-        val root = client.newCall(req).execute().use { resp ->
+        return client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("AniList HTTP ${resp.code}")
             json.decodeFromString<JsonObject>(resp.body.string())
         }
-        val mediaArr = root["data"]?.jsonObject
-            ?.get("Page")?.jsonObject
-            ?.get("media") as? JsonArray
+    }
+
+    private fun parseRecommendations(
+        root: JsonObject,
+        queriesForFilter: List<String>?,
+    ): List<RecommendationItem> {
+        val mediaArr = (((root["data"] as? JsonObject)
+            ?.get("Page") as? JsonObject)
+            ?.get("media") as? JsonArray)
             ?: return emptyList()
+
+        val selectedMedia = if (queriesForFilter == null) {
+            mediaArr.mapNotNull { it as? JsonObject }
+        } else {
+            // Komikku AniListPagingSource post-filter with confident title matching
+            val scored = mediaArr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val titleObj = obj["title"] as? JsonObject
+                val candTitles = buildList {
+                    (titleObj?.get("romaji") as? JsonPrimitive)?.contentOrNull?.let(::add)
+                    (titleObj?.get("english") as? JsonPrimitive)?.contentOrNull?.let(::add)
+                    (titleObj?.get("native") as? JsonPrimitive)?.contentOrNull?.let(::add)
+                    (obj["synonyms"] as? JsonArray)?.forEach { syn ->
+                        (syn as? JsonPrimitive)?.contentOrNull?.let(::add)
+                    }
+                }.filter { it.isNotBlank() }
+                val score = RecommendationTitleMatcher.matchScore(queriesForFilter, candTitles)
+                if (score >= 0.72) obj to score else null
+            }.sortedByDescending { it.second }
+            if (scored.isEmpty()) return emptyList()
+            listOf(scored.first().first)
+        }
 
         val seenUrls = HashSet<String>()
         val out = mutableListOf<RecommendationItem>()
-        for (mediaEl in mediaArr) {
-            val edges = mediaEl.jsonObject["recommendations"]
-                ?.jsonObject?.get("edges") as? JsonArray ?: continue
+        for (mediaObj in selectedMedia) {
+            val edges = (mediaObj["recommendations"] as? JsonObject)
+                ?.get("edges") as? JsonArray ?: continue
             for (edge in edges) {
-                val rec = edge.jsonObject["node"]
-                    ?.jsonObject?.get("mediaRecommendation") as? JsonObject ?: continue
-                val siteUrl = rec["siteUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+                val rec = ((edge as? JsonObject)?.get("node") as? JsonObject)
+                    ?.get("mediaRecommendation") as? JsonObject ?: continue
+                val siteUrl = (rec["siteUrl"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
                 if (!seenUrls.add(siteUrl)) continue
                 val recTitle = extractBestTitle(rec)
                 if (recTitle.isBlank()) continue
-                val cover = rec["coverImage"]?.jsonObject?.get("large")?.jsonPrimitive?.contentOrNull
+                val cover = ((rec["coverImage"] as? JsonObject)?.get("large") as? JsonPrimitive)?.contentOrNull
                 out += RecommendationItem(
                     id = "anilist:$siteUrl",
                     title = recTitle,
@@ -145,12 +205,12 @@ class AniListRecommendationProvider(
 
     private fun extractBestTitle(rec: JsonObject): String {
         val titleObj = rec["title"] as? JsonObject ?: return ""
-        val english = titleObj["english"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        val romaji = titleObj["romaji"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        val native = titleObj["native"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        val synonym = (rec["synonyms"] as? JsonArray)
-            ?.firstOrNull()?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        val isJp = rec["countryOfOrigin"]?.jsonPrimitive?.contentOrNull == "JP"
+        val english = (titleObj["english"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val romaji = (titleObj["romaji"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val native = (titleObj["native"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val synonym = ((rec["synonyms"] as? JsonArray)
+            ?.firstOrNull() as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val isJp = (rec["countryOfOrigin"] as? JsonPrimitive)?.contentOrNull == "JP"
         return when {
             english != null -> english
             isJp && romaji != null -> romaji

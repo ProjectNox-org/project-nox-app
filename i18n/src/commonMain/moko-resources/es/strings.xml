@@ -1626,4 +1626,15 @@
     <string name="import_action_start">Convertir e importar</string>
     <string name="import_in_progress">Convirtiendo e importando…</string>
     <string name="import_result_summary">Se importaron %1$d entradas en %2$d categorías en %3$d ms (errores/avisos: %4$d).</string>
+    <string name="manga_recommendations">Recomendaciones</string>
+    <string name="manga_recommendations_empty">No se encontraron recomendaciones.</string>
+    <string name="rec_screen_title">Recomendaciones</string>
+    <string name="rec_refresh">Actualizar</string>
+    <string name="rec_querying_providers">Consultando AniList, MyAnimeList y MangaUpdates…</string>
+    <string name="rec_retry">Reintentar</string>
+    <string name="rec_saved_badge">Guardado</string>
+    <string name="rec_library_provider">En tu biblioteca</string>
+    <string name="rec_library_category">Similares por género</string>
+    <string name="rec_provider_community">Recomendaciones de la comunidad</string>
+    <string name="rec_provider_similar">Títulos similares</string>
 </resources>

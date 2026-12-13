@@ -50,6 +50,7 @@ import eu.kanade.translation.TranslationManager
 import eu.kanade.translation.TranslationRequestOrigin
 import eu.kanade.translation.model.Translation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.catch
@@ -166,6 +167,7 @@ class MangaViewModel(
     private val recommendationsRepository by lazy {
         eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository()
     }
+    private var recommendationsJob: Job? = null
 
     private data class MergeSnapshot(
         val mangasById: Map<Long, Manga> = emptyMap(),
@@ -489,7 +491,8 @@ class MangaViewModel(
      * relevance. This keeps the screen instant and offline-friendly.
      */
     private fun loadRecommendations(manga: Manga) {
-        viewModelScope.launchIO {
+        recommendationsJob?.cancel()
+        recommendationsJob = viewModelScope.launchIO {
             updateSuccessState { it.copy(isLoadingRecommendations = true) }
 
             val relatedIds = runCatching { mergeManager.computeRelatedIds(manga.id).toSet() }
@@ -533,16 +536,14 @@ class MangaViewModel(
                     .toList()
             }.getOrDefault(emptyList())
 
-            val networkSuggestions = runCatching {
-                fetchSourceSuggestions(manga, relatedIds + librarySuggestions.map { it.id }.toSet())
-            }.getOrDefault(emptyList())
-
-            val recommendations = (groupSuggestions + librarySuggestions + networkSuggestions)
+            val localRecommendations = (groupSuggestions + librarySuggestions)
                 .distinctBy { it.id }
                 .take(RECOMMENDATIONS_LIMIT)
 
-            updateSuccessState {
-                it.copy(recommendations = recommendations)
+            if (localRecommendations.isNotEmpty()) {
+                updateSuccessState {
+                    it.copy(recommendations = localRecommendations)
+                }
             }
 
             val mediaKind = when (targetBucket) {
@@ -550,29 +551,48 @@ class MangaViewModel(
                 "Novel" -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.NOVEL
                 else -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.MANGA
             }
-            val externalResults = runCatching {
-                recommendationsRepository.fetchAll(manga, mediaKind)
-            }.getOrDefault(emptyList())
 
-            val seenTitles = (
-                listOf(manga.title) + recommendations.map { it.title }
-                ).map { tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(it) }
-                .toMutableSet()
-
-            val externalItems = externalResults
-                .flatMap { it.items }
-                .filter { item ->
-                    val norm = tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(item.title)
-                    norm.isNotEmpty() && seenTitles.add(norm)
+            // Launch remote trackers (AniList/MAL/MangaUpdates) IMMEDIATELY in parallel with
+            // secondary local source lookup so fast tracker results stream onto screen right away.
+            supervisorScope {
+                val sourceSuggestionsDeferred = async {
+                    runCatching {
+                        fetchSourceSuggestions(manga, relatedIds + librarySuggestions.map { it.id }.toSet())
+                    }.getOrDefault(emptyList())
                 }
-                .take(16)
+
+                val externalCollector = launch {
+                    val baseExclude = (listOf(manga.title) + localRecommendations.map { it.title })
+                        .map { tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(it) }
+                        .toSet()
+
+                    runCatching {
+                        recommendationsRepository.observeAll(manga, mediaKind).collect { externalResults ->
+                            val seenTitles = baseExclude.toMutableSet()
+                            val externalItems = externalResults
+                                .flatMap { it.items }
+                                .filter { item ->
+                                    val norm = tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(item.title)
+                                    norm.isNotEmpty() && seenTitles.add(norm)
+                                }
+                                .take(16)
+                            updateSuccessState { it.copy(externalRecommendations = externalItems) }
+                        }
+                    }
+                }
+
+                val networkSuggestions = sourceSuggestionsDeferred.await()
+                val combinedLocal = (groupSuggestions + librarySuggestions + networkSuggestions)
+                    .distinctBy { it.id }
+                    .take(RECOMMENDATIONS_LIMIT)
+                updateSuccessState {
+                    it.copy(recommendations = combinedLocal)
+                }
+                externalCollector.join()
+            }
 
             updateSuccessState {
-                it.copy(
-                    recommendations = recommendations,
-                    externalRecommendations = externalItems,
-                    isLoadingRecommendations = false,
-                )
+                it.copy(isLoadingRecommendations = false)
             }
         }
     }

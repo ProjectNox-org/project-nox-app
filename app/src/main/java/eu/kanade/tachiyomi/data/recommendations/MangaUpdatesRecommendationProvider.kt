@@ -6,10 +6,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,32 +34,52 @@ class MangaUpdatesRecommendationProvider(
     suspend fun fetch(
         title: String,
         linkedRemoteId: Long? = null,
+    ): MangaUpdatesSplitResult = fetch(
+        candidateQueries = listOf(title),
+        linkedRemoteId = linkedRemoteId,
+    )
+
+    suspend fun fetch(
+        candidateQueries: List<String>,
+        linkedRemoteId: Long? = null,
     ): MangaUpdatesSplitResult = withContext(Dispatchers.IO) {
         val seriesId = if (linkedRemoteId != null && linkedRemoteId > 0L) {
             linkedRemoteId.toString()
         } else {
-            val clean = title.trim()
-            if (clean.isEmpty()) return@withContext MangaUpdatesSplitResult(emptyList(), emptyList())
-            searchSeriesId(clean) ?: return@withContext MangaUpdatesSplitResult(emptyList(), emptyList())
+            val cleanQueries = candidateQueries.map { it.trim() }.filter { it.length >= 2 }.distinct()
+            if (cleanQueries.isEmpty()) return@withContext MangaUpdatesSplitResult(emptyList(), emptyList())
+            searchSeriesId(cleanQueries) ?: return@withContext MangaUpdatesSplitResult(emptyList(), emptyList())
         }
         fetchBySeriesId(seriesId)
     }
 
-    private fun searchSeriesId(search: String): String? {
+    private fun searchSeriesId(queries: List<String>): String? {
         val url = endpoint.toHttpUrl().newBuilder()
             .addPathSegments("series/search")
             .build()
-        val payload = buildJsonObject {
-            put("search", search)
-            put("stype", "title")
-        }.toString().toRequestBody(JSON_MEDIA_TYPE)
-        val root = client.newCall(Request.Builder().url(url).post(payload).build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("MangaUpdates search HTTP ${resp.code}")
-            json.decodeFromString<JsonObject>(resp.body.string())
+        for (search in queries.take(3)) {
+            val payload = buildJsonObject {
+                put("search", search)
+                put("stype", "title")
+            }.toString().toRequestBody(JSON_MEDIA_TYPE)
+            val root = client.newCall(Request.Builder().url(url).post(payload).build()).execute().use { resp ->
+                if (!resp.isSuccessful) error("MangaUpdates search HTTP ${resp.code}")
+                json.decodeFromString<JsonObject>(resp.body.string())
+            }
+            val results = root["results"] as? JsonArray ?: continue
+            val matched = results.take(5).mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val record = obj["record"] as? JsonObject ?: return@mapNotNull null
+                val candidates = listOfNotNull(
+                    (obj["hit_title"] as? JsonPrimitive)?.contentOrNull,
+                    (record["title"] as? JsonPrimitive)?.contentOrNull,
+                ).filter { it.isNotBlank() }
+                val score = RecommendationTitleMatcher.matchScore(queries, candidates)
+                if (score >= 0.72) (record["series_id"] as? JsonPrimitive)?.contentOrNull to score else null
+            }.maxByOrNull { it.second }?.first
+            if (!matched.isNullOrBlank()) return matched
         }
-        val results = root["results"] as? JsonArray ?: return null
-        val first = results.firstOrNull() as? JsonObject ?: return null
-        return first["record"]?.jsonObject?.get("series_id")?.jsonPrimitive?.contentOrNull
+        return null
     }
 
     private fun fetchBySeriesId(seriesId: String): MangaUpdatesSplitResult {
@@ -93,13 +112,13 @@ class MangaUpdatesRecommendationProvider(
         if (arr == null) return emptyList()
         return arr.mapNotNull { el ->
             val rec = el as? JsonObject ?: return@mapNotNull null
-            val recTitle = rec["series_name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val recTitle = (rec["series_name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
-            val recUrl = rec["series_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val recUrl = (rec["series_url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
-            val cover = rec["series_image"]?.jsonObject
-                ?.get("url")?.jsonObject
-                ?.get("original")?.jsonPrimitive?.contentOrNull
+            val cover = ((rec["series_image"] as? JsonObject)
+                ?.get("url") as? JsonObject)
+                ?.let { (it["original"] as? JsonPrimitive)?.contentOrNull }
             RecommendationItem(
                 id = "$prefix:$recUrl",
                 title = recTitle,

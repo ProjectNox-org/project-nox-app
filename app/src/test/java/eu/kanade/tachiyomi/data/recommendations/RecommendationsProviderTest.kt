@@ -24,6 +24,8 @@ class RecommendationsProviderTest {
                         "Page": {
                           "media": [
                             {
+                              "title": {"romaji": "Sinui Tap", "english": "Tower of God", "native": "신의 탑"},
+                              "synonyms": [],
                               "recommendations": {
                                 "edges": [
                                   {
@@ -46,7 +48,7 @@ class RecommendationsProviderTest {
                     }
                 """.trimIndent()
                 ex.requestURI.path == "/v4/anime" -> """
-                    {"data": [{"mal_id": 52991}]}
+                    {"data": [{"mal_id": 52991, "title": "Sousou no Frieren"}]}
                 """.trimIndent()
                 ex.requestURI.path == "/v4/anime/52991/recommendations" -> """
                     {
@@ -62,7 +64,7 @@ class RecommendationsProviderTest {
                     }
                 """.trimIndent()
                 ex.requestURI.path == "/v1/series/search" -> """
-                    {"results": [{"record": {"series_id": 123456}}]}
+                    {"results": [{"hit_title": "Tower of God", "record": {"series_id": 123456, "title": "Tower of God"}}]}
                 """.trimIndent()
                 ex.requestURI.path == "/v1/series/123456" -> """
                     {

@@ -54,6 +54,8 @@ import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalAnimeSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalNovelSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 
 class RecommendationsScreen(
     private val mangaId: Long,
@@ -87,7 +89,7 @@ class RecommendationsScreen(
                     title = {
                         Column {
                             Text(
-                                text = "Recomendações",
+                                text = stringResource(MR.strings.rec_screen_title),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -110,7 +112,7 @@ class RecommendationsScreen(
                     },
                     actions = {
                         IconButton(onClick = { screenModel.load(forceRefresh = true) }) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Atualizar")
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(MR.strings.rec_refresh))
                         }
                     },
                 )
@@ -135,7 +137,7 @@ class RecommendationsScreen(
                             ) {
                                 CircularProgressIndicator()
                                 Text(
-                                    text = "Consultando AniList, MyAnimeList e MangaUpdates…",
+                                    text = stringResource(MR.strings.rec_querying_providers),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -160,12 +162,12 @@ class RecommendationsScreen(
                                     modifier = Modifier.size(44.dp),
                                 )
                                 Text(
-                                    text = "Nenhuma recomendação encontrada",
+                                    text = stringResource(MR.strings.manga_recommendations_empty),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 TextButton(onClick = { screenModel.load(forceRefresh = true) }) {
-                                    Text("Tentar novamente")
+                                    Text(stringResource(MR.strings.rec_retry))
                                 }
                             }
                         }
@@ -206,13 +208,24 @@ private fun ProviderSection(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                val localizedTitle = when (result.providerId) {
+                    RecommendationsViewModel.PROVIDER_ID_LOCAL -> stringResource(MR.strings.rec_library_provider)
+                    "mu_community" -> "MangaUpdates · ${stringResource(MR.strings.rec_provider_community)}"
+                    "mu_similar" -> "MangaUpdates · ${stringResource(MR.strings.rec_provider_similar)}"
+                    else -> result.providerName
+                }
+                val localizedCategory = when (result.providerId) {
+                    RecommendationsViewModel.PROVIDER_ID_LOCAL -> stringResource(MR.strings.rec_library_category)
+                    "mu_similar" -> stringResource(MR.strings.rec_provider_similar)
+                    else -> stringResource(MR.strings.rec_provider_community)
+                }
                 Text(
-                    text = result.providerName,
+                    text = localizedTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = result.category,
+                    text = localizedCategory,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -248,7 +261,7 @@ private fun ProviderSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                     TextButton(onClick = onRetry) {
-                        Text("Tentar")
+                        Text(stringResource(MR.strings.rec_retry))
                     }
                 }
             }
@@ -286,7 +299,7 @@ private fun ProviderSection(
                                         .padding(4.dp),
                                 ) {
                                     Text(
-                                        text = "Salva",
+                                        text = stringResource(MR.strings.rec_saved_badge),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),

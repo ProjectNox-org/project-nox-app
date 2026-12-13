@@ -1792,6 +1792,17 @@
     <string name="updates_summary_chapters">%1$d capítulos novos</string>
     <string name="updates_summary_series">%1$d obras · %2$s</string>
     <string name="action_see_more">Ver mais</string>
+    <string name="manga_recommendations">Recomendações</string>
+    <string name="manga_recommendations_empty">Nenhuma recomendação encontrada.</string>
+    <string name="rec_screen_title">Recomendações</string>
+    <string name="rec_refresh">Atualizar</string>
+    <string name="rec_querying_providers">Consultando AniList, MyAnimeList e MangaUpdates…</string>
+    <string name="rec_retry">Tentar novamente</string>
+    <string name="rec_saved_badge">Guardada</string>
+    <string name="rec_library_provider">Na sua biblioteca</string>
+    <string name="rec_library_category">Semelhantes por género</string>
+    <string name="rec_provider_community">Recomendações da comunidade</string>
+    <string name="rec_provider_similar">Títulos semelhantes</string>
     <string name="pref_import_other_formats">Importar de outros formatos</string>
     <string name="pref_import_other_formats_summ">Converte e importa backups do Tachimanga, Aidoku, Paperback, Mangayomi, Kotatsu e LNReader</string>
     <string name="import_other_formats_title">Importar de outros formatos</string>

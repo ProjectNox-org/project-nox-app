@@ -1,3 +1,4 @@
+// UI adapted from Komikku (https://github.com/komikku-app/komikku) RelatedMangasRow (Apache-2.0).
 package eu.kanade.presentation.manga.components
 
 import androidx.compose.foundation.background
@@ -11,12 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,8 +38,8 @@ import tachiyomi.presentation.core.i18n.stringResource
 
 /**
  * Horizontal recommendations shelf shown on the details screen (even without favoriting).
- * Combines instant local suggestions with Komikku-ported AniList / MyAnimeList / MangaUpdates
- * recommendations and links to the full multi-provider screen.
+ * Mirrors Komikku's RelatedMangasRow cadence: compact spinner while loading, clean cover cards
+ * without cluttered provider overlays, and "See more" opening the multi-provider screen.
  */
 @Composable
 fun MangaRecommendations(
@@ -83,19 +84,16 @@ fun MangaRecommendations(
                 modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
             )
         } else if (isLoading && isCompletelyEmpty) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = MaterialTheme.padding.medium),
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = MaterialTheme.padding.medium),
+                contentAlignment = Alignment.Center,
             ) {
-                items(4) {
-                    Box(
-                        modifier = Modifier
-                            .width(104.dp)
-                            .height(148.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    )
-                }
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp,
+                )
             }
         } else {
             LazyRow(
@@ -145,21 +143,6 @@ private fun ExternalRecommendationCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(4.dp),
-            ) {
-                Text(
-                    text = item.providerName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                )
-            }
         }
         Text(
             text = item.title,
