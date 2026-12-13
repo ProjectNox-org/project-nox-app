@@ -473,6 +473,18 @@ class MangaViewModel(
                     fetchDetails = needRefreshInfo,
                     fetchChapters = needRefreshChapter,
                 )
+                if (needRefreshInfo && viewModelScope.isActive) {
+                    val refreshed = runCatching { getManga.await(mangaId) }.getOrNull()
+                    if (refreshed != null &&
+                        (
+                            refreshed.description != manga.description ||
+                                refreshed.genre != manga.genre ||
+                                refreshed.ogTitle != manga.ogTitle
+                            )
+                    ) {
+                        loadRecommendations(refreshed)
+                    }
+                }
             }
 
             // Pull latest reading progress from Project Nox cloud if this is our official source

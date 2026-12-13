@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.network.interceptor
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -79,7 +80,7 @@ class CloudflareInterceptor(
 
         var challengeFound = false
         var cloudflareBypassed = false
-        var isWebViewOutdated = false
+        var isRenderProcessGone = false
 
         val origRequestUrl = originalRequest.url.toString()
         val headers = parseHeaders(originalRequest.headers)
@@ -122,6 +123,12 @@ class CloudflareInterceptor(
                             }
                         }
                     }
+
+                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                        isRenderProcessGone = true
+                        latch.countDown()
+                        return true
+                    }
                 }
 
                 webview.loadUrl(origRequestUrl, headers)
@@ -132,10 +139,11 @@ class CloudflareInterceptor(
 
         latch.awaitFor30Seconds()
 
+        // Mihon #4418: prompt outdated WebView toast on the main executor thread (not OkHttp worker thread).
         executor.execute {
             try {
-                if (!cloudflareBypassed) {
-                    isWebViewOutdated = webview?.isOutdated() == true
+                if (!cloudflareBypassed && !isRenderProcessGone && webview?.isOutdated() == true) {
+                    context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
                 }
 
                 webview?.run {
@@ -148,11 +156,6 @@ class CloudflareInterceptor(
 
         // Throw exception if we failed to bypass Cloudflare
         if (!cloudflareBypassed) {
-            // Prompt user to update WebView if it seems too outdated
-            if (isWebViewOutdated) {
-                context.toast(MR.strings.information_webview_outdated, Toast.LENGTH_LONG)
-            }
-
             throw CloudflareBypassException()
         }
     }

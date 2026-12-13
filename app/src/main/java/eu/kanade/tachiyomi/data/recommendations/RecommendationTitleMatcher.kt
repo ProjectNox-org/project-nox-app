@@ -14,22 +14,44 @@ internal object RecommendationTitleMatcher {
     private val nonWordRegex = Regex("[^\\p{L}\\p{N}]+")
     private val whitespaceRegex = Regex("\\s+")
     private val altTitleLineRegex = Regex(
-        """(?im)^(?:alternative(?:\s+titles?)?|t[ií]tulos?\s+alternativos?|also\s+known\s+as|alt\.?\s*titles?|synonyms?|other\s+titles?|original\s+title)\s*[:\-]\s*(.+)$""",
+        """(?im)^(?:alternative(?:\s+titles?)?|t[ií]tulos?\s+alternativos?|nomes?\s+alternativos?|outros?\s+(?:t[ií]tulos?|nomes?)|sin[oô]nimos?|synonyms?|also\s+known\s+as|aka|alt\.?\s*(?:titles?|names?)?|t[ií]tulo\s+original|original\s+title)\s*[:\-]\s*(.+)$""",
+    )
+    private val bracketAliasRegex = Regex("""[\(\[]([^\)\]]{4,90})[\)\]]""")
+    private val nonAliasParentheticalRegex = Regex(
+        """(?i)\b(?:pt-br|portugu[eê]s|english|raw|manga|manhwa|manhua|webtoon|novel|ln|wn|color|full\s*color|uncensored|oficial|official|remake|reboot|\d{4})\b""",
     )
     private val stopWords = setOf(
         "a", "o", "as", "os", "de", "do", "da", "dos", "das", "em", "e",
-        "the", "of", "and", "in", "on", "to", "by", "an",
+        "no", "na", "nos", "nas", "ao", "aos", "um", "uma", "uns", "umas",
+        "por", "para", "com", "sem", "sob", "pelas", "pelos", "pela", "pelo",
+        "the", "of", "and", "in", "on", "to", "by", "an", "for", "from", "with",
         "la", "el", "del", "las", "los",
+    )
+    private val relatedKeywordGenericStopWords = stopWords + setOf(
+        "criado", "criada", "raised", "level", "return", "retorno", "historia", "história",
+        "season", "temporada", "chapter", "capitulo", "capítulo", "volume", "vol",
     )
 
     fun extractCandidateQueries(manga: Manga): List<String> {
         val rawCandidates = linkedSetOf<String>()
         fun addClean(value: String?) {
-            val cleaned = value?.trim().orEmpty()
-            if (cleaned.length >= 2) rawCandidates += cleaned
+            val cleaned = value?.trim()?.trim('"', '\'', '.', '•')?.trim().orEmpty()
+            if (cleaned.length >= 2 && !cleaned.contains("http", ignoreCase = true)) {
+                rawCandidates += cleaned
+            }
         }
         addClean(manga.ogTitle)
         addClean(manga.title)
+
+        // Extract parenthetical/bracketed foreign titles inside title/ogTitle (e.g. "Title (Star-Embracing Swordmaster)")
+        listOf(manga.title, manga.ogTitle).forEach { rawTitle ->
+            bracketAliasRegex.findAll(rawTitle).forEach { m ->
+                val inner = m.groupValues[1].trim()
+                if (inner.length >= 4 && !nonAliasParentheticalRegex.containsMatchIn(inner)) {
+                    addClean(inner)
+                }
+            }
+        }
 
         val desc = manga.description.orEmpty()
         if (desc.isNotBlank()) {
@@ -37,12 +59,38 @@ internal object RecommendationTitleMatcher {
                 val tail = match.groupValues[1]
                 tail.split(';', '|', '/', ',')
                     .map { it.trim() }
-                    .filter { it.length >= 3 && it.length <= 140 }
-                    .take(4)
+                    .filter { it.length in 3..140 }
+                    .take(6)
                     .forEach(::addClean)
             }
         }
         return rawCandidates.toList()
+    }
+
+    /**
+     * Ported & improved from Komikku's `String.stripKeywordForRelatedMangas()`: extracts up to
+     * [maxKeywords] high-signal content words across title & ogTitle so same-source search finds
+     * closely related works even when the work title is localized (e.g. PT-BR).
+     */
+    fun extractRelatedSearchKeywords(manga: Manga, maxKeywords: Int = 3): List<String> {
+        val rawTokens = linkedSetOf<String>()
+        listOf(manga.ogTitle, manga.title).forEach { raw ->
+            val cleaned = nonWordRegex.replace(raw, " ")
+                .replace(whitespaceRegex, " ")
+                .trim()
+            cleaned.split(' ').forEach { token ->
+                val lower = normalize(token)
+                if (lower.length >= 3 &&
+                    lower.any { it.isLetter() } &&
+                    lower !in relatedKeywordGenericStopWords
+                ) {
+                    rawTokens += token.trim()
+                }
+            }
+        }
+        return rawTokens
+            .sortedByDescending { normalize(it).length }
+            .take(maxKeywords)
     }
 
     fun normalize(raw: String): String {

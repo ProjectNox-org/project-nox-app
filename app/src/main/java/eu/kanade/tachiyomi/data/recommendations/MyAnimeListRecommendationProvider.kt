@@ -122,7 +122,7 @@ class MyAnimeListRecommendationProvider(
     companion object {
         const val PROVIDER_ID = "mal"
         const val PROVIDER_NAME = "MyAnimeList"
-        const val CATEGORY_COMMUNITY = "Recomendações da comunidade"
+        const val CATEGORY_COMMUNITY = "community"
         private const val DEFAULT_ENDPOINT = "https://api.jikan.moe/v4/"
     }
 }

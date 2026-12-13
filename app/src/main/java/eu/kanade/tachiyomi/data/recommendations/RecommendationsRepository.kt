@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.recommendations
 import androidx.collection.LruCache
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.CatalogueSource
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -61,9 +62,9 @@ class RecommendationsRepository(
         malId: Long?,
         muId: Long?,
     ): String {
-        val normOg = TitleNormalizer.normalizeForDuplicate(manga.ogTitle)
-        val normTitle = TitleNormalizer.normalizeForDuplicate(manga.title)
-        return "${mediaKind.name}:${manga.id}:${aniListId ?: 0L}:${malId ?: 0L}:${muId ?: 0L}:$normOg:$normTitle"
+        val normQueries = RecommendationTitleMatcher.extractCandidateQueries(manga)
+            .joinToString("|") { RecommendationTitleMatcher.normalize(it) }
+        return "${mediaKind.name}:${manga.id}:${aniListId ?: 0L}:${malId ?: 0L}:${muId ?: 0L}:$normQueries"
     }
 
     fun observeAll(
@@ -88,7 +89,8 @@ class RecommendationsRepository(
         }
 
         val candidateQueries = RecommendationTitleMatcher.extractCandidateQueries(manga)
-        if (candidateQueries.isEmpty() && aniListId == null && malId == null && muId == null) {
+        val relatedKeywords = RecommendationTitleMatcher.extractRelatedSearchKeywords(manga)
+        if (candidateQueries.isEmpty() && relatedKeywords.isEmpty() && aniListId == null && malId == null && muId == null) {
             send(emptyList())
             return@channelFlow
         }
@@ -119,6 +121,7 @@ class RecommendationsRepository(
         fun sortedSnapshot(): List<RecommendationProviderResult> =
             collected.values.sortedWith(
                 compareBy<RecommendationProviderResult> { it.items.isEmpty() }
+                    .thenBy { it.providerId != SOURCE_RELATED_PROVIDER_ID }
                     .thenBy { it.providerName },
             )
 
@@ -130,7 +133,31 @@ class RecommendationsRepository(
                 }
             }
 
+            val sameSource = sourceManager?.get(manga.source) as? CatalogueSource
             val jobs: List<Deferred<Unit>> = listOfNotNull(
+                if (sameSource != null && relatedKeywords.isNotEmpty()) {
+                    async {
+                        val sourceItems = runCatching {
+                            withTimeout(SOURCE_RELATED_TIMEOUT_MS) {
+                                fetchSameSourceRelated(sameSource, manga, relatedKeywords)
+                            }
+                        }.getOrDefault(emptyList())
+                        if (sourceItems.isNotEmpty()) {
+                            updates.send(
+                                listOf(
+                                    RecommendationProviderResult(
+                                        providerId = SOURCE_RELATED_PROVIDER_ID,
+                                        providerName = sameSource.name,
+                                        category = CATEGORY_SOURCE_RELATED,
+                                        items = attachLocalMatches(sourceItems),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
                 async {
                     val res = runCatching {
                         withTimeout(PROVIDER_TIMEOUT_MS) {
@@ -248,7 +275,62 @@ class RecommendationsRepository(
         forceRefresh: Boolean = false,
     ): List<RecommendationProviderResult> = observeAll(manga, mediaKind, forceRefresh).last()
 
+    private suspend fun fetchSameSourceRelated(
+        source: CatalogueSource,
+        anchor: Manga,
+        keywords: List<String>,
+    ): List<RecommendationItem> = coroutineScope {
+        val normSelf = TitleNormalizer.normalizeForDuplicate(anchor.title)
+        val normSelfOg = TitleNormalizer.normalizeForDuplicate(anchor.ogTitle)
+        val filters = runCatching { source.getFilterList() }.getOrElse { emptyList() }.let {
+            if (it is eu.kanade.tachiyomi.source.model.FilterList) it else source.getFilterList()
+        }
+        val hitsByUrl = linkedMapOf<String, Pair<Int, RecommendationItem>>()
+        val perKeyword = keywords.take(3).map { kw ->
+            async {
+                runCatching { source.getSearchManga(1, kw, filters).mangas }.getOrDefault(emptyList())
+            }
+        }.awaitAll()
+
+        perKeyword.forEach { mangas ->
+            val seenInBatch = HashSet<String>()
+            mangas.take(12).forEach { sManga ->
+                val itemUrl = sManga.url.trim()
+                val itemTitle = sManga.title.trim()
+                if (itemUrl.isEmpty() || itemTitle.isEmpty()) return@forEach
+                val normTitle = TitleNormalizer.normalizeForDuplicate(itemTitle)
+                if (itemUrl == anchor.url || normTitle == normSelf || (normSelfOg.isNotEmpty() && normTitle == normSelfOg)) {
+                    return@forEach
+                }
+                if (!seenInBatch.add(itemUrl)) return@forEach
+                val existing = hitsByUrl[itemUrl]
+                val nextCount = (existing?.first ?: 0) + 1
+                val item = existing?.second ?: RecommendationItem(
+                    id = "src:${source.id}:$itemUrl",
+                    title = itemTitle,
+                    coverUrl = sManga.thumbnail_url,
+                    url = itemUrl,
+                    providerName = source.name,
+                    providerCategory = CATEGORY_SOURCE_RELATED,
+                    sourceId = source.id,
+                )
+                hitsByUrl[itemUrl] = nextCount to item
+            }
+        }
+
+        hitsByUrl.values
+            .sortedWith(
+                compareByDescending<Pair<Int, RecommendationItem>> { it.first }
+                    .thenBy { it.second.coverUrl.isNullOrBlank() },
+            )
+            .map { it.second }
+            .take(16)
+    }
+
     companion object {
+        const val SOURCE_RELATED_PROVIDER_ID = "source_related"
+        const val CATEGORY_SOURCE_RELATED = "source_related"
+        private const val SOURCE_RELATED_TIMEOUT_MS = 4_500L
         private const val PROVIDER_TIMEOUT_MS = 5_500L
         private const val HIT_CACHE_TTL_MS = 30L * 60_000L
         private const val EMPTY_CACHE_TTL_MS = 3L * 60_000L

@@ -2,7 +2,9 @@ package eu.kanade.presentation.more.settings.screen.browse.components
 
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Public
@@ -28,7 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import eu.kanade.tachiyomi.R
 import mihon.domain.extension.model.ExtensionStore
 import tachiyomi.i18n.MR
@@ -92,18 +96,11 @@ private fun ExtensionStoresListItem(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val isOfficialNox = remember(store.indexUrl) { isOfficialNoxStore(store) }
-            if (isOfficialNox) {
-                Image(
-                    painter = painterResource(R.drawable.ic_nox_logo_transparent),
-                    contentDescription = store.name,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape),
-                )
-            } else {
-                Icon(imageVector = Icons.AutoMirrored.Outlined.Label, contentDescription = null)
-            }
+            ExtensionRepoIcon(
+                name = store.name,
+                indexUrl = store.indexUrl,
+                iconSize = 28.dp,
+            )
             Text(
                 text = store.name,
                 modifier = Modifier.padding(start = MaterialTheme.padding.medium),
@@ -161,8 +158,63 @@ private val OFFICIAL_NOX_REPO_SLUGS = setOf(
     "novel-extensoes",
 )
 
-internal fun isOfficialNoxStore(store: ExtensionStore): Boolean {
-    val uri = runCatching { Uri.parse(store.indexUrl.trim()) }.getOrNull() ?: return false
+@Composable
+internal fun ExtensionRepoIcon(
+    name: String,
+    indexUrl: String,
+    iconSize: Dp = 28.dp,
+    modifier: Modifier = Modifier,
+) {
+    val isOfficialNox = remember(indexUrl) { isOfficialNoxStoreUrl(indexUrl) }
+    if (isOfficialNox) {
+        Image(
+            painter = painterResource(R.drawable.ic_nox_logo_transparent),
+            contentDescription = null,
+            modifier = modifier
+                .size(iconSize)
+                .clip(CircleShape),
+        )
+    } else {
+        val letter = remember(name, indexUrl) {
+            val clean = name.trim().ifEmpty {
+                runCatching { Uri.parse(indexUrl).host.orEmpty() }.getOrDefault("")
+            }
+            clean.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "R"
+        }
+        val bucket = remember(indexUrl) { kotlin.math.abs(indexUrl.hashCode()) % 3 }
+        val containerColor = when (bucket) {
+            0 -> MaterialTheme.colorScheme.primaryContainer
+            1 -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.tertiaryContainer
+        }
+        val contentColor = when (bucket) {
+            0 -> MaterialTheme.colorScheme.onPrimaryContainer
+            1 -> MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.onTertiaryContainer
+        }
+        Box(
+            modifier = modifier
+                .size(iconSize)
+                .clip(CircleShape)
+                .background(containerColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = letter,
+                color = contentColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = (iconSize.value * 0.46f).sp,
+                lineHeight = (iconSize.value * 0.50f).sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+internal fun isOfficialNoxStore(store: ExtensionStore): Boolean = isOfficialNoxStoreUrl(store.indexUrl)
+
+internal fun isOfficialNoxStoreUrl(indexUrl: String): Boolean {
+    val uri = runCatching { Uri.parse(indexUrl.trim()) }.getOrNull() ?: return false
     if (!uri.scheme.equals("https", ignoreCase = true)) return false
     val host = uri.host?.lowercase() ?: return false
     val segments = uri.pathSegments.orEmpty()

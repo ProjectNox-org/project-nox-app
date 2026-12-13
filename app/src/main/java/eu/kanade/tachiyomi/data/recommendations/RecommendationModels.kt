@@ -18,6 +18,7 @@ data class RecommendationItem(
     val providerName: String,
     val providerCategory: String,
     val localManga: Manga? = null,
+    val sourceId: Long? = null,
 )
 
 @Immutable

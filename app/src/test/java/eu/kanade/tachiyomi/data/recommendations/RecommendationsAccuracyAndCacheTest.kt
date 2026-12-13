@@ -7,8 +7,12 @@ import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeList
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.INovelSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.SManga
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -250,5 +254,101 @@ class RecommendationsAccuracyAndCacheTest {
         val kNovel = repo.buildCacheKey(work, RecommendationMediaKind.NOVEL, null, null, null)
         val kTracked = repo.buildCacheKey(work, RecommendationMediaKind.MANGA, 105398L, null, null)
         assertTrue(setOf(kManga, kNovel, kTracked).size == 3)
+    }
+
+    @Test
+    fun `ToonLivre-style PT-BR title without tracker or favorite yields same-source Komikku keyword matches without unrelated Shoujo`() = runBlocking {
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server = http
+        http.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            val resp = when {
+                path == "/" -> """{"data":{"Page":{"media":[]}}}"""
+                path.endsWith("/manga") -> """{"data":[{"mal_id":102,"title":"Cat Street"}]}"""
+                path.endsWith("/series/search") -> """{"results":[{"hit_title":"As Estrelas Cantam","record":{"series_id":22049930181,"title":"Hoshi wa Utau"}}]}"""
+                path.endsWith("/series/22049930181") -> """{"recommendations":[{"series_name":"Fruits Basket","series_url":"https://mu/fb","series_image":null}],"category_recommendations":[]}"""
+                else -> "{}"
+            }
+            val bytes = resp.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        http.start()
+
+        val anchor = Manga.create().copy(
+            id = 600L,
+            source = 44L,
+            url = "/manga/mestre-espadachim-criado-pelas-estrelas",
+            title = "Mestre Espadachim Criado Pelas Estrelas",
+            favorite = false,
+        )
+        val keywords = RecommendationTitleMatcher.extractRelatedSearchKeywords(anchor)
+        assertTrue(keywords.containsAll(listOf("Espadachim", "Estrelas")))
+
+        val mockToonLivre = mockk<CatalogueSource>(relaxed = true) {
+            every { id } returns 44L
+            every { name } returns "ToonLivre"
+            every { getFilterList() } returns FilterList()
+            coEvery { getSearchManga(1, "Espadachim", any()) } returns MangasPage(
+                mangas = listOf(
+                    SManga.create().apply {
+                        url = anchor.url
+                        title = anchor.title
+                    },
+                    SManga.create().apply {
+                        url = "/manga/o-espadachim-de-nivel-1"
+                        title = "O Espadachim de Nível 1"
+                        thumbnail_url = "https://img.toon/s1.jpg"
+                    },
+                ),
+                hasNextPage = false,
+            )
+            coEvery { getSearchManga(1, "Estrelas", any()) } returns MangasPage(
+                mangas = listOf(
+                    SManga.create().apply {
+                        url = "/manga/o-espadachim-de-nivel-1"
+                        title = "O Espadachim de Nível 1"
+                        thumbnail_url = "https://img.toon/s1.jpg"
+                    },
+                    SManga.create().apply {
+                        url = "/manga/cacador-das-estrelas"
+                        title = "Caçador das Estrelas"
+                        thumbnail_url = "https://img.toon/s2.jpg"
+                    },
+                ),
+                hasNextPage = false,
+            )
+            coEvery { getSearchManga(1, "Mestre", any()) } returns MangasPage(emptyList(), false)
+        }
+
+        val sourceManager = mockk<SourceManager>(relaxed = true) {
+            every { get(44L) } returns mockToonLivre
+            every { getOrStub(44L) } returns mockToonLivre
+        }
+        val getLibraryManga = mockk<GetLibraryManga>(relaxed = true) { coEvery { await() } returns emptyList() }
+        val getTracks = mockk<GetTracks>(relaxed = true) { coEvery { await(any()) } returns emptyList() }
+        val client = OkHttpClient()
+        val netHelper = mockk<NetworkHelper>(relaxed = true) { every { this@mockk.client } returns client }
+        val baseUrl = "http://127.0.0.1:${http.address.port}"
+
+        val repo = RecommendationsRepository(
+            networkHelper = netHelper,
+            trackerManager = mockTrackerManager(),
+            getTracks = getTracks,
+            getLibraryManga = getLibraryManga,
+            sourceManager = sourceManager,
+            aniList = AniListRecommendationProvider(client, endpoint = "$baseUrl/"),
+            myAnimeList = MyAnimeListRecommendationProvider(client, endpoint = "$baseUrl/"),
+            mangaUpdates = MangaUpdatesRecommendationProvider(client, endpoint = "$baseUrl/"),
+        )
+
+        val finalResults = repo.fetchAll(anchor, RecommendationMediaKind.MANGA)
+        val sourceSection = finalResults.firstOrNull { it.providerId == RecommendationsRepository.SOURCE_RELATED_PROVIDER_ID }
+        assertTrue(sourceSection != null && sourceSection.items.size == 2)
+        // Candidate matched by multiple keywords ranks first and preserves sourceId + coverUrl
+        assertEquals("O Espadachim de Nível 1", sourceSection!!.items.first().title)
+        assertEquals(44L, sourceSection.items.first().sourceId)
+        assertFalse(finalResults.flatMap { it.items }.any { it.title in setOf("Fruits Basket", "Mars", "Cat Street") })
     }
 }

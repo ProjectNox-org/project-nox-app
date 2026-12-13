@@ -11,7 +11,9 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.suspendCancellableCoroutine
 import logcat.LogPriority
+import okhttp3.Headers
 import tachiyomi.core.common.util.system.logcat
+import java.util.Locale
 import kotlin.coroutines.resume
 
 object WebViewUtil {
@@ -143,6 +145,28 @@ fun WebView.setUserAgent(userAgent: String) {
         logcat(LogPriority.ERROR, e) { "Failed to set user agent metadata" }
     }
 }
+
+// Adapted from Komikku / Mihon (`WebViewUtil.toWebViewHeaders`, Apache-2.0):
+// strips Chromium unsafe headers and merges case-insensitive spellings so WebView won't fail with net::ERR_INVALID_ARGUMENT.
+fun Headers.toWebViewHeaders(): Map<String, String> {
+    return this
+        .filter { (name, value) -> isRequestHeaderSafe(name, value) }
+        .groupBy(keySelector = { (name, _) -> name.lowercase(Locale.ENGLISH) }) { (_, value) -> value }
+        .mapValues { it.value.getOrNull(0).orEmpty() }
+}
+
+private fun isRequestHeaderSafe(_name: String, _value: String): Boolean {
+    val name = _name.lowercase(Locale.ENGLISH)
+    val value = _value.lowercase(Locale.ENGLISH)
+    if (name in unsafeHeaderNames || name.startsWith("proxy-")) return false
+    if (name == "connection" && value == "upgrade") return false
+    return true
+}
+
+private val unsafeHeaderNames = listOf(
+    "content-length", "host", "trailer", "te", "upgrade", "cookie2", "keep-alive", "transfer-encoding", "set-cookie",
+    "origin",
+)
 
 private const val WEBVIEW_BRAND = "Android WebView"
 private const val CHROMIUM_BRAND = "Chromium"

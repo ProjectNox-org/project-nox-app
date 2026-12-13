@@ -35,6 +35,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,12 +51,18 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.recommendations.RecommendationItem
 import eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind
 import eu.kanade.tachiyomi.data.recommendations.RecommendationProviderResult
+import eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalAnimeSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalNovelSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import kotlinx.coroutines.launch
+import tachiyomi.domain.manga.interactor.NetworkToLocalManga
+import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 class RecommendationsScreen(
     private val mangaId: Long,
@@ -68,18 +75,46 @@ class RecommendationsScreen(
         val navigator = LocalNavigator.currentOrThrow
         val screenModel = rememberScreenModel { RecommendationsViewModel(mangaId, mediaKind) }
         val state by screenModel.state.collectAsState()
+        val scope = rememberCoroutineScope()
 
         val openItem: (RecommendationItem) -> Unit = { item ->
             val local = item.localManga
-            if (local != null) {
-                navigator.push(MangaScreen(local.id, true))
-            } else {
-                val targetScreen = when (mediaKind) {
-                    RecommendationMediaKind.ANIME -> GlobalAnimeSearchScreen(item.title)
-                    RecommendationMediaKind.NOVEL -> GlobalNovelSearchScreen(item.title)
-                    RecommendationMediaKind.MANGA -> GlobalSearchScreen(item.title)
+            val srcId = item.sourceId
+            when {
+                local != null -> navigator.push(MangaScreen(local.id, true))
+                srcId != null && item.url.isNotBlank() && !item.url.startsWith("http") -> {
+                    scope.launch {
+                        val resolved = runCatching {
+                            Injekt.get<NetworkToLocalManga>().invoke(
+                                Manga.create().copy(
+                                    source = srcId,
+                                    url = item.url,
+                                    title = item.title,
+                                    thumbnailUrl = item.coverUrl,
+                                    favorite = false,
+                                ),
+                            )
+                        }.getOrNull()
+                        if (resolved != null) {
+                            navigator.push(MangaScreen(resolved.id, true))
+                        } else {
+                            val targetScreen = when (mediaKind) {
+                                RecommendationMediaKind.ANIME -> GlobalAnimeSearchScreen(item.title)
+                                RecommendationMediaKind.NOVEL -> GlobalNovelSearchScreen(item.title)
+                                RecommendationMediaKind.MANGA -> GlobalSearchScreen(item.title)
+                            }
+                            navigator.push(targetScreen)
+                        }
+                    }
                 }
-                navigator.push(targetScreen)
+                else -> {
+                    val targetScreen = when (mediaKind) {
+                        RecommendationMediaKind.ANIME -> GlobalAnimeSearchScreen(item.title)
+                        RecommendationMediaKind.NOVEL -> GlobalNovelSearchScreen(item.title)
+                        RecommendationMediaKind.MANGA -> GlobalSearchScreen(item.title)
+                    }
+                    navigator.push(targetScreen)
+                }
             }
         }
 
@@ -210,12 +245,14 @@ private fun ProviderSection(
             Column(modifier = Modifier.weight(1f)) {
                 val localizedTitle = when (result.providerId) {
                     RecommendationsViewModel.PROVIDER_ID_LOCAL -> stringResource(MR.strings.rec_library_provider)
+                    RecommendationsRepository.SOURCE_RELATED_PROVIDER_ID -> stringResource(MR.strings.rec_source_related_title, result.providerName)
                     "mu_community" -> "MangaUpdates · ${stringResource(MR.strings.rec_provider_community)}"
                     "mu_similar" -> "MangaUpdates · ${stringResource(MR.strings.rec_provider_similar)}"
                     else -> result.providerName
                 }
                 val localizedCategory = when (result.providerId) {
                     RecommendationsViewModel.PROVIDER_ID_LOCAL -> stringResource(MR.strings.rec_library_category)
+                    RecommendationsRepository.SOURCE_RELATED_PROVIDER_ID -> stringResource(MR.strings.rec_source_related_category)
                     "mu_similar" -> stringResource(MR.strings.rec_provider_similar)
                     else -> stringResource(MR.strings.rec_provider_community)
                 }

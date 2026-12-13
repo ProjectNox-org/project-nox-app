@@ -224,7 +224,7 @@ class AniListRecommendationProvider(
     companion object {
         const val PROVIDER_ID = "anilist"
         const val PROVIDER_NAME = "AniList"
-        const val CATEGORY_COMMUNITY = "Recomendações da comunidade"
+        const val CATEGORY_COMMUNITY = "community"
         private const val DEFAULT_ENDPOINT = "https://graphql.anilist.co/"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }

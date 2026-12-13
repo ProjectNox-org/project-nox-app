@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.more.settings.screen.browse.components.ExtensionRepoIcon
 import mihon.domain.extension.model.RepoFilterOption
 import mihon.domain.extension.model.shortenRepoLabel
 import tachiyomi.i18n.at.ATMR
@@ -105,16 +106,20 @@ fun ExtensionRepoFilterBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
-                leadingIcon = if (isSelected) {
-                    {
+                leadingIcon = {
+                    if (isSelected) {
                         Icon(
                             imageVector = Icons.Outlined.Check,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
+                    } else {
+                        ExtensionRepoIcon(
+                            name = repo.displayName,
+                            indexUrl = repo.indexUrl,
+                            iconSize = 18.dp,
+                        )
                     }
-                } else {
-                    null
                 },
             )
         }

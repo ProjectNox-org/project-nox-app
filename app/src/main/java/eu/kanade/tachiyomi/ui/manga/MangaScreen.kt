@@ -260,15 +260,42 @@ class MangaScreen(
             onRecommendationClick = { navigator.push(MangaScreen(it.id)) },
             onExternalRecommendationClick = { item ->
                 val local = item.localManga
-                if (local != null) {
-                    navigator.push(MangaScreen(local.id, true))
-                } else {
-                    val searchScreen = when {
-                        isAnime -> GlobalAnimeSearchScreen(item.title)
-                        isNovel -> GlobalNovelSearchScreen(item.title)
-                        else -> GlobalSearchScreen(item.title)
+                val srcId = item.sourceId
+                when {
+                    local != null -> navigator.push(MangaScreen(local.id, true))
+                    srcId != null && item.url.isNotBlank() && !item.url.startsWith("http") -> {
+                        scope.launch {
+                            val resolved = runCatching {
+                                Injekt.get<tachiyomi.domain.manga.interactor.NetworkToLocalManga>().invoke(
+                                    tachiyomi.domain.manga.model.Manga.create().copy(
+                                        source = srcId,
+                                        url = item.url,
+                                        title = item.title,
+                                        thumbnailUrl = item.coverUrl,
+                                        favorite = false,
+                                    ),
+                                )
+                            }.getOrNull()
+                            if (resolved != null) {
+                                navigator.push(MangaScreen(resolved.id, true))
+                            } else {
+                                val searchScreen = when {
+                                    isAnime -> GlobalAnimeSearchScreen(item.title)
+                                    isNovel -> GlobalNovelSearchScreen(item.title)
+                                    else -> GlobalSearchScreen(item.title)
+                                }
+                                navigator.push(searchScreen)
+                            }
+                        }
                     }
-                    navigator.push(searchScreen)
+                    else -> {
+                        val searchScreen = when {
+                            isAnime -> GlobalAnimeSearchScreen(item.title)
+                            isNovel -> GlobalNovelSearchScreen(item.title)
+                            else -> GlobalSearchScreen(item.title)
+                        }
+                        navigator.push(searchScreen)
+                    }
                 }
             },
             onSeeAllRecommendationsClick = {

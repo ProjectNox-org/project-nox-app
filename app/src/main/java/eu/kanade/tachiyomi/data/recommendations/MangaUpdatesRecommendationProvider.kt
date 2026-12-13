@@ -132,8 +132,8 @@ class MangaUpdatesRecommendationProvider(
 
     companion object {
         const val PROVIDER_NAME = "MangaUpdates"
-        const val CATEGORY_COMMUNITY = "Recomendações da comunidade"
-        const val CATEGORY_SIMILAR = "Títulos semelhantes"
+        const val CATEGORY_COMMUNITY = "community"
+        const val CATEGORY_SIMILAR = "similar"
         private const val DEFAULT_ENDPOINT = "https://api.mangaupdates.com/v1/"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }

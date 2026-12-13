@@ -331,6 +331,7 @@
     <string name="pref_cutout_short">Mostrar conteúdo na área de recorte da tela</string>
     <string name="information_cloudflare_bypass_failure">Falha ao contornar o Cloudflare</string>
     <string name="information_webview_outdated">Por favor, atualize o aplicativo de WebView para uma melhor compatibilidade</string>
+    <string name="information_webview_crashed">A WebView parou inesperadamente</string>
     <string name="channel_new_chapters">Atualizações de capítulos</string>
     <string name="secure_screen_summary">A tela segura oculta os conteúdos do aplicativo durante a troca de aplicativos e impede capturas de tela</string>
     <string name="pref_category_display">Visualização</string>
@@ -1943,6 +1944,8 @@
     <string name="rec_library_category">Semelhantes por gênero</string>
     <string name="rec_provider_community">Recomendações da comunidade</string>
     <string name="rec_provider_similar">Títulos semelhantes</string>
+    <string name="rec_source_related_title">Mais em %1$s</string>
+    <string name="rec_source_related_category">Títulos relacionados nesta fonte</string>
     <string name="pref_import_other_formats">Importar de outros formatos</string>
     <string name="pref_import_other_formats_summ">Converte e importa backups do Tachimanga, Aidoku, Paperback, Mangayomi, Kotatsu e LNReader</string>
     <string name="import_other_formats_title">Importar de outros formatos</string>
