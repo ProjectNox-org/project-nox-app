@@ -112,7 +112,10 @@ class NetworkHelper(
                 url.host.equals("projectnox.org", ignoreCase = true)
             val isProtectedNoxEndpoint = (path.startsWith("/api/mihon/") && !path.startsWith("/api/mihon/v1/auth/")) ||
                 path.startsWith("/api/media/") ||
-                ((path.startsWith("/media/") || path.startsWith("/midia/")) && projectNoxIncludeMediaAuth?.invoke() == true)
+                (
+                    (path.startsWith("/media/") || path.startsWith("/midia/")) &&
+                        projectNoxIncludeMediaAuth?.invoke() == true
+                    )
             val isSafeNoxApi = isNoxHost && isProtectedNoxEndpoint
             if (!isSafeNoxApi || req.header("Authorization") != null) {
                 return@addInterceptor chain.proceed(req)
