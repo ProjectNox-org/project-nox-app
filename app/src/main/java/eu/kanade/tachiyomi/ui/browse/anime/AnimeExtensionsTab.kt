@@ -38,7 +38,7 @@ fun animeExtensionsTab(
     return TabContent(
         titleRes = MR.strings.label_extensions,
         badgeNumber = state.updates.takeIf { it > 0 },
-        searchEnabled = true,
+        searchEnabled = false,
         actions = listOf(
             AppBar.OverflowAction(
                 title = stringResource(MR.strings.action_filter),
@@ -62,6 +62,7 @@ fun animeExtensionsTab(
                 state = state,
                 contentPadding = contentPadding,
                 searchQuery = state.searchQuery,
+                onChangeSearchQuery = extensionsViewModel::search,
                 onLongClickItem = { extension ->
                     when (extension) {
                         is Extension.Available -> extensionsViewModel.installExtension(extension)

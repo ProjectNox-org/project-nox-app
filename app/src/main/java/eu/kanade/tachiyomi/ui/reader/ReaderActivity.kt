@@ -136,6 +136,7 @@ class ReaderActivity : BaseActivity() {
 
     private val readerPreferences = Injekt.get<ReaderPreferences>()
     private val preferences = Injekt.get<BasePreferences>()
+    private val uiPreferences = Injekt.get<eu.kanade.domain.ui.UiPreferences>()
     private val noxSiteManager by lazy { Injekt.get<NoxSiteAccountManager>() }
 
     lateinit var binding: ReaderActivityBinding
@@ -556,6 +557,10 @@ class ReaderActivity : BaseActivity() {
         val webtoonViewer = state.viewer as? WebtoonViewer
         val autoScrollEnabled = webtoonViewer?.autoScrollEnabled?.collectAsState()?.value
 
+        val layoutStyle by uiPreferences.layoutStyle.collectAsState()
+        androidx.compose.runtime.CompositionLocalProvider(
+            eu.kanade.presentation.layout.LocalAppLayoutStyle provides layoutStyle,
+        ) {
         ReaderAppBars(
             visible = state.menuVisible,
 
@@ -615,6 +620,7 @@ class ReaderActivity : BaseActivity() {
             onToggleAutoScroll = { webtoonViewer?.toggleAutoScroll() },
             onClickSettings = viewModel::openSettingsDialog,
         )
+        }
     }
 
     /**

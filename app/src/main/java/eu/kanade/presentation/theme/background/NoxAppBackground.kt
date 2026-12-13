@@ -384,7 +384,7 @@ private fun NoxCosmicBackground(
                         if (isAmoled) {
                             listOf(Color.Black, Color(0xFF040208), Color.Black)
                         } else {
-                            listOf(Color(0xFF090611), Color(0xFF07050D), Color(0xFF0D0916))
+                            listOf(Color(0xFF140C26), Color(0xFF110A20), Color(0xFF1D1134))
                         }
                     } else {
                         listOf(Color(0xFFFAF8FF), Color(0xFFF3ECFF), Color(0xFFFAF8FF))

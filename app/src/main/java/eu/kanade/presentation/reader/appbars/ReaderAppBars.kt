@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -38,11 +39,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import eu.kanade.domain.ui.model.AppLayoutStyle
+import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
@@ -87,8 +91,29 @@ fun ReaderAppBars(
     onToggleAutoScroll: () -> Unit,
     onClickSettings: () -> Unit,
 ) {
-    val glassBackgroundColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
+    val layoutStyle = LocalAppLayoutStyle.current
+    val pillCornerRadius = when (layoutStyle) {
+        AppLayoutStyle.TADAMI -> 22.dp
+        AppLayoutStyle.KOMIKKU, AppLayoutStyle.MIHON, AppLayoutStyle.YOKAI -> 24.dp
+        AppLayoutStyle.NOX -> 28.dp
+    }
+    val pillShape = RoundedCornerShape(pillCornerRadius)
+    val glassBackgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
     val neonBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val topBarBorder = if (layoutStyle == AppLayoutStyle.TADAMI) {
+        BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                ),
+            ),
+        )
+    } else {
+        BorderStroke(width = 1.dp, color = neonBorderColor)
+    }
 
     Column(modifier = Modifier.fillMaxHeight()) {
         AnimatedVisibility(
@@ -96,27 +121,42 @@ fun ReaderAppBars(
             enter = slideInVertically(readerBarsSlideAnimationSpec) { -it } + fadeIn(readerBarsFadeAnimationSpec),
             exit = slideOutVertically(readerBarsSlideAnimationSpec) { -it } + fadeOut(readerBarsFadeAnimationSpec),
         ) {
-            Surface(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(
-                        width = 0.5.dp,
-                        color = neonBorderColor,
-                    ),
-                color = glassBackgroundColor,
-                tonalElevation = 4.dp,
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                    )
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
             ) {
-                ReaderTopBar(
-                    modifier = Modifier.clickable(onClick = onClickTopAppBar),
-                    mangaTitle = mangaTitle,
-                    chapterTitle = chapterTitle,
-                    navigateUp = navigateUp,
-                    bookmarked = bookmarked,
-                    onToggleBookmarked = onToggleBookmarked,
-                    onOpenInWebView = onOpenInWebView,
-                    onOpenInBrowser = onOpenInBrowser,
-                    onShare = onShare,
-                )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = pillShape,
+                            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                            ambientColor = Color.Black.copy(alpha = 0.55f),
+                        ),
+                    shape = pillShape,
+                    border = topBarBorder,
+                    color = glassBackgroundColor,
+                    tonalElevation = 6.dp,
+                ) {
+                    ReaderTopBar(
+                        modifier = Modifier.fillMaxWidth(),
+                        mangaTitle = mangaTitle,
+                        chapterTitle = chapterTitle,
+                        navigateUp = navigateUp,
+                        onClickTopAppBar = onClickTopAppBar,
+                        bookmarked = bookmarked,
+                        onToggleBookmarked = onToggleBookmarked,
+                        onOpenInWebView = onOpenInWebView,
+                        onOpenInBrowser = onOpenInBrowser,
+                        onShare = onShare,
+                    )
+                }
             }
         }
 
@@ -176,7 +216,10 @@ fun ReaderAppBars(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                    )
                     .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
             ) {
@@ -198,17 +241,14 @@ fun ReaderAppBars(
                         .fillMaxWidth()
                         .shadow(
                             elevation = 16.dp,
-                            shape = RoundedCornerShape(28.dp),
-                            spotColor = Color.Black.copy(alpha = 0.65f),
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = neonBorderColor,
-                            shape = RoundedCornerShape(28.dp),
+                            shape = pillShape,
+                            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                            ambientColor = Color.Black.copy(alpha = 0.55f),
                         ),
-                    shape = RoundedCornerShape(28.dp),
+                    shape = pillShape,
+                    border = topBarBorder,
                     color = glassBackgroundColor,
-                    tonalElevation = 8.dp,
+                    tonalElevation = 6.dp,
                 ) {
                     ReaderBottomBar(
                         modifier = Modifier

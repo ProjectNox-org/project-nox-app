@@ -37,6 +37,7 @@ import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 abstract class SearchViewModel(
@@ -58,6 +59,23 @@ abstract class SearchViewModel(
     protected val disabledSources = sourcePreferences.disabledSources.get()
     protected val pinnedSources = sourcePreferences.pinnedSources.get()
 
+    // Pre-parsed numeric source ID sets & cached lowercase sort keys (Komikku #2065 / #2067)
+    // avoid per-comparison string allocations during concurrent global searches across many sources.
+    protected val disabledSourceIds: Set<Long> = disabledSources.mapNotNull { it.toLongOrNull() }.toHashSet()
+    protected val pinnedSourceIds: Set<Long> = pinnedSources.mapNotNull { it.toLongOrNull() }.toHashSet()
+    private val sortKeyCache = ConcurrentHashMap<Long, Pair<String, String>>()
+
+    protected fun cachedSortKey(source: Source): String {
+        val name = source.name
+        val cached = sortKeyCache[source.id]
+        if (cached != null && cached.first == name) {
+            return cached.second
+        }
+        val key = "${name.lowercase()} (${source.lang})"
+        sortKeyCache[source.id] = name to key
+        return key
+    }
+
     private var lastQuery: String? = null
     private var lastSourceFilter: SourceFilter? = null
 
@@ -66,8 +84,9 @@ abstract class SearchViewModel(
     open val sortComparator = { map: Map<Source, SearchItemResult> ->
         compareBy<Source>(
             { (map[it] as? SearchItemResult.Success)?.isEmpty ?: true },
-            { "${it.id}" !in pinnedSources },
-            { "${it.name.lowercase()} (${it.lang})" },
+            { it.id !in pinnedSourceIds },
+            { cachedSortKey(it) },
+            { it.id },
         )
     }
 
@@ -99,11 +118,12 @@ abstract class SearchViewModel(
                 it !is eu.kanade.tachiyomi.source.INovelSource &&
                     it !is eu.kanade.tachiyomi.animesource.AnimeSource
             }
-            .filter { it.lang in enabledLanguages && "${it.id}" !in disabledSources }
+            .filter { it.lang in enabledLanguages && it.id !in disabledSourceIds }
             .sortedWith(
                 compareBy(
-                    { "${it.id}" !in pinnedSources },
-                    { "${it.name.lowercase()} (${it.lang})" },
+                    { it.id !in pinnedSourceIds },
+                    { cachedSortKey(it) },
+                    { it.id },
                 ),
             )
     }

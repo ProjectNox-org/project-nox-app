@@ -2,6 +2,7 @@ package eu.kanade.presentation.layout
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.domain.ui.model.TabletUiMode
 
 /**
@@ -19,6 +20,59 @@ internal object HomeChromeLayout {
 
     // Enough room for the nav rail icons in landscape.
     const val TABLET_UI_MIN_SCREEN_WIDTH_LANDSCAPE_DP = 600
+
+    const val DEFAULT_SCROLL_HIDE_THRESHOLD_PX = 24f
+    const val DEFAULT_SCROLL_SHOW_THRESHOLD_PX = 16f
+
+    /**
+     * Stateful hysteresis tracker for browser-like scroll-responsive bottom navigation bar
+     * visibility: downward scroll smoothly hides the bar, upward scroll restores it immediately
+     * past a small threshold without reacting to tiny touch jitter.
+     */
+    class HomeBottomBarScrollTracker(
+        private val hideThresholdPx: Float = DEFAULT_SCROLL_HIDE_THRESHOLD_PX,
+        private val showThresholdPx: Float = DEFAULT_SCROLL_SHOW_THRESHOLD_PX,
+    ) {
+        var isVisible: Boolean = true
+            private set
+
+        private var accumulatedDeltaY: Float = 0f
+
+        fun onPreScroll(deltaY: Float): Boolean {
+            if (deltaY in -0.5f..0.5f) return isVisible
+
+            if (deltaY < 0f) {
+                if (accumulatedDeltaY > 0f) accumulatedDeltaY = 0f
+                accumulatedDeltaY += deltaY
+                if (accumulatedDeltaY <= -hideThresholdPx) {
+                    isVisible = false
+                    accumulatedDeltaY = 0f
+                }
+            } else {
+                if (accumulatedDeltaY < 0f) accumulatedDeltaY = 0f
+                accumulatedDeltaY += deltaY
+                if (accumulatedDeltaY >= showThresholdPx) {
+                    isVisible = true
+                    accumulatedDeltaY = 0f
+                }
+            }
+            return isVisible
+        }
+
+        fun onPostScroll(consumedY: Float, availableY: Float): Boolean {
+            // Reached the very top of the scroll container while pulling down/upward: ensure nav bar returns.
+            if (availableY > 1f && consumedY == 0f) {
+                isVisible = true
+                accumulatedDeltaY = 0f
+            }
+            return isVisible
+        }
+
+        fun reset() {
+            isVisible = true
+            accumulatedDeltaY = 0f
+        }
+    }
 
     /** Whether the device gets the tablet UI for its configuration. */
     fun isTabletUi(smallestScreenWidthDp: Int): Boolean {
@@ -48,5 +102,23 @@ internal object HomeChromeLayout {
      */
     fun contentBottomInset(isTablet: Boolean, barBottomPadding: Dp): Dp {
         return if (isTablet) 0.dp else barBottomPadding
+    }
+
+    /**
+     * Inner scroll-list bottom contentPadding needed so the last item can scroll cleanly
+     * above the overlay bottom navigation bar while earlier items pass naturally behind it.
+     */
+    fun floatingOverlayBottomClearance(
+        layoutStyle: AppLayoutStyle,
+        isTablet: Boolean,
+        navBarBottomInset: Dp,
+    ): Dp {
+        if (isTablet) return 0.dp
+        val chromeHeight = when (layoutStyle) {
+            AppLayoutStyle.NOX -> 90.dp
+            AppLayoutStyle.TADAMI -> 86.dp
+            AppLayoutStyle.YOKAI, AppLayoutStyle.KOMIKKU, AppLayoutStyle.MIHON -> 92.dp
+        }
+        return chromeHeight + navBarBottomInset
     }
 }

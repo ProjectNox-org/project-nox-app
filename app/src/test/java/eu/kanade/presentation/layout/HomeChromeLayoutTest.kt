@@ -1,7 +1,10 @@
 package eu.kanade.presentation.layout
 
 import androidx.compose.ui.unit.dp
+import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.domain.ui.model.TabletUiMode
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -45,6 +48,57 @@ class HomeChromeLayoutTest {
     @Test
     fun `tablet reserves nothing at the bottom because the rail is on the side`() {
         HomeChromeLayout.contentBottomInset(isTablet = true, barBottomPadding = 88.dp) shouldBe 0.dp
+        HomeChromeLayout.floatingOverlayBottomClearance(
+            layoutStyle = AppLayoutStyle.NOX,
+            isTablet = true,
+            navBarBottomInset = 24.dp,
+        ) shouldBe 0.dp
+    }
+
+    @Test
+    fun `phone overlay bottom clearance includes pill height margin and gesture bar inset`() {
+        HomeChromeLayout.floatingOverlayBottomClearance(
+            layoutStyle = AppLayoutStyle.NOX,
+            isTablet = false,
+            navBarBottomInset = 24.dp,
+        ) shouldBe 114.dp
+        HomeChromeLayout.floatingOverlayBottomClearance(
+            layoutStyle = AppLayoutStyle.TADAMI,
+            isTablet = false,
+            navBarBottomInset = 24.dp,
+        ) shouldBe 110.dp
+    }
+
+    @Test
+    fun `scroll tracker hides bar on sustained downward scroll and shows on upward scroll`() {
+        val tracker = HomeChromeLayout.HomeBottomBarScrollTracker(
+            hideThresholdPx = 24f,
+            showThresholdPx = 16f,
+        )
+        tracker.isVisible.shouldBeTrue()
+
+        // Minor jitter should not toggle visibility
+        tracker.onPreScroll(-0.3f).shouldBeTrue()
+        tracker.onPreScroll(-10f).shouldBeTrue()
+
+        // Crossing hide threshold hides the bar
+        tracker.onPreScroll(-15f).shouldBeFalse()
+        tracker.isVisible.shouldBeFalse()
+
+        // Small upward bump below threshold keeps it hidden
+        tracker.onPreScroll(8f).shouldBeFalse()
+
+        // Crossing upward threshold reveals it again
+        tracker.onPreScroll(10f).shouldBeTrue()
+
+        // Reaching top of list in onPostScroll restores it immediately
+        tracker.onPreScroll(-30f).shouldBeFalse()
+        tracker.onPostScroll(consumedY = 0f, availableY = 5f).shouldBeTrue()
+
+        // Reset restores initial visible state
+        tracker.onPreScroll(-30f).shouldBeFalse()
+        tracker.reset()
+        tracker.isVisible.shouldBeTrue()
     }
 
     // endregion

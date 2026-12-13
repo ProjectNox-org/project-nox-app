@@ -515,8 +515,8 @@ private fun DiscordPresencePreviewCard(
     val isShielded = suppressedReason == "nsfw_hidden"
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF14111E)),
-        border = BorderStroke(1.dp, Color(0xFF6B4EFF).copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),

@@ -33,7 +33,8 @@ fun Screen.sourcesTab(
 
     return TabContent(
         titleRes = MR.strings.label_sources,
-        searchEnabled = true,
+        // Inline SourcesSearchBox handles filtering; keep top bar free for Global Search & Filters only.
+        searchEnabled = false,
         actions = listOf(
             AppBar.Action(
                 title = stringResource(MR.strings.action_global_search),

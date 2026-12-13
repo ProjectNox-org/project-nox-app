@@ -3,10 +3,15 @@ package eu.kanade.tachiyomi.ui.browse.novel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
@@ -58,7 +63,7 @@ fun novelsTab(
     return TabContent(
         titleRes = MR.strings.label_extensions,
         badgeNumber = state.updates.size.takeIf { it > 0 },
-        searchEnabled = true,
+        searchEnabled = false,
         actions = listOf(
             AppBar.OverflowAction(
                 title = stringResource(MR.strings.action_filter),
@@ -76,6 +81,7 @@ fun novelsTab(
             ),
         ),
         content = { contentPadding, _ ->
+            val layoutDirection = LocalLayoutDirection.current
             PullRefresh(
                 refreshing = state.isRefreshing,
                 onRefresh = { viewModel.refresh() },
@@ -88,49 +94,73 @@ fun novelsTab(
 
                     when {
                         state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
-                        state.isEmpty && state.availableRepos.isEmpty() -> {
-                            val msg = if (!searchQuery.isNullOrBlank()) {
-                                MR.strings.no_results_found
-                            } else {
-                                MR.strings.empty_screen
-                            }
+                        state.isEmpty && state.availableRepos.isEmpty() && searchQuery.isNullOrBlank() -> {
                             EmptyScreen(
-                                stringRes = msg,
+                                stringRes = MR.strings.empty_screen,
                                 modifier = Modifier.padding(contentPadding),
-                                actions = if (searchQuery.isNullOrBlank()) {
-                                    listOf(
-                                        EmptyScreenAction(
-                                            stringRes = MR.strings.extensionStores,
-                                            icon = Icons.Outlined.Settings,
-                                            onClick = { navigator.push(ExtensionStoresScreen()) },
-                                        ),
-                                    )
-                                } else {
-                                    emptyList()
-                                },
+                                actions = listOf(
+                                    EmptyScreenAction(
+                                        stringRes = MR.strings.extensionStores,
+                                        icon = Icons.Outlined.Settings,
+                                        onClick = { navigator.push(ExtensionStoresScreen()) },
+                                    ),
+                                ),
                             )
                         }
                         else -> {
-                            NovelsScreen(
-                                state = state,
-                                contentPadding = contentPadding,
-                                searchQuery = searchQuery,
-                                onInstallExtension = viewModel::installExtension,
-                                onUninstallExtension = viewModel::uninstallExtension,
-                                onUpdateExtension = viewModel::updateExtension,
-                                onSelectRepo = viewModel::selectRepo,
-                                onToggleGroupByRepo = viewModel::toggleGroupByRepo,
-                                onOpenWebView = { plugin ->
-                                    if (plugin.site.isNotBlank()) {
-                                        navigator.push(
-                                            WebViewScreen(
-                                                url = plugin.site,
-                                                initialTitle = plugin.name,
-                                            ),
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        start = contentPadding.calculateStartPadding(layoutDirection),
+                                        top = contentPadding.calculateTopPadding(),
+                                        end = contentPadding.calculateEndPadding(layoutDirection),
+                                    ),
+                            ) {
+                                eu.kanade.presentation.components.SourcesSearchBox(
+                                    searchQuery = searchQuery,
+                                    onChangeSearchQuery = viewModel::search,
+                                    placeholderText = stringResource(MR.strings.action_search_hint),
+                                    modifier = Modifier.padding(
+                                        horizontal = 16.dp,
+                                        vertical = 8.dp,
+                                    ),
+                                )
+                                val listContentPadding = PaddingValues(
+                                    bottom = contentPadding.calculateBottomPadding(),
+                                )
+                                if (state.isEmpty && state.availableRepos.isEmpty()) {
+                                    EmptyScreen(
+                                        stringRes = MR.strings.no_results_found,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(listContentPadding),
+                                    )
+                                } else {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        NovelsScreen(
+                                            state = state,
+                                            contentPadding = listContentPadding,
+                                            searchQuery = searchQuery,
+                                            onInstallExtension = viewModel::installExtension,
+                                            onUninstallExtension = viewModel::uninstallExtension,
+                                            onUpdateExtension = viewModel::updateExtension,
+                                            onSelectRepo = viewModel::selectRepo,
+                                            onToggleGroupByRepo = viewModel::toggleGroupByRepo,
+                                            onOpenWebView = { plugin ->
+                                                if (plugin.site.isNotBlank()) {
+                                                    navigator.push(
+                                                        WebViewScreen(
+                                                            url = plugin.site,
+                                                            initialTitle = plugin.name,
+                                                        ),
+                                                    )
+                                                }
+                                            },
                                         )
                                     }
-                                },
-                            )
+                                }
+                            }
                         }
                     }
 

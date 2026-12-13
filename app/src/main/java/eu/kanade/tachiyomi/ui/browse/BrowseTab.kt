@@ -105,20 +105,9 @@ data object BrowseTab : Tab {
         val sourcesViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel>()
         val animeSourcesViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.anime.AnimeSourcesViewModel>()
         val novelSourcesViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelSourcesViewModel>()
-        val sourcesSearchQuery by remember(sourcesViewModel) {
-            sourcesViewModel.state.map { it.searchQuery }.distinctUntilChanged()
-        }.collectAsState(initial = null)
-        val animeSourcesSearchQuery by remember(animeSourcesViewModel) {
-            animeSourcesViewModel.state.map { it.searchQuery }.distinctUntilChanged()
-        }.collectAsState(initial = null)
-        val novelSourcesSearchQuery by remember(novelSourcesViewModel) {
-            novelSourcesViewModel.state.map { it.searchQuery }.distinctUntilChanged()
-        }.collectAsState(initial = null)
 
         val extensionsViewModel = viewModel<ExtensionsViewModel>()
         val animeExtensionsViewModel = viewModel<AnimeExtensionsViewModel>()
-        val animeExtensionsSearchQuery by animeExtensionsViewModel.searchQuery.collectAsState()
-        val extensionsSearchQuery by extensionsViewModel.searchQuery.collectAsState()
 
         val novelsViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelsViewModel>()
         val feedViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.feed.FeedViewModel>()
@@ -169,7 +158,8 @@ data object BrowseTab : Tab {
                 .updateAppNavigationPresence(browseScreen, isIncognito = isIncognito)
         }
 
-        val nestedScrollConnection = remember {
+        val homeBottomBarScroll = eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection.current
+        val nestedScrollConnection = remember(homeBottomBarScroll) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val delta = available.y
@@ -178,6 +168,16 @@ data object BrowseTab : Tab {
                     } else if (delta > 6f) {
                         isTopContentVisible = true
                     }
+                    homeBottomBarScroll?.onPreScroll(available, source)
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    homeBottomBarScroll?.onPostScroll(consumed, available, source)
                     return Offset.Zero
                 }
             }
@@ -189,8 +189,6 @@ data object BrowseTab : Tab {
             }
         }
 
-        val novelSearchQuery by novelsViewModel.searchQuery.collectAsState()
-
         TabbedScreen(
             title = when (selectedMedia) {
                 "Anime" -> stringResource(MR.strings.browse_media_anime)
@@ -200,31 +198,13 @@ data object BrowseTab : Tab {
             tabs = tabs,
             state = state,
             searchQuery = when (state.currentPage) {
-                0 -> when (selectedMedia) {
-                    "Anime" -> animeSourcesSearchQuery
-                    "Novel" -> novelSourcesSearchQuery
-                    else -> sourcesSearchQuery
-                }
-                1 -> when (selectedMedia) {
-                    "Anime" -> animeExtensionsSearchQuery
-                    "Novel" -> novelSearchQuery
-                    else -> extensionsSearchQuery
-                }
+                // Sources (page 0) and Extensions (page 1) manage their own single inline SourcesSearchBox
+                // below the tabs so typing never mirrors or opens the top bar search.
                 3 -> feedSearchQuery
                 else -> null
             },
             onChangeSearchQuery = { query ->
                 when (state.currentPage) {
-                    0 -> when (selectedMedia) {
-                        "Anime" -> animeSourcesViewModel.search(query)
-                        "Novel" -> novelSourcesViewModel.search(query)
-                        else -> sourcesViewModel.search(query)
-                    }
-                    1 -> when (selectedMedia) {
-                        "Anime" -> animeExtensionsViewModel.search(query)
-                        "Novel" -> novelsViewModel.search(query)
-                        else -> extensionsViewModel.search(query)
-                    }
                     3 -> feedViewModel.search(query)
                 }
             },

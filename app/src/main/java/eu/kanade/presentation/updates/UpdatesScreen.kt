@@ -48,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
@@ -56,6 +57,8 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.MediaFilterChips
+import eu.kanade.presentation.layout.LocalHomeBottomBarPadding
+import eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.MangaBottomActionMenu
@@ -191,7 +194,14 @@ fun UpdateScreen(
         result
     }
 
+    val homeBottomBarScroll = LocalHomeBottomBarScrollConnection.current
+    val homeBottomBarPadding = LocalHomeBottomBarPadding.current
     Scaffold(
+        modifier = if (homeBottomBarScroll != null) {
+            Modifier.nestedScroll(homeBottomBarScroll)
+        } else {
+            Modifier
+        },
         containerColor = if (LocalNoxBackgroundActive.current) {
             androidx.compose.ui.graphics.Color.Transparent
         } else {
@@ -233,7 +243,11 @@ fun UpdateScreen(
     ) { contentPadding ->
         val layoutDirection = LocalLayoutDirection.current
         val listContentPadding = PaddingValues(
-            bottom = contentPadding.calculateBottomPadding(),
+            bottom = if (state.selectionMode) {
+                contentPadding.calculateBottomPadding()
+            } else {
+                maxOf(contentPadding.calculateBottomPadding(), homeBottomBarPadding)
+            },
         )
         Column(
             modifier = Modifier

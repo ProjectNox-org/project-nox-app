@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +66,7 @@ import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.presentation.manga.components.MangaInfoBox
 import eu.kanade.presentation.manga.components.MangaRecommendations
 import eu.kanade.presentation.manga.components.MangaToolbar
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.manga.components.MissingChapterCountListItem
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.presentation.util.formatEpisodeNumber
@@ -459,7 +461,9 @@ private fun MangaScreenSmallImpl(
         onAllChapterSelected(false)
     }
 
+    val bgActive = LocalNoxBackgroundActive.current
     Scaffold(
+        containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             val selectedChapterCount: Int = remember(chapters) {
                 chapters.count { it.selected }
@@ -781,7 +785,9 @@ fun MangaScreenLargeImpl(
         onAllChapterSelected(false)
     }
 
+    val bgActive = LocalNoxBackgroundActive.current
     Scaffold(
+        containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             val selectedChapterCount = remember(chapters) {
                 chapters.count { it.selected }

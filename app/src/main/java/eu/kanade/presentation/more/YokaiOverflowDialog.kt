@@ -12,11 +12,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QueryStats
@@ -53,6 +57,8 @@ fun YokaiOverflowDialog(
     onDownloadedOnlyChange: (Boolean) -> Unit,
     incognitoMode: Boolean,
     onIncognitoModeChange: (Boolean) -> Unit,
+    onClickShowcase: (() -> Unit)? = null,
+    onClickDuplicates: (() -> Unit)? = null,
     onClickDownloadQueue: () -> Unit,
     onClickCategories: () -> Unit,
     onClickStats: () -> Unit,
@@ -74,7 +80,11 @@ fun YokaiOverflowDialog(
                     shape = RoundedCornerShape(24.dp),
                 ),
         ) {
-            Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -128,6 +138,26 @@ fun YokaiOverflowDialog(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                 )
 
+                if (onClickShowcase != null) {
+                    OverflowActionRow(
+                        icon = Icons.Outlined.AccountCircle,
+                        title = stringResource(MR.strings.label_showcase),
+                        onClick = {
+                            onDismissRequest()
+                            onClickShowcase()
+                        },
+                    )
+                }
+                if (onClickDuplicates != null) {
+                    OverflowActionRow(
+                        icon = Icons.Outlined.ContentCopy,
+                        title = "Gerenciar duplicatas",
+                        onClick = {
+                            onDismissRequest()
+                            onClickDuplicates()
+                        },
+                    )
+                }
                 OverflowActionRow(
                     icon = Icons.Outlined.GetApp,
                     title = stringResource(MR.strings.label_download_queue),

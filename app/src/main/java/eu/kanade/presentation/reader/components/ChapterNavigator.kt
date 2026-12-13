@@ -105,8 +105,8 @@ fun ChapterNavigator(
     val isTabletUi = isTabletUi()
     val mainAxisPadding = if (isTabletUi) 24.dp else 8.dp
 
-    // Modern glass surface color
-    val backgroundColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
+    // Modern glass surface color harmonized with top/bottom reader bars
+    val backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
     val buttonColor = IconButtonDefaults.filledIconButtonColors(
         containerColor = backgroundColor,
         disabledContainerColor = backgroundColor.copy(alpha = 0.5f),

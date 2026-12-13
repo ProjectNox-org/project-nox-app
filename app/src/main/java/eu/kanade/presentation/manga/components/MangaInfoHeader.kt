@@ -91,6 +91,7 @@ import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.source.model.SManga
@@ -130,12 +131,18 @@ fun MangaInfoBox(
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     var panoramaCover by remember { mutableStateOf(uiPreferences.panoramaCover.get()) }
 
+    val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
     Box(modifier = modifier) {
         // Backdrop
+        val bottomScrimColor = if (bgActive) {
+            MaterialTheme.colorScheme.background.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.background
+        }
         val backdropGradientColors = listOf(
             Color.Transparent,
-            MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
-            MaterialTheme.colorScheme.background,
+            MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+            bottomScrimColor,
         )
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
@@ -691,7 +698,9 @@ private fun MangaSummary(
                 }
             },
             {
-                val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                val bgActive = LocalNoxBackgroundActive.current
+                val scrimAlpha = if (bgActive) (1f - animProgress * 0.88f).coerceIn(0f, 1f) else 1f
+                val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
                 Box(
                     modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
                     contentAlignment = Alignment.Center,

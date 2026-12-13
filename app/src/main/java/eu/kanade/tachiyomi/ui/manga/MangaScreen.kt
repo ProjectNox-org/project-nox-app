@@ -3,8 +3,10 @@ package eu.kanade.tachiyomi.ui.manga
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,7 +25,10 @@ import coil3.asDrawable
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.presentation.theme.TachiyomiTheme
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.tachiyomi.data.coil.getBestColor
 import eu.kanade.tachiyomi.util.system.getBitmapOrNull
 import tachiyomi.presentation.core.util.collectAsState
@@ -181,53 +186,61 @@ class MangaScreen(
             }
         }
 
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
+        val isAmoled by uiPreferences.themeDarkAmoled.collectAsState()
+        val isDetailBackdropActive = backgroundStyle != AppBackgroundStyle.NONE &&
+            !isAmoled &&
+            !(themeCoverBased && seedColor != null)
+
         TachiyomiTheme(seedColor = seedColor) {
-            MangaScreen(
-                state = successState,
-            snackbarHostState = viewModel.snackbarHostState,
-            nextUpdate = successState.manga.expectedNextUpdate,
-            isTabletUi = isTabletUi(),
-            chapterSwipeStartAction = viewModel.chapterSwipeStartAction,
-            chapterSwipeEndAction = viewModel.chapterSwipeEndAction,
-            navigateUp = navigator::pop,
-            onChapterClicked = { openChapter(context, it, successState.source, isAnime) },
-            onDownloadChapter = viewModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
-            onTranslationChapter = viewModel::runChapterTranslationActions.takeIf { !isNovel && !isAnime && !isLocalReflowableEpub && !isLocalPdf },
-            onAddToLibraryClicked = {
-                if (successState.manga.favorite) {
-                    viewModel.showRemoveFromLibraryDialog()
-                } else {
-                    viewModel.toggleFavorite()
-                }
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            },
-            onWebViewClicked = {
-                openMangaInWebView(
-                    navigator,
-                    viewModel.manga,
-                    viewModel.source,
-                )
-            }.takeIf { isHttpSource },
-            onWebViewLongClicked = {
-                copyMangaUrl(
-                    context,
-                    viewModel.manga,
-                    viewModel.source,
-                )
-            }.takeIf { isHttpSource },
-            onTrackingClicked = {
-                if (!successState.hasLoggedInTrackers) {
-                    navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
-                } else {
-                    viewModel.showTrackDialog()
-                }
-            },
-            onTagSearch = { scope.launch { performGenreSearch(navigator, it, viewModel.source!!, isAnime, isNovel) } },
-            onFilterButtonClicked = viewModel::showSettingsDialog,
-            onRefresh = viewModel::fetchAllFromSource,
-            onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter(), successState.source, isAnime) },
-            onSearch = { query, global -> scope.launch { performSearch(navigator, query, global, isAnime, isNovel) } },
-            onCoverClicked = viewModel::showCoverDialog,
+            CompositionLocalProvider(LocalNoxBackgroundActive provides isDetailBackdropActive) {
+                val detailContent: @Composable () -> Unit = {
+                    MangaScreen(
+                        state = successState,
+                        snackbarHostState = viewModel.snackbarHostState,
+                        nextUpdate = successState.manga.expectedNextUpdate,
+                        isTabletUi = isTabletUi(),
+                        chapterSwipeStartAction = viewModel.chapterSwipeStartAction,
+                        chapterSwipeEndAction = viewModel.chapterSwipeEndAction,
+                        navigateUp = navigator::pop,
+                        onChapterClicked = { openChapter(context, it, successState.source, isAnime) },
+                        onDownloadChapter = viewModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
+                        onTranslationChapter = viewModel::runChapterTranslationActions.takeIf { !isNovel && !isAnime && !isLocalReflowableEpub && !isLocalPdf },
+                        onAddToLibraryClicked = {
+                            if (successState.manga.favorite) {
+                                viewModel.showRemoveFromLibraryDialog()
+                            } else {
+                                viewModel.toggleFavorite()
+                            }
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onWebViewClicked = {
+                            openMangaInWebView(
+                                navigator,
+                                viewModel.manga,
+                                viewModel.source,
+                            )
+                        }.takeIf { isHttpSource },
+                        onWebViewLongClicked = {
+                            copyMangaUrl(
+                                context,
+                                viewModel.manga,
+                                viewModel.source,
+                            )
+                        }.takeIf { isHttpSource },
+                        onTrackingClicked = {
+                            if (!successState.hasLoggedInTrackers) {
+                                navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
+                            } else {
+                                viewModel.showTrackDialog()
+                            }
+                        },
+                        onTagSearch = { scope.launch { performGenreSearch(navigator, it, viewModel.source!!, isAnime, isNovel) } },
+                        onFilterButtonClicked = viewModel::showSettingsDialog,
+                        onRefresh = viewModel::fetchAllFromSource,
+                        onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter(), successState.source, isAnime) },
+                        onSearch = { query, global -> scope.launch { performSearch(navigator, query, global, isAnime, isNovel) } },
+                        onCoverClicked = viewModel::showCoverDialog,
             onShareClicked = { shareManga(context, viewModel.manga, viewModel.source) }.takeIf { isHttpSource },
             onDownloadActionClicked = viewModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
             onTranslateDownloadedClicked = viewModel::translateDownloadedChapters
@@ -302,7 +315,19 @@ class MangaScreen(
             onChapterSelected = viewModel::toggleSelection,
             onAllChapterSelected = viewModel::toggleAllSelection,
             onInvertSelection = viewModel::invertSelection,
-        )
+                    )
+                }
+                if (isDetailBackdropActive) {
+                    NoxAppBackground(
+                        modifier = Modifier.fillMaxSize(),
+                        animationsOverride = false,
+                    ) {
+                        detailContent()
+                    }
+                } else {
+                    detailContent()
+                }
+            }
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }
 

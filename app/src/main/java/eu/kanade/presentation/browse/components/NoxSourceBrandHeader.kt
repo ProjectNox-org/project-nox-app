@@ -140,15 +140,15 @@ fun NoxSourceBrandHeader(
         label = "nox_header_xp_progress",
     )
 
-    val cardBase = if (isDark) Color(0xFF0E091A) else Color(0xFFF5F0FF)
-    val overlayStart = if (isDark) Color(0xFF0E091A).copy(alpha = 0.86f) else Color(0xFFF8F5FF).copy(alpha = 0.90f)
-    val overlayMid = if (isDark) Color(0xFF1E1136).copy(alpha = 0.74f) else Color(0xFFEDE9FE).copy(alpha = 0.82f)
-    val overlayEnd = if (isDark) Color(0xFF0E091A).copy(alpha = 0.88f) else Color(0xFFF5F0FF).copy(alpha = 0.92f)
-    val titleColor = if (isDark) Color.White else Color(0xFF1E1038)
-    val subColor = if (isDark) Color(0xFFE9D5FF) else Color(0xFF4C1D95)
+    val cardBase = MaterialTheme.colorScheme.surfaceContainerLow
+    val overlayStart = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (isDark) 0.86f else 0.90f)
+    val overlayMid = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.74f else 0.82f)
+    val overlayEnd = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (isDark) 0.88f else 0.92f)
+    val titleColor = MaterialTheme.colorScheme.onSurface
+    val subColor = MaterialTheme.colorScheme.onSurfaceVariant
     val goldColor = if (isDark) NoxGoldDark else NoxGoldLight
-    val pillBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF6D28D9).copy(alpha = 0.10f)
-    val pillBorder = if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFF7C3AED).copy(alpha = 0.28f)
+    val pillBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.85f)
+    val pillBorder = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.34f else 0.28f)
 
     val bannerRequest = remember(session?.bannerUrl, context) {
         session?.bannerUrl?.takeIf { it.isNotBlank() }?.let { rawUrl ->
@@ -182,10 +182,8 @@ fun NoxSourceBrandHeader(
         shadowElevation = if (isExpanded) 2.dp else 0.dp,
         color = if (isExpanded) {
             cardBase
-        } else if (isDark) {
-            Color(0xFF14111D).copy(alpha = 0.72f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.80f else 0.96f)
         },
     ) {
         Box(

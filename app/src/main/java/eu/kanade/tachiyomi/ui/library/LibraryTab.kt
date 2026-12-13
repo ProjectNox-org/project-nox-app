@@ -134,7 +134,8 @@ data object LibraryTab : Tab {
             }
         }
 
-        val nestedScrollConnection = remember {
+        val homeBottomBarScroll = eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection.current
+        val nestedScrollConnection = remember(homeBottomBarScroll) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val delta = available.y
@@ -143,6 +144,16 @@ data object LibraryTab : Tab {
                     } else if (delta > 6f) {
                         isMediaSelectorVisible = true
                     }
+                    homeBottomBarScroll?.onPreScroll(available, source)
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    homeBottomBarScroll?.onPostScroll(consumed, available, source)
                     return Offset.Zero
                 }
             }

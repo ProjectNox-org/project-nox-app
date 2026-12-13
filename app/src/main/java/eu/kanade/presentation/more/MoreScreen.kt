@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
@@ -38,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
+import eu.kanade.presentation.layout.LocalHomeBottomBarPadding
+import eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
@@ -93,10 +96,19 @@ fun MoreScreen(
         }
     }
 
+    val homeBottomBarScroll = LocalHomeBottomBarScrollConnection.current
+    val homeBottomBarPadding = LocalHomeBottomBarPadding.current
     Scaffold(
+        modifier = if (homeBottomBarScroll != null) {
+            Modifier.nestedScroll(homeBottomBarScroll)
+        } else {
+            Modifier
+        },
         containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
-        val extraBottomPadding = PaddingValues(bottom = 88.dp)
+        val extraBottomPadding = PaddingValues(
+            bottom = if (homeBottomBarPadding > 0.dp) homeBottomBarPadding else 16.dp,
+        )
         ScrollbarLazyColumn(
             contentPadding = contentPadding + extraBottomPadding,
         ) {

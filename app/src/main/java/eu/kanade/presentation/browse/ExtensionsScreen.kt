@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -48,6 +52,7 @@ import eu.kanade.presentation.browse.components.BaseBrowseItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
 import eu.kanade.presentation.browse.components.ExtensionRepoFilterBar
 import eu.kanade.presentation.browse.components.formatCompactRepoOriginLabel
+import eu.kanade.presentation.components.SourcesSearchBox
 import eu.kanade.presentation.components.WarningBanner
 import eu.kanade.presentation.manga.components.DotSeparatorNoSpaceText
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
@@ -94,8 +99,10 @@ fun ExtensionScreen(
     onRefresh: () -> Unit,
     onSelectRepo: (String?) -> Unit = {},
     onToggleGroupByRepo: () -> Unit = {},
+    onChangeSearchQuery: ((String?) -> Unit)? = null,
 ) {
     val navigator = LocalNavigator.currentOrThrow
+    val layoutDirection = LocalLayoutDirection.current
 
     PullRefresh(
         refreshing = state.isRefreshing,
@@ -104,45 +111,71 @@ fun ExtensionScreen(
     ) {
         when {
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
-            state.isEmpty && state.availableRepos.isEmpty() -> {
-                val msg = if (!searchQuery.isNullOrBlank()) {
-                    MR.strings.no_results_found
-                } else {
-                    MR.strings.empty_screen
-                }
+            state.isEmpty && state.availableRepos.isEmpty() && searchQuery.isNullOrBlank() -> {
                 EmptyScreen(
-                    stringRes = msg,
+                    stringRes = MR.strings.empty_screen,
                     modifier = Modifier.padding(contentPadding),
-                    actions = if (searchQuery.isNullOrBlank()) {
-                        listOf(
-                            EmptyScreenAction(
-                                stringRes = MR.strings.extensionStores,
-                                icon = Icons.Outlined.Settings,
-                                onClick = { navigator.push(ExtensionStoresScreen()) },
-                            ),
-                        )
-                    } else {
-                        emptyList()
-                    },
+                    actions = listOf(
+                        EmptyScreenAction(
+                            stringRes = MR.strings.extensionStores,
+                            icon = Icons.Outlined.Settings,
+                            onClick = { navigator.push(ExtensionStoresScreen()) },
+                        ),
+                    ),
                 )
             }
             else -> {
-                ExtensionContent(
-                    state = state,
-                    contentPadding = contentPadding,
-                    searchQuery = searchQuery,
-                    onLongClickItem = onLongClickItem,
-                    onClickItemCancel = onClickItemCancel,
-                    onOpenWebView = onOpenWebView,
-                    onInstallExtension = onInstallExtension,
-                    onUninstallExtension = onUninstallExtension,
-                    onUpdateExtension = onUpdateExtension,
-                    onTrustExtension = onTrustExtension,
-                    onOpenExtension = onOpenExtension,
-                    onClickUpdateAll = onClickUpdateAll,
-                    onSelectRepo = onSelectRepo,
-                    onToggleGroupByRepo = onToggleGroupByRepo,
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = contentPadding.calculateStartPadding(layoutDirection),
+                            top = contentPadding.calculateTopPadding(),
+                            end = contentPadding.calculateEndPadding(layoutDirection),
+                        ),
+                ) {
+                    if (onChangeSearchQuery != null) {
+                        SourcesSearchBox(
+                            searchQuery = searchQuery,
+                            onChangeSearchQuery = onChangeSearchQuery,
+                            placeholderText = stringResource(MR.strings.action_search_hint),
+                            modifier = Modifier.padding(
+                                horizontal = MaterialTheme.padding.medium,
+                                vertical = MaterialTheme.padding.small,
+                            ),
+                        )
+                    }
+                    val listContentPadding = PaddingValues(
+                        bottom = contentPadding.calculateBottomPadding(),
+                    )
+                    if (state.isEmpty && state.availableRepos.isEmpty()) {
+                        EmptyScreen(
+                            stringRes = MR.strings.no_results_found,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(listContentPadding),
+                        )
+                    } else {
+                        Box(modifier = Modifier.weight(1f)) {
+                            ExtensionContent(
+                                state = state,
+                                contentPadding = listContentPadding,
+                                searchQuery = searchQuery,
+                                onLongClickItem = onLongClickItem,
+                                onClickItemCancel = onClickItemCancel,
+                                onOpenWebView = onOpenWebView,
+                                onInstallExtension = onInstallExtension,
+                                onUninstallExtension = onUninstallExtension,
+                                onUpdateExtension = onUpdateExtension,
+                                onTrustExtension = onTrustExtension,
+                                onOpenExtension = onOpenExtension,
+                                onClickUpdateAll = onClickUpdateAll,
+                                onSelectRepo = onSelectRepo,
+                                onToggleGroupByRepo = onToggleGroupByRepo,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

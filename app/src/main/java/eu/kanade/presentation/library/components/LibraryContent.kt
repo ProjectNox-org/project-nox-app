@@ -92,10 +92,17 @@ fun LibraryContent(
                 }
             },
         ) {
+            val listBottomPadding = maxOf(
+                contentPadding.calculateBottomPadding(),
+                if (selection.isEmpty()) {
+                    eu.kanade.presentation.layout.LocalHomeBottomBarPadding.current
+                } else {
+                    0.dp
+                },
+            )
             LibraryPager(
                 state = pagerState,
-                // HomeScreen reserves the bottom bar height, so only the tab's own padding is used.
-                contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                contentPadding = PaddingValues(bottom = listBottomPadding),
                 hasActiveFilters = hasActiveFilters,
                 hasCustomCategories = hasCustomCategories,
                 selection = selection,

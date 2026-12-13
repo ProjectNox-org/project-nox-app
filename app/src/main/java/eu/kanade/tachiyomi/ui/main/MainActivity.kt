@@ -244,8 +244,9 @@ class MainActivity : BaseActivity() {
                             modifier = Modifier.align(Alignment.TopCenter),
                         )
 
-                        // Draw navigation bar scrim when needed
-                        if (remember { isNavigationBarNeedsScrim() }) {
+                        // Draw navigation bar scrim when needed, except behind HomeScreen's floating bottom pill.
+                        val currentItem = navigator.lastItem
+                        if (remember { isNavigationBarNeedsScrim() } && currentItem !is HomeScreen) {
                             Spacer(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)

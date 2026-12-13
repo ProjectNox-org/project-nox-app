@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.tooling.preview.PreviewParameter
@@ -34,6 +35,8 @@ import eu.kanade.presentation.components.MediaFilterChips
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.history.components.HistoryItem
+import eu.kanade.presentation.layout.LocalHomeBottomBarPadding
+import eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
@@ -107,7 +110,14 @@ fun HistoryScreen(
     }
 
     val openYokaiOverflow = LocalOpenYokaiOverflow.current
+    val homeBottomBarScroll = LocalHomeBottomBarScrollConnection.current
+    val homeBottomBarPadding = LocalHomeBottomBarPadding.current
     Scaffold(
+        modifier = if (homeBottomBarScroll != null) {
+            Modifier.nestedScroll(homeBottomBarScroll)
+        } else {
+            Modifier
+        },
         containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             SearchToolbar(
@@ -147,7 +157,7 @@ fun HistoryScreen(
     ) { contentPadding ->
         val layoutDirection = LocalLayoutDirection.current
         val listContentPadding = PaddingValues(
-            bottom = contentPadding.calculateBottomPadding(),
+            bottom = maxOf(contentPadding.calculateBottomPadding(), homeBottomBarPadding),
         )
         Column(
             modifier = Modifier

@@ -201,15 +201,15 @@ fun TabbedScreen(
                 }
             }
 
+            val homeBottomPadding = eu.kanade.presentation.layout.LocalHomeBottomBarPadding.current
+            val resolvedBottomPadding = maxOf(contentPadding.calculateBottomPadding(), homeBottomPadding)
             HorizontalPager(
                 modifier = Modifier.fillMaxSize(),
                 state = state,
                 verticalAlignment = Alignment.Top,
             ) { page ->
                 tabs[page].content(
-                    // HomeScreen's bottom bar (banner + navigation bar) is already reserved by the
-                    // parent content padding, so no extra fixed offset is needed here.
-                    PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                    PaddingValues(bottom = resolvedBottomPadding),
                     snackbarHostState,
                 )
             }

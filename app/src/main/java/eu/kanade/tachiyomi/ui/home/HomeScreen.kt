@@ -3,8 +3,11 @@ package eu.kanade.tachiyomi.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -13,15 +16,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import eu.kanade.presentation.layout.LocalHomeBottomBarPadding
+import eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -193,87 +206,150 @@ object HomeScreen : Screen() {
                     modifier = Modifier.fillMaxSize(),
                     animationsOverride = if (navigator.lastItem != HomeScreen) false else null,
                 ) {
-                    Scaffold(
-                        containerColor = Color.Transparent,
-                        startBar = {
-                            if (isTabletUi()) {
-                                NavigationRail {
-                                    activeTabs.fastForEach {
-                                        NavigationRailItem(it)
+                    val tabletUi = isTabletUi()
+                    val globalProgress by GlobalProgressBus.state.collectAsState()
+                    val scrollTracker = remember { HomeChromeLayout.HomeBottomBarScrollTracker() }
+                    var scrollBottomNavVisible by remember { mutableStateOf(true) }
+                    val forceShowBottomNav by produceState(initialValue = true) {
+                        showBottomNavEvent.receiveAsFlow().collectLatest { value = it }
+                    }
+                    LaunchedEffect(tabNavigator.current) {
+                        scrollTracker.reset()
+                        scrollBottomNavVisible = true
+                    }
+                    val homeScrollConnection = remember(scrollTracker) {
+                        object : NestedScrollConnection {
+                            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                val nextVisible = scrollTracker.onPreScroll(available.y)
+                                if (nextVisible != scrollBottomNavVisible) {
+                                    scrollBottomNavVisible = nextVisible
+                                }
+                                return Offset.Zero
+                            }
+
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource,
+                            ): Offset {
+                                val nextVisible = scrollTracker.onPostScroll(consumed.y, available.y)
+                                if (nextVisible != scrollBottomNavVisible) {
+                                    scrollBottomNavVisible = nextVisible
+                                }
+                                return Offset.Zero
+                            }
+                        }
+                    }
+
+                    val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val bottomBarOverlayClearance = HomeChromeLayout.floatingOverlayBottomClearance(
+                        layoutStyle = layoutStyle,
+                        isTablet = tabletUi,
+                        navBarBottomInset = navBarBottomInset,
+                    )
+                    val effectiveBottomNavVisible = scrollBottomNavVisible && forceShowBottomNav
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Scaffold(
+                            containerColor = Color.Transparent,
+                            startBar = {
+                                if (tabletUi) {
+                                    NavigationRail {
+                                        activeTabs.fastForEach {
+                                            NavigationRailItem(it)
+                                        }
+                                    }
+                                }
+                            },
+                            bottomBar = {
+                                if (tabletUi) {
+                                    globalProgress?.let { progress ->
+                                        Box(
+                                            modifier = Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets),
+                                        ) {
+                                            GlobalProgressBanner(state = progress)
+                                        }
+                                    }
+                                }
+                            },
+                            contentWindowInsets = WindowInsets(0),
+                        ) { contentPadding ->
+                            CompositionLocalProvider(
+                                LocalHomeBottomBarPadding provides bottomBarOverlayClearance,
+                                LocalHomeBottomBarScrollConnection provides if (tabletUi) null else homeScrollConnection,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(
+                                            // Tablet NavigationRail sits in startBar; phone renders edge-to-edge so
+                                            // lists scroll naturally behind the floating pill without bottom clipping.
+                                            start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                                            top = contentPadding.calculateTopPadding(),
+                                            end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+                                            bottom = if (tabletUi) contentPadding.calculateBottomPadding() else 0.dp,
+                                        )
+                                        .consumeWindowInsets(contentPadding),
+                                ) {
+                                    val tabScopeKey = rememberSaveable { UUID.randomUUID().toString() }
+                                    AnimatedContent(
+                                        targetState = tabNavigator.current,
+                                        transitionSpec = {
+                                            materialFadeThroughIn(
+                                                initialScale = 1f,
+                                                durationMillis = TabFadeDuration,
+                                            ) togetherWith
+                                                materialFadeThroughOut(durationMillis = TabFadeDuration)
+                                        },
+                                        label = "tabContent",
+                                        contentKey = { it.key },
+                                    ) {
+                                        tabNavigator.saveableState(key = "currentTab:$tabScopeKey", it) {
+                                            it.Content()
+                                        }
                                     }
                                 }
                             }
-                        },
-                        bottomBar = {
-                            val globalProgress by GlobalProgressBus.state.collectAsState()
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                        }
+
+                        if (!tabletUi) {
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(),
+                            ) {
                                 globalProgress?.let { progress ->
                                     Box(
-                                        modifier = if (isTabletUi()) {
-                                            Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                                        modifier = if (!effectiveBottomNavVisible) {
+                                            Modifier.windowInsetsPadding(
+                                                WindowInsets.navigationBars.only(
+                                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                                                ),
+                                            )
                                         } else {
-                                            Modifier
+                                            Modifier.windowInsetsPadding(
+                                                WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal),
+                                            )
                                         },
                                     ) {
                                         GlobalProgressBanner(state = progress)
                                     }
                                 }
-                                if (!isTabletUi()) {
-                                    val bottomNavVisible by produceState(initialValue = true) {
-                                        showBottomNavEvent.receiveAsFlow().collectLatest { value = it }
-                                    }
-                                    AnimatedVisibility(
-                                        visible = bottomNavVisible,
-                                        enter = expandVertically(),
-                                        exit = shrinkVertically(),
-                                    ) {
-                                        HomeBottomBar(
-                                            layoutStyle = layoutStyle,
-                                            tabs = activeTabs,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        contentWindowInsets = WindowInsets(0),
-                    ) { contentPadding ->
-                        // Phone: the floating bottom bar sits over the bottom of the content, so reserve its
-                        // height here. The consumed inset would otherwise let the last list rows slide under it.
-                        val homeBottomInset = HomeChromeLayout.contentBottomInset(
-                            isTablet = isTabletUi(),
-                            barBottomPadding = contentPadding.calculateBottomPadding(),
-                        )
-                        // The space is already reserved above, so snackbars must not add it again.
-                        CompositionLocalProvider(
-                            eu.kanade.presentation.layout.LocalHomeBottomBarPadding provides 0.dp,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(
-                                        // The tablet rail lives in the Scaffold's startBar slot; offset the
-                                        // content by its width or the rail draws over the screen.
-                                        start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
-                                        top = contentPadding.calculateTopPadding(),
-                                        bottom = homeBottomInset,
-                                    )
-                                    .consumeWindowInsets(contentPadding),
-                            ) {
-                                val tabScopeKey = rememberSaveable { UUID.randomUUID().toString() }
-                                AnimatedContent(
-                                    targetState = tabNavigator.current,
-                                    transitionSpec = {
-                                        materialFadeThroughIn(
-                                            initialScale = 1f,
-                                            durationMillis = TabFadeDuration,
-                                        ) togetherWith
-                                            materialFadeThroughOut(durationMillis = TabFadeDuration)
-                                    },
-                                    label = "tabContent",
-                                    contentKey = { it.key },
+                                AnimatedVisibility(
+                                    visible = effectiveBottomNavVisible,
+                                    enter = slideInVertically(
+                                        animationSpec = tween(durationMillis = 220),
+                                        initialOffsetY = { it },
+                                    ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                                    exit = slideOutVertically(
+                                        animationSpec = tween(durationMillis = 200),
+                                        targetOffsetY = { it },
+                                    ) + fadeOut(animationSpec = tween(durationMillis = 150)),
                                 ) {
-                                    tabNavigator.saveableState(key = "currentTab:$tabScopeKey", it) {
-                                        it.Content()
-                                    }
+                                    HomeBottomBar(
+                                        layoutStyle = layoutStyle,
+                                        tabs = activeTabs,
+                                    )
                                 }
                             }
                         }
@@ -285,6 +361,12 @@ object HomeScreen : Screen() {
                             onDownloadedOnlyChange = { basePreferences.downloadedOnly.set(it) },
                             incognitoMode = incognitoMode,
                             onIncognitoModeChange = { basePreferences.incognitoMode.set(it) },
+                            onClickShowcase = {
+                                navigator.push(eu.kanade.tachiyomi.ui.profile.NoxShowcaseScreen())
+                            },
+                            onClickDuplicates = {
+                                navigator.push(eu.kanade.tachiyomi.ui.library.duplicates.GlobalDuplicatesScreen())
+                            },
                             onClickDownloadQueue = { navigator.push(DownloadQueueScreen) },
                             onClickCategories = { navigator.push(CategoryScreen()) },
                             onClickStats = { navigator.push(StatsScreen()) },
@@ -363,11 +445,15 @@ object HomeScreen : Screen() {
     ) {
         when (layoutStyle) {
             AppLayoutStyle.NOX -> {
-                // Preserved official Nox floating pill bottom bar
+                // Floating pill bottom bar with translucent frosted surface and zero outer box fills
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars.only(
+                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                            ),
+                        )
                         .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -375,9 +461,10 @@ object HomeScreen : Screen() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .shadow(
-                                elevation = 16.dp,
+                                elevation = 14.dp,
                                 shape = RoundedCornerShape(32.dp),
-                                spotColor = Color.Black.copy(alpha = 0.65f),
+                                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                ambientColor = Color.Black.copy(alpha = 0.45f),
                             )
                             .border(
                                 width = 1.dp,
@@ -385,8 +472,8 @@ object HomeScreen : Screen() {
                                 shape = RoundedCornerShape(32.dp),
                             ),
                         shape = RoundedCornerShape(32.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f),
-                        tonalElevation = 8.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                        tonalElevation = 6.dp,
                     ) {
                         Row(
                             modifier = Modifier
@@ -407,7 +494,11 @@ object HomeScreen : Screen() {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars.only(
+                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                            ),
+                        )
                         .padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -420,7 +511,7 @@ object HomeScreen : Screen() {
                                 spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
                             ),
                         shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
                         border = BorderStroke(
                             width = 1.dp,
                             brush = Brush.horizontalGradient(
