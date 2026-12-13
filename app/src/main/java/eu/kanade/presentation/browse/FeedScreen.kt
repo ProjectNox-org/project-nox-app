@@ -76,12 +76,24 @@ fun FeedScreen(
             ) {
                 if (state.rows.isEmpty()) {
                     if (state.isConfigured && state.searchQuery.isNullOrBlank()) {
-                        FeedEmptyState(
-                            contentPadding = contentPadding,
-                            onConfigure = onConfigure,
-                            onUseEnabledSources = onUseEnabledSources,
-                            message = stringResource(MR.strings.feed_empty),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(contentPadding),
+                        ) {
+                            if (state.failedSources > 0) {
+                                FeedFailureBanner(
+                                    failedSources = state.failedSources,
+                                    onRetry = onRefresh,
+                                )
+                            }
+                            FeedEmptyState(
+                                contentPadding = PaddingValues(0.dp),
+                                onConfigure = onConfigure,
+                                onUseEnabledSources = onUseEnabledSources,
+                                message = stringResource(MR.strings.feed_empty),
+                            )
+                        }
                     } else {
                         Column(
                             modifier = Modifier

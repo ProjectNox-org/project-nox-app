@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.backup.restore.restorers
 
 import android.content.Context
-import android.util.Log
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -14,9 +13,11 @@ import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
+import logcat.LogPriority
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.plusAssign
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
@@ -32,15 +33,19 @@ class PreferenceRestorer(
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
         backupCategories: List<BackupCategory>?,
+        scheduleJobs: Boolean = true,
     ) {
         restorePreferences(
             preferences,
             preferenceStore,
             backupCategories,
+            isAppPreferences = true,
         )
 
-        LibraryUpdateJob.setupTask(context)
-        BackupCreateJob.setupTask(context)
+        if (scheduleJobs) {
+            LibraryUpdateJob.setupTask(context)
+            BackupCreateJob.setupTask(context)
+        }
     }
 
     suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {
@@ -54,61 +59,138 @@ class PreferenceRestorer(
         toRestore: List<BackupPreference>,
         preferenceStore: PreferenceStore,
         backupCategories: List<BackupCategory>? = null,
+        isAppPreferences: Boolean = false,
     ) {
         val allCategories = if (backupCategories != null) getCategories.await() else emptyList()
         val categoriesByName = allCategories.associateBy { it.name }
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
+        val rawMap = if (isAppPreferences) {
+            toRestore.associate { (key, value) ->
+                val unpacked: Any? = when (value) {
+                    is IntPreferenceValue -> value.value
+                    is LongPreferenceValue -> value.value
+                    is FloatPreferenceValue -> value.value
+                    is StringPreferenceValue -> value.value
+                    is BooleanPreferenceValue -> value.value
+                    is StringSetPreferenceValue -> value.value
+                }
+                key to unpacked
+            }
+        } else {
+            emptyMap()
+        }
+        val origin = if (isAppPreferences) {
+            BackupPreferenceSanitizer.detectOrigin(rawMap)
+        } else {
+            BackupPreferenceSanitizer.Origin.PROJECT_NOX
+        }
+
         toRestore.forEach { (key, value) ->
             try {
-                when (value) {
-                    is IntPreferenceValue -> {
-                        if (prefs[key] is Int?) {
-                            val newValue = if (key == LibraryPreferences.DEFAULT_CATEGORY_PREF_KEY) {
-                                backupCategoriesById[value.value.toString()]
-                                    ?.let { categoriesByName[it.name]?.id?.toInt() }
-                            } else {
-                                value.value
-                            }
-
-                            newValue?.let { preferenceStore.getInt(key).set(it) }
+                val unpacked: Any? = when (value) {
+                    is IntPreferenceValue -> value.value
+                    is LongPreferenceValue -> value.value
+                    is FloatPreferenceValue -> value.value
+                    is StringPreferenceValue -> value.value
+                    is BooleanPreferenceValue -> value.value
+                    is StringSetPreferenceValue -> value.value
+                }
+                if (isAppPreferences) {
+                    when (val decision = BackupPreferenceSanitizer.evaluate(key, unpacked, origin, prefs[key])) {
+                        is BackupPreferenceSanitizer.Decision.Reject -> {
+                            logcat(LogPriority.INFO) { "Skipped preference <$key>: ${decision.reason}" }
+                            return@forEach
                         }
-                    }
-                    is LongPreferenceValue -> {
-                        if (prefs[key] is Long?) {
-                            preferenceStore.getLong(key).set(value.value)
-                        }
-                    }
-                    is FloatPreferenceValue -> {
-                        if (prefs[key] is Float?) {
-                            preferenceStore.getFloat(key).set(value.value)
-                        }
-                    }
-                    is StringPreferenceValue -> {
-                        if (prefs[key] is String?) {
-                            preferenceStore.getString(key).set(value.value)
-                        }
-                    }
-                    is BooleanPreferenceValue -> {
-                        if (prefs[key] is Boolean?) {
-                            preferenceStore.getBoolean(key).set(value.value)
-                        }
-                    }
-                    is StringSetPreferenceValue -> {
-                        if (prefs[key] is Set<*>?) {
-                            val restored = restoreCategoriesPreference(
-                                key,
-                                value.value,
-                                preferenceStore,
-                                backupCategoriesById,
-                                categoriesByName,
+                        is BackupPreferenceSanitizer.Decision.Accept -> {
+                            val effective = decision.overrideValue ?: unpacked
+                            applyValidatedPreference(
+                                key = key,
+                                originalValue = value,
+                                effective = effective,
+                                existingLocal = prefs[key],
+                                preferenceStore = preferenceStore,
+                                backupCategoriesById = backupCategoriesById,
+                                categoriesByName = categoriesByName,
                             )
-                            if (!restored) preferenceStore.getStringSet(key).set(value.value)
+                            return@forEach
                         }
                     }
                 }
+                applyValidatedPreference(
+                    key = key,
+                    originalValue = value,
+                    effective = unpacked,
+                    existingLocal = prefs[key],
+                    preferenceStore = preferenceStore,
+                    backupCategoriesById = backupCategoriesById,
+                    categoriesByName = categoriesByName,
+                )
             } catch (e: Exception) {
-                Log.e("PreferenceRestorer", "Failed to restore preference <$key>", e)
+                logcat(LogPriority.ERROR, e) { "Failed to restore preference <$key>" }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun applyValidatedPreference(
+        key: String,
+        originalValue: eu.kanade.tachiyomi.data.backup.models.PreferenceValue,
+        effective: Any?,
+        existingLocal: Any?,
+        preferenceStore: PreferenceStore,
+        backupCategoriesById: Map<String, BackupCategory>,
+        categoriesByName: Map<String, Category>,
+    ) {
+        when (originalValue) {
+            is IntPreferenceValue -> {
+                if (existingLocal is Int?) {
+                    val intVal = (effective as? Number)?.toInt() ?: originalValue.value
+                    val newValue = if (key == LibraryPreferences.DEFAULT_CATEGORY_PREF_KEY) {
+                        backupCategoriesById[intVal.toString()]
+                            ?.let { categoriesByName[it.name]?.id?.toInt() }
+                    } else {
+                        intVal
+                    }
+                    newValue?.let { preferenceStore.getInt(key).set(it) }
+                }
+            }
+            is LongPreferenceValue -> {
+                if (existingLocal is Long?) {
+                    val longVal = (effective as? Number)?.toLong() ?: originalValue.value
+                    preferenceStore.getLong(key).set(longVal)
+                }
+            }
+            is FloatPreferenceValue -> {
+                if (existingLocal is Float?) {
+                    val floatVal = (effective as? Number)?.toFloat() ?: originalValue.value
+                    preferenceStore.getFloat(key).set(floatVal)
+                }
+            }
+            is StringPreferenceValue -> {
+                if (existingLocal is String?) {
+                    val strVal = (effective as? String) ?: originalValue.value
+                    preferenceStore.getString(key).set(strVal)
+                }
+            }
+            is BooleanPreferenceValue -> {
+                if (existingLocal is Boolean?) {
+                    val boolVal = (effective as? Boolean) ?: originalValue.value
+                    preferenceStore.getBoolean(key).set(boolVal)
+                }
+            }
+            is StringSetPreferenceValue -> {
+                if (existingLocal is Set<*>?) {
+                    val setVal = (effective as? Set<String>) ?: originalValue.value
+                    val restored = restoreCategoriesPreference(
+                        key,
+                        setVal,
+                        preferenceStore,
+                        backupCategoriesById,
+                        categoriesByName,
+                    )
+                    if (!restored) preferenceStore.getStringSet(key).set(setVal)
+                }
             }
         }
     }

@@ -178,7 +178,11 @@ class BrowseSourceViewModel(
             else -> return emptyList()
         }.take(HUB_PREVIEW_SIZE)
         if (remote.isEmpty()) return emptyList()
-        return networkToLocalManga(remote.map { it.toDomainManga(sourceId) })
+        val domainEntries = remote
+            .map { it.toDomainManga(sourceId) }
+            .filter { it.url.isNotBlank() }
+        if (domainEntries.isEmpty()) return emptyList()
+        return networkToLocalManga(domainEntries)
     }
 
     fun openListing(listing: Listing) {

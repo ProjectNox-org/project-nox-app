@@ -7,9 +7,9 @@ import mihon.core.common.extensions.EMPTY
 
 class SChapterImpl : SChapter {
 
-    override lateinit var url: String
+    override var url: String = ""
 
-    override lateinit var name: String
+    override var name: String = ""
 
     override var chapter_number: Float = -1f
 

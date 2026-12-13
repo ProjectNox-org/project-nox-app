@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
+import eu.kanade.tachiyomi.data.backup.restore.restorers.BackupPreferenceSanitizer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.backup.universal.UniversalRestoreSummary
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -134,6 +135,21 @@ class BackupRestorer(
             Injekt.get<AnimeDownloadCache>().invalidateCache()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to invalidate anime download cache after restore" }
+        }
+        try {
+            val translationPrefs = Injekt.get<tachiyomi.domain.translation.TranslationPreferences>()
+            BackupPreferenceSanitizer.repairTranslationPreferences(translationPrefs)
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to repair translation preferences after restore" }
+        }
+        try {
+            val feedPrefs = Injekt.get<eu.kanade.domain.feed.FeedPreferences>()
+            val valid = feedPrefs.sections()
+            if (feedPrefs.rawSections.get().isNotBlank() && valid.isEmpty()) {
+                feedPrefs.rawSections.set("")
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to validate feed preferences after restore" }
         }
     }
 

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.backup.create.creators
 
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
+import eu.kanade.tachiyomi.data.backup.restore.restorers.BackupPreferenceSanitizer
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.BooleanPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.FloatPreferenceValue
@@ -23,7 +24,17 @@ class PreferenceBackupCreator(
 ) {
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
-        return preferenceStore.getAll().toBackupPreferences()
+        val schemaMarkers = listOf(
+            BackupPreference(
+                BackupPreferenceSanitizer.SCHEMA_ORIGIN_KEY,
+                StringPreferenceValue(BackupPreferenceSanitizer.SCHEMA_ORIGIN_VALUE),
+            ),
+            BackupPreference(
+                BackupPreferenceSanitizer.SCHEMA_VERSION_KEY,
+                IntPreferenceValue(BackupPreferenceSanitizer.CURRENT_SCHEMA_VERSION),
+            ),
+        )
+        return schemaMarkers + preferenceStore.getAll().toBackupPreferences()
             .withPrivatePreferences(includePrivatePreferences)
     }
 

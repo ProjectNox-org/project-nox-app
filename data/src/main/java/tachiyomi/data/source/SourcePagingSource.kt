@@ -79,7 +79,7 @@ abstract class BaseSourcePagingSource(
             val tDbStart = System.nanoTime()
             val manga = mangasPage.mangas
                 .map { it.toDomainManga(source.id) }
-                .filter { seenManga.add(it.url) }
+                .filter { it.url.isNotBlank() && seenManga.add(it.url) }
                 .let { networkToLocalManga(it) }
             val tDbMs = (System.nanoTime() - tDbStart) / 1_000_000L
             val tTotalMs = (System.nanoTime() - t0) / 1_000_000L

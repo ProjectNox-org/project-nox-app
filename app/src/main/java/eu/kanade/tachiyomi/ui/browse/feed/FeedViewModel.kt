@@ -14,14 +14,18 @@ import eu.kanade.tachiyomi.extension.novel.NovelExtensionManager
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,6 +55,9 @@ class FeedViewModel(
     private val sourceManager: SourceManager = Injekt.get(),
     private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
     private val feedPreferences: FeedPreferences = Injekt.get(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val sourceTimeoutMs: Long = SOURCE_TIMEOUT_MS,
+    private val batchTimeoutMs: Long = BATCH_TIMEOUT_MS,
 ) : ViewModel() {
 
     data class Row(
@@ -149,6 +156,7 @@ class FeedViewModel(
     private var job: Job? = null
     private var lastKey: Pair<String, Boolean>? = null
     private val cache = mutableMapOf<Pair<String, Boolean>, CachedFeed>()
+    private val loadedSectionsSignature = mutableMapOf<Pair<String, Boolean>, List<FeedSection>>()
 
     private val _configVisible = MutableStateFlow(false)
     val configVisible: StateFlow<Boolean> = _configVisible.asStateFlow()
@@ -192,24 +200,31 @@ class FeedViewModel(
     fun load(media: String, popular: Boolean = false, forceRefresh: Boolean = false) {
         val key = media to popular
         val configured = feedPreferences.sections().filter { it.media == media }
-        if (!forceRefresh && configured.isEmpty() && lastKey == key && _state.value is State.Success) return
-        if (!forceRefresh && configured.isEmpty()) {
+        val signatureMatches = loadedSectionsSignature[key] == configured
+        if (!forceRefresh && signatureMatches && lastKey == key && _state.value is State.Success) {
+            val cached = cache[key]
+            if (cached != null && cached.isConfigured == configured.isNotEmpty()) return
+        }
+        if (!forceRefresh && signatureMatches) {
             cache[key]?.let { cached ->
-                if (!cached.isConfigured) {
+                if (cached.isConfigured == configured.isNotEmpty()) {
                     lastKey = key
                     emitSuccess(cached, isRefreshing = false, isLoadingMore = false)
-                    viewModelScope.launchIO { refreshAvailableSources(media) }
+                    viewModelScope.launch(ioDispatcher) { refreshAvailableSources(media) }
                     return
                 }
             }
         }
 
         lastKey = key
+        loadedSectionsSignature[key] = configured
         job?.cancel()
-        job = viewModelScope.launchIO {
-            libraryKeys = runCatching {
-                getLibraryManga.await().mapTo(HashSet()) { "${it.manga.source}|${it.manga.url}" }
-            }.getOrDefault(emptySet())
+        job = viewModelScope.launch(ioDispatcher) {
+            libraryKeys = withTimeoutOrNull(METADATA_TIMEOUT_MS) {
+                runCatching {
+                    getLibraryManga.await().mapTo(HashSet()) { "${it.manga.source}|${it.manga.url}" }
+                }.getOrDefault(emptySet())
+            } ?: emptySet()
             val previous = cache[key]
             if (forceRefresh && previous != null && previous.rows.isNotEmpty()) {
                 emitSuccess(previous, isRefreshing = true, isLoadingMore = false)
@@ -218,16 +233,16 @@ class FeedViewModel(
             }
 
             if (configured.isNotEmpty()) {
-                val rows = mutableListOf<Row>()
+                val rowsByIndex = arrayOfNulls<Row>(configured.size)
                 var failed = 0
+                var completed = 0
 
-                // Publish each section as soon as it arrives instead of waiting for the slowest
-                // one; a single unresponsive source used to hide every other row for its timeout.
                 fun publish() {
+                    val orderedRows = rowsByIndex.filterNotNull().distinctBy { it.rowKey }
                     val snapshot = CachedFeed(
                         allSources = emptyList(),
-                        rows = rows.toList(),
-                        nextOffset = rows.size,
+                        rows = orderedRows,
+                        nextOffset = orderedRows.size,
                         failedSources = failed,
                         isConfigured = true,
                     )
@@ -235,27 +250,47 @@ class FeedViewModel(
                     emitSuccess(snapshot, isRefreshing = false, isLoadingMore = false)
                 }
 
-                supervisorScope {
-                    configured
-                        .map { section ->
-                            async {
-                                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-                                    runCatching { loadSection(section) }.getOrNull()
+                val batchScope = CoroutineScope(SupervisorJob(kotlin.coroutines.coroutineContext[Job]) + ioDispatcher)
+                val semaphore = Semaphore(MAX_CONCURRENCY)
+                val results = Channel<Pair<Int, Row?>>(configured.size)
+                try {
+                    configured.forEachIndexed { index, section ->
+                        batchScope.launch {
+                            var row: Row? = null
+                            try {
+                                semaphore.withPermit {
+                                    row = withTimeoutOrNull(sourceTimeoutMs) {
+                                        runCatching { loadSection(section) }.getOrNull()
+                                    }
                                 }
+                            } finally {
+                                results.trySend(index to row)
                             }
                         }
-                        .forEach { deferred ->
-                            val row = deferred.await()
+                    }
+
+                    withTimeoutOrNull(batchTimeoutMs) {
+                        repeat(configured.size) {
+                            val (idx, row) = results.receive()
+                            completed++
                             if (row == null) {
                                 failed++
                             } else {
-                                rows.add(row)
+                                rowsByIndex[idx] = row
                             }
                             publish()
                         }
+                    }
+                    if (completed < configured.size) {
+                        failed += (configured.size - completed)
+                    }
+                } finally {
+                    results.close()
+                    batchScope.cancel()
                 }
+                publish()
                 refreshAvailableSources(media)
-                return@launchIO
+                return@launch
             }
 
             val allCandidates: List<SourceCandidate> = if (media == "Novel") {
@@ -264,12 +299,14 @@ class FeedViewModel(
                     .distinctBy { it.id }
                     .map { SourceCandidate.Novel(it) }
             } else {
-                val sources = runCatching {
-                    when (media) {
-                        "Anime" -> getEnabledAnimeSources.subscribe().first()
-                        else -> getEnabledSources.subscribe().first()
-                    }
-                }.getOrDefault(emptyList())
+                val sources = withTimeoutOrNull(METADATA_TIMEOUT_MS) {
+                    runCatching {
+                        when (media) {
+                            "Anime" -> getEnabledAnimeSources.subscribe().first()
+                            else -> getEnabledSources.subscribe().first()
+                        }
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
                     .distinctBy { it.id }
                     .sortedWith(
                         compareByDescending<Source> { it.isUsedLast }
@@ -280,13 +317,28 @@ class FeedViewModel(
             }
 
             val firstSlice = allCandidates.take(BATCH_SIZE)
+            if (firstSlice.isEmpty()) {
+                val emptyFeed = CachedFeed(
+                    allSources = emptyList(),
+                    rows = emptyList(),
+                    nextOffset = 0,
+                    failedSources = 0,
+                    isConfigured = false,
+                )
+                cache[key] = emptyFeed
+                emitSuccess(emptyFeed, isRefreshing = false, isLoadingMore = false)
+                refreshAvailableSources(media)
+                return@launch
+            }
+
             val progressiveRows = mutableListOf<Row>()
+            var partialFailed = 0
             fun publishPartial() {
                 val snapshot = CachedFeed(
                     allSources = allCandidates,
                     rows = progressiveRows.distinctBy { it.rowKey },
                     nextOffset = firstSlice.size,
-                    failedSources = 0,
+                    failedSources = partialFailed,
                     isConfigured = false,
                 )
                 cache[key] = snapshot
@@ -294,8 +346,12 @@ class FeedViewModel(
             }
 
             val (firstRows, failed) = fetchBatch(firstSlice, popular) { row ->
-                progressiveRows.add(row)
-                publishPartial()
+                if (row == null) {
+                    partialFailed++
+                } else {
+                    progressiveRows.add(row)
+                    publishPartial()
+                }
             }
             val initialFeed = CachedFeed(
                 allSources = allCandidates,
@@ -334,17 +390,22 @@ class FeedViewModel(
     private suspend fun fetchBatch(
         candidates: List<SourceCandidate>,
         popular: Boolean,
-        onRow: suspend (Row) -> Unit = {},
+        onItem: suspend (Row?) -> Unit = {},
     ): Pair<List<Row>, Int> {
+        if (candidates.isEmpty()) return emptyList<Row>() to 0
         val semaphore = Semaphore(MAX_CONCURRENCY)
+        val rowsByIndex = arrayOfNulls<Row>(candidates.size)
         var failed = 0
-        val rows = mutableListOf<Row>()
-        supervisorScope {
-            candidates
-                .map { candidate ->
-                    async {
+        var completed = 0
+        val batchScope = CoroutineScope(SupervisorJob(kotlin.coroutines.coroutineContext[Job]) + ioDispatcher)
+        val results = Channel<Pair<Int, Row?>>(candidates.size)
+        try {
+            candidates.forEachIndexed { index, candidate ->
+                batchScope.launch {
+                    var row: Row? = null
+                    try {
                         semaphore.withPermit {
-                            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                            row = withTimeoutOrNull(sourceTimeoutMs) {
                                 runCatching {
                                     when (candidate) {
                                         is SourceCandidate.Standard -> loadRow(candidate.source, popular)
@@ -353,19 +414,31 @@ class FeedViewModel(
                                 }.getOrNull()
                             }
                         }
+                    } finally {
+                        results.trySend(index to row)
                     }
                 }
-                .forEach { deferred ->
-                    val row = deferred.await()
+            }
+            withTimeoutOrNull(batchTimeoutMs) {
+                repeat(candidates.size) {
+                    val (idx, row) = results.receive()
+                    completed++
                     if (row == null) {
                         failed++
                     } else {
-                        rows.add(row)
-                        onRow(row)
+                        rowsByIndex[idx] = row
                     }
+                    onItem(row)
                 }
+            }
+            if (completed < candidates.size) {
+                failed += (candidates.size - completed)
+            }
+        } finally {
+            results.close()
+            batchScope.cancel()
         }
-        return rows to failed
+        return rowsByIndex.filterNotNull() to failed
     }
 
     private fun emitSuccess(
@@ -444,8 +517,9 @@ class FeedViewModel(
         }.take(ENTRIES_PER_ROW)
         if (items.isEmpty()) return null
 
-        val local = networkToLocalManga(items.map { it.toDomainManga(source.id) })
-            .distinctBy { it.id }
+        val local = networkToLocalManga(
+            items.map { it.toDomainManga(source.id) }.filter { it.url.isNotBlank() },
+        ).distinctBy { it.id }
         return Row(
             source = source,
             entries = local,
@@ -460,8 +534,9 @@ class FeedViewModel(
         }.take(ENTRIES_PER_ROW)
         if (items.isEmpty()) return null
 
-        val local = networkToLocalManga(items.map { it.toDomainManga(source.id) })
-            .distinctBy { it.id }
+        val local = networkToLocalManga(
+            items.map { it.toDomainManga(source.id) }.filter { it.url.isNotBlank() },
+        ).distinctBy { it.id }
         val domainSource = Source(
             id = source.id,
             lang = source.lang,
@@ -508,8 +583,9 @@ class FeedViewModel(
         }.take(ENTRIES_PER_ROW)
 
         if (entries.isEmpty()) return null
-        val local = networkToLocalManga(entries.map { it.toDomainManga(section.sourceId) })
-            .distinctBy { it.id }
+        val local = networkToLocalManga(
+            entries.map { it.toDomainManga(section.sourceId) }.filter { it.url.isNotBlank() },
+        ).distinctBy { it.id }
         return Row(section, local)
     }
 
@@ -579,6 +655,8 @@ class FeedViewModel(
     private fun invalidateMediaCache(media: String) {
         cache.remove(media to false)
         cache.remove(media to true)
+        loadedSectionsSignature.remove(media to false)
+        loadedSectionsSignature.remove(media to true)
         if (lastKey?.first == media) lastKey = null
     }
 
@@ -621,5 +699,7 @@ class FeedViewModel(
         const val ENTRIES_PER_ROW = 12
         const val MAX_CONCURRENCY = 6
         const val SOURCE_TIMEOUT_MS = 8_000L
+        const val BATCH_TIMEOUT_MS = 20_000L
+        const val METADATA_TIMEOUT_MS = 5_000L
     }
 }

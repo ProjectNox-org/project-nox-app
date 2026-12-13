@@ -7,9 +7,9 @@ import kotlinx.serialization.json.JsonObject
 
 class SNovelImpl : SNovel {
 
-    override lateinit var url: String
+    override var url: String = ""
 
-    override lateinit var title: String
+    override var title: String = ""
 
     override var author: String? = null
 
