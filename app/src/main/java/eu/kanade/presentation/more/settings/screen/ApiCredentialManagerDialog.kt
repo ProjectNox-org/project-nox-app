@@ -133,7 +133,7 @@ fun ApiCredentialManagerDialog(
                             testResult = null
                         },
                         modifier = Modifier.weight(1f),
-                    ) { Text("< Anterior") }
+                    ) { Text(stringResource(MR.strings.api_mgr_prev_btn)) }
                     OutlinedButton(
                         onClick = {
                             val next = (currentIdx + 1) % ApiProviderMetadata.all.size
@@ -141,7 +141,7 @@ fun ApiCredentialManagerDialog(
                             testResult = null
                         },
                         modifier = Modifier.weight(1f),
-                    ) { Text("Próximo >") }
+                    ) { Text(stringResource(MR.strings.api_mgr_next_btn)) }
                 }
 
                 Text(
@@ -152,7 +152,7 @@ fun ApiCredentialManagerDialog(
 
                 if (providerProfiles.isNotEmpty()) {
                     Text(
-                        text = "Perfis salvos (${providerProfiles.size})",
+                        text = stringResource(MR.strings.api_mgr_saved_profiles, providerProfiles.size),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -259,7 +259,7 @@ fun ApiCredentialManagerDialog(
                     OutlinedTextField(
                         value = endpoint,
                         onValueChange = { endpoint = it },
-                        label = { Text("URL do Endpoint") },
+                        label = { Text(stringResource(MR.strings.api_mgr_endpoint_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -268,7 +268,7 @@ fun ApiCredentialManagerDialog(
                     OutlinedTextField(
                         value = region,
                         onValueChange = { region = it },
-                        label = { Text("Região (ex: global, brazilsouth)") },
+                        label = { Text(stringResource(MR.strings.api_mgr_region_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -277,17 +277,18 @@ fun ApiCredentialManagerDialog(
                     OutlinedTextField(
                         value = model,
                         onValueChange = { model = it },
-                        label = { Text("Modelo / Versão") },
+                        label = { Text(stringResource(MR.strings.api_mgr_model_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                val defaultKeyWord = stringResource(MR.strings.api_mgr_key_default_label)
                 Button(
                     onClick = {
                         val profile = ApiCredentialProfile(
                             id = UUID.randomUUID().toString(),
                             providerId = selectedGuide.providerId,
-                            label = label.ifBlank { "Chave #${providerProfiles.size + 1}" },
+                            label = label.ifBlank { "$defaultKeyWord #${providerProfiles.size + 1}" },
                             apiKey = apiKey,
                             endpoint = endpoint,
                             region = region,

@@ -275,11 +275,11 @@ object SettingsDiscordScreen : SearchableSettings {
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.presenceStyle(),
-                        title = "Estilo visual no Discord",
+                        title = stringResource(MR.strings.discord_visual_style),
                         entries = persistentMapOf(
-                            DiscordPresenceStyle.NOX_SIGNATURE.name to "Assinatura Project Nox (título, mídia e progresso)",
-                            DiscordPresenceStyle.COMPACT.name to "Compacto (título + estado conciso)",
-                            DiscordPresenceStyle.MINIMAL.name to "Minimalista (apenas atividade Project Nox)",
+                            DiscordPresenceStyle.NOX_SIGNATURE.name to stringResource(MR.strings.discord_style_signature),
+                            DiscordPresenceStyle.COMPACT.name to stringResource(MR.strings.discord_style_compact),
+                            DiscordPresenceStyle.MINIMAL.name to stringResource(MR.strings.discord_style_minimal),
                         ),
                     ),
                     Preference.PreferenceItem.SwitchPreference(
@@ -330,12 +330,12 @@ object SettingsDiscordScreen : SearchableSettings {
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.nsfwProtectionMode(),
-                        title = "Escudo de privacidade NSFW",
+                        title = stringResource(MR.strings.discord_nsfw_shield_title),
                         entries = persistentMapOf(
-                            DiscordNsfwProtectionMode.HIDE_COMPLETELY.name to "Ocultar completamente (suspende o status em obras +18)",
-                            DiscordNsfwProtectionMode.GENERIC_SAFE.name to "Status genérico seguro (oculta título, capítulo e capa)",
-                            DiscordNsfwProtectionMode.SAFE_COVER_ONLY.name to "Ocultar apenas capa (mantém logo Nox)",
-                            DiscordNsfwProtectionMode.OFF.name to "Desativado (não recomendar)",
+                            DiscordNsfwProtectionMode.HIDE_COMPLETELY.name to stringResource(MR.strings.discord_nsfw_hide_all),
+                            DiscordNsfwProtectionMode.GENERIC_SAFE.name to stringResource(MR.strings.discord_nsfw_generic_safe),
+                            DiscordNsfwProtectionMode.SAFE_COVER_ONLY.name to stringResource(MR.strings.discord_nsfw_cover_only),
+                            DiscordNsfwProtectionMode.OFF.name to stringResource(MR.strings.discord_nsfw_off),
                         ),
                         onValueChanged = { newMode ->
                             preferences.hideNsfw().set(newMode != DiscordNsfwProtectionMode.OFF.name)
@@ -478,7 +478,7 @@ private fun DiscordConnectedAccountCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "@$username • ${if (active) "Conectado" else "Pausado"}",
+                    text = "@$username • ${stringResource(if (active) MR.strings.discord_status_connected else MR.strings.discord_status_paused)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -489,13 +489,13 @@ private fun DiscordConnectedAccountCard(
                 onClick = onManageAccounts,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Text("Contas", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                Text(stringResource(MR.strings.discord_accounts_btn), style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
             }
             TextButton(
                 onClick = onDisconnect,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
-                Text("Sair", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                Text(stringResource(MR.strings.discord_logout_btn), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -542,7 +542,7 @@ private fun DiscordPresencePreviewCard(
                     text = if (connected && enabled) {
                         "Project Nox • Discord"
                     } else {
-                        "Prévia Nox (local)"
+                        stringResource(MR.strings.discord_preview_local)
                     },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
@@ -553,7 +553,11 @@ private fun DiscordPresencePreviewCard(
                     color = if (isShielded) Color(0xFF2E7D32).copy(alpha = 0.25f) else Color(0xFF6B4EFF).copy(alpha = 0.25f),
                 ) {
                     Text(
-                        text = if (isShielded) "Escudo NSFW ativo" else "NSFW: $nsfwModeLabel",
+                        text = if (isShielded) {
+                            stringResource(MR.strings.discord_nsfw_shield_active)
+                        } else {
+                            stringResource(MR.strings.discord_nsfw_mode_badge, nsfwModeLabel)
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isShielded) Color(0xFF81C784) else Color(0xFFB39DDB),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -597,7 +601,7 @@ private fun DiscordPresencePreviewCard(
                 ) {
                     Text(
                         text = when {
-                            isShielded -> "Presença ocultada pelo Escudo NSFW"
+                            isShielded -> stringResource(MR.strings.discord_preview_shielded_title)
                             snapshotActive && details.isNotBlank() -> details
                             else -> "Project Nox"
                         },
@@ -609,10 +613,10 @@ private fun DiscordPresencePreviewCard(
                     )
                     Text(
                         text = when {
-                            !enabled -> "Ative o Discord Rich Presence para exibir sua atividade."
-                            isShielded -> "Nenhum título, capítulo ou capa foi enviado ao Discord."
-                            !snapshotActive || state.isBlank() -> "Nenhuma atividade ativa no momento."
-                            isPaused -> "$state (pausado)"
+                            !enabled -> stringResource(MR.strings.discord_preview_enable_hint)
+                            isShielded -> stringResource(MR.strings.discord_preview_shielded_desc)
+                            !snapshotActive || state.isBlank() -> stringResource(MR.strings.discord_preview_no_activity)
+                            isPaused -> stringResource(MR.strings.discord_preview_paused_suffix, state)
                             else -> state
                         },
                         style = MaterialTheme.typography.bodySmall,

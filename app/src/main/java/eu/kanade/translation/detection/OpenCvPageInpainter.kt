@@ -205,8 +205,8 @@ object OpenCvPageInpainter {
                             }
                         }
                     }
-                    // For white outlined text over scenery (e.g. MOVE FASTER OR), also erase dark outline halo
-                    // pixels within 2px of bright glyphs so original outlines do not double-print behind PT-BR text.
+                    // For white outlined text over scenery (e.g. IMPOSSÍVEL / MOVE FASTER OR), expand dark outline halo
+                    // cleanup radius to +/- 6px so bold outer strokes do not remain as ghost lettering behind translated text.
                     if (preferBrightInk) {
                         val brightSnapshot = maskBytes.copyOf()
                         for (y in borderMargin until ph - borderMargin) {
@@ -215,12 +215,12 @@ object OpenCvPageInpainter {
                                 if (brightSnapshot[rowOff + x] != 0.toByte()) continue
                                 val px = rawPixels[rowOff + x]
                                 val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                                if (lum >= 95) continue
+                                if (lum >= 115) continue
                                 var nearBright = false
-                                val y0 = maxOf(0, y - 2)
-                                val y1 = minOf(ph - 1, y + 2)
-                                val x0 = maxOf(0, x - 2)
-                                val x1 = minOf(pw - 1, x + 2)
+                                val y0 = maxOf(0, y - 6)
+                                val y1 = minOf(ph - 1, y + 6)
+                                val x0 = maxOf(0, x - 6)
+                                val x1 = minOf(pw - 1, x + 6)
                                 for (ny in y0..y1) {
                                     val nOff = ny * pw
                                     for (nx in x0..x1) {

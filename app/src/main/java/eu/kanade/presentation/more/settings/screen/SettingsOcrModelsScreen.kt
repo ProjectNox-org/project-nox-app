@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import tachiyomi.i18n.MR
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -145,7 +146,7 @@ object SettingsOcrModelsScreen : Screen {
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Orquestra automaticamente o PaddleOCR PP-OCRv6 embutido + ML Kit e ativa pacotes especialistas (Coreano, Manga-OCR Japonês, DBNet v3) quando baixados abaixo.",
+                                text = stringResource(MR.strings.ocr_mega_local_summary),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

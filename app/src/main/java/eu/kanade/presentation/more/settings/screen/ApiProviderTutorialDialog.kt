@@ -79,7 +79,7 @@ fun ApiProviderTutorialDialog(
                 }
 
                 Text(
-                    text = "Passo a passo de configuração",
+                    text = stringResource(MR.strings.api_tut_steps_header),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -93,7 +93,7 @@ fun ApiProviderTutorialDialog(
                 if (guide.troubleshootingTips.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Solução de problemas comuns",
+                        text = stringResource(MR.strings.api_tut_troubleshooting_header),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                     )

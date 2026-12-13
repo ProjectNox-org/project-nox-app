@@ -551,7 +551,7 @@ private fun TelegramCloudGuidedWizardDialog(
 
                     else -> {
                         Text(
-                            text = "Passo 2 — Grupo/Fórum, Tópicos e Verificação",
+                            text = stringResource(MR.strings.tg_cloud_step2_forum_header),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -608,8 +608,9 @@ private fun TelegramCloudGuidedWizardDialog(
                                     },
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
+                                    val forumSuffix = stringResource(MR.strings.tg_cloud_forum_badge)
                                     Text(
-                                        text = if (chat.isForum) "${chat.title} [Fórum]" else chat.title,
+                                        text = if (chat.isForum) "${chat.title} $forumSuffix" else chat.title,
                                         fontWeight = FontWeight.SemiBold,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
@@ -854,11 +855,12 @@ private fun TelegramCloudTransferHistoryDialog(
                                     },
                                 )
                                 if (item.chatId.isNotBlank() || item.topicId != null) {
+                                    val topicWord = stringResource(MR.strings.tg_cloud_topic_id_label)
                                     val destText = buildString {
                                         if (item.chatId.isNotBlank()) append("Chat ${item.chatId}")
                                         if (item.topicId != null) {
                                             if (isNotEmpty()) append(" • ")
-                                            append("Tópico #${item.topicId}")
+                                            append("$topicWord #${item.topicId}")
                                             if (item.topicTitle.isNotBlank()) append(" (${item.topicTitle})")
                                         }
                                     }

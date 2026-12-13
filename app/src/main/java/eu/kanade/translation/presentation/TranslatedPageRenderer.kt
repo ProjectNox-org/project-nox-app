@@ -307,7 +307,9 @@ object TranslatedPageRenderer {
         val effLeft = if (hasContour) leftFracs else listOf(0.05f, 0.05f, 0.05f)
         val effRight = if (hasContour) rightFracs else listOf(0.95f, 0.95f, 0.95f)
         val padPx = if (hasContour) max(boxW * 0.06f, 6f) else max(boxW * 0.05f, 5f)
-        val anchorY = if (hasContour && region.height > 1f) {
+        val anchorY = if (block.balloonDetected && hasContour) {
+            null
+        } else if (hasContour && region.height > 1f) {
             ((block.y + block.height * 0.5f - region.y) / region.height)
                 .takeIf { it.isFinite() }
                 ?.coerceIn(0.25f, 0.75f)
@@ -516,21 +518,40 @@ object TranslatedPageRenderer {
             canvas.rotate(plan.rotationDeg, boxRect.centerX(), boxRect.centerY())
         }
 
-        plan.lines.forEachIndexed { idx, line ->
+        val sliceSpans = plan.lines.indices.map { idx ->
             val yTop = startY + idx * plan.lineHeightPx
             val yTopFrac = ((yTop - targetRect.top) / boxH).coerceIn(0f, 1f)
             val yBotFrac = ((yTop + plan.lineHeightPx - targetRect.top) / boxH).coerceIn(0f, 1f)
-            val slice = BalloonTextShaper.bandSpan(plan.leftFracs, plan.rightFracs, yTopFrac, yBotFrac)
+            BalloonTextShaper.bandSpan(plan.leftFracs, plan.rightFracs, yTopFrac, yBotFrac)
+        }
+        val commonCenterX = if (plan.useContourSlices && sliceSpans.isNotEmpty()) {
+            val avgCenterFrac = sliceSpans
+                .map { (it.leftFraction + it.rightFraction) * 0.5f }
+                .average()
+                .toFloat()
+            targetRect.left + boxW * avgCenterFrac
+        } else {
+            targetRect.centerX()
+        }
+
+        plan.lines.forEachIndexed { idx, line ->
+            val yTop = startY + idx * plan.lineHeightPx
+            val slice = sliceSpans[idx]
             val sliceLeft = targetRect.left + boxW * slice.leftFraction
-            val sliceW = (boxW * slice.widthFraction).roundToInt().coerceAtLeast(4)
-            val sliceCenterX = sliceLeft + sliceW * 0.5f
+            val sliceRight = targetRect.left + boxW * slice.rightFraction
+            val sliceW = (sliceRight - sliceLeft).roundToInt().coerceAtLeast(4)
             val measuredLinePx = maxOf(
                 fillPaint.measureText(line),
                 strokePaint?.measureText(line) ?: 0f,
             ) + (strokePaint?.strokeWidth ?: 0f) + 4f
-            val drawW = max(sliceW, ceil(measuredLinePx).toInt()).coerceAtMost(boxW.roundToInt().coerceAtLeast(sliceW))
-            val drawLeft = (sliceCenterX - drawW * 0.5f)
-                .coerceIn(targetRect.left, (targetRect.right - drawW).coerceAtLeast(targetRect.left))
+            val drawW = ceil(measuredLinePx).toInt().coerceIn(4, boxW.roundToInt().coerceAtLeast(4))
+            val minLeftBound = if (drawW <= sliceW) sliceLeft else targetRect.left
+            val maxLeftBound = if (drawW <= sliceW) {
+                (sliceRight - drawW).coerceAtLeast(sliceLeft)
+            } else {
+                (targetRect.right - drawW).coerceAtLeast(targetRect.left)
+            }
+            val drawLeft = (commonCenterX - drawW * 0.5f).coerceIn(minLeftBound, maxLeftBound)
 
             if (strokePaint != null) {
                 val strokeLayout = StaticLayout.Builder
@@ -645,20 +666,26 @@ object TranslatedPageRenderer {
                 val patchRects = cleanup.patches.mapIndexed { idx, patch ->
                     val r = patch.region
                     val src = sources.getOrNull(idx)
+                    val isCaption = block.regionType == TranslationBlock.REGION_TYPE_CAPTION
                     val basePad = when {
+                        isCaption && boundaryMeasured -> 0.5f
                         boundaryMeasured -> 2.2f
                         block.balloonDetected -> max(block.symWidth * 0.35f, (pageW * 0.006f).coerceAtLeast(4f))
                         else -> (pageW * 0.003f).coerceAtLeast(2f)
                     }
-                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 1.5f) 0f else basePad
-                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 1.5f) 0f else basePad
-                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 1.5f) 0f else basePad
-                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 1.5f) 0f else basePad
+                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 2.0f) 0f else basePad
+                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 2.0f) 0f else basePad
+                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 2.0f) 0f else basePad
+                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 2.0f) 0f else basePad
+                    val leftBound = if (isCaption) region.x + 2f else 0f
+                    val topBound = if (isCaption) region.y + 2f else 0f
+                    val rightBound = if (isCaption) min(pageW, region.x + region.width - 2f) else pageW
+                    val botBound = if (isCaption) min(pageH, region.y + region.height - 2f) else pageH
                     RectF(
-                        (r.x - padL).coerceAtLeast(0f) * scaleX,
-                        (r.y - padT).coerceAtLeast(0f) * scaleY,
-                        min(pageW, r.x + r.width + padR) * scaleX,
-                        min(pageH, r.y + r.height + padB) * scaleY,
+                        (r.x - padL).coerceAtLeast(leftBound) * scaleX,
+                        (r.y - padT).coerceAtLeast(topBound) * scaleY,
+                        (r.x + r.width + padR).coerceAtMost(rightBound.coerceAtLeast(leftBound + 1f)) * scaleX,
+                        (r.y + r.height + padB).coerceAtMost(botBound.coerceAtLeast(topBound + 1f)) * scaleY,
                     )
                 }
                 val interiorErased = block.balloonDetected &&
@@ -677,34 +704,34 @@ object TranslatedPageRenderer {
                     cleanup.patches.forEachIndexed { idx, patch ->
                         canvas.drawRoundRect(patchRects[idx], patch.cornerRadius, patch.cornerRadius, paint)
                     }
-                }
-                if (hasContours) {
-                    val insetX = min(region.width * scaleX * 0.04f, 3.5f)
-                    val insetY = min(region.height * scaleY * 0.04f, 3.5f)
-                    val rx = region.x * scaleX + insetX
-                    val ry = region.y * scaleY + insetY
-                    val rw = (region.width * scaleX - insetX * 2f).coerceAtLeast(4f)
-                    val rh = (region.height * scaleY - insetY * 2f).coerceAtLeast(4f)
-                    val path = Path()
-                    val n = leftFracs.size
-                    val topSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 0f)
-                    path.moveTo(rx + topSpan.centerFraction * rw, ry)
-                    path.lineTo(rx + topSpan.leftFraction * rw, ry + rh * 0.02f)
-                    for (i in 0 until n) {
-                        val py = ry + ((i + 0.5f) / n) * rh
-                        path.lineTo(rx + leftFracs[i].coerceIn(0f, 0.90f) * rw, py)
+                    if (hasContours) {
+                        val insetX = min(region.width * scaleX * 0.04f, 3.5f)
+                        val insetY = min(region.height * scaleY * 0.04f, 3.5f)
+                        val rx = region.x * scaleX + insetX
+                        val ry = region.y * scaleY + insetY
+                        val rw = (region.width * scaleX - insetX * 2f).coerceAtLeast(4f)
+                        val rh = (region.height * scaleY - insetY * 2f).coerceAtLeast(4f)
+                        val path = Path()
+                        val n = leftFracs.size
+                        val topSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 0f)
+                        path.moveTo(rx + topSpan.centerFraction * rw, ry)
+                        path.lineTo(rx + topSpan.leftFraction * rw, ry + rh * 0.02f)
+                        for (i in 0 until n) {
+                            val py = ry + ((i + 0.5f) / n) * rh
+                            path.lineTo(rx + leftFracs[i].coerceIn(0f, 0.90f) * rw, py)
+                        }
+                        val botSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 1f)
+                        path.lineTo(rx + botSpan.leftFraction * rw, ry + rh * 0.98f)
+                        path.lineTo(rx + botSpan.centerFraction * rw, ry + rh)
+                        path.lineTo(rx + botSpan.rightFraction * rw, ry + rh * 0.98f)
+                        for (i in n - 1 downTo 0) {
+                            val py = ry + ((i + 0.5f) / n) * rh
+                            path.lineTo(rx + rightFracs[i].coerceIn(0.10f, 1f) * rw, py)
+                        }
+                        path.lineTo(rx + topSpan.rightFraction * rw, ry + rh * 0.02f)
+                        path.close()
+                        canvas.drawPath(path, paint)
                     }
-                    val botSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 1f)
-                    path.lineTo(rx + botSpan.leftFraction * rw, ry + rh * 0.98f)
-                    path.lineTo(rx + botSpan.centerFraction * rw, ry + rh)
-                    path.lineTo(rx + botSpan.rightFraction * rw, ry + rh * 0.98f)
-                    for (i in n - 1 downTo 0) {
-                        val py = ry + ((i + 0.5f) / n) * rh
-                        path.lineTo(rx + rightFracs[i].coerceIn(0.10f, 1f) * rw, py)
-                    }
-                    path.lineTo(rx + topSpan.rightFraction * rw, ry + rh * 0.02f)
-                    path.close()
-                    canvas.drawPath(path, paint)
                 }
             }
             NoCleanup -> Unit
@@ -756,8 +783,8 @@ object TranslatedPageRenderer {
         val bgB = bg and 0xff
         val bgLum = (bgR * 0.299f + bgG * 0.587f + bgB * 0.114f).roundToInt()
         val nearWhite = bgLum >= 245
-        val maxDistSq = if (nearWhite) 2800 else 6400
-        val maxLumDelta = if (nearWhite) 32 else 58
+        val maxDistSq = if (nearWhite) 3400 else 6400
+        val maxLumDelta = if (nearWhite) 38 else 58
 
         fun matchesBg(px: Int): Boolean {
             if ((px ushr 24 and 0xff) < 180) return false
@@ -849,16 +876,18 @@ object TranslatedPageRenderer {
         }
 
         for (rect in patchRects) {
-            val pL = (floor(rect.left).toInt() - bx0).coerceIn(0, bw - 1)
-            val pT = (floor(rect.top).toInt() - by0).coerceIn(0, bh - 1)
-            val pR = (ceil(rect.right).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
-            val pB = (ceil(rect.bottom).toInt() - 1 - by0).coerceIn(pT, bh - 1)
+            val pL = (floor(rect.left - 8f).toInt() - bx0).coerceIn(0, bw - 1)
+            val pT = (floor(rect.top - 6f).toInt() - by0).coerceIn(0, bh - 1)
+            val pR = (ceil(rect.right + 8f).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
+            val pB = (ceil(rect.bottom + 6f).toInt() - 1 - by0).coerceIn(pT, bh - 1)
             for (ry in pT..pB) {
                 val rl = bridgedLeft[ry]
                 val rr = bridgedRight[ry]
-                if (rl < 0 || rr < rl) continue
-                val fillL = max(pL, rl)
-                val fillR = min(pR, rr)
+                if (rl < 0 || rr - rl < 3) continue
+                val safeL = rl + 1
+                val safeR = rr - 1
+                val fillL = max(pL, safeL)
+                val fillR = min(pR, safeR)
                 if (fillL <= fillR) {
                     val off = ry * bw
                     for (rx in fillL..fillR) {
