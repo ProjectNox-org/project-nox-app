@@ -28,6 +28,8 @@ data class ComicTranslationContext(
     val chapterName: String,
     val onProgress: ((completedPages: Int, totalPages: Int, completedBatches: Int, totalBatches: Int) -> Unit)? = null,
     val previousLines: List<Pair<String, String>> = emptyList(),
+    val sourceLanguage: String = "",
+    val targetLanguage: String = "",
 ) {
     companion object {
         val EMPTY = ComicTranslationContext(mangaTitle = "", chapterName = "")

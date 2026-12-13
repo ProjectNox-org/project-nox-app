@@ -175,8 +175,14 @@ internal class AotPageInpainter(
                 )
 
                 val stats = computePatchLuminanceStats(patchOut, target.mask)
-                block.backgroundColor = null
-                block.balloonDetected = false
+                val wasBalloon = block.balloonDetected
+                block.backgroundColor = if (wasBalloon) {
+                    val l = stats.meanLum.roundToInt().coerceIn(0, 255)
+                    Color.rgb(l, l, l)
+                } else {
+                    null
+                }
+                block.balloonDetected = wasBalloon
                 block.foregroundColor = if (stats.meanLum < DARK_BG_LUMINANCE_THRESHOLD) {
                     Color.WHITE
                 } else {

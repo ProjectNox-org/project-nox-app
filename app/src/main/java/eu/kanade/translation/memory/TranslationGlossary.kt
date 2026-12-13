@@ -25,11 +25,7 @@ object TranslationGlossary {
     ): String = apply(
         sourceText = sourceText,
         translatedText = translatedText,
-        entries = if (preferenceStore != null) {
-            TranslationMemory.entries(context, preferenceStore)
-        } else {
-            TranslationMemory.entries(context)
-        },
+        entries = combinedEntries(context, preferenceStore, onlyGlossary = false),
     )
 
     internal fun apply(
@@ -85,11 +81,7 @@ object TranslationGlossary {
         preferenceStore: PreferenceStore? = null,
     ): PreparedGlossaryText = prepare(
         sourceText = sourceText,
-        entries = if (preferenceStore != null) {
-            TranslationMemory.glossaryEntries(context, preferenceStore)
-        } else {
-            TranslationMemory.glossaryEntries(context)
-        },
+        entries = combinedEntries(context, preferenceStore, onlyGlossary = true),
     )
 
     internal fun prepare(
@@ -132,11 +124,7 @@ object TranslationGlossary {
     ): String = resolve(
         prepared = prepared,
         translatedText = translatedText,
-        entries = if (preferenceStore != null) {
-            TranslationMemory.entries(context, preferenceStore)
-        } else {
-            TranslationMemory.entries(context)
-        },
+        entries = combinedEntries(context, preferenceStore, onlyGlossary = false),
     )
 
     internal fun resolve(
@@ -157,7 +145,24 @@ object TranslationGlossary {
         context: ComicTranslationContext,
         relevantText: String? = null,
         learnedTerms: List<LearnedGlossaryTerm> = emptyList(),
-    ): String = instructions(TranslationMemory.glossaryEntries(context), relevantText, learnedTerms)
+    ): String {
+        val effectiveLearned = if (learnedTerms.isNotEmpty()) {
+            learnedTerms
+        } else if (context.mangaTitle.isNotBlank() && context.sourceLanguage.isNotBlank() && context.targetLanguage.isNotBlank()) {
+            val from = eu.kanade.translation.recognizer.TextRecognizerLanguage.entries
+                .firstOrNull { it.code.equals(context.sourceLanguage, ignoreCase = true) }
+            val to = eu.kanade.translation.translator.TextTranslatorLanguage.entries
+                .firstOrNull { it.code.equals(context.targetLanguage, ignoreCase = true) }
+            if (from != null && to != null) {
+                LearnedGlossaryStore.terms(context.mangaTitle, from, to)
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        return instructions(TranslationMemory.glossaryEntries(context), relevantText, effectiveLearned)
+    }
 
     internal fun instructions(
         entries: List<TranslationMemoryEntry>,
@@ -274,11 +279,55 @@ object TranslationGlossary {
         }.joinToString("[\\s_-]*")
         val indexMatch = Regex("""(\d{4})""").find(token)?.groupValues?.getOrNull(1)
         val combined = if (indexMatch != null) {
-            "(?:$exactPattern|y\\s*o?\\s*m\\s*o\\s*t\\s*s\\s*u[\\s_-]*t\\s*e\\s*r\\s*m[\\s_-]*0*${indexMatch.toInt()}(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?)"
+            "(?:$exactPattern|n\\s*o\\s*x\\s*t\\s*e\\s*r\\s*m[\\s_-]*0*${indexMatch.toInt()}(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?|y\\s*o?\\s*m\\s*o\\s*t\\s*s\\s*u[\\s_-]*t\\s*e\\s*r\\s*m[\\s_-]*0*${indexMatch.toInt()}(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?)"
         } else {
             exactPattern
         }
         return Regex(combined, RegexOption.IGNORE_CASE)
+    }
+
+    private fun combinedEntries(
+        context: ComicTranslationContext,
+        preferenceStore: PreferenceStore?,
+        onlyGlossary: Boolean,
+    ): List<TranslationMemoryEntry> {
+        val manual = if (onlyGlossary) {
+            if (preferenceStore != null) {
+                TranslationMemory.glossaryEntries(context, preferenceStore)
+            } else {
+                TranslationMemory.glossaryEntries(context)
+            }
+        } else {
+            if (preferenceStore != null) {
+                TranslationMemory.entries(context, preferenceStore)
+            } else {
+                TranslationMemory.entries(context)
+            }
+        }
+        if (context.mangaTitle.isBlank() || context.sourceLanguage.isBlank() || context.targetLanguage.isBlank()) {
+            return manual
+        }
+        val from = eu.kanade.translation.recognizer.TextRecognizerLanguage.entries
+            .firstOrNull { it.code.equals(context.sourceLanguage, ignoreCase = true) }
+            ?: return manual
+        val to = eu.kanade.translation.translator.TextTranslatorLanguage.entries
+            .firstOrNull { it.code.equals(context.targetLanguage, ignoreCase = true) }
+            ?: return manual
+        val learned = runCatching { LearnedGlossaryStore.terms(context.mangaTitle, from, to) }.getOrDefault(emptyList())
+        if (learned.isEmpty()) return manual
+        val manualKeys = manual.mapTo(HashSet()) { LearnedGlossary.key(it.source) }
+        val extra = learned.mapNotNull { term ->
+            val key = LearnedGlossary.key(term.src)
+            if (key.isEmpty() || key in manualKeys) return@mapNotNull null
+            manualKeys.add(key)
+            TranslationMemoryEntry(
+                source = term.src,
+                target = term.dst,
+                type = TranslationMemoryEntryType.NAME,
+                isProtected = true,
+            )
+        }
+        return if (extra.isEmpty()) manual else manual + extra
     }
 
     private fun normalizeForWholeMatch(text: String): String = text

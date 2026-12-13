@@ -100,7 +100,8 @@ object OpenCvPageInpainter {
         val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
         val allRegions = sources
         val symHRaw = (block.symHeight * scaleY).coerceAtLeast(10f)
-        val pad = (symHRaw * 0.28f).roundToInt().coerceIn(6, 14)
+        val glyphGuard = (symHRaw * 0.14f).roundToInt().coerceIn(2, 5)
+        val pad = (symHRaw * 0.28f).roundToInt().coerceIn(8, 16)
 
         var left = pageBitmap.width
         var top = pageBitmap.height
@@ -131,12 +132,17 @@ object OpenCvPageInpainter {
             subBmp.getPixels(rawPixels, 0, pw, 0, 0, pw, ph)
             val maskBytes = ByteArray(pw * ph)
             val borderMargin = 2
+            val balloonGuard = if (block.balloonDetected) block.cleanupRegion else null
+            val minRelX = balloonGuard?.let { ((it.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin) } ?: borderMargin
+            val minRelY = balloonGuard?.let { ((it.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin) } ?: borderMargin
+            val maxRelX = balloonGuard?.let { (((it.x + it.width) * scaleX).roundToInt() - left).coerceIn(minRelX, pw - borderMargin) } ?: (pw - borderMargin)
+            val maxRelY = balloonGuard?.let { (((it.y + it.height) * scaleY).roundToInt() - top).coerceIn(minRelY, ph - borderMargin) } ?: (ph - borderMargin)
 
             for (r in allRegions) {
-                val rl = ((r.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin)
-                val rt = ((r.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin)
-                val rr = (((r.x + r.width) * scaleX).roundToInt() - left).coerceIn(rl, pw - borderMargin)
-                val rb = (((r.y + r.height) * scaleY).roundToInt() - top).coerceIn(rt, ph - borderMargin)
+                val rl = ((r.x * scaleX).roundToInt() - left - glyphGuard).coerceIn(minRelX, maxRelX)
+                val rt = ((r.y * scaleY).roundToInt() - top - glyphGuard).coerceIn(minRelY, maxRelY)
+                val rr = (((r.x + r.width) * scaleX).roundToInt() - left + glyphGuard).coerceIn(rl, maxRelX)
+                val rb = (((r.y + r.height) * scaleY).roundToInt() - top + glyphGuard).coerceIn(rt, maxRelY)
                 // Estimate local exterior background color along a 2px ring around this source box
                 val bg = estimateRingMedianColor(rawPixels, pw, ph, rl, rt, rr, rb)
                 for (y in rt until rb) {
@@ -157,6 +163,7 @@ object OpenCvPageInpainter {
                 }
             }
 
+            var detectedBrightInk = false
             // Refine complex multi-toned scenery/speedline backgrounds: when > 34% of a floating non-balloon
             // patch is flagged (meaning background speedlines/pillars differ from the ring median), restrict the
             // mask to compact foreground glyph ink strokes (dark <92 lum or bright >212 lum) instead of scenery.
@@ -179,8 +186,9 @@ object OpenCvPageInpainter {
                         }
                     }
                 }
-                val preferBrightInk = (block.foregroundColor == Color.WHITE && brightInkCount in 16..((pw * ph * 0.32f).toInt())) ||
-                    (brightInkCount in 16..darkInkCount && darkInkCount > (pw * ph * 0.32f).toInt())
+                val preferBrightInk = (brightInkCount in 16..((pw * ph * 0.32f).toInt()) &&
+                    (block.foregroundColor == Color.WHITE || darkInkCount > (pw * ph * 0.32f).toInt() || brightInkCount >= darkInkCount * 0.45f))
+                detectedBrightInk = preferBrightInk
                 val preferDarkInk = !preferBrightInk && darkInkCount in 16..((pw * ph * 0.32f).toInt())
                 if (preferBrightInk || preferDarkInk) {
                     java.util.Arrays.fill(maskBytes, 0.toByte())
@@ -298,9 +306,10 @@ object OpenCvPageInpainter {
             }
             maskMat.put(0, 0, clearedMask)
 
+            val teleaRadius = (symHRaw * 0.14).coerceIn(2.5, 6.0)
             Utils.bitmapToMat(subBmp, srcRgba)
             Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
-            Photo.inpaint(srcBgr, maskMat, dstBgr, 3.0, Photo.INPAINT_TELEA)
+            Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, Photo.INPAINT_TELEA)
 
             val outRgba = Mat()
             try {
@@ -336,19 +345,22 @@ object OpenCvPageInpainter {
                         else -> 255L
                     }
                     if (!block.balloonDetected || block.backgroundColor == null) {
-                        block.foregroundColor = if (surfaceLum < 128) Color.WHITE else Color.BLACK
+                        val useLightFg = detectedBrightInk || surfaceLum < 140
+                        block.foregroundColor = if (useLightFg) Color.WHITE else Color.BLACK
+                        if (block.outlineColor == null || block.outlineColor == block.foregroundColor) {
+                            block.outlineColor = if (useLightFg) Color.BLACK else Color.WHITE
+                        }
                     } else if (block.foregroundColor == null) {
                         block.foregroundColor = if (surfaceLum < 128) Color.WHITE else Color.BLACK
                     }
 
                     val baos = ByteArrayOutputStream()
                     val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSY
+                        Bitmap.CompressFormat.WEBP_LOSSLESS
                     } else {
-                        @Suppress("DEPRECATION")
-                        Bitmap.CompressFormat.WEBP
+                        Bitmap.CompressFormat.PNG
                     }
-                    outBmp.compress(format, 90, baos)
+                    outBmp.compress(format, 100, baos)
                     val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                     val patchRegion = TranslationRegion(
                         x = left / scaleX,

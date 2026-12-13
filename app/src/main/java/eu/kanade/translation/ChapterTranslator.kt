@@ -58,6 +58,7 @@ import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.recognizer.WebtoonBubbleAnalysisPlanner
 import eu.kanade.translation.recognizer.online.PcServerOcrEngine
 import eu.kanade.translation.translator.ComicTranslationContext
+import eu.kanade.translation.translator.ConnectedBubbleSentenceLinker
 import eu.kanade.translation.translator.TextTranslator
 import eu.kanade.translation.translator.TextTranslatorLanguage
 import eu.kanade.translation.translator.TextTranslators
@@ -1070,48 +1071,55 @@ class ChapterTranslator(
 
                         // Pipeline Overlapping: Dispatch network translation asynchronously
                         val translationDeferred = async(Dispatchers.IO) {
-                            translator.translate(
-                                automaticPages,
-                                ComicTranslationContext(
-                                    mangaTitle = translation.manga.title,
-                                    chapterName = translation.chapter.name,
-                                    onProgress = { completedTranslatedPages, translatedTotalPages, completedBatches, totalBatches ->
-                                        if (completedBatches % 2 == 0) {
-                                            TranslationCache.flush()
-                                        }
-                                        val safeTotal = totalPageCount.coerceAtLeast(1)
-                                        val mappedPages = if (translatedTotalPages > 0 && translatedTotalPages < totalPageCount) {
-                                            // Pages without translatable text are already done once translation advances
-                                            (totalPageCount - translatedTotalPages) + completedTranslatedPages
-                                        } else {
-                                            completedTranslatedPages
-                                        }.coerceIn(0, safeTotal)
-                                        translation.updateProgress(
-                                            stage = TranslationStage.TRANSLATING,
-                                            completedPages = mappedPages,
-                                            totalPages = totalPageCount,
-                                        )
-                                        queueStore.updateProgress(
-                                            chapterId = translation.chapter.id,
-                                            state = PersistedTranslationState.TRANSLATING,
-                                            completedStagePages = mappedPages,
-                                            totalPages = totalPageCount,
-                                            progressPercent = translation.progress.progressPercent,
-                                            forceFlush = false,
-                                        )
-                                        notifier.onTextTranslationBatchProgress(
-                                            manga = translation.manga,
-                                            chapterName = translation.chapter.name,
-                                            completedPages = completedTranslatedPages,
-                                            totalPages = translatedTotalPages,
-                                            completedBatches = completedBatches,
-                                            totalBatches = totalBatches,
-                                            chapterNumber = chapterNumber,
-                                            chapterTotal = currentSessionTotal(),
-                                        )
-                                    },
-                                ),
+                            val comicCtx = ComicTranslationContext(
+                                mangaTitle = translation.manga.title,
+                                chapterName = translation.chapter.name,
+                                sourceLanguage = translation.fromLang.code,
+                                targetLanguage = translation.toLang.code,
+                                onProgress = { completedTranslatedPages, translatedTotalPages, completedBatches, totalBatches ->
+                                    if (completedBatches % 2 == 0) {
+                                        TranslationCache.flush()
+                                    }
+                                    val safeTotal = totalPageCount.coerceAtLeast(1)
+                                    val mappedPages = if (translatedTotalPages > 0 && translatedTotalPages < totalPageCount) {
+                                        // Pages without translatable text are already done once translation advances
+                                        (totalPageCount - translatedTotalPages) + completedTranslatedPages
+                                    } else {
+                                        completedTranslatedPages
+                                    }.coerceIn(0, safeTotal)
+                                    translation.updateProgress(
+                                        stage = TranslationStage.TRANSLATING,
+                                        completedPages = mappedPages,
+                                        totalPages = totalPageCount,
+                                    )
+                                    queueStore.updateProgress(
+                                        chapterId = translation.chapter.id,
+                                        state = PersistedTranslationState.TRANSLATING,
+                                        completedStagePages = mappedPages,
+                                        totalPages = totalPageCount,
+                                        progressPercent = translation.progress.progressPercent,
+                                        forceFlush = false,
+                                    )
+                                    notifier.onTextTranslationBatchProgress(
+                                        manga = translation.manga,
+                                        chapterName = translation.chapter.name,
+                                        completedPages = completedTranslatedPages,
+                                        totalPages = translatedTotalPages,
+                                        completedBatches = completedBatches,
+                                        totalBatches = totalBatches,
+                                        chapterNumber = chapterNumber,
+                                        chapterTotal = currentSessionTotal(),
+                                    )
+                                },
                             )
+                            ConnectedBubbleSentenceLinker.translateWithLinkedContext(
+                                pages = automaticPages,
+                                fromLang = translation.fromLang,
+                                toLang = translation.toLang,
+                                context = comicCtx,
+                            ) { map, ctx ->
+                                translator.translate(map, ctx)
+                            }
                         }
 
                         // While waiting for network LLM response, pre-extract and index manual candidates concurrently
@@ -1952,7 +1960,7 @@ class ChapterTranslator(
         if (balloons.isNotEmpty()) {
             val bitmap = lazy { decodeAnalysisBitmap(tmpFile, width, height) }
             val analyzer = lazy { bitmap.value?.let { SpeechBubbleAnalyzer(it, width, height, rawRegions) } }
-            val barrier = lazy { bitmap.value?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height) } }
+            val barrier = lazy { bitmap.value?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, rawRegions) } }
             return try {
                 convertToPageTranslation(
                     blocks = blocks,
@@ -1970,10 +1978,23 @@ class ChapterTranslator(
         }
         val analysisBitmap = decodeAnalysisBitmap(tmpFile, width, height)
         return try {
-            val analyzer = analysisBitmap?.let { SpeechBubbleAnalyzer(it, width, height, rawRegions) }
-            val barrierDetector = analysisBitmap?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height) }
+            val effectiveBlocks = if (analysisBitmap != null) {
+                eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+                    blocks = blocks,
+                    bitmap = analysisBitmap,
+                    pageWidth = width,
+                    pageHeight = height,
+                )
+            } else {
+                blocks
+            }
+            val effectiveRawRegions = effectiveBlocks.map { block ->
+                TranslationRegion(block.x, block.y, block.width, block.height)
+            }
+            val analyzer = analysisBitmap?.let { SpeechBubbleAnalyzer(it, width, height, effectiveRawRegions) }
+            val barrierDetector = analysisBitmap?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, effectiveRawRegions) }
             convertToPageTranslation(
-                blocks = blocks,
+                blocks = effectiveBlocks,
                 width = width,
                 height = height,
                 includeSoundEffects = includeSoundEffects,
@@ -2012,6 +2033,9 @@ class ChapterTranslator(
         }.getOrNull() ?: return null
 
         val decodeOpts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+        val tiledBarrierPairs = HashSet<Pair<TranslationBlock, TranslationBlock>>()
+        fun pairKey(a: TranslationBlock, b: TranslationBlock): Pair<TranslationBlock, TranslationBlock> =
+            if (System.identityHashCode(a) <= System.identityHashCode(b)) a to b else b to a
         try {
             return convertToPageTranslation(
                 blocks = blocks,
@@ -2030,6 +2054,10 @@ class ChapterTranslator(
                         try {
                             val localRawRegions = WebtoonBubbleAnalysisPlanner.toSliceLocalRegions(rawRegions, slice)
                             val analyzer = SpeechBubbleAnalyzer(sliceBitmap, width, slice.height, localRawRegions)
+                            val sliceBarrier = eu.kanade.translation.recognizer.PanelBarrierDetector(
+                                sliceBitmap, width, slice.height, localRawRegions,
+                            )
+                            val localBlocksByIdx = HashMap<Int, TranslationBlock>(indices.size)
                             for (blockIdx in indices) {
                                 val block = targetBlocks[blockIdx]
                                 val localBlock = WebtoonBubbleAnalysisPlanner.toSliceLocalBlock(block, slice)
@@ -2040,11 +2068,43 @@ class ChapterTranslator(
                                     pageHeight = height,
                                 )
                                 applyBubbleAnalysis(block, analysis)
+                                val localShifted = localBlock.copy(
+                                    layoutRegion = analysis.layoutRegion.copy(y = analysis.layoutRegion.y - slice.top),
+                                    cleanupRegion = analysis.cleanupRegion.copy(y = analysis.cleanupRegion.y - slice.top),
+                                    backgroundColor = analysis.backgroundColor,
+                                    foregroundColor = analysis.foregroundColor,
+                                    balloonDetected = analysis.balloonDetected,
+                                )
+                                localBlocksByIdx[blockIdx] = localShifted
+                            }
+                            for (posA in indices.indices) {
+                                val idxA = indices[posA]
+                                val locA = localBlocksByIdx[idxA] ?: continue
+                                for (posB in posA + 1 until indices.size) {
+                                    val idxB = indices[posB]
+                                    val locB = localBlocksByIdx[idxB] ?: continue
+                                    if (sliceBarrier.hasBarrierBetween(locA, locB)) {
+                                        tiledBarrierPairs += pairKey(targetBlocks[idxA], targetBlocks[idxB])
+                                    }
+                                }
                             }
                         } finally {
                             sliceBitmap.recycle()
                         }
                     }
+                },
+                panelBarrier = { a, b ->
+                    val crossSliceDisjoint = (a.balloonDetected && b.balloonDetected) &&
+                        run {
+                            val ra = a.layoutRegion
+                            val rb = b.layoutRegion
+                            if (ra != null && rb != null) {
+                                val iw = (minOf(ra.x + ra.width, rb.x + rb.width) - maxOf(ra.x, rb.x)).coerceAtLeast(0f)
+                                val ih = (minOf(ra.y + ra.height, rb.y + rb.height) - maxOf(ra.y, rb.y)).coerceAtLeast(0f)
+                                (iw * ih) / minOf(ra.width * ra.height, rb.width * rb.height).coerceAtLeast(1f) < 0.12f
+                            } else false
+                        }
+                    pairKey(a, b) in tiledBarrierPairs || crossSliceDisjoint
                 },
                 balloons = balloons,
             )
@@ -2113,6 +2173,17 @@ class ChapterTranslator(
             panelBarrier = panelBarrier,
             analyzeBlocks = analyze,
             sameBalloon = sameBalloon,
+        )
+        translation.blocks.forEachIndexed { idx, blk ->
+            if (blk.balloonDetected && blk.balloonCompartmentId == null) {
+                blk.balloonCompartmentId = idx + 1
+            }
+        }
+        val orderComparator = TranslationBlockGrouper.resolveOrderComparator(translation.blocks, readingOrderMode)
+        ConnectedBubbleSentenceLinker.linkAdjacentSplitSentences(
+            blocks = translation.blocks,
+            orderComparator = orderComparator,
+            panelBarrier = panelBarrier,
         )
         keepAsidesInPlace(translation.blocks, width.toFloat())
         applyServerLineHints(translation.blocks, blocks)
@@ -2222,7 +2293,13 @@ class ChapterTranslator(
         val automatic = PageTranslation(page.blocks.filter(::isTranslatableBlock).toMutableList(), page.imgWidth, page.imgHeight)
         val manualCandidates = page.blocks.filterNot(::isTranslatableBlock)
             .filterNot { TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) }
-        val comicContext = ComicTranslationContext(mangaTitle, chapterName, previousLines = previousLines)
+        val comicContext = ComicTranslationContext(
+            mangaTitle = mangaTitle,
+            chapterName = chapterName,
+            previousLines = previousLines,
+            sourceLanguage = fromLang.code,
+            targetLanguage = toLang.code,
+        )
 
         suspend fun translateUnits(targets: List<TranslationBlock>) {
             if (targets.isEmpty()) return
@@ -2232,10 +2309,16 @@ class ChapterTranslator(
                 known == null
             }
             if (fresh.isNotEmpty()) {
-                ensureTextTranslator(fromLang, toLang, TranslationRequestOrigin.USER_ACTION).translate(
-                    mutableMapOf(LIVE_PAGE_KEY to PageTranslation(fresh.toMutableList(), page.imgWidth, page.imgHeight)),
-                    comicContext,
-                )
+                val freshMap = mutableMapOf(LIVE_PAGE_KEY to PageTranslation(fresh.toMutableList(), page.imgWidth, page.imgHeight))
+                val translator = ensureTextTranslator(fromLang, toLang, TranslationRequestOrigin.USER_ACTION)
+                ConnectedBubbleSentenceLinker.translateWithLinkedContext(
+                    pages = freshMap,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    context = comicContext,
+                ) { map, ctx ->
+                    translator.translate(map, ctx)
+                }
             }
             targets.forEach { b -> if (b.translation.isNotBlank()) units[LiveRefinement.key(b.text)] = b.translation }
         }

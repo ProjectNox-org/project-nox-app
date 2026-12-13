@@ -6,45 +6,34 @@ import org.junit.jupiter.api.Test
 class BrazilianPortugueseMachinePostEditorTest {
 
     @Test
-    fun `preserves father and dad distinction`() {
+    fun `converts european progressive to brazilian gerund`() {
         assertEquals(
-            "“Pai”? Você não quis dizer “papai”?",
+            "Eu estou saindo agora.",
             edit(
-                source = "\"Father\"? Don't you mean \"Dad\"?",
-                translation = "\"Pai\"? Você não quer dizer \"pai\"?",
+                source = "I am leaving now.",
+                translation = "Eu estou a sair agora.",
             ),
         )
     }
 
     @Test
-    fun `corrects nightmare past tense`() {
+    fun `replaces ficheiro and ficheiros without literal dollar placeholder`() {
         assertEquals(
-            "...Acho que tive um pesadelo.",
+            "Abra o arquivo e salve os arquivos na tela do celular!",
             edit(
-                source = "...I think I had a nightmare.",
-                translation = "...Acho que tenho um pesadelo.",
+                source = "Open the file and save the files on the phone screen!",
+                translation = "Abra o ficheiro e salve os ficheiros no ecrã do telemóvel ！",
             ),
         )
     }
 
     @Test
-    fun `localizes liege and naturalizes completed job`() {
+    fun `normalizes fullwidth punctuation and spaced punctuation`() {
         assertEquals(
-            "Meu senhor, nosso trabalho aqui terminou. Todos os nossos inimigos estão mortos.",
+            "O quê?! Isso é impossível...",
             edit(
-                source = "My liege, our job here is done. All of our enemies are dead.",
-                translation = "Meu liege. nosso trabalho aqui está feito. Todos os nossos inimigos estão mortos.",
-            ),
-        )
-    }
-
-    @Test
-    fun `uses established Shadow Monarch title`() {
-        assertEquals(
-            "Monarca das Sombras?",
-            edit(
-                source = "Shadow Monarch?",
-                translation = "Sombra Monarca?",
+                source = "What?! That's impossible...",
+                translation = "O quê ？ ！ Isso é impossível …",
             ),
         )
     }
@@ -52,10 +41,10 @@ class BrazilianPortugueseMachinePostEditorTest {
     @Test
     fun `does not change another target language`() {
         assertEquals(
-            "Shadow Monarch?",
+            "ficheiros?",
             postEditMachineTranslation(
-                sourceText = "Shadow Monarch?",
-                translatedText = "Shadow Monarch?",
+                sourceText = "files?",
+                translatedText = "ficheiros?",
                 targetLanguage = TextTranslatorLanguage.ENGLISH,
             ),
         )

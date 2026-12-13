@@ -199,14 +199,14 @@ class NoxRodada031OcrAndLayoutTest {
     @Test
     fun `pt-br post editor normalizes european portuguese patterns and stores credentials safely`() {
         val edited = postEditMachineTranslation(
-            sourceText = "The Shadow Monarch is looking at the screen file.",
-            translatedText = "O Shadow Monarch está a olhar para o ecrã do ficheiro !",
+            sourceText = "We are looking at the screen files.",
+            translatedText = "Estamos a olhar para o ecrã dos ficheiros !",
             targetLanguage = TextTranslatorLanguage.PORTUGUESE,
         )
-        assertTrue(edited.contains("Monarca das Sombras"), "Missing glossary normalization: $edited")
         assertTrue(edited.contains("olhando"), "Expected gerund normalization: $edited")
         assertTrue(edited.contains("tela"), "Expected ecrã->tela: $edited")
-        assertTrue(edited.contains("arquivo"), "Expected ficheiro->arquivo: $edited")
+        assertTrue(edited.contains("arquivos"), "Expected ficheiros->arquivos: $edited")
+        assertFalse(edited.contains("$1"), "Must not emit literal placeholder $1: $edited")
         assertFalse(edited.contains(" !"), "Unexpected space before bang: $edited")
 
         // Credentials store round-trip & metadata guides check

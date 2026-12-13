@@ -71,9 +71,13 @@ class MlKitOcrEngine(
                 }
             }
 
-            val inputImage = InputImage.fromFilePath(appContext, image.uri)
+            val (inputImage, ownedBitmap) = loadSinglePageInput(image)
             val ocrStart = System.nanoTime()
-            val result = recognizer.process(inputImage).await()
+            val result = try {
+                recognizer.process(inputImage).await()
+            } finally {
+                ownedBitmap?.recycle()
+            }
             val ocrTimeMs = elapsedMs(ocrStart)
             val blocks = extractBlocks(result, offsetY = 0f)
             val reportedInitializationMs = consumeInitializationTimeMs()
@@ -98,6 +102,20 @@ class MlKitOcrEngine(
             }
             throw error
         }
+    }
+
+    private fun loadSinglePageInput(image: OcrImage): Pair<InputImage, Bitmap?> {
+        val scheme = image.uri.scheme?.lowercase()
+        if (scheme == "file" || scheme == "content") {
+            val fromPath = runCatching { InputImage.fromFilePath(appContext, image.uri) }.getOrNull()
+            if (fromPath != null) return fromPath to null
+        }
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bmp = image.openInputStream().use { BitmapFactory.decodeStream(it, null, opts) }
+            ?: throw IllegalStateException("Unable to decode OCR image stream for ${image.uri}")
+        return InputImage.fromBitmap(bmp, 0) to bmp
     }
 
     private suspend fun recognizeTiledWebtoon(

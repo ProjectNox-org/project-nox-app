@@ -25,6 +25,7 @@ private data class TranslationCacheScope(
     val mangaKey: String,
     val sourceLanguage: String,
     val targetLanguage: String,
+    val engineTier: String = "std",
 )
 
 /**
@@ -38,7 +39,8 @@ private data class TranslationCacheScope(
 object TranslationCache {
     private const val PREF_PREFIX = "translation_cache_y7_"
     private const val SCOPE_INDEX_KEY = "translation_cache_scopes_y12"
-    private const val RECORD_VERSION = "y12"
+    private const val RECORD_VERSION = "r5_v1"
+    private const val DEFAULT_ENGINE_TIER = "std"
     private const val SEPARATOR = "\u001F"
     private const val MAX_ENTRIES_PER_SCOPE = 4000
     private const val FLUSH_DEBOUNCE_MS = 2_000L
@@ -60,8 +62,9 @@ object TranslationCache {
         toLang: TextTranslatorLanguage,
         source: String,
         preferenceStore: PreferenceStore = Injekt.get(),
+        engineTier: String = DEFAULT_ENGINE_TIER,
     ): String? {
-        val scope = scope(context, fromLang.code, toLang.code) ?: return null
+        val scope = scope(context, fromLang.code, toLang.code, engineTier) ?: return null
         val sourceKey = normalizeSource(source)
         if (sourceKey.isEmpty()) return null
 
@@ -82,8 +85,9 @@ object TranslationCache {
         source: String,
         target: String,
         preferenceStore: PreferenceStore = Injekt.get(),
+        engineTier: String = DEFAULT_ENGINE_TIER,
     ) {
-        val scope = scope(context, fromLang.code, toLang.code) ?: return
+        val scope = scope(context, fromLang.code, toLang.code, engineTier) ?: return
         val sourceKey = normalizeSource(source)
         val targetText = normalizeTranslationText(target)
         if (sourceKey.isEmpty() || targetText.isEmpty()) return
@@ -304,6 +308,7 @@ object TranslationCache {
         context: ComicTranslationContext,
         sourceLanguage: String,
         targetLanguage: String,
+        engineTier: String = DEFAULT_ENGINE_TIER,
     ): Pair<String, TranslationCacheScope>? {
         val mangaKey = TranslationMemory.normalizeMangaKey(context.mangaTitle)
         if (mangaKey.isEmpty()) return null
@@ -311,12 +316,16 @@ object TranslationCache {
             mangaKey = mangaKey,
             sourceLanguage = sourceLanguage.lowercase(),
             targetLanguage = targetLanguage.lowercase(),
+            engineTier = engineTier.lowercase().ifBlank { DEFAULT_ENGINE_TIER },
         )
         return scopeKey(value) to value
     }
 
-    private fun scopeKey(scope: TranslationCacheScope): String =
+    private fun scopeKey(scope: TranslationCacheScope): String = if (scope.engineTier == DEFAULT_ENGINE_TIER) {
         "${scope.mangaKey}|${scope.sourceLanguage}|${scope.targetLanguage}"
+    } else {
+        "${scope.mangaKey}|${scope.sourceLanguage}|${scope.targetLanguage}|${scope.engineTier}"
+    }
 
     private fun registerScope(scope: TranslationCacheScope, preferenceStore: PreferenceStore) {
         synchronized(scopeIndexLock) {
@@ -330,16 +339,30 @@ object TranslationCache {
     private fun registeredScopes(preferenceStore: PreferenceStore): Set<TranslationCacheScope> =
         preferenceStore.getStringSet(SCOPE_INDEX_KEY).get().mapNotNullTo(mutableSetOf(), ::decodeScope)
 
-    private fun encodeScope(scope: TranslationCacheScope): String = listOf(
-        scope.mangaKey,
-        scope.sourceLanguage,
-        scope.targetLanguage,
-    ).joinToString(SEPARATOR)
+    private fun encodeScope(scope: TranslationCacheScope): String = if (scope.engineTier == DEFAULT_ENGINE_TIER) {
+        listOf(
+            scope.mangaKey,
+            scope.sourceLanguage,
+            scope.targetLanguage,
+        ).joinToString(SEPARATOR)
+    } else {
+        listOf(
+            scope.mangaKey,
+            scope.sourceLanguage,
+            scope.targetLanguage,
+            scope.engineTier,
+        ).joinToString(SEPARATOR)
+    }
 
     private fun decodeScope(encoded: String): TranslationCacheScope? {
         val parts = encoded.split(SEPARATOR)
-        if (parts.size != 3 || parts.any(String::isBlank)) return null
-        return TranslationCacheScope(parts[0], parts[1], parts[2])
+        if ((parts.size != 3 && parts.size != 4) || parts.any(String::isBlank)) return null
+        return TranslationCacheScope(
+            mangaKey = parts[0],
+            sourceLanguage = parts[1],
+            targetLanguage = parts[2],
+            engineTier = parts.getOrNull(3) ?: DEFAULT_ENGINE_TIER,
+        )
     }
 
     private fun trimToLimit(memory: LinkedHashMap<String, CachedTranslation>) {

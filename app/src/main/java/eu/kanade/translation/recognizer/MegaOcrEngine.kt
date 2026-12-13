@@ -29,6 +29,7 @@ internal object MegaOcrConsensus {
 
     internal const val IOU_DUPLICATE_THRESHOLD = 0.42f
     internal const val CONTAINMENT_DUPLICATE_THRESHOLD = 0.68f
+    internal const val HIGH_CONTAINMENT_DEDUP = 0.72f
     internal const val SECONDARY_RESCUE_THRESHOLD = 0.72f
     internal const val HIGH_CONFIDENCE_KEEP = 0.78f
 
@@ -74,7 +75,14 @@ internal object MegaOcrConsensus {
         val calibrated = blocks.map { calibrateConfidence(it, it.sourceEngine, language) }
         val lowCount = calibrated.count { it < SECONDARY_RESCUE_THRESHOLD }
         val mean = calibrated.average()
-        return lowCount >= 2 && (lowCount * 100 / blocks.size.coerceAtLeast(1) >= 28 || mean < 0.78)
+        if (lowCount >= 1 && (lowCount * 100 / blocks.size.coerceAtLeast(1) >= 20 || mean < 0.82)) return true
+        if (language == TextRecognizerLanguage.JAPANESE && blocks.any { it.height > it.width * 1.45f && (it.confidence ?: 1f) < 0.85f }) {
+            return true
+        }
+        if (blocks.any { it.symbolHeight < 14f && (it.confidence ?: 1f) < 0.85f }) {
+            return true
+        }
+        return false
     }
 
     fun mergeConsensusBlocks(
@@ -168,17 +176,33 @@ internal object MegaOcrConsensus {
         }
         val kept = ArrayList<OcrTextBlock>(blocks.size)
         for (candidate in ranked) {
+            val normCand = normalizeComparableText(candidate.text)
+            val candArea = (candidate.width * candidate.height).coerceAtLeast(1f)
             val dup = kept.any { existing ->
                 if (!isSameLineRegion(existing, candidate)) {
                     false
                 } else {
-                    val sameText = normalizeComparableText(existing.text) == normalizeComparableText(candidate.text)
-                    sameText || intersectionOverUnion(existing, candidate) >= IOU_DUPLICATE_THRESHOLD
+                    val normExist = normalizeComparableText(existing.text)
+                    val sameOrContainedText = normExist == normCand ||
+                        (normCand.length >= 2 && normExist.contains(normCand))
+                    val overlapW = (min(existing.x + existing.width, candidate.x + candidate.width) - max(existing.x, candidate.x)).coerceAtLeast(0f)
+                    val overlapH = (min(existing.y + existing.height, candidate.y + candidate.height) - max(existing.y, candidate.y)).coerceAtLeast(0f)
+                    val containment = (overlapW * overlapH) / min(existing.width * existing.height, candArea).coerceAtLeast(1f)
+                    sameOrContainedText ||
+                        intersectionOverUnion(existing, candidate) >= IOU_DUPLICATE_THRESHOLD ||
+                        containment >= HIGH_CONTAINMENT_DEDUP
                 }
             }
             if (!dup) kept += candidate
         }
-        return kept.sortedWith(compareBy<OcrTextBlock> { it.y }.thenBy { it.x })
+        val useVerticalRtl = language == TextRecognizerLanguage.JAPANESE ||
+            kept.count { it.height > it.width * 1.45f } * 2 >= kept.size
+        return if (useVerticalRtl) {
+            val band = 120f
+            kept.sortedWith(compareBy<OcrTextBlock>({ (it.y / band).toInt() }, { -(it.x + it.width) }, { it.y }))
+        } else {
+            kept.sortedWith(compareBy<OcrTextBlock> { it.y }.thenBy { it.x })
+        }
     }
 
     internal fun isSameLineRegion(a: OcrTextBlock, b: OcrTextBlock): Boolean {
@@ -272,6 +296,8 @@ class MegaOcrEngine(
     }
 
     private var primaryDelegate: OcrEngine? = null
+    private var primaryDelegateTag: String = "paddle_v6"
+    private var primaryDelegateKey: String? = null
     private var mlKitRescue: MlKitOcrEngine? = null
     private var mangaOcrRescue: MangaOcrMobileEngine? = null
     private var pagesSinceMlRescue = 0
@@ -295,7 +321,7 @@ class MegaOcrEngine(
         am.getMemoryInfo(info)
         val availMb = info.availMem / (1024L * 1024L)
         val totalMb = info.totalMem / (1024L * 1024L)
-        return info.lowMemory || availMb < 850L || (totalMb in 1..6144L && availMb < 1300L)
+        return info.lowMemory || availMb < 420L || (totalMb in 1..2048L && availMb < 650L)
     }
 
     private fun isLocalDbnetReady(): Boolean {
@@ -326,10 +352,9 @@ class MegaOcrEngine(
         }
         val paddle = PaddleOcrEngine(appContext, language, detLimitSideLen = detLimit, targetMinDetWidth = minDetWidth)
         val tag = if (language == TextRecognizerLanguage.KOREAN) "paddle_ko_v5" else "paddle_v6"
-        val useDbnet = language == TextRecognizerLanguage.ENGLISH &&
-            !isMemoryTightNow() &&
+        val canUseDbnet = !isMemoryTightNow() &&
             runCatching { isLocalDbnetReady() }.getOrDefault(false)
-        if (useDbnet) {
+        if (canUseDbnet) {
             val wrapped = createExperimentalDbnetOcrEngine(
                 context = appContext,
                 existing = paddle,
@@ -342,12 +367,22 @@ class MegaOcrEngine(
 
     override suspend fun recognize(image: OcrImage): OcrPage {
         val tier = memoryTier()
-        val (desiredEngine, primaryTag) = if (primaryDelegate != null) {
-            val current = primaryDelegate!!
-            val tag = if (current.type == OcrEngineType.ML_KIT) "mlkit" else if (language == TextRecognizerLanguage.KOREAN) "paddle_ko_v5" else "paddle_v6"
-            current to tag
+        val canUsePaddle = when (language) {
+            TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
+            else -> true
+        }
+        val canUseDbnet = tier != MemoryTier.LOW && canUsePaddle && !isMemoryTightNow() &&
+            runCatching { isLocalDbnetReady() }.getOrDefault(false)
+        val desiredKey = "${tier.name}:${language.name}:$canUsePaddle:$canUseDbnet"
+        val (desiredEngine, primaryTag) = if (primaryDelegate != null && primaryDelegateKey == desiredKey) {
+            primaryDelegate!! to primaryDelegateTag
         } else {
-            createPrimaryEngine(tier).also { primaryDelegate = it.first }
+            runCatching { primaryDelegate?.release() }
+            createPrimaryEngine(tier).also {
+                primaryDelegate = it.first
+                primaryDelegateTag = it.second
+                primaryDelegateKey = desiredKey
+            }
         }
 
         val primaryRaw = try {
@@ -531,6 +566,7 @@ class MegaOcrEngine(
         releaseRescueCaches()
         primaryDelegate?.release()
         primaryDelegate = null
+        primaryDelegateKey = null
     }
 
     companion object {

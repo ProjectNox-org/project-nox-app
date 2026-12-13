@@ -407,12 +407,36 @@ object TranslatedPageRenderer {
             allowWordSplit = true,
             measureWidth = ::measureWidth,
         )
-        val wallFits = TranslationBlockFitGuard.verifyResultFitsWithoutClipping(wallShaped, wallH)
+        var wallFits = TranslationBlockFitGuard.verifyResultFitsWithoutClipping(wallShaped, wallH)
+        var finalShaped = wallShaped
+        if (!wallFits && block.balloonDetected) {
+            // Genuine speech bubbles should never stay untranslated when a tight safe legible floor fits.
+            val emergencyBalloonFloor = max(6.5f, boxH * 0.035f).coerceAtMost(readableFloorPx)
+            val rescue = BalloonTextShaper.solve(
+                text = cleanText,
+                boxWidthPx = wallW,
+                boxHeightPx = wallH,
+                contourLeftFractions = rectLeftFracs,
+                contourRightFractions = rectRightFracs,
+                minFontSizePx = emergencyBalloonFloor,
+                maxFontSizePx = readableFloorPx,
+                lineHeightMultiplier = lhMult,
+                horizontalPaddingPx = max(wallW * 0.02f, 2f),
+                anchorYFraction = null,
+                measureLineHeight = ::measureLineHeight,
+                allowWordSplit = true,
+                measureWidth = ::measureWidth,
+            )
+            if (TranslationBlockFitGuard.verifyResultFitsWithoutClipping(rescue, wallH)) {
+                finalShaped = rescue
+                wallFits = true
+            }
+        }
         return PlannedText(
-            lines = wallShaped.lines,
-            fontSizePx = wallShaped.fontSizePx,
-            lineHeightPx = wallShaped.lineHeightPx,
-            yOffsetPx = wallShaped.yOffsetPx,
+            lines = finalShaped.lines,
+            fontSizePx = finalShaped.fontSizePx,
+            lineHeightPx = finalShaped.lineHeightPx,
+            yOffsetPx = finalShaped.yOffsetPx,
             isRtl = isRtl,
             useContourSlices = false,
             leftFracs = rectLeftFracs,
@@ -436,8 +460,10 @@ object TranslatedPageRenderer {
     ): RectF {
         val noBubbleBg = !block.balloonDetected && block.backgroundColor == null
         val fgInt = block.foregroundColor ?: if (noBubbleBg) Color.WHITE else Color.BLACK
+        val fgLum = (Color.red(fgInt) * 299 + Color.green(fgInt) * 587 + Color.blue(fgInt) * 114) / 1000
+        val defaultContrastOutline = if (fgLum < 128) Color.WHITE else Color.BLACK
         val outlineInt = block.outlineColor?.takeIf { usefulOutline(block, it) }
-            ?: if (noBubbleBg) Color.BLACK else null
+            ?: if (noBubbleBg) defaultContrastOutline else null
         val isOutlined = outlineInt != null || (!block.aotPatchBase64.isNullOrBlank() && !block.balloonDetected)
 
         val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -556,7 +582,7 @@ object TranslatedPageRenderer {
             val sliceRight = targetRect.left + boxW * slice.rightFraction
             val sliceW = (sliceRight - sliceLeft).roundToInt().coerceAtLeast(4)
             val measuredLinePx = measuredLines[idx]
-            val drawW = ceil(measuredLinePx).toInt().coerceIn(4, boxW.roundToInt().coerceAtLeast(4))
+            val drawW = ceil(measuredLinePx * 1.04f + 4f).toInt().coerceIn(4, boxW.roundToInt().coerceAtLeast(4))
             val minLeftBound = if (drawW <= sliceW) sliceLeft else targetRect.left
             val maxLeftBound = if (drawW <= sliceW) {
                 (sliceRight - drawW).coerceAtLeast(sliceLeft)
@@ -680,8 +706,8 @@ object TranslatedPageRenderer {
                     val src = sources.getOrNull(idx)
                     val isCaption = block.regionType == TranslationBlock.REGION_TYPE_CAPTION
                     val basePad = when {
-                        isCaption && boundaryMeasured -> 0.8f
-                        boundaryMeasured -> 2.2f
+                        isCaption && boundaryMeasured -> 0.5f
+                        boundaryMeasured -> 1.8f
                         block.balloonDetected -> max(block.symWidth * 0.35f, (pageW * 0.006f).coerceAtLeast(4f))
                         else -> (pageW * 0.003f).coerceAtLeast(2f)
                     }
@@ -697,7 +723,6 @@ object TranslatedPageRenderer {
                     )
                 }
                 val interiorErased = block.balloonDetected &&
-                    block.regionType != TranslationBlock.REGION_TYPE_CAPTION &&
                     !block.layoutCustomized &&
                     patchRects.isNotEmpty() &&
                     erasePatchesInsideBalloonInterior(
@@ -710,7 +735,8 @@ object TranslatedPageRenderer {
                     )
                 if (!interiorErased) {
                     cleanup.patches.forEachIndexed { idx, patch ->
-                        canvas.drawRoundRect(patchRects[idx], patch.cornerRadius, patch.cornerRadius, paint)
+                        val cr = if (block.regionType == TranslationBlock.REGION_TYPE_CAPTION) 0f else patch.cornerRadius
+                        canvas.drawRoundRect(patchRects[idx], cr, cr, paint)
                     }
                     if (hasContours) {
                         val insetX = min(region.width * scaleX * 0.04f, 3.5f)
@@ -817,29 +843,35 @@ object TranslatedPageRenderer {
             queue[qTail++] = idx
         }
 
-        for (rect in patchRects) {
-            val rl = (rect.left.roundToInt() - bx0).coerceIn(0, bw - 1)
-            val rr = (rect.right.roundToInt() - bx0).coerceIn(rl, bw - 1)
-            val rt = (rect.top.roundToInt() - by0).coerceIn(0, bh - 1)
-            val rb = (rect.bottom.roundToInt() - by0).coerceIn(rt, bh - 1)
-            for (ry in rt..rb step max(1, (rb - rt) / 10)) {
-                for (rx in rl..rr step max(1, (rr - rl) / 10)) {
-                    enqueue(rx, ry)
-                }
+        // Seed BFS strictly from the inner core of the detected balloon [region] (and never from
+        // bounding-box corners such as (rl, rt)/(rr, rb), which sit outside curved ovals in white
+        // exterior margins and would flood across the oval border).
+        val regW = (regRightPx - regLeftPx).coerceAtLeast(4f)
+        val regH = (regBotPx - regTopPx).coerceAtLeast(4f)
+        val coreL = ((regLeftPx + regW * 0.28f).roundToInt() - bx0).coerceIn(0, bw - 1)
+        val coreR = ((regRightPx - regW * 0.28f).roundToInt() - bx0).coerceIn(coreL, bw - 1)
+        val coreT = ((regTopPx + regH * 0.22f).roundToInt() - by0).coerceIn(0, bh - 1)
+        val coreB = ((regBotPx - regH * 0.22f).roundToInt() - by0).coerceIn(coreT, bh - 1)
+        for (ry in coreT..coreB step max(1, (coreB - coreT) / 6)) {
+            for (rx in coreL..coreR step max(1, (coreR - coreL) / 6)) {
+                enqueue(rx, ry)
             }
-            enqueue((rl + rr) / 2, (rt + rb) / 2)
         }
+        enqueue((coreL + coreR) / 2, (coreT + coreB) / 2)
         if (qTail == 0) {
-            val seedL = (regLeftPx.roundToInt() - bx0).coerceIn(0, bw - 1)
-            val seedR = (regRightPx.roundToInt() - bx0).coerceIn(seedL, bw - 1)
-            val seedT = (regTopPx.roundToInt() - by0).coerceIn(0, bh - 1)
-            val seedB = (regBotPx.roundToInt() - by0).coerceIn(seedT, bh - 1)
-            for (ry in seedT..seedB step max(1, (seedB - seedT) / 10)) {
-                for (rx in seedL..seedR step max(1, (seedR - seedL) / 10)) {
-                    enqueue(rx, ry)
+            for (rect in patchRects) {
+                val rw = rect.width().coerceAtLeast(2f)
+                val rh = rect.height().coerceAtLeast(2f)
+                val rl = ((rect.left + rw * 0.30f).roundToInt() - bx0).coerceIn(0, bw - 1)
+                val rr = ((rect.right - rw * 0.30f).roundToInt() - bx0).coerceIn(rl, bw - 1)
+                val rt = ((rect.top + rh * 0.30f).roundToInt() - by0).coerceIn(0, bh - 1)
+                val rb = ((rect.bottom - rh * 0.30f).roundToInt() - by0).coerceIn(rt, bh - 1)
+                for (ry in rt..rb step max(1, (rb - rt) / 4)) {
+                    for (rx in rl..rr step max(1, (rr - rl) / 4)) {
+                        enqueue(rx, ry)
+                    }
                 }
             }
-            enqueue((seedL + seedR) / 2, (seedT + seedB) / 2)
         }
 
         while (qHead < qTail) {
@@ -955,11 +987,43 @@ object TranslatedPageRenderer {
             bridgedRight[ry] = bestR
         }
 
+        // Enforce 2D interior containment so neither top/bottom horizontal borders nor
+        // left/right vertical borders (ovals, vertical bubbles, rectangular narration boxes) can be nibbled.
+        val colTop = IntArray(bw) { -1 }
+        val colBottom = IntArray(bw) { -1 }
+        for (rx in 0 until bw) {
+            var t = 0
+            while (t < bh && !visited[t * bw + rx]) t++
+            var b = bh - 1
+            while (b >= t && !visited[b * bw + rx]) b--
+            if (t <= b) {
+                colTop[rx] = t
+                colBottom[rx] = b
+            }
+        }
+        val bridgedTop = colTop.copyOf()
+        val bridgedBottom = colBottom.copyOf()
+        for (rx in 1 until bw - 1) {
+            if (colTop[rx] < 0) continue
+            val lNb = (rx - 3).coerceAtLeast(0)
+            val rNb = (rx + 3).coerceAtMost(bw - 1)
+            val lT = colTop[lNb]; val rT = colTop[rNb]
+            if (lT in 0 until colTop[rx] && rT in 0 until colTop[rx] && abs(lT - rT) <= 6) {
+                val midT = (lT + rT) / 2
+                if (colTop[rx] - midT <= 14) bridgedTop[rx] = midT
+            }
+            val lB = colBottom[lNb]; val rB = colBottom[rNb]
+            if (lB > colBottom[rx] && rB > colBottom[rx] && abs(lB - rB) <= 6) {
+                val midB = (lB + rB) / 2
+                if (midB - colBottom[rx] <= 14) bridgedBottom[rx] = midB
+            }
+        }
+
         for (rect in patchRects) {
-            val pL = (floor(rect.left - 5f).toInt() - bx0).coerceIn(0, bw - 1)
-            val pT = (floor(rect.top - 3f).toInt() - by0).coerceIn(0, bh - 1)
-            val pR = (ceil(rect.right + 5f).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
-            val pB = (ceil(rect.bottom + 3f).toInt() - 1 - by0).coerceIn(pT, bh - 1)
+            val pL = (floor(rect.left - 3f).toInt() - bx0).coerceIn(0, bw - 1)
+            val pT = (floor(rect.top - 2f).toInt() - by0).coerceIn(0, bh - 1)
+            val pR = (ceil(rect.right + 3f).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
+            val pB = (ceil(rect.bottom + 2f).toInt() - 1 - by0).coerceIn(pT, bh - 1)
             for (ry in pT..pB) {
                 val rl = bridgedLeft[ry]
                 val rr = bridgedRight[ry]
@@ -969,7 +1033,11 @@ object TranslatedPageRenderer {
                 if (fillL <= fillR) {
                     val off = ry * bw
                     for (rx in fillL..fillR) {
-                        pixels[off + rx] = bg
+                        val ct = bridgedTop[rx]
+                        val cb = bridgedBottom[rx]
+                        if (ct >= 0 && ry in ct..cb) {
+                            pixels[off + rx] = bg
+                        }
                     }
                 }
             }

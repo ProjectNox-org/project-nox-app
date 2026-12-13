@@ -57,6 +57,9 @@ data class TranslationBlock(
     var gradientTopColor: Int? = null,
     var gradientBottomColor: Int? = null,
     var outlineWidthPx: Float? = null,
+    var balloonCompartmentId: Int? = null,
+    var linkedGroupId: Int? = null,
+    var linkedGroupOrder: Int = 0,
 ) {
     companion object {
         const val REGION_TYPE_DIALOGUE = "DIALOGUE"

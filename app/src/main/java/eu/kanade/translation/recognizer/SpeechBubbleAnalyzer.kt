@@ -68,6 +68,7 @@ class SpeechBubbleAnalyzer(
                 backgroundColor = overlayColor,
                 originalSources = originalSources,
                 uniformBox = isCaptionBox,
+                symHeightPx = (block.symHeight * scaleY).coerceAtLeast(10f),
             )
         } else {
             Contour2DResult(
@@ -131,6 +132,7 @@ class SpeechBubbleAnalyzer(
         backgroundColor: Int,
         originalSources: List<TranslationRegion>,
         uniformBox: Boolean,
+        symHeightPx: Float = 16f,
     ): Contour2DResult {
         if (uniformBox) {
             return Contour2DResult(
@@ -245,9 +247,32 @@ class SpeechBubbleAnalyzer(
         }
 
         // 1b. Connected multi-compartment balloon segmentation:
-        // If this clear region bridges a narrowed waist ("pinch") into a second speech balloon
-        // (vertically, horizontally, or diagonally), clip at the waist so each dialogue keeps
-        // only its own compartment rather than flooding both bubbles into one shared layout.
+        // Prefer 2D Chamfer Distance-Transform Watershed across clustered OCR seeds so curved
+        // dividers, diagonal necks, unequal lobes, and 3+ connected bubbles isolate accurately;
+        // fall back to valley-locked 1D axis pinch cuts when no peer OCR seeds are present.
+        val peerClusters = ConnectedBubblePartitioner.clusterPeerSeedBoxes(
+            connected = connected,
+            w = w,
+            h = h,
+            left = left,
+            top = top,
+            ownBounds = originalBounds,
+            allTextBounds = textBounds,
+            symHeightPx = symHeightPx,
+        )
+        var segmentedByPinch = false
+        if (peerClusters.isNotEmpty()) {
+            segmentedByPinch = ConnectedBubblePartitioner.partitionByDistanceWatershed(
+                connected = connected,
+                w = w,
+                h = h,
+                ownBounds = originalBounds,
+                peerClusters = peerClusters,
+                left = left,
+                top = top,
+            )
+        }
+
         val srcX0 = (originalBounds.minOfOrNull { it[0] }?.minus(left) ?: (w / 3)).coerceIn(0, w - 1)
         val srcX1 = (originalBounds.maxOfOrNull { it[2] }?.minus(left) ?: ((w * 2) / 3)).coerceIn(srcX0, w - 1)
         val srcY0 = (originalBounds.minOfOrNull { it[1] }?.minus(top) ?: (h / 3)).coerceIn(0, h - 1)
@@ -255,211 +280,148 @@ class SpeechBubbleAnalyzer(
         val ownCx = (srcX0 + srcX1) * 0.5f
         val ownCy = (srcY0 + srcY1) * 0.5f
 
-        var segmentedByPinch = false
-        val rawColSpan = IntArray(w)
-        val rawRowSpan = IntArray(h)
-        for (ry in 0 until h) {
-            val off = ry * w
-            var cnt = 0
-            for (rx in 0 until w) {
-                if (connected[off + rx]) {
-                    cnt++
-                    rawColSpan[rx]++
+        if (!segmentedByPinch) {
+            val rawColSpan = IntArray(w)
+            val rawRowSpan = IntArray(h)
+            for (ry in 0 until h) {
+                val off = ry * w
+                var cnt = 0
+                for (rx in 0 until w) {
+                    if (connected[off + rx]) {
+                        cnt++
+                        rawColSpan[rx]++
+                    }
                 }
+                rawRowSpan[ry] = cnt
             }
-            rawRowSpan[ry] = cnt
-        }
 
-        data class HalfPlaneCut(val px: Float, val py: Float, val ux: Float, val uy: Float)
-        val cuts = mutableListOf<HalfPlaneCut>()
+            data class HalfPlaneCut(val px: Float, val py: Float, val ux: Float, val uy: Float)
+            val cuts = mutableListOf<HalfPlaneCut>()
 
-        // Peer OCR boxes that sit inside this same connected mask outside originalBounds
-        val peerMinDist = max(8f, ((srcY1 - srcY0) * 0.25f))
-        for (tb in textBounds) {
-            val bx0 = tb[0] - left
-            val by0 = tb[1] - top
-            val bx1 = tb[2] - left
-            val by1 = tb[3] - top
-            if (bx1 < 0 || by1 < 0 || bx0 >= w || by0 >= h) continue
-            val overlapsSelf = originalBounds.any { ob ->
-                val ox0 = ob[0] - left - 4
-                val oy0 = ob[1] - top - 4
-                val ox1 = ob[2] - left + 4
-                val oy1 = ob[3] - top + 4
-                bx0 <= ox1 && bx1 >= ox0 && by0 <= oy1 && by1 >= oy0
-            }
-            if (overlapsSelf) continue
-            val px = ((bx0 + bx1) * 0.5f).coerceIn(0f, (w - 1).toFloat())
-            val py = ((by0 + by1) * 0.5f).coerceIn(0f, (h - 1).toFloat())
-            if (!connected[py.roundToInt().coerceIn(0, h - 1) * w + px.roundToInt().coerceIn(0, w - 1)]) continue
-            val dx = px - ownCx
-            val dy = py - ownCy
-            val dist = kotlin.math.hypot(dx, dy)
-            if (dist < peerMinDist) continue
-            val ux = dx / dist
-            val uy = dy / dist
-            val nx = -uy
-            val ny = ux
-            val steps = 24
-            val chords = IntArray(steps + 1)
-            val maxReach = max(w, h)
-            for (i in 0..steps) {
-                val mx = ownCx + dx * (i.toFloat() / steps)
-                val my = ownCy + dy * (i.toFloat() / steps)
-                var posSteps = 0
-                for (k in 1..maxReach) {
-                    val sx = (mx + nx * k).roundToInt()
-                    val sy = (my + ny * k).roundToInt()
-                    if (sx !in 0 until w || sy !in 0 until h || !connected[sy * w + sx]) break
-                    posSteps++
+            // Peer chord check when watershed couldn't seed cleanly
+            val peerMinDist = max(8f, ((srcY1 - srcY0) * 0.25f))
+            for (tb in textBounds) {
+                val bx0 = tb[0] - left
+                val by0 = tb[1] - top
+                val bx1 = tb[2] - left
+                val by1 = tb[3] - top
+                if (bx1 < 0 || by1 < 0 || bx0 >= w || by0 >= h) continue
+                val overlapsSelf = originalBounds.any { ob ->
+                    val ox0 = ob[0] - left - 4
+                    val oy0 = ob[1] - top - 4
+                    val ox1 = ob[2] - left + 4
+                    val oy1 = ob[3] - top + 4
+                    bx0 <= ox1 && bx1 >= ox0 && by0 <= oy1 && by1 >= oy0
                 }
-                var negSteps = 0
-                for (k in 1..maxReach) {
-                    val sx = (mx - nx * k).roundToInt()
-                    val sy = (my - ny * k).roundToInt()
-                    if (sx !in 0 until w || sy !in 0 until h || !connected[sy * w + sx]) break
-                    negSteps++
+                if (overlapsSelf) continue
+                val px = ((bx0 + bx1) * 0.5f).coerceIn(0f, (w - 1).toFloat())
+                val py = ((by0 + by1) * 0.5f).coerceIn(0f, (h - 1).toFloat())
+                if (!connected[py.roundToInt().coerceIn(0, h - 1) * w + px.roundToInt().coerceIn(0, w - 1)]) continue
+                val dx = px - ownCx
+                val dy = py - ownCy
+                val dist = kotlin.math.hypot(dx, dy)
+                if (dist < peerMinDist) continue
+                val ux = dx / dist
+                val uy = dy / dist
+                val nx = -uy
+                val ny = ux
+                val steps = 24
+                val chords = IntArray(steps + 1)
+                val maxReach = max(w, h)
+                for (i in 0..steps) {
+                    val mx = ownCx + dx * (i.toFloat() / steps)
+                    val my = ownCy + dy * (i.toFloat() / steps)
+                    var posSteps = 0
+                    for (k in 1..maxReach) {
+                        val sx = (mx + nx * k).roundToInt()
+                        val sy = (my + ny * k).roundToInt()
+                        if (sx !in 0 until w || sy !in 0 until h || !connected[sy * w + sx]) break
+                        posSteps++
+                    }
+                    var negSteps = 0
+                    for (k in 1..maxReach) {
+                        val sx = (mx - nx * k).roundToInt()
+                        val sy = (my - ny * k).roundToInt()
+                        if (sx !in 0 until w || sy !in 0 until h || !connected[sy * w + sx]) break
+                        negSteps++
+                    }
+                    val centerRx = mx.roundToInt().coerceIn(0, w - 1)
+                    val centerRy = my.roundToInt().coerceIn(0, h - 1)
+                    chords[i] = if (connected[centerRy * w + centerRx]) posSteps + negSteps + 1 else 0
                 }
-                val centerRx = mx.roundToInt().coerceIn(0, w - 1)
-                val centerRy = my.roundToInt().coerceIn(0, h - 1)
-                chords[i] = if (connected[centerRy * w + centerRx]) posSteps + negSteps + 1 else 0
-            }
-            val ownLobe = (0..5).maxOf { chords[it] }
-            val peerLobe = (19..24).maxOf { chords[it] }
-            var bestIdx = -1
-            var minChord = Int.MAX_VALUE
-            for (i in 4..20) {
-                if (chords[i] < minChord) {
-                    minChord = chords[i]
-                    bestIdx = i
+                val ownLobe = (0..5).maxOf { chords[it] }
+                val peerLobe = (19..24).maxOf { chords[it] }
+                var bestIdx = -1
+                var minChord = Int.MAX_VALUE
+                for (i in 3..21) {
+                    if (chords[i] < minChord) {
+                        minChord = chords[i]
+                        bestIdx = i
+                    }
+                }
+                val minLobe = minOf(ownLobe, peerLobe)
+                if (bestIdx in 3..21 && minLobe > 0 && minChord <= minLobe * 0.72f && ownLobe >= minChord * 1.28f && peerLobe >= minChord * 1.28f) {
+                    val tCut = bestIdx.toFloat() / steps
+                    cuts += HalfPlaneCut(ownCx + dx * tCut, ownCy + dy * tCut, ux, uy)
                 }
             }
-            val minLobe = minOf(ownLobe, peerLobe)
-            if (bestIdx in 4..20 && minLobe > 0 && minChord <= minLobe * 0.72f && ownLobe >= minChord * 1.28f && peerLobe >= minChord * 1.28f) {
-                val tCut = bestIdx.toFloat() / steps
-                cuts += HalfPlaneCut(ownCx + dx * tCut, ownCy + dy * tCut, ux, uy)
-            }
-        }
 
-        // Geometric axis-pinch detector (works even when only 1 block is analyzed without peer bounds)
-        val ownRowMax = (srcY0..srcY1).maxOfOrNull { rawRowSpan[it] } ?: 0
-        if (ownRowMax > 12) {
-            // Upward pinch
-            var minW = ownRowMax
-            var minY = srcY0
-            var otherMaxAfterPinch = 0
-            for (ry in srcY0 downTo 2) {
-                val s = rawRowSpan[ry]
-                if (s < minW) {
-                    minW = s
-                    minY = ry
-                } else if (ry < minY - 3 && s > otherMaxAfterPinch) {
-                    otherMaxAfterPinch = s
-                }
+            // Valley-locked axis-pinch detector (stops before second lobe outer dome!)
+            val ownRowMax = (srcY0..srcY1).maxOfOrNull { rawRowSpan[it] } ?: 0
+            ConnectedBubblePartitioner.scanValleyLockedPinch(rawRowSpan, srcY0, 2, -1, ownRowMax)?.let { cutY ->
+                cuts += HalfPlaneCut(ownCx, cutY.toFloat(), 0f, -1f)
             }
-            if (minY in 3 until srcY0 && otherMaxAfterPinch >= max(14, (minW * 1.38f).roundToInt()) &&
-                minW <= minOf(ownRowMax, otherMaxAfterPinch) * 0.64f
-            ) {
-                cuts += HalfPlaneCut(ownCx, minY.toFloat(), 0f, -1f)
+            ConnectedBubblePartitioner.scanValleyLockedPinch(rawRowSpan, srcY1, h - 3, 1, ownRowMax)?.let { cutY ->
+                cuts += HalfPlaneCut(ownCx, cutY.toFloat(), 0f, 1f)
             }
-            // Downward pinch
-            minW = ownRowMax
-            minY = srcY1
-            otherMaxAfterPinch = 0
-            for (ry in srcY1 until h - 2) {
-                val s = rawRowSpan[ry]
-                if (s < minW) {
-                    minW = s
-                    minY = ry
-                } else if (ry > minY + 3 && s > otherMaxAfterPinch) {
-                    otherMaxAfterPinch = s
-                }
+            val ownColMax = (srcX0..srcX1).maxOfOrNull { rawColSpan[it] } ?: 0
+            ConnectedBubblePartitioner.scanValleyLockedPinch(rawColSpan, srcX0, 2, -1, ownColMax)?.let { cutX ->
+                cuts += HalfPlaneCut(cutX.toFloat(), ownCy, -1f, 0f)
             }
-            if (minY in (srcY1 + 1) until (h - 2) && otherMaxAfterPinch >= max(14, (minW * 1.38f).roundToInt()) &&
-                minW <= minOf(ownRowMax, otherMaxAfterPinch) * 0.64f
-            ) {
-                cuts += HalfPlaneCut(ownCx, minY.toFloat(), 0f, 1f)
+            ConnectedBubblePartitioner.scanValleyLockedPinch(rawColSpan, srcX1, w - 3, 1, ownColMax)?.let { cutX ->
+                cuts += HalfPlaneCut(cutX.toFloat(), ownCy, 1f, 0f)
             }
-        }
-        val ownColMax = (srcX0..srcX1).maxOfOrNull { rawColSpan[it] } ?: 0
-        if (ownColMax > 12) {
-            // Leftward pinch
-            var minH = ownColMax
-            var minX = srcX0
-            var otherMaxAfterPinch = 0
-            for (rx in srcX0 downTo 2) {
-                val s = rawColSpan[rx]
-                if (s < minH) {
-                    minH = s
-                    minX = rx
-                } else if (rx < minX - 3 && s > otherMaxAfterPinch) {
-                    otherMaxAfterPinch = s
-                }
-            }
-            if (minX in 3 until srcX0 && otherMaxAfterPinch >= max(14, (minH * 1.38f).roundToInt()) &&
-                minH <= minOf(ownColMax, otherMaxAfterPinch) * 0.64f
-            ) {
-                cuts += HalfPlaneCut(minX.toFloat(), ownCy, -1f, 0f)
-            }
-            // Rightward pinch
-            minH = ownColMax
-            minX = srcX1
-            otherMaxAfterPinch = 0
-            for (rx in srcX1 until w - 2) {
-                val s = rawColSpan[rx]
-                if (s < minH) {
-                    minH = s
-                    minX = rx
-                } else if (rx > minX + 3 && s > otherMaxAfterPinch) {
-                    otherMaxAfterPinch = s
-                }
-            }
-            if (minX in (srcX1 + 1) until (w - 2) && otherMaxAfterPinch >= max(14, (minH * 1.38f).roundToInt()) &&
-                minH <= minOf(ownColMax, otherMaxAfterPinch) * 0.64f
-            ) {
-                cuts += HalfPlaneCut(minX.toFloat(), ownCy, 1f, 0f)
-            }
-        }
 
-        if (cuts.isNotEmpty()) {
-            segmentedByPinch = true
-            val isolated = BooleanArray(w * h)
-            qHead = 0
-            qTail = 0
-            fun enqueueIsolated(rx: Int, ry: Int) {
-                if (rx !in 0 until w || ry !in 0 until h) return
-                val idx = ry * w + rx
-                if (!clear[idx] || isolated[idx]) return
-                for (c in cuts) {
-                    if ((rx - c.px) * c.ux + (ry - c.py) * c.uy > 0f) return
+            if (cuts.isNotEmpty()) {
+                segmentedByPinch = true
+                val isolated = BooleanArray(w * h)
+                qHead = 0
+                qTail = 0
+                fun enqueueIsolated(rx: Int, ry: Int) {
+                    if (rx !in 0 until w || ry !in 0 until h) return
+                    val idx = ry * w + rx
+                    if (!clear[idx] || isolated[idx]) return
+                    for (c in cuts) {
+                        if ((rx - c.px) * c.ux + (ry - c.py) * c.uy > 0f) return
+                    }
+                    isolated[idx] = true
+                    queue[qTail++] = idx
                 }
-                isolated[idx] = true
-                queue[qTail++] = idx
-            }
-            for (b in originalBounds) {
-                val bx0 = (b[0] - left).coerceIn(0, w - 1)
-                val bx1 = (b[2] - left).coerceIn(bx0, w - 1)
-                val by0 = (b[1] - top).coerceIn(0, h - 1)
-                val by1 = (b[3] - top).coerceIn(by0, h - 1)
-                enqueueIsolated((bx0 + bx1) / 2, (by0 + by1) / 2)
-                for (sy in by0..by1 step max(1, (by1 - by0) / 4)) {
-                    for (sx in bx0..bx1 step max(1, (bx1 - bx0) / 4)) enqueueIsolated(sx, sy)
+                for (b in originalBounds) {
+                    val bx0 = (b[0] - left).coerceIn(0, w - 1)
+                    val bx1 = (b[2] - left).coerceIn(bx0, w - 1)
+                    val by0 = (b[1] - top).coerceIn(0, h - 1)
+                    val by1 = (b[3] - top).coerceIn(by0, h - 1)
+                    enqueueIsolated((bx0 + bx1) / 2, (by0 + by1) / 2)
+                    for (sy in by0..by1 step max(1, (by1 - by0) / 4)) {
+                        for (sx in bx0..bx1 step max(1, (bx1 - bx0) / 4)) enqueueIsolated(sx, sy)
+                    }
                 }
-            }
-            if (qTail == 0) enqueueIsolated(ownCx.roundToInt().coerceIn(0, w - 1), ownCy.roundToInt().coerceIn(0, h - 1))
-            while (qHead < qTail) {
-                val idx = queue[qHead++]
-                val rx = idx % w
-                val ry = idx / w
-                enqueueIsolated(rx - 1, ry)
-                enqueueIsolated(rx + 1, ry)
-                enqueueIsolated(rx, ry - 1)
-                enqueueIsolated(rx, ry + 1)
-            }
-            if (qTail >= 16) {
-                System.arraycopy(isolated, 0, connected, 0, connected.size)
-            } else {
-                segmentedByPinch = false
+                if (qTail == 0) enqueueIsolated(ownCx.roundToInt().coerceIn(0, w - 1), ownCy.roundToInt().coerceIn(0, h - 1))
+                while (qHead < qTail) {
+                    val idx = queue[qHead++]
+                    val rx = idx % w
+                    val ry = idx / w
+                    enqueueIsolated(rx - 1, ry)
+                    enqueueIsolated(rx + 1, ry)
+                    enqueueIsolated(rx, ry - 1)
+                    enqueueIsolated(rx, ry + 1)
+                }
+                if (qTail >= 16) {
+                    System.arraycopy(isolated, 0, connected, 0, connected.size)
+                } else {
+                    segmentedByPinch = false
+                }
             }
         }
 
@@ -1048,11 +1010,77 @@ class SpeechBubbleAnalyzer(
                     if (y > 0) visit(x, y - 1)
                     if (y + 1 < height) visit(x, y + 1)
                 }
-                for (index in boundary.indices) {
-                    if (!visited[index]) boundary[index] = true
+                // Partition connected double/multi-lobe bubbles BEFORE computing body centroid
+                // and largest inscribed rect so no rectangle spans across a connected bubble waist.
+                val peerClusters = ConnectedBubblePartitioner.clusterPeerSeedBoxes(
+                    connected = visited,
+                    w = width,
+                    h = height,
+                    left = left,
+                    top = top,
+                    ownBounds = originalBounds,
+                    allTextBounds = textBounds,
+                    symHeightPx = (source.height * scaleY).coerceAtLeast(12f),
+                )
+                val watershedCut = peerClusters.isNotEmpty() && ConnectedBubblePartitioner.partitionByDistanceWatershed(
+                    connected = visited,
+                    w = width,
+                    h = height,
+                    ownBounds = originalBounds,
+                    peerClusters = peerClusters,
+                    left = left,
+                    top = top,
+                )
+                if (!watershedCut) {
+                    // Valley-locked 1D axis pinch guard inside constrainToVisibleBoundary
+                    val vRowSpan = IntArray(height)
+                    val vColSpan = IntArray(width)
+                    for (ry in 0 until height) {
+                        for (rx in 0 until width) {
+                            if (visited[ry * width + rx]) {
+                                vRowSpan[ry]++
+                                vColSpan[rx]++
+                            }
+                        }
+                    }
+                    val sX0 = (originalBounds.minOfOrNull { it[0] }?.minus(left) ?: (width / 3)).coerceIn(0, width - 1)
+                    val sX1 = (originalBounds.maxOfOrNull { it[2] }?.minus(left) ?: ((width * 2) / 3)).coerceIn(sX0, width - 1)
+                    val sY0 = (originalBounds.minOfOrNull { it[1] }?.minus(top) ?: (height / 3)).coerceIn(0, height - 1)
+                    val sY1 = (originalBounds.maxOfOrNull { it[3] }?.minus(top) ?: ((height * 2) / 3)).coerceIn(sY0, height - 1)
+                    val ownR = (sY0..sY1).maxOfOrNull { vRowSpan[it] } ?: 0
+                    val ownC = (sX0..sX1).maxOfOrNull { vColSpan[it] } ?: 0
+                    val cutTop = ConnectedBubblePartitioner.scanValleyLockedPinch(vRowSpan, sY0, 2, -1, ownR)
+                    val cutBot = ConnectedBubblePartitioner.scanValleyLockedPinch(vRowSpan, sY1, height - 3, 1, ownR)
+                    val cutLft = ConnectedBubblePartitioner.scanValleyLockedPinch(vColSpan, sX0, 2, -1, ownC)
+                    val cutRgt = ConnectedBubblePartitioner.scanValleyLockedPinch(vColSpan, sX1, width - 3, 1, ownC)
+                    if (cutTop != null || cutBot != null || cutLft != null || cutRgt != null) {
+                        for (ry in 0 until height) {
+                            for (rx in 0 until width) {
+                                val clipped = (cutTop != null && ry < cutTop) ||
+                                    (cutBot != null && ry > cutBot) ||
+                                    (cutLft != null && rx < cutLft) ||
+                                    (cutRgt != null && rx > cutRgt)
+                                if (clipped) visited[ry * width + rx] = false
+                            }
+                        }
+                    }
                 }
-                bodyCenterX = sumX.toFloat() / bfsTail
-                bodyCenterY = sumY.toFloat() / bfsTail
+                sumX = 0L
+                sumY = 0L
+                var finalCount = 0
+                for (index in boundary.indices) {
+                    if (!visited[index]) {
+                        boundary[index] = true
+                    } else {
+                        sumX += index % width
+                        sumY += index / width
+                        finalCount++
+                    }
+                }
+                if (finalCount > 0) {
+                    bodyCenterX = sumX.toFloat() / finalCount
+                    bodyCenterY = sumY.toFloat() / finalCount
+                }
             }
         }
         val heights = IntArray(width)

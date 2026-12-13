@@ -182,7 +182,7 @@ class MangaOcrMobileEngine(context: Context) {
         val side = (maxOf(crop.width, crop.height) + 16).coerceAtLeast(32)
         val square = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(square)
-        canvas.drawColor(Color.WHITE)
+        canvas.drawColor(sampleEdgePadColor(crop))
         canvas.drawBitmap(crop, (side - crop.width) / 2f, (side - crop.height) / 2f, null)
         val scaled = Bitmap.createScaledBitmap(square, INPUT_SIZE, INPUT_SIZE, true)
         if (square !== scaled) square.recycle()
@@ -203,6 +203,43 @@ class MangaOcrMobileEngine(context: Context) {
             out[2 * plane + i] = lum
         }
         return out
+    }
+
+    private fun sampleEdgePadColor(crop: Bitmap): Int {
+        val w = crop.width
+        val h = crop.height
+        if (w <= 0 || h <= 0) return android.graphics.Color.WHITE
+        val rs = IntArray(256)
+        val gs = IntArray(256)
+        val bs = IntArray(256)
+        var count = 0
+        val stepX = (w / 16).coerceAtLeast(1)
+        val stepY = (h / 16).coerceAtLeast(1)
+        fun pushPixel(px: Int) {
+            if (count >= rs.size) return
+            rs[count] = (px ushr 16) and 0xFF
+            gs[count] = (px ushr 8) and 0xFF
+            bs[count] = px and 0xFF
+            count++
+        }
+        var x = 0
+        while (x < w) {
+            pushPixel(crop.getPixel(x, 0))
+            if (h > 1) pushPixel(crop.getPixel(x, h - 1))
+            x += stepX
+        }
+        var y = 0
+        while (y < h) {
+            pushPixel(crop.getPixel(0, y))
+            if (w > 1) pushPixel(crop.getPixel(w - 1, y))
+            y += stepY
+        }
+        if (count == 0) return android.graphics.Color.WHITE
+        rs.sort(0, count)
+        gs.sort(0, count)
+        bs.sort(0, count)
+        val mid = count / 2
+        return android.graphics.Color.rgb(rs[mid], gs[mid], bs[mid])
     }
 
     private fun argmax(buf: FloatBuffer): Int {

@@ -50,7 +50,7 @@ class ExperimentalDbnetOcrEngine internal constructor(
         val attempt = fullPageMlKit.beginPage()
         coordinator.execute(
             enabled = enabled() && !failed,
-            supported = language == TextRecognizerLanguage.ENGLISH && deviceSupported(),
+            supported = deviceSupported(),
             experimental = { timings ->
                 recognizeExperimental(image, attempt, timings)
             },
@@ -139,7 +139,7 @@ class ExperimentalDbnetOcrEngine internal constructor(
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(prepared.file.absolutePath, bounds)
             if (bounds.outWidth > 0 && bounds.outHeight > bounds.outWidth * 2 && bounds.outHeight > 2048) {
-                throw DbnetEmptyPageException()
+                return attempt.fallback(image)
             }
             val detection = timings.measure(DbnetPageStage.DBNET_REQUEST) {
                 prepared.client.detect(prepared.file).also { result ->

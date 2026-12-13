@@ -354,7 +354,12 @@ object NovelTranslator {
                 try {
                     val useGlossary = runCatching { translationPreferences.novelTranslationAutoGlossary().get() }.getOrDefault(true)
                     val glossaryContext = if (useGlossary && seriesTitle.isNotBlank()) {
-                        ComicTranslationContext(mangaTitle = seriesTitle, chapterName = "")
+                        ComicTranslationContext(
+                            mangaTitle = seriesTitle,
+                            chapterName = "",
+                            sourceLanguage = resolvedSourceLang,
+                            targetLanguage = resolvedTargetLang,
+                        )
                     } else {
                         null
                     }

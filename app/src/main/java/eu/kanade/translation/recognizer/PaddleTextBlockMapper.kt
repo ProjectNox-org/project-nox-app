@@ -12,7 +12,8 @@ object PaddleTextBlockMapper {
         pageWidth: Int = 0,
         sourceLanguage: TextRecognizerLanguage? = null,
     ): OcrTextBlock? {
-        val normalizedText = text.trim()
+        val rawNormalized = text.trim()
+        val normalizedText = normalizeLatinLookalikes(rawNormalized, sourceLanguage)
         if (normalizedText.isEmpty() || points.size < REQUIRED_POINT_COUNT) return null
         if (!confidence.isFinite() || confidence < MIN_CONFIDENCE) return null
         if (isRepetitiveHallucination(normalizedText)) return null
@@ -109,12 +110,62 @@ object PaddleTextBlockMapper {
         return asciiLetters == 0 && cjkCount > 0 && cjkCount * 5 >= compact.length * 3
     }
 
+    /**
+     * Adapted from Cronos (`6645ff3` `trocar_sosias`): maps Japanese/CJK fullwidth lookalike punctuation
+     * and glyphs (e.g. "IーI" -> "I-I", "WHAT？" -> "WHAT?") back to ASCII Latin equivalents when the
+     * block contains ASCII or target source language is English so genuine dialogue isn't dropped.
+     */
+    internal fun normalizeLatinLookalikes(
+        text: String,
+        sourceLanguage: TextRecognizerLanguage?,
+    ): String {
+        if (text.isEmpty()) return text
+        if (sourceLanguage != null && sourceLanguage != TextRecognizerLanguage.ENGLISH) {
+            val hasAscii = text.any { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+            if (!hasAscii) return text
+        }
+        var changed = false
+        val mapped = buildString(text.length) {
+            for (ch in text) {
+                val rep = when (ch) {
+                    'ー', '一', '－', '―' -> "-"
+                    '丨', '｜' -> "I"
+                    '口', '〇' -> "O"
+                    '！' -> "!"
+                    '？' -> "?"
+                    '，', '、' -> ","
+                    '．', '。', '・' -> "."
+                    '：' -> ":"
+                    '；' -> ";"
+                    '（' -> "("
+                    '）' -> ")"
+                    '～', '〜' -> "~"
+                    '「', '」', '『', '』' -> "\""
+                    '…' -> "..."
+                    '‥' -> ".."
+                    else -> null
+                }
+                if (rep != null) {
+                    changed = true
+                    append(rep)
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        if (!changed) return text
+        val hasRemainingCjk = mapped.any { ch ->
+            ch in '\u4E00'..'\u9FFF' || ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7AF'
+        }
+        return if (!hasRemainingCjk || sourceLanguage == TextRecognizerLanguage.ENGLISH) mapped else text
+    }
+
     private fun distance(first: OcrPoint, second: OcrPoint): Float =
         hypot(second.x - first.x, second.y - first.y)
 
     private const val REQUIRED_POINT_COUNT = 4
-    private const val MIN_CONFIDENCE = 0.40f
+    private const val MIN_CONFIDENCE = 0.32f
     private const val SHORT_TEXT_LIMIT = 12
     private const val BASE_REFERENCE_PAGE_WIDTH = 1000
-    private const val MAX_AREA_PER_CHARACTER = 20_000f
+    private const val MAX_AREA_PER_CHARACTER = 45_000f
 }

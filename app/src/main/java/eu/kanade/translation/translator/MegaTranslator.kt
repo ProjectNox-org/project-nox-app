@@ -315,6 +315,10 @@ class MegaTranslator(
         if (sequentialBlocks.isEmpty()) return
 
         val prefStore = runCatching { cachePrefStoreProvider() }.getOrNull()
+        val scopedContext = context.copy(
+            sourceLanguage = context.sourceLanguage.ifBlank { fromLang.code },
+            targetLanguage = context.targetLanguage.ifBlank { toLang.code },
+        )
         val normalizedSources = sequentialBlocks.map { normalizeOcrText(it.text) }
         val toTranslateBlocks = mutableListOf<Pair<Int, TranslationBlock>>()
 
@@ -326,15 +330,15 @@ class MegaTranslator(
                 continue
             }
             val cached = if (prefStore != null) {
-                TranslationCache.get(context, fromLang, toLang, src, prefStore)
+                TranslationCache.get(scopedContext, fromLang, toLang, src, prefStore, engineTier = "mega")
             } else {
-                TranslationCache.get(context, fromLang, toLang, src)
+                TranslationCache.get(scopedContext, fromLang, toLang, src, engineTier = "mega")
             }
             if (cached != null) {
                 block.translation = TranslationGlossary.apply(
                     sourceText = block.text,
                     translatedText = cached,
-                    context = context,
+                    context = scopedContext,
                     preferenceStore = prefStore,
                 )
                 continue
@@ -343,6 +347,10 @@ class MegaTranslator(
         }
 
         if (toTranslateBlocks.isEmpty()) return
+
+        val preparedGlossaryInputs = toTranslateBlocks.map { (seqIdx, _) ->
+            TranslationGlossary.prepare(normalizedSources[seqIdx], scopedContext, prefStore).textForTranslation
+        }
 
         val useOnline = !strictOffline && onlineConsentGranted && isOnlineFn()
         val mlKitSupported = toLang in TextTranslatorLanguage.mlkitSupportedLanguages()
@@ -360,9 +368,9 @@ class MegaTranslator(
                 items = toTranslateBlocks,
                 blockPageKeys = blockPageKeys,
                 pageDimensions = pageDimensions,
-                context = context,
+                context = scopedContext,
             )
-            finalizeAndCache(toTranslateBlocks, normalizedSources, context, prefStore, engineUsed = "mlkit_offline")
+            finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mlkit_offline")
             return
         }
 
@@ -371,7 +379,7 @@ class MegaTranslator(
         var primaryError: Throwable? = null
         val google = googleFactory(fromLang, toLang)
         try {
-            translateSubsetWithEngine(google, toTranslateBlocks, blockPageKeys, pageDimensions, context)
+            translateSubsetWithEngine(google, toTranslateBlocks, blockPageKeys, pageDimensions, scopedContext)
             for (idx in toTranslateBlocks.indices) {
                 primaryCandidates[idx] = toTranslateBlocks[idx].second.translation
             }
@@ -399,7 +407,7 @@ class MegaTranslator(
             toTranslateBlocks.indices.filter { idx ->
                 idx in duplicateSuspicious ||
                     MegaTranslatorConsensus.shouldEscalateForVerification(
-                        sourceText = toTranslateBlocks[idx].second.text,
+                        sourceText = preparedGlossaryInputs[idx],
                         candidate = currentTranslations[idx],
                         fromLang = fromLang,
                         toLang = toLang,
@@ -433,7 +441,7 @@ class MegaTranslator(
                         items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
                         blockPageKeys = blockPageKeys,
                         pageDimensions = pageDimensions,
-                        context = context,
+                        context = scopedContext,
                     )
                 }
                     .onSuccess {
@@ -470,7 +478,7 @@ class MegaTranslator(
                             items = mlItems.map { (_, seqIdx, clone) -> seqIdx to clone },
                             blockPageKeys = blockPageKeys,
                             pageDimensions = pageDimensions,
-                            context = context,
+                            context = scopedContext,
                         )
                     }
                         .onSuccess {
@@ -502,7 +510,7 @@ class MegaTranslator(
             }
             if (pool.isNotEmpty()) {
                 val selected = MegaTranslatorConsensus.selectBestCandidate(
-                    sourceText = block.text,
+                    sourceText = preparedGlossaryInputs[idx],
                     candidates = pool,
                     fromLang = fromLang,
                     toLang = toLang,
@@ -519,7 +527,7 @@ class MegaTranslator(
             throw primaryError
         }
 
-        finalizeAndCache(toTranslateBlocks, normalizedSources, context, prefStore, engineUsed = "mega_ensemble")
+        finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mega_ensemble")
         logcat(LogPriority.DEBUG) {
             "[MegaTranslator] translated=${toTranslateBlocks.size} escalated=${escalatedIndices.size} rescued=$rescuedCount"
         }
@@ -576,6 +584,7 @@ class MegaTranslator(
                     source = "${normalizedSources[seqIdx]}",
                     target = finalText,
                     preferenceStore = prefStore,
+                    engineTier = "mega",
                 )
             } else {
                 TranslationCache.put(
@@ -584,6 +593,7 @@ class MegaTranslator(
                     toLang = toLang,
                     source = normalizedSources[seqIdx],
                     target = finalText,
+                    engineTier = "mega",
                 )
             }
         }

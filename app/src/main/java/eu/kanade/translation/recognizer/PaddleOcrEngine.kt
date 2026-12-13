@@ -222,9 +222,15 @@ class PaddleOcrEngine(
             try {
                 val scaleX = pageWidth.toFloat() / fullBitmap.width.coerceAtLeast(1)
                 val scaleY = pageHeight.toFloat() / fullBitmap.height.coerceAtLeast(1)
-                for ((index, tile) in tiles.withIndex()) {
-                    val sampledTop = (tile.top / scaleY).toInt().coerceIn(0, fullBitmap.height - 1)
-                    val sampledBottom = (tile.bottom / scaleY).toInt().coerceIn(sampledTop + 1, fullBitmap.height)
+                val quantizedTiles = tiles.map { tile ->
+                    val sTop = (tile.top / scaleY).toInt().coerceIn(0, fullBitmap.height - 1)
+                    val sBot = (tile.bottom / scaleY).toInt().coerceIn(sTop + 1, fullBitmap.height)
+                    val actualTop = (sTop * scaleY).toInt()
+                    val actualBot = (sBot * scaleY).toInt().coerceAtLeast(actualTop + 1)
+                    Triple(sTop, sBot, PaddleWebtoonTiler.TileWindow(top = actualTop, bottom = actualBot))
+                }
+                for (index in tiles.indices) {
+                    val (sampledTop, sampledBottom, adjustedTile) = quantizedTiles[index]
                     val sliceHeight = sampledBottom - sampledTop
                     if (sliceHeight <= 0) continue
                     val tileBitmap = Bitmap.createBitmap(fullBitmap, 0, sampledTop, fullBitmap.width, sliceHeight)
@@ -254,18 +260,11 @@ class PaddleOcrEngine(
                             },
                         )
                     }
-                    val adjustedTile = if (sampleSize == 1) {
-                        tile
-                    } else {
-                        val actualTop = (sampledTop * scaleY).toInt()
-                        val actualBottom = (sampledBottom * scaleY).toInt().coerceAtLeast(actualTop + 1)
-                        PaddleWebtoonTiler.TileWindow(top = actualTop, bottom = actualBottom)
-                    }
                     collectTileBlocks(
                         tileRes = scaledTileRes,
                         tile = adjustedTile,
-                        prevTile = tiles.getOrNull(index - 1),
-                        nextTile = tiles.getOrNull(index + 1),
+                        prevTile = quantizedTiles.getOrNull(index - 1)?.third,
+                        nextTile = quantizedTiles.getOrNull(index + 1)?.third,
                         pageWidth = pageWidth,
                         out = rawBlocks,
                     )

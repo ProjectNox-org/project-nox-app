@@ -39,6 +39,9 @@ internal object SyllableBreaker {
                 }
                 i = j
             } else {
+                if (i > 0 && vowel[i] && vowel[i - 1] && isSafeHiatusBreak(lower, i - 1, i)) {
+                    points += i
+                }
                 if (lower[i] == '-' && i + 1 < n) points += i + 1
                 i++
             }
@@ -52,6 +55,23 @@ internal object SyllableBreaker {
         }
         return points.distinct().sorted().filter { p ->
             word.substring(0, p).count(Char::isLetter) >= 2 && word.substring(p).count(Char::isLetter) >= 2
+        }
+    }
+
+    private fun isSafeHiatusBreak(lower: String, prevIdx: Int, curIdx: Int): Boolean {
+        val a = lower[prevIdx]
+        val b = lower[curIdx]
+        if (a == b) return false
+        // Stressed hiatus vowels after another vowel (e.g. "sa-ú-de", "pa-ís", "ra-í-zes")
+        if (b in "áéíóú" && a !in "qg") return true
+        // Common open/strong hiatus pairs (avoid breaking standard falling diphthongs ai/ei/oi/ui/au/eu/ou/ãe/ão/õe)
+        return when (a) {
+            'a', 'á', 'â' -> b == 'a' || b == 'e' || b == 'o'
+            'e', 'é', 'ê' -> b == 'a' || b == 'o'
+            'i', 'í' -> b == 'a' || b == 'e' || b == 'o' || b == 'u'
+            'o', 'ó', 'ô' -> b == 'a' || b == 'e'
+            'u', 'ú' -> b == 'a' || b == 'e' || b == 'o'
+            else -> false
         }
     }
 }

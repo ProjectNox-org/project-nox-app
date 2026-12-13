@@ -255,8 +255,17 @@ class MyMemoryTranslator(
         const val MYMEMORY_MAX_QUERY_CHARS = 450
         const val MYMEMORY_MAX_BATCH_ITEMS = 6
         private const val REQUEST_SPACING_MS = 350L
+        private const val DEFAULT_QUOTA_COOLDOWN_MS = 5 * 60_000L
+        private const val MAX_QUOTA_COOLDOWN_MS = 15 * 60_000L
         private val rateMutex = Mutex()
         private var lastRequestAtMs = 0L
+
+        @Volatile
+        private var quotaBlockedUntilMs = 0L
+
+        internal fun resetCircuitBreakerForTest() {
+            quotaBlockedUntilMs = 0L
+        }
 
         internal suspend fun translateText(
             text: String,
@@ -268,8 +277,27 @@ class MyMemoryTranslator(
         ): String {
             val cleanText = text.trim()
             if (cleanText.isEmpty()) return ""
+            val nowPre = System.currentTimeMillis()
+            if (nowPre < quotaBlockedUntilMs) {
+                throw TranslationProviderException(
+                    provider = TranslationProviderId.MYMEMORY,
+                    category = TranslationFailureCategory.QUOTA_EXHAUSTED,
+                    retryable = false,
+                    message = "MyMemory em pausa temporária após limite 429/cota.",
+                    statusCode = 429,
+                )
+            }
             return rateMutex.withLock {
                 val now = System.currentTimeMillis()
+                if (now < quotaBlockedUntilMs) {
+                    throw TranslationProviderException(
+                        provider = TranslationProviderId.MYMEMORY,
+                        category = TranslationFailureCategory.QUOTA_EXHAUSTED,
+                        retryable = false,
+                        message = "MyMemory em pausa temporária após limite 429/cota.",
+                        statusCode = 429,
+                    )
+                }
                 val waitMs = lastRequestAtMs + REQUEST_SPACING_MS - now
                 if (waitMs > 0L) delay(waitMs)
                 lastRequestAtMs = System.currentTimeMillis()
@@ -286,6 +314,11 @@ class MyMemoryTranslator(
                 val body = response.use { res ->
                     val rawBody = res.body?.string().orEmpty()
                     if (res.code == 429) {
+                        val retryAfterSec = res.header("Retry-After")?.trim()?.toLongOrNull()
+                        val cooldown = retryAfterSec
+                            ?.let { (it * 1000L).coerceIn(30_000L, MAX_QUOTA_COOLDOWN_MS) }
+                            ?: DEFAULT_QUOTA_COOLDOWN_MS
+                        quotaBlockedUntilMs = System.currentTimeMillis() + cooldown
                         throw TranslationProviderFailureMapper.fromHttp(
                             provider = TranslationProviderId.MYMEMORY,
                             statusCode = 429,
@@ -303,7 +336,14 @@ class MyMemoryTranslator(
                     }
                     rawBody
                 }
-                parseMyMemoryResponse(body)
+                try {
+                    parseMyMemoryResponse(body)
+                } catch (err: TranslationProviderException) {
+                    if (err.category == TranslationFailureCategory.QUOTA_EXHAUSTED || err.statusCode == 429) {
+                        quotaBlockedUntilMs = System.currentTimeMillis() + DEFAULT_QUOTA_COOLDOWN_MS
+                    }
+                    throw err
+                }
             }
         }
 

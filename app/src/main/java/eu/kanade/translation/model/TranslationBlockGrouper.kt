@@ -51,6 +51,7 @@ object TranslationBlockGrouper {
         // Each experimental block owns a separately permission-clipped cleanup mask.
         // Merging would make ownership ambiguous and could authorize unrelated glyph removal.
         if (a.dbnetCleanupMask != null || b.dbnetCleanupMask != null) return false
+        if (a.balloonCompartmentId != null && b.balloonCompartmentId != null && a.balloonCompartmentId != b.balloonCompartmentId) return false
         // After a partial provider response, do not erase an untranslated source
         // by attaching its cleanup to a paragraph which has a translation.
         if (a.translation.isBlank() != b.translation.isBlank()) return false

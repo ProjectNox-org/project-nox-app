@@ -22,11 +22,15 @@ class PanelBarrierDetector(
     private val bitmap: Bitmap,
     private val pageWidth: Int,
     private val pageHeight: Int,
+    private val allTextRegions: List<TranslationRegion> = emptyList(),
 ) {
     private val scaleX = bitmap.width / pageWidth.coerceAtLeast(1).toFloat()
     private val scaleY = bitmap.height / pageHeight.coerceAtLeast(1).toFloat()
 
     fun hasBarrierBetween(a: TranslationBlock, b: TranslationBlock): Boolean {
+        if (a.balloonCompartmentId != null && b.balloonCompartmentId != null && a.balloonCompartmentId != b.balloonCompartmentId) {
+            return true
+        }
         if (bitmap.width < 8 || bitmap.height < 8) return false
         val regA = a.sourceRegion()
         val regB = b.sourceRegion()
@@ -88,9 +92,9 @@ class PanelBarrierDetector(
         val bgA = a.backgroundColor ?: return false
         val bgB = b.backgroundColor ?: return false
         if (!nearColor(bgA, bgB) && !(isLightColor(bgA) && isLightColor(bgB))) return false
-        val verticalGap = maxOf(regA.y - (regB.y + regB.height), regB.y - (regA.y + regA.height), 0f)
-        val horizontalGap = maxOf(regA.x - (regB.x + regB.width), regB.x - (regA.x + regB.width), 0f)
-        if (verticalGap < glyH * 0.85f && horizontalGap < glyH * 1.0f) return false
+        if (a.balloonDetected && b.balloonDetected && disjointLayouts(a.layoutRegion, b.layoutRegion)) {
+            return true
+        }
 
         val cxA = (regA.x + regA.width * 0.5f) * scaleX
         val cyA = (regA.y + regA.height * 0.5f) * scaleY
@@ -106,13 +110,17 @@ class PanelBarrierDetector(
         val ny = ux
 
         val maxSearch = maxOf(bitmap.width, bitmap.height) / 2
-        val steps = 20
+        val steps = 24
         val chords = IntArray(steps + 1)
         fun isClearInterior(px: Int, py: Int, midColor: Int): Boolean {
             if (px !in 0 until bitmap.width || py !in 0 until bitmap.height) return false
             val pageX = px / scaleX
             val pageY = py / scaleY
-            if (containsPoint(regA, pageX, pageY) || containsPoint(regB, pageX, pageY)) return true
+            if (containsPoint(regA, pageX, pageY) || containsPoint(regB, pageX, pageY) ||
+                allTextRegions.any { containsPoint(it, pageX, pageY) }
+            ) {
+                return true
+            }
             val c = bitmap.getPixel(px, py)
             if (nearColor(c, bgA) || nearColor(c, bgB)) return true
             // Dark glyph ink inside neighboring text can sit inside the clear lobe; stop only on border/exterior
@@ -149,11 +157,11 @@ class PanelBarrierDetector(
             }
             chords[i] = pos + neg + 1
         }
-        val lobeA = (0..4).maxOf { chords[it] }
-        val lobeB = (16..20).maxOf { chords[it] }
-        val waistMin = (4..16).minOf { chords[it] }
+        val lobeA = (0..5).maxOf { chords[it] }
+        val lobeB = (19..24).maxOf { chords[it] }
+        val waistMin = (2..22).minOf { chords[it] }
         val minLobe = minOf(lobeA, lobeB)
-        return minLobe >= 16 && waistMin <= minLobe * 0.68f && lobeA >= waistMin * 1.32f && lobeB >= waistMin * 1.32f
+        return minLobe >= 14 && waistMin <= minLobe * 0.72f && lobeA >= waistMin * 1.28f && lobeB >= waistMin * 1.28f
     }
 
     private fun hasHorizontalPanelOrOutlineBarrier(
@@ -296,8 +304,10 @@ class PanelBarrierDetector(
                 val py = (sy + (ey - sy) * t).roundToInt().coerceIn(0, bitmap.height - 1)
                 val pageX = px / scaleX
                 val pageY = py / scaleY
-                // Ignore glyph ink inside source boxes; inspect only the space outside both source text rects
-                if (containsPoint(regA, pageX, pageY) || containsPoint(regB, pageX, pageY)) continue
+                // Ignore glyph ink inside source boxes; inspect only the space outside known source text rects
+                if (containsPoint(regA, pageX, pageY) || containsPoint(regB, pageX, pageY) ||
+                    allTextRegions.any { containsPoint(it, pageX, pageY) }
+                ) continue
                 val color = bitmap.getPixel(px, py)
                 val lum = luminance(color)
                 if (lum < BUBBLE_OUTLINE_LUMA) {

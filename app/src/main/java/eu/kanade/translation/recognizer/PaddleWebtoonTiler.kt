@@ -74,7 +74,7 @@ internal object PaddleWebtoonTiler {
                 ?: (top + tileHeight)
             windows += TileWindow(top, bottom)
             top = if (snappedBottom != null) {
-                (bottom - overlap / 3).coerceAtLeast(top + step / 2)
+                (bottom - maxOf(overlap / 2, MIN_SNAPPED_OVERLAP_PX)).coerceAtLeast(top + step / 2)
             } else {
                 top + step
             }
@@ -157,6 +157,7 @@ internal object PaddleWebtoonTiler {
     internal const val LOW_RAM_MIN_DET_WIDTH = 576
     private const val OVERLAP_WIDTH_RATIO = 0.22f
     private const val MIN_OVERLAP_PX = 128
+    private const val MIN_SNAPPED_OVERLAP_PX = 96
     private const val MAX_OVERLAP_PX = 256
     private const val MIN_TAIL_HEIGHT_PX = 64
     private const val SEAM_EDGE_MARGIN_PX = 5f
