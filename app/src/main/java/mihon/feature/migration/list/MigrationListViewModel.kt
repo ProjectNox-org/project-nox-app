@@ -172,7 +172,7 @@ class MigrationListViewModel(
                     updateMangaFromRemote(result.first, fetchDetails = true, manualFetch = true).getOrThrow().manga
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
             }
 
@@ -209,13 +209,18 @@ class MigrationListViewModel(
             val localManga = networkToLocalManga(searchResult)
             try {
                 updateMangaFromRemote(localManga, fetchChapters = true).getOrThrow()
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
             }
             localManga to getChapterInfo(localManga.id)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Throwable) {
+            if (e is Error) {
+                logcat(LogPriority.ERROR, e)
+            }
             null
         }
     }
@@ -244,7 +249,12 @@ class MigrationListViewModel(
                 try {
                     val source = sourceManager.get(manga.source)!!
                     updateMangaFromRemote(source = source, manga = manga, fetchChapters = true).getOrThrow().manga
-                } catch (_: Exception) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (e is Error) {
+                        logcat(LogPriority.ERROR, e)
+                    }
                     null
                 }
             }
@@ -287,8 +297,9 @@ class MigrationListViewModel(
                         if (target != null) {
                             migrateManga(current = manga.manga, target = target, replace = replace)
                         }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
                         logcat(LogPriority.WARN, throwable = e)
                     }
                     mutableState.update {

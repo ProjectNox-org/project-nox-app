@@ -53,9 +53,11 @@ copyright e atribuições dos seguintes projetos base e componentes Apache-2.0
 - Anikku / Aniyomi (https://github.com/aniyomiorg/aniyomi) — Apache-2.0
   Arquitetura de reprodução de vídeo e extensões de anime.
 - Yōkai, Komikku e Tadami — componentes de interface, temas, recomendações
-  (`exh.recs.sources`: AniList, MyAnimeList, MangaUpdates) e sincronização
-  automática de progresso com trackers (`SyncChapterProgressWithTrack`,
-  `RefreshTracks`) adaptados conforme suas licenças Apache-2.0 originais.
+  (`exh.recs.sources`: AniList, MyAnimeList, MangaUpdates), contenção de
+  falhas de extensões (`Throwable` em `UpdateMangaFromRemote`/migração/busca,
+  Komikku #2068) e sincronização automática de progresso com trackers
+  (`SyncChapterProgressWithTrack`, `RefreshTracks`) adaptados conforme suas
+  licenças Apache-2.0 originais.
 - Padrão de plugins LNReader — compatibilidade de ecossistema de light novels.
 - `:ppocr-sdk` (PaddleOCR Android SDK, upstream `2661c7c0ef5c613e8f93c6e93b2e052399f0f854`),
   modelos ONNX offline (`PP-OCRv5`, `PP-OCRv6`, `ogkalu/manga-ocr-mobile`),

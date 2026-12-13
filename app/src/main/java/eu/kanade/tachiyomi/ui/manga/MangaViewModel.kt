@@ -679,7 +679,7 @@ class MangaViewModel(
                 listOf(state.manga)
             }
 
-            var lastError: Exception? = null
+            var lastError: Throwable? = null
             withIOContext {
                 targetMangas.forEach { targetManga ->
                     val targetSource = if (targetManga.id == state.manga.id) {
@@ -702,7 +702,7 @@ class MangaViewModel(
                         }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         lastError = e
                     }
                 }
@@ -710,7 +710,7 @@ class MangaViewModel(
             lastError?.let { throw it }
         } catch (_: CancellationException) {
             // ignore
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             val message = if (e is NoChaptersException) {
                 context.stringResource(MR.strings.no_chapters_error)
             } else {

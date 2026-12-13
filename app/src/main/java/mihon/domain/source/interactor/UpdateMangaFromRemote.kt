@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import mihon.domain.source.models.RemoteMangaUpdate
@@ -93,7 +94,9 @@ class UpdateMangaFromRemote(
             val updatedManga = mangaRepository.getMangaById(activeManga.id)
 
             Result.success(RemoteMangaUpdate(manga = updatedManga, newChapters = newChapters))
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
             Result.failure(e)
         }
