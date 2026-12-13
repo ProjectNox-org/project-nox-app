@@ -164,7 +164,9 @@ class SpeechBubbleAnalyzer(
             return colorsMatch(getPixel(gx, gy), backgroundColor)
         }
 
-        // 1. Build 2D connected clear-interior mask seeded from the original OCR footprints
+        // 1. Build 2D connected clear-interior mask seeded from the original OCR footprints.
+        // Filter out isolated anti-aliased glyph specks inside the bubble that are not
+        // 8-connected to the outer crop perimeter so they never fragment interior scanlines.
         val clear = BooleanArray(w * h)
         for (ry in 0 until h) {
             val gy = top + ry
@@ -174,8 +176,43 @@ class SpeechBubbleAnalyzer(
             }
         }
 
-        val connected = BooleanArray(w * h)
         val queue = IntArray(w * h)
+        val perimeterWall = BooleanArray(w * h)
+        var wallHead = 0
+        var wallTail = 0
+        fun enqueueWall(rx: Int, ry: Int) {
+            if (rx !in 0 until w || ry !in 0 until h) return
+            val idx = ry * w + rx
+            if (!clear[idx] && !perimeterWall[idx]) {
+                perimeterWall[idx] = true
+                queue[wallTail++] = idx
+            }
+        }
+        for (rx in 0 until w) {
+            enqueueWall(rx, 0)
+            enqueueWall(rx, h - 1)
+        }
+        for (ry in 1 until h - 1) {
+            enqueueWall(0, ry)
+            enqueueWall(w - 1, ry)
+        }
+        while (wallHead < wallTail) {
+            val idx = queue[wallHead++]
+            val rx = idx % w
+            val ry = idx / w
+            for (ny in maxOf(0, ry - 1)..minOf(h - 1, ry + 1)) {
+                for (nx in maxOf(0, rx - 1)..minOf(w - 1, rx + 1)) {
+                    enqueueWall(nx, ny)
+                }
+            }
+        }
+        for (idx in clear.indices) {
+            if (!clear[idx] && !perimeterWall[idx]) {
+                clear[idx] = true
+            }
+        }
+
+        val connected = BooleanArray(w * h)
         var qHead = 0
         var qTail = 0
         fun enqueue(rx: Int, ry: Int) {

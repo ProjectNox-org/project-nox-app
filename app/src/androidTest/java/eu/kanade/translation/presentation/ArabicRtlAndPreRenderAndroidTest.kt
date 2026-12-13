@@ -387,31 +387,134 @@ class ArabicRtlAndPreRenderAndroidTest {
                 fun detectSourceInkBox(srcBmp: Bitmap, bx: Float, by: Float, bw: Float, bh: Float, type: String): TranslationRegion {
                     if (type == "outside_bubble") return TranslationRegion(bx, by, bw, bh)
                     val isOval = type != "caption"
-                    val marginX = if (isOval) 6f else 8f
-                    val marginY = if (isOval) 6f else 8f
+                    val marginX = if (isOval) 4f else 8f
+                    val marginY = if (isOval) 4f else 8f
                     val l = (bx + marginX).toInt().coerceIn(0, srcBmp.width - 1)
                     val r = (bx + bw - marginX).toInt().coerceIn(l + 1, srcBmp.width)
                     val t = (by + marginY).toInt().coerceIn(0, srcBmp.height - 1)
                     val b = (by + bh - marginY).toInt().coerceIn(t + 1, srcBmp.height)
+                    val wCrop = r - l
+                    val hCrop = b - t
                     val cx = bx + bw * 0.5f
                     val cy = by + bh * 0.5f
-                    val rxInv = 1f / (bw * 0.5f - 6.5f).coerceAtLeast(8f)
-                    val ryInv = 1f / (bh * 0.5f - 6.5f).coerceAtLeast(8f)
+                    val rxInv = 1f / (bw * 0.5f - 4.5f).coerceAtLeast(8f)
+                    val ryInv = 1f / (bh * 0.5f - 4.5f).coerceAtLeast(8f)
+
+                    fun pixelLuma(px: Int, py: Int): Int {
+                        val c = srcBmp.getPixel(px, py)
+                        return (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
+                    }
+
+                    fun inEllipse(px: Int, py: Int): Boolean {
+                        if (!isOval) return true
+                        val dx = (px - cx) * rxInv
+                        val dy = (py - cy) * ryInv
+                        return dx * dx + dy * dy <= 1.0f
+                    }
+
+                    var allowedMinX: IntArray? = null
+                    var allowedMaxX: IntArray? = null
+                    if (isOval && wCrop > 4 && hCrop > 4) {
+                        val white = BooleanArray(wCrop * hCrop)
+                        val queue = IntArray(wCrop * hCrop)
+                        var qh = 0
+                        var qt = 0
+                        fun enqueueWhite(rx: Int, ry: Int) {
+                            if (rx !in 0 until wCrop || ry !in 0 until hCrop) return
+                            val idx = ry * wCrop + rx
+                            if (white[idx]) return
+                            val gx = l + rx
+                            val gy = t + ry
+                            if (!inEllipse(gx, gy) || pixelLuma(gx, gy) < 215) return
+                            white[idx] = true
+                            queue[qt++] = idx
+                        }
+                        // Seed within the bubble's inner core (above/below/center glyphs, well clear of edges/dividers)
+                        // so an enclosed counter inside a single CJK glyph can never hijack the whole BFS.
+                        val coreRx = (bw * 0.16f).toInt().coerceAtLeast(8)
+                        val coreRy = (bh * 0.26f).toInt().coerceAtLeast(10)
+                        val seedCx = (cx - l).toInt().coerceIn(0, wCrop - 1)
+                        val seedCy = (cy - t).toInt().coerceIn(0, hCrop - 1)
+                        val stepX = (coreRx / 2).coerceAtLeast(4)
+                        val stepY = (coreRy / 2).coerceAtLeast(4)
+                        for (dy in -coreRy..coreRy step stepY) {
+                            for (dx in -coreRx..coreRx step stepX) {
+                                enqueueWhite(seedCx + dx, seedCy + dy)
+                            }
+                        }
+                        enqueueWhite(seedCx, seedCy)
+                        while (qh < qt) {
+                            val idx = queue[qh++]
+                            val rx = idx % wCrop
+                            val ry = idx / wCrop
+                            enqueueWhite(rx - 1, ry)
+                            enqueueWhite(rx + 1, ry)
+                            enqueueWhite(rx, ry - 1)
+                            enqueueWhite(rx, ry + 1)
+                        }
+                        if (qt >= 16) {
+                            val rowL = IntArray(hCrop) { -1 }
+                            val rowR = IntArray(hCrop) { -1 }
+                            for (ry in 0 until hCrop) {
+                                val off = ry * wCrop
+                                var xl = 0
+                                while (xl < wCrop && !white[off + xl]) xl++
+                                var xr = wCrop - 1
+                                while (xr >= xl && !white[off + xr]) xr--
+                                if (xl <= xr) {
+                                    rowL[ry] = xl
+                                    rowR[ry] = xr
+                                }
+                            }
+                            val bL = rowL.copyOf()
+                            val bR = rowR.copyOf()
+                            val halfWin = 18
+                            for (ry in 1 until hCrop - 1) {
+                                if (rowL[ry] < 0) continue
+                                val yStart = kotlin.math.max(0, ry - halfWin)
+                                val yEnd = kotlin.math.min(hCrop - 1, ry + halfWin)
+                                var bestL = rowL[ry]
+                                var bestR = rowR[ry]
+                                for (y1 in yStart until ry) {
+                                    val l1 = rowL[y1]
+                                    val r1 = rowR[y1]
+                                    if (l1 < 0) continue
+                                    for (y2 in (ry + 1)..yEnd) {
+                                        val l2 = rowL[y2]
+                                        val r2 = rowR[y2]
+                                        if (l2 < 0) continue
+                                        val frac = (ry - y1).toFloat() / (y2 - y1)
+                                        if (rowL[ry] - l1 >= 4 && rowL[ry] - l2 >= 4 && kotlin.math.abs(l1 - l2) <= 14) {
+                                            val cl = (l1 + (l2 - l1) * frac).toInt()
+                                            if (cl < bestL && rowL[ry] - cl <= 18) bestL = cl
+                                        }
+                                        if (r1 - rowR[ry] >= 4 && r2 - rowR[ry] >= 4 && kotlin.math.abs(r1 - r2) <= 14) {
+                                            val cr = (r1 + (r2 - r1) * frac).toInt()
+                                            if (cr > bestR && cr - rowR[ry] <= 18) bestR = cr
+                                        }
+                                    }
+                                }
+                                bL[ry] = bestL
+                                bR[ry] = bestR
+                            }
+                            allowedMinX = bL
+                            allowedMaxX = bR
+                        }
+                    }
+
                     var minX = r
                     var minY = b
                     var maxX = l
                     var maxY = t
                     var hits = 0
                     for (py in t until b) {
-                        for (px in l until r) {
-                            if (isOval) {
-                                val dx = (px - cx) * rxInv
-                                val dy = (py - cy) * ryInv
-                                if (dx * dx + dy * dy > 1.0f) continue
-                            }
-                            val c = srcBmp.getPixel(px, py)
-                            val luma = (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
-                            if (luma < 170) {
+                        val ry = py - t
+                        val rowStartX = allowedMinX?.getOrNull(ry)?.let { if (it >= 0) l + it else r } ?: l
+                        val rowEndX = allowedMaxX?.getOrNull(ry)?.let { if (it >= 0) l + it else l - 1 } ?: (r - 1)
+                        if (rowStartX > rowEndX) continue
+                        for (px in rowStartX..rowEndX) {
+                            if (!inEllipse(px, py)) continue
+                            if (pixelLuma(px, py) < 170) {
                                 hits++
                                 if (px < minX) minX = px
                                 if (px > maxX) maxX = px

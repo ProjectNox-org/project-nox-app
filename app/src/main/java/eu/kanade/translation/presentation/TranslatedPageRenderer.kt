@@ -524,14 +524,29 @@ object TranslatedPageRenderer {
             val yBotFrac = ((yTop + plan.lineHeightPx - targetRect.top) / boxH).coerceIn(0f, 1f)
             BalloonTextShaper.bandSpan(plan.leftFracs, plan.rightFracs, yTopFrac, yBotFrac)
         }
-        val commonCenterX = if (plan.useContourSlices && sliceSpans.isNotEmpty()) {
-            val avgCenterFrac = sliceSpans
-                .map { (it.leftFraction + it.rightFraction) * 0.5f }
-                .average()
-                .toFloat()
-            targetRect.left + boxW * avgCenterFrac
+        val measuredLines = plan.lines.map { line ->
+            maxOf(
+                fillPaint.measureText(line),
+                strokePaint?.measureText(line) ?: 0f,
+            ) + (strokePaint?.strokeWidth ?: 0f) + 4f
+        }
+        var safeCenterMin = targetRect.left
+        var safeCenterMax = targetRect.right
+        plan.lines.indices.forEach { idx ->
+            val slice = sliceSpans[idx]
+            val sLeft = targetRect.left + boxW * slice.leftFraction
+            val sRight = targetRect.left + boxW * slice.rightFraction
+            val lw = measuredLines[idx]
+            if (sRight - sLeft >= lw) {
+                safeCenterMin = max(safeCenterMin, sLeft + lw * 0.5f)
+                safeCenterMax = min(safeCenterMax, sRight - lw * 0.5f)
+            }
+        }
+        val desiredCenterX = targetRect.centerX()
+        val commonCenterX = if (safeCenterMin <= safeCenterMax) {
+            desiredCenterX.coerceIn(safeCenterMin, safeCenterMax)
         } else {
-            targetRect.centerX()
+            desiredCenterX
         }
 
         plan.lines.forEachIndexed { idx, line ->
@@ -540,10 +555,7 @@ object TranslatedPageRenderer {
             val sliceLeft = targetRect.left + boxW * slice.leftFraction
             val sliceRight = targetRect.left + boxW * slice.rightFraction
             val sliceW = (sliceRight - sliceLeft).roundToInt().coerceAtLeast(4)
-            val measuredLinePx = maxOf(
-                fillPaint.measureText(line),
-                strokePaint?.measureText(line) ?: 0f,
-            ) + (strokePaint?.strokeWidth ?: 0f) + 4f
+            val measuredLinePx = measuredLines[idx]
             val drawW = ceil(measuredLinePx).toInt().coerceIn(4, boxW.roundToInt().coerceAtLeast(4))
             val minLeftBound = if (drawW <= sliceW) sliceLeft else targetRect.left
             val maxLeftBound = if (drawW <= sliceW) {
@@ -668,24 +680,20 @@ object TranslatedPageRenderer {
                     val src = sources.getOrNull(idx)
                     val isCaption = block.regionType == TranslationBlock.REGION_TYPE_CAPTION
                     val basePad = when {
-                        isCaption && boundaryMeasured -> 0.5f
+                        isCaption && boundaryMeasured -> 0.8f
                         boundaryMeasured -> 2.2f
                         block.balloonDetected -> max(block.symWidth * 0.35f, (pageW * 0.006f).coerceAtLeast(4f))
                         else -> (pageW * 0.003f).coerceAtLeast(2f)
                     }
-                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 2.0f) 0f else basePad
-                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 2.0f) 0f else basePad
-                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 2.0f) 0f else basePad
-                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 2.0f) 0f else basePad
-                    val leftBound = if (isCaption) region.x + 2f else 0f
-                    val topBound = if (isCaption) region.y + 2f else 0f
-                    val rightBound = if (isCaption) min(pageW, region.x + region.width - 2f) else pageW
-                    val botBound = if (isCaption) min(pageH, region.y + region.height - 2f) else pageH
+                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 1.5f) 0f else basePad
+                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 1.5f) 0f else basePad
+                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 1.5f) 0f else basePad
+                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 1.5f) 0f else basePad
                     RectF(
-                        (r.x - padL).coerceAtLeast(leftBound) * scaleX,
-                        (r.y - padT).coerceAtLeast(topBound) * scaleY,
-                        (r.x + r.width + padR).coerceAtMost(rightBound.coerceAtLeast(leftBound + 1f)) * scaleX,
-                        (r.y + r.height + padB).coerceAtMost(botBound.coerceAtLeast(topBound + 1f)) * scaleY,
+                        (r.x - padL).coerceAtLeast(0f) * scaleX,
+                        (r.y - padT).coerceAtLeast(0f) * scaleY,
+                        min(pageW, r.x + r.width + padR) * scaleX,
+                        min(pageH, r.y + r.height + padB) * scaleY,
                     )
                 }
                 val interiorErased = block.balloonDetected &&
@@ -783,8 +791,8 @@ object TranslatedPageRenderer {
         val bgB = bg and 0xff
         val bgLum = (bgR * 0.299f + bgG * 0.587f + bgB * 0.114f).roundToInt()
         val nearWhite = bgLum >= 245
-        val maxDistSq = if (nearWhite) 3400 else 6400
-        val maxLumDelta = if (nearWhite) 38 else 58
+        val maxDistSq = if (nearWhite) 2800 else 6400
+        val maxLumDelta = if (nearWhite) 32 else 58
 
         fun matchesBg(px: Int): Boolean {
             if ((px ushr 24 and 0xff) < 180) return false
@@ -809,16 +817,30 @@ object TranslatedPageRenderer {
             queue[qTail++] = idx
         }
 
-        val seedL = (regLeftPx.roundToInt() - bx0).coerceIn(0, bw - 1)
-        val seedR = (regRightPx.roundToInt() - bx0).coerceIn(seedL, bw - 1)
-        val seedT = (regTopPx.roundToInt() - by0).coerceIn(0, bh - 1)
-        val seedB = (regBotPx.roundToInt() - by0).coerceIn(seedT, bh - 1)
-        for (ry in seedT..seedB step max(1, (seedB - seedT) / 10)) {
-            for (rx in seedL..seedR step max(1, (seedR - seedL) / 10)) {
-                enqueue(rx, ry)
+        for (rect in patchRects) {
+            val rl = (rect.left.roundToInt() - bx0).coerceIn(0, bw - 1)
+            val rr = (rect.right.roundToInt() - bx0).coerceIn(rl, bw - 1)
+            val rt = (rect.top.roundToInt() - by0).coerceIn(0, bh - 1)
+            val rb = (rect.bottom.roundToInt() - by0).coerceIn(rt, bh - 1)
+            for (ry in rt..rb step max(1, (rb - rt) / 10)) {
+                for (rx in rl..rr step max(1, (rr - rl) / 10)) {
+                    enqueue(rx, ry)
+                }
             }
+            enqueue((rl + rr) / 2, (rt + rb) / 2)
         }
-        enqueue((seedL + seedR) / 2, (seedT + seedB) / 2)
+        if (qTail == 0) {
+            val seedL = (regLeftPx.roundToInt() - bx0).coerceIn(0, bw - 1)
+            val seedR = (regRightPx.roundToInt() - bx0).coerceIn(seedL, bw - 1)
+            val seedT = (regTopPx.roundToInt() - by0).coerceIn(0, bh - 1)
+            val seedB = (regBotPx.roundToInt() - by0).coerceIn(seedT, bh - 1)
+            for (ry in seedT..seedB step max(1, (seedB - seedT) / 10)) {
+                for (rx in seedL..seedR step max(1, (seedR - seedL) / 10)) {
+                    enqueue(rx, ry)
+                }
+            }
+            enqueue((seedL + seedR) / 2, (seedT + seedB) / 2)
+        }
 
         while (qHead < qTail) {
             val idx = queue[qHead++]
@@ -845,11 +867,65 @@ object TranslatedPageRenderer {
             }
         }
 
-        // Bridge small inward glyph indentations (where outermost letters kiss the balloon outline
-        // and block the background BFS) via bounded secant chords between above/below clear rows.
+        // Reclaim tiny enclosed interior background pockets (e.g., narrow gaps trapped between
+        // border-hugging outermost glyphs like 'Y' or '!' and the balloon outline) that cannot
+        // reach the crop perimeter and sit immediately beside patchRects / [rowLeft..rowRight].
+        val compSeen = BooleanArray(bw * bh)
+        val compBuf = IntArray(bw * bh)
+        for (rect in patchRects) {
+            val pL = (floor(rect.left - 5f).toInt() - bx0).coerceIn(1, bw - 2)
+            val pT = (floor(rect.top - 3f).toInt() - by0).coerceIn(1, bh - 2)
+            val pR = (ceil(rect.right + 5f).toInt() - 1 - bx0).coerceIn(pL, bw - 2)
+            val pB = (ceil(rect.bottom + 3f).toInt() - 1 - by0).coerceIn(pT, bh - 2)
+            for (sy in pT..pB) {
+                val rl = rowLeft[sy]
+                val rr = rowRight[sy]
+                if (rl < 0) continue
+                for (sx in pL..pR) {
+                    val sIdx = sy * bw + sx
+                    if (visited[sIdx] || compSeen[sIdx] || !matchesBg(pixels[sIdx])) continue
+                    val nearL = sx < rl && rl - sx <= 14
+                    val nearR = sx > rr && sx - rr <= 14
+                    if (!nearL && !nearR) continue
+                    var cHead = 0
+                    var cTail = 0
+                    var touchesEdge = false
+                    compSeen[sIdx] = true
+                    compBuf[cTail++] = sIdx
+                    while (cHead < cTail) {
+                        val cIdx = compBuf[cHead++]
+                        val cx = cIdx % bw
+                        val cy = cIdx / bw
+                        if (cx == 0 || cx == bw - 1 || cy == 0 || cy == bh - 1) touchesEdge = true
+                        for ((nx, ny) in arrayOf(cx - 1 to cy, cx + 1 to cy, cx to cy - 1, cx to cy + 1)) {
+                            if (nx !in 0 until bw || ny !in 0 until bh) continue
+                            val nIdx = ny * bw + nx
+                            if (!visited[nIdx] && !compSeen[nIdx] && matchesBg(pixels[nIdx])) {
+                                compSeen[nIdx] = true
+                                compBuf[cTail++] = nIdx
+                            }
+                        }
+                    }
+                    if (!touchesEdge && cTail in 1..400) {
+                        for (k in 0 until cTail) {
+                            val cIdx = compBuf[k]
+                            visited[cIdx] = true
+                            val cx = cIdx % bw
+                            val cy = cIdx / bw
+                            if (rowLeft[cy] < 0 || cx < rowLeft[cy]) rowLeft[cy] = cx
+                            if (cx > rowRight[cy]) rowRight[cy] = cx
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bridge inward glyph indentations (where outermost letters kiss the balloon outline
+        // and block the background BFS) via smooth bounded pocket secant chords between above/below clear rows,
+        // without jumping wide concave pinched double-bubble waists or monotonic dividers.
         val bridgedLeft = rowLeft.copyOf()
         val bridgedRight = rowRight.copyOf()
-        val halfWin = 22
+        val halfWin = 18
         for (ry in 1 until bh - 1) {
             if (rowLeft[ry] < 0) continue
             val yStart = max(0, ry - halfWin)
@@ -865,10 +941,14 @@ object TranslatedPageRenderer {
                     val r2 = rowRight[y2]
                     if (l2 < 0) continue
                     val t = (ry - y1).toFloat() / (y2 - y1)
-                    val cl = (l1 + (l2 - l1) * t).roundToInt()
-                    val cr = (r1 + (r2 - r1) * t).roundToInt()
-                    if (cl < bestL && rowLeft[ry] - cl <= 22) bestL = cl
-                    if (cr > bestR && cr - rowRight[ry] <= 22) bestR = cr
+                    if (rowLeft[ry] - l1 >= 3 && rowLeft[ry] - l2 >= 3 && abs(l1 - l2) <= 14) {
+                        val cl = (l1 + (l2 - l1) * t).roundToInt()
+                        if (cl < bestL && rowLeft[ry] - cl <= 18) bestL = cl
+                    }
+                    if (r1 - rowRight[ry] >= 3 && r2 - rowRight[ry] >= 3 && abs(r1 - r2) <= 14) {
+                        val cr = (r1 + (r2 - r1) * t).roundToInt()
+                        if (cr > bestR && cr - rowRight[ry] <= 18) bestR = cr
+                    }
                 }
             }
             bridgedLeft[ry] = bestL
@@ -876,18 +956,16 @@ object TranslatedPageRenderer {
         }
 
         for (rect in patchRects) {
-            val pL = (floor(rect.left - 8f).toInt() - bx0).coerceIn(0, bw - 1)
-            val pT = (floor(rect.top - 6f).toInt() - by0).coerceIn(0, bh - 1)
-            val pR = (ceil(rect.right + 8f).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
-            val pB = (ceil(rect.bottom + 6f).toInt() - 1 - by0).coerceIn(pT, bh - 1)
+            val pL = (floor(rect.left - 5f).toInt() - bx0).coerceIn(0, bw - 1)
+            val pT = (floor(rect.top - 3f).toInt() - by0).coerceIn(0, bh - 1)
+            val pR = (ceil(rect.right + 5f).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
+            val pB = (ceil(rect.bottom + 3f).toInt() - 1 - by0).coerceIn(pT, bh - 1)
             for (ry in pT..pB) {
                 val rl = bridgedLeft[ry]
                 val rr = bridgedRight[ry]
                 if (rl < 0 || rr - rl < 3) continue
-                val safeL = rl + 1
-                val safeR = rr - 1
-                val fillL = max(pL, safeL)
-                val fillR = min(pR, safeR)
+                val fillL = max(pL, rl)
+                val fillR = min(pR, rr)
                 if (fillL <= fillR) {
                     val off = ry * bw
                     for (rx in fillL..fillR) {
