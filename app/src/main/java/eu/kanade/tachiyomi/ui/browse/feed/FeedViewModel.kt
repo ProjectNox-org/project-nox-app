@@ -638,6 +638,51 @@ class FeedViewModel(
     fun savedSearchesForSource(sourceId: Long): List<SavedSearch> =
         resolveSavedSearchPreferences()?.forSource(sourceId).orEmpty()
 
+    fun getSourceFilters(sourceId: Long): eu.kanade.tachiyomi.source.model.FilterList {
+        return when (val src = sourceManager.get(sourceId)) {
+            is AnimeCatalogueSource -> runCatching { src.getFilterList() }.getOrDefault(eu.kanade.tachiyomi.source.model.FilterList(emptyList()))
+            is CatalogueSource -> runCatching { src.getFilterList() }.getOrDefault(eu.kanade.tachiyomi.source.model.FilterList(emptyList()))
+            else -> eu.kanade.tachiyomi.source.model.FilterList(emptyList())
+        }
+    }
+
+    fun addCustomFilteredSection(
+        source: AvailableSource,
+        customName: String,
+        query: String,
+        filters: eu.kanade.tachiyomi.source.model.FilterList,
+        saveAsReusable: Boolean,
+    ) {
+        val defaults = getSourceFilters(source.id)
+        val filtersJson = SourceFilterSerializer.serialize(filters, defaults)
+        val summary = SourceFilterSerializer.summarize(filtersJson)
+        val effectiveName = customName.trim().ifBlank {
+            summary.ifBlank { query.trim().ifBlank { source.name } }
+        }
+        val savedEntry = if (saveAsReusable) {
+            resolveSavedSearchPreferences()?.add(
+                sourceId = source.id,
+                name = effectiveName,
+                query = query.trim(),
+                filtersJson = filtersJson,
+            )
+        } else null
+        feedPreferences.add(
+            FeedSection(
+                id = UUID.randomUUID().toString(),
+                sourceId = source.id,
+                sourceName = source.name,
+                media = source.media,
+                kind = FeedSectionKind.SAVED_SEARCH,
+                query = query.trim(),
+                savedSearchId = savedEntry?.id,
+                savedSearchName = effectiveName,
+                filtersJson = filtersJson,
+            ),
+        )
+        markConfigChanged(source.media)
+    }
+
     fun addSection(source: AvailableSource, kind: FeedSectionKind, query: String = "") {
         feedPreferences.add(
             FeedSection(

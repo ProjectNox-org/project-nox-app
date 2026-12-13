@@ -468,7 +468,7 @@ class PlayerActivity : BaseActivity() {
                                         finish()
                                     },
                                 ) {
-                                    Text(text = "Fechar")
+                                    Text(text = tachiyomi.presentation.core.i18n.stringResource(MR.strings.action_close))
                                 }
                             },
                         )

@@ -63,6 +63,8 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.interactor.DuplicateLibraryGroup
 import tachiyomi.domain.manga.interactor.DuplicateMatchReason
 import tachiyomi.domain.merge.model.ContentType
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 
 class GlobalDuplicatesScreen : Screen() {
 
@@ -83,7 +85,7 @@ class GlobalDuplicatesScreen : Screen() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Gerenciador de duplicatas") },
+                    title = { Text(stringResource(MR.strings.duplicates_screen_title)) },
                     navigationIcon = {
                         IconButton(onClick = { navigator.pop() }) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
@@ -91,7 +93,7 @@ class GlobalDuplicatesScreen : Screen() {
                     },
                     actions = {
                         IconButton(onClick = screenModel::refresh) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Atualizar")
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(MR.strings.rec_refresh))
                         }
                     },
                 )
@@ -201,21 +203,23 @@ class GlobalDuplicatesScreen : Screen() {
         confirmRemove?.let { target ->
             AlertDialog(
                 onDismissRequest = { confirmRemove = null },
-                title = { Text("Remover da biblioteca?") },
+                title = { Text(stringResource(MR.strings.duplicates_remove_title)) },
                 text = {
-                    Text("\"${target.manga.title}\" será removido da sua biblioteca. As outras entradas do mesmo título permanecem intactas.")
+                    Text(stringResource(MR.strings.duplicates_remove_body, target.manga.title))
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        screenModel.removeFromLibrary(target)
-                        confirmRemove = null
-                    }) {
-                        Text("Remover")
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            screenModel.removeFromLibrary(target)
+                            confirmRemove = null
+                        },
+                    ) {
+                        Text(stringResource(MR.strings.action_remove))
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { confirmRemove = null }) {
-                        Text("Cancelar")
+                        Text(stringResource(MR.strings.action_cancel))
                     }
                 },
             )
@@ -234,15 +238,15 @@ private fun DuplicateGroupCard(
     onRemove: (LibraryManga) -> Unit,
 ) {
     val mediaLabel = when (group.mediaType) {
-        ContentType.MANGA -> "Mangá"
-        ContentType.ANIME -> "Anime"
-        ContentType.NOVEL -> "Novel"
-        ContentType.ALL -> "Geral"
+        ContentType.MANGA -> stringResource(MR.strings.duplicates_media_manga)
+        ContentType.ANIME -> stringResource(MR.strings.duplicates_media_anime)
+        ContentType.NOVEL -> stringResource(MR.strings.duplicates_media_novel)
+        ContentType.ALL -> stringResource(MR.strings.duplicates_media_all)
     }
     val reasonLabel = when (group.matchReason) {
-        DuplicateMatchReason.NORMALIZED_TITLE -> "Título semelhante"
-        DuplicateMatchReason.SHARED_TRACKER -> "Mesmo tracker"
-        DuplicateMatchReason.BOTH -> "Título + Tracker"
+        DuplicateMatchReason.NORMALIZED_TITLE -> stringResource(MR.strings.duplicates_reason_title)
+        DuplicateMatchReason.SHARED_TRACKER -> stringResource(MR.strings.duplicates_reason_tracker)
+        DuplicateMatchReason.BOTH -> stringResource(MR.strings.duplicates_reason_both)
     }
 
     Surface(
@@ -268,7 +272,7 @@ private fun DuplicateGroupCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "$mediaLabel · $reasonLabel · ${group.entries.size} fontes",
+                        text = stringResource(MR.strings.duplicates_card_meta, mediaLabel, reasonLabel, group.entries.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -277,7 +281,7 @@ private fun DuplicateGroupCard(
                     OutlinedButton(onClick = onMerge) {
                         Icon(Icons.Outlined.CallMerge, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Mesclar", maxLines = 1)
+                        Text(stringResource(MR.strings.duplicates_action_merge), maxLines = 1)
                     }
                 }
             }
@@ -285,11 +289,11 @@ private fun DuplicateGroupCard(
             HorizontalDivider()
 
             group.entries.forEach { entry ->
-                val srcName = sourceNames[entry.manga.source] ?: "Fonte #${entry.manga.source}"
+                val srcName = sourceNames[entry.manga.source] ?: stringResource(MR.strings.duplicates_source_fallback, entry.manga.source)
                 val countLabel = if (group.mediaType == ContentType.ANIME) {
-                    "${entry.totalChapters} ep. (${entry.unreadCount} não vistos)"
+                    stringResource(MR.strings.duplicates_anime_count, entry.totalChapters, entry.unreadCount)
                 } else {
-                    "${entry.totalChapters} cap. (${entry.unreadCount} não lidos)"
+                    stringResource(MR.strings.duplicates_chapter_count, entry.totalChapters, entry.unreadCount)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -323,12 +327,12 @@ private fun DuplicateGroupCard(
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         IconButton(onClick = { onOpen(entry) }) {
-                            Icon(Icons.Outlined.OpenInNew, contentDescription = "Abrir")
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = stringResource(MR.strings.duplicates_action_open))
                         }
                         IconButton(onClick = { onRemove(entry) }) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Remover",
+                                contentDescription = stringResource(MR.strings.action_remove),
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }

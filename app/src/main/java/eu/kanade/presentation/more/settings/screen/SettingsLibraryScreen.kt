@@ -333,8 +333,8 @@ object SettingsLibraryScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_hide_missing_chapter_indicators),
                 ),
                 Preference.PreferenceItem.TextPreference(
-                    title = "Gerenciar duplicatas na biblioteca",
-                    subtitle = "Localiza obras repetidas separando Mangás, Animes e Novels.",
+                    title = stringResource(MR.strings.pref_manage_duplicates),
+                    subtitle = stringResource(MR.strings.pref_manage_duplicates_summary),
                     onClick = {
                         navigator.push(eu.kanade.tachiyomi.ui.library.duplicates.GlobalDuplicatesScreen())
                     },

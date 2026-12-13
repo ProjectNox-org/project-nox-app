@@ -235,20 +235,36 @@ fun MangaScreen(
                         ),
                     )
                     val destLabel = when {
-                        effectiveDest == null -> "Destino Telegram não configurado"
-                        effectiveDest.topicId != null -> "Destino efetivo: Chat ${effectiveDest.chatId} • Tópico #${effectiveDest.topicId}" +
-                            (effectiveDest.topicTitle?.let { " ($it)" } ?: "")
+                        effectiveDest == null -> stringResource(MR.strings.tg_cloud_dest_not_configured)
+                        effectiveDest.topicId != null -> stringResource(
+                            MR.strings.tg_cloud_effective_dest_topic,
+                            effectiveDest.chatId,
+                            effectiveDest.topicId,
+                        ) + (effectiveDest.topicTitle?.let { " ($it)" } ?: "")
                         telegramPrefs.cloudChatIsForum.get() -> {
                             val mode = eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.fromPref(
                                 telegramPrefs.cloudTopicOrganizeMode.get(),
                             )
-                            "Destino efetivo: Chat ${effectiveDest.chatId} • " + when (mode) {
-                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_WORK -> "Auto por obra (${state.manga.title})"
-                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_MEDIA -> "Auto por mídia"
-                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL -> "Tópico Geral / padrão"
+                            when (mode) {
+                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_WORK ->
+                                    stringResource(
+                                        MR.strings.tg_cloud_effective_dest_auto_work,
+                                        effectiveDest.chatId,
+                                        state.manga.title,
+                                    )
+                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_MEDIA ->
+                                    stringResource(
+                                        MR.strings.tg_cloud_effective_dest_auto_media,
+                                        effectiveDest.chatId,
+                                    )
+                                eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL ->
+                                    stringResource(
+                                        MR.strings.tg_cloud_effective_dest_general,
+                                        effectiveDest.chatId,
+                                    )
                             }
                         }
-                        else -> "Destino efetivo: Chat ${effectiveDest.chatId}"
+                        else -> stringResource(MR.strings.tg_cloud_effective_dest_chat, effectiveDest.chatId)
                     }
                     androidx.compose.material3.Text(
                         text = destLabel,
@@ -259,7 +275,13 @@ fun MangaScreen(
                         onClick = { showWorkTopicInput = !showWorkTopicInput },
                     ) {
                         androidx.compose.material3.Text(
-                            if (showWorkTopicInput) "Ocultar tópico da obra" else "Alterar tópico desta obra",
+                            stringResource(
+                                if (showWorkTopicInput) {
+                                    MR.strings.tg_cloud_hide_work_topic
+                                } else {
+                                    MR.strings.tg_cloud_change_work_topic
+                                },
+                            ),
                         )
                     }
                     if (showWorkTopicInput) {
@@ -272,16 +294,17 @@ fun MangaScreen(
                                     parsed.topicId.toString()
                                 } else raw
                             },
-                            label = { androidx.compose.material3.Text("Tópico ID ou link t.me/c/.../123") },
+                            label = { androidx.compose.material3.Text(stringResource(MR.strings.tg_cloud_topic_id_or_link_label)) },
                             singleLine = true,
                         )
+                        val invalidTopicMsg = stringResource(MR.strings.tg_cloud_invalid_topic_link)
                         androidx.compose.material3.OutlinedButton(
                             onClick = {
                                 val trimmed = topicField.trim()
                                 val parsed = if (trimmed.isEmpty()) null else {
                                     eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.parseTopicInput(trimmed)?.topicId
                                         ?: run {
-                                            topicErr = "ID ou link t.me inválido"
+                                            topicErr = invalidTopicMsg
                                             return@OutlinedButton
                                         }
                                 }
@@ -311,7 +334,7 @@ fun MangaScreen(
                                 showWorkTopicInput = false
                             },
                         ) {
-                            androidx.compose.material3.Text("Aplicar tópico")
+                            androidx.compose.material3.Text(stringResource(MR.strings.tg_cloud_apply_topic))
                         }
                         if (topicErr != null) {
                             androidx.compose.material3.Text(

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Login
@@ -1002,7 +1004,7 @@ fun NoxDeviceAuthDialog(
                         identifier = it
                         errorMessage = null
                     },
-                    label = { Text("E-mail ou @usuário") },
+                    label = { Text(stringResource(MR.strings.nox_auth_identifier_label)) },
                     singleLine = true,
                     enabled = !isLoading,
                     keyboardOptions = KeyboardOptions(
@@ -1018,7 +1020,7 @@ fun NoxDeviceAuthDialog(
                         password = it
                         errorMessage = null
                     },
-                    label = { Text("Senha") },
+                    label = { Text(stringResource(MR.strings.password)) },
                     singleLine = true,
                     enabled = !isLoading,
                     visualTransformation = if (passwordVisible) {
@@ -1034,7 +1036,9 @@ fun NoxDeviceAuthDialog(
                                 } else {
                                     Icons.Outlined.Visibility
                                 },
-                                contentDescription = if (passwordVisible) "Ocultar senha" else "Mostrar senha",
+                                contentDescription = stringResource(
+                                    if (passwordVisible) MR.strings.nox_auth_hide_password else MR.strings.nox_auth_show_password,
+                                ),
                             )
                         }
                     },
@@ -1055,7 +1059,7 @@ fun NoxDeviceAuthDialog(
                             totpCode = it
                             errorMessage = null
                         },
-                        label = { Text("Código 2FA ou recuperação") },
+                        label = { Text(stringResource(MR.strings.nox_auth_2fa_label)) },
                         singleLine = true,
                         enabled = !isLoading,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1265,7 +1269,7 @@ fun NoxSeasonRankingDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text("Fechar")
+                Text(stringResource(MR.strings.action_close))
             }
         },
     )

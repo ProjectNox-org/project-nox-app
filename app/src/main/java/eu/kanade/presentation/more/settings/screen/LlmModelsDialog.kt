@@ -246,7 +246,7 @@ internal fun LlmModelsPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismissRequest) {
-                Text(text = stringResource(MR.strings.action_cancel))
+                Text(text = stringResource(MR.strings.action_close))
             }
         },
     )

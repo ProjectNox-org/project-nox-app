@@ -26,6 +26,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import eu.kanade.translation.api.ApiProviderGuide
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 fun ApiProviderTutorialDialog(
@@ -123,7 +125,7 @@ fun ApiProviderTutorialDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismissRequest) {
-                Text("Entendi")
+                Text(stringResource(MR.strings.dialog_understood))
             }
         },
     )

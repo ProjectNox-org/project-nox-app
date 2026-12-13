@@ -59,6 +59,8 @@ import eu.kanade.translation.model.resolvedLayoutRegion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tachiyomi.domain.translation.TranslationPreferences
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.math.abs
@@ -219,11 +221,11 @@ fun SmartTranslationBlock(
     if (showFullTextDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showFullTextDialog = false },
-            title = { Text("Tradução completa do balão") },
+            title = { Text(stringResource(MR.strings.translation_full_bubble_title)) },
             text = { Text(cleanText) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { showFullTextDialog = false }) {
-                    Text("Fechar")
+                    Text(stringResource(MR.strings.action_close))
                 }
             },
         )

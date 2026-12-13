@@ -300,14 +300,14 @@ class TranslationGlossaryScreen(
                                 enabled = !isGeneratingAi,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text("Termos Manhwa")
+                                Text(stringResource(MR.strings.glossary_terms_manhwa))
                             }
                             OutlinedButton(
                                 onClick = { selectedPreset = GlossaryPresetType.MANGA },
                                 enabled = !isGeneratingAi,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text("Termos Mangá")
+                                Text(stringResource(MR.strings.glossary_terms_manga))
                             }
                         }
                         message?.let {
@@ -688,7 +688,7 @@ private fun SmartWorkGlossaryDialog(
                                 forcedType = GlossaryPresetType.MANGA,
                             ).matchedCategories
                         },
-                        label = { Text("Mangá") },
+                        label = { Text(stringResource(MR.strings.media_type_manga)) },
                     )
                 }
                 availableCategories.forEach { category ->

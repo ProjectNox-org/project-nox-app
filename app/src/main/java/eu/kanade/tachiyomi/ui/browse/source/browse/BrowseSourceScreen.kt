@@ -1,5 +1,10 @@
 package eu.kanade.tachiyomi.ui.browse.source.browse
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -50,8 +55,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -80,6 +89,8 @@ import eu.kanade.presentation.browse.components.NoxSeasonRankingDialog
 import eu.kanade.presentation.browse.components.NoxSourceBrandHeader
 import eu.kanade.presentation.browse.components.RemoveMangaDialog
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
+import eu.kanade.presentation.components.AdaptiveSheet
+import eu.kanade.presentation.layout.HomeChromeLayout
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
@@ -191,6 +202,30 @@ data class BrowseSourceScreen(
         val isWideScreen = LocalConfiguration.current.screenWidthDp >= 520
         val hasActiveFilters = remember(state.filters) { viewModel.hasActiveFilters() }
         val canSaveCurrent = currentSearchQuery != null || hasActiveFilters
+        val quickActionsTracker = remember(sourceId, state.showHub) {
+            HomeChromeLayout.HomeBottomBarScrollTracker(
+                hideThresholdPx = 42f,
+                showThresholdPx = 20f,
+            )
+        }
+        var showQuickActions by remember(sourceId, state.showHub) { mutableStateOf(true) }
+        LaunchedEffect(state.listing, state.showHub, state.activeSavedSearchId) {
+            quickActionsTracker.reset()
+            showQuickActions = true
+        }
+        val quickActionsNestedScroll = remember(quickActionsTracker) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    showQuickActions = quickActionsTracker.onPreScroll(available.y)
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    showQuickActions = quickActionsTracker.onPostScroll(consumed.y, available.y)
+                    return Offset.Zero
+                }
+            }
+        }
 
         LaunchedEffect(state.filterWarning) {
             val warning = state.filterWarning ?: return@LaunchedEffect
@@ -280,68 +315,79 @@ data class BrowseSourceScreen(
                         )
                     }
 
-                    SourceQuickActionGrid(
-                        isWide = isWideScreen,
-                        isHub = state.showHub,
-                        isPopularSelected = !state.showHub && state.listing == Listing.Popular,
-                        isLatestSupported = viewModel.source.supportsLatest,
-                        isLatestSelected = !state.showHub && state.listing == Listing.Latest,
-                        hasFilters = state.filters.isNotEmpty(),
-                        isFilterSelected = !state.showHub && state.listing is Listing.Search && hasActiveFilters,
-                        savedCount = savedSearches.size,
-                        isSavedSelected = state.activeSavedSearchId != null && !state.showHub,
-                        onPopularClick = {
-                            viewModel.resetFilters()
-                            viewModel.openListing(Listing.Popular)
-                        },
-                        onLatestClick = {
-                            viewModel.resetFilters()
-                            viewModel.openListing(Listing.Latest)
-                        },
-                        onFiltersClick = viewModel::openFilterSheet,
-                        onSavedSearchesClick = { showSavedSearchesSheet = true },
-                    )
-
-                    HorizontalDivider()
+                    AnimatedVisibility(
+                        visible = showQuickActions || state.showHub,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SourceQuickActionGrid(
+                                isWide = isWideScreen,
+                                isHub = state.showHub,
+                                isPopularSelected = !state.showHub && state.listing == Listing.Popular,
+                                isLatestSupported = viewModel.source.supportsLatest,
+                                isLatestSelected = !state.showHub && state.listing == Listing.Latest,
+                                hasFilters = state.filters.isNotEmpty(),
+                                isFilterSelected = !state.showHub && state.listing is Listing.Search && hasActiveFilters,
+                                savedCount = savedSearches.size,
+                                isSavedSelected = state.activeSavedSearchId != null && !state.showHub,
+                                onPopularClick = {
+                                    viewModel.resetFilters()
+                                    viewModel.openListing(Listing.Popular)
+                                },
+                                onLatestClick = {
+                                    viewModel.resetFilters()
+                                    viewModel.openListing(Listing.Latest)
+                                },
+                                onFiltersClick = viewModel::openFilterSheet,
+                                onSavedSearchesClick = { showSavedSearchesSheet = true },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
                 }
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { paddingValues ->
-            if (state.showHub) {
-                BrowseSourceHub(
-                    state = hubState,
-                    supportsLatest = viewModel.source.supportsLatest,
-                    contentPadding = paddingValues,
-                    onSeeMore = viewModel::openListing,
-                    onMangaClick = { navigator.push(MangaScreen(it.id, true)) },
-                    onSearch = viewModel::search,
-                )
-            } else {
-                BrowseSourceContent(
-                    source = viewModel.source,
-                    mangaList = viewModel.mangaPagerFlowFlow.collectAsLazyPagingItems(),
-                    columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
-                    displayMode = viewModel.displayMode,
-                    snackbarHostState = snackbarHostState,
-                    contentPadding = paddingValues,
-                    onWebViewClick = onWebViewClick,
-                    onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
-                    onLocalSourceHelpClick = onHelpClick,
-                    onMangaClick = { navigator.push((MangaScreen(it.id, true))) },
-                    onMangaLongClick = { manga ->
-                        scope.launchIO {
-                            val duplicates = viewModel.getDuplicateLibraryManga(manga)
-                            when {
-                                manga.favorite -> viewModel.setDialog(BrowseSourceViewModel.Dialog.RemoveManga(manga))
-                                duplicates.isNotEmpty() -> viewModel.setDialog(
-                                    BrowseSourceViewModel.Dialog.AddDuplicateManga(manga, duplicates),
-                                )
-                                else -> viewModel.addFavorite(manga)
+            Box(
+                modifier = Modifier.nestedScroll(quickActionsNestedScroll),
+            ) {
+                if (state.showHub) {
+                    BrowseSourceHub(
+                        state = hubState,
+                        supportsLatest = viewModel.source.supportsLatest,
+                        contentPadding = paddingValues,
+                        onSeeMore = viewModel::openListing,
+                        onMangaClick = { navigator.push(MangaScreen(it.id, true)) },
+                        onSearch = viewModel::search,
+                    )
+                } else {
+                    BrowseSourceContent(
+                        source = viewModel.source,
+                        mangaList = viewModel.mangaPagerFlowFlow.collectAsLazyPagingItems(),
+                        columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
+                        displayMode = viewModel.displayMode,
+                        snackbarHostState = snackbarHostState,
+                        contentPadding = paddingValues,
+                        onWebViewClick = onWebViewClick,
+                        onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
+                        onLocalSourceHelpClick = onHelpClick,
+                        onMangaClick = { navigator.push((MangaScreen(it.id, true))) },
+                        onMangaLongClick = { manga ->
+                            scope.launchIO {
+                                val duplicates = viewModel.getDuplicateLibraryManga(manga)
+                                when {
+                                    manga.favorite -> viewModel.setDialog(BrowseSourceViewModel.Dialog.RemoveManga(manga))
+                                    duplicates.isNotEmpty() -> viewModel.setDialog(
+                                        BrowseSourceViewModel.Dialog.AddDuplicateManga(manga, duplicates),
+                                    )
+                                    else -> viewModel.addFavorite(manga)
+                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
 
@@ -537,7 +583,11 @@ private fun SourceQuickActionGrid(
     onFiltersClick: () -> Unit,
     onSavedSearchesClick: () -> Unit,
 ) {
-    val savedLabel = if (savedCount > 0) "Buscas salvas ($savedCount)" else "Buscas salvas"
+    val savedLabel = if (savedCount > 0) {
+        stringResource(MR.strings.source_saved_searches_count, savedCount)
+    } else {
+        stringResource(MR.strings.source_saved_searches)
+    }
     val popChip: @Composable (Modifier) -> Unit = { mod ->
         CompactSourceActionChip(
             selected = !isHub && isPopularSelected,
@@ -645,7 +695,7 @@ private fun SavedSearchesSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Buscas e filtros salvos",
+                    text = stringResource(MR.strings.source_saved_searches_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -655,12 +705,12 @@ private fun SavedSearchesSheet(
                 ) {
                     Icon(Icons.Outlined.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Salvar atual")
+                    Text(stringResource(MR.strings.saved_search_save))
                 }
             }
             if (!canSaveCurrent) {
                 Text(
-                    text = "Digite uma busca ou ajuste algum filtro em \"Filtros\" para salvar aqui e fixar no Feed.",
+                    text = stringResource(MR.strings.source_saved_searches_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -858,7 +908,7 @@ private fun CompactSourceActionChip(
 
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 40.dp),
+        modifier = modifier.heightIn(min = 38.dp),
         shape = RoundedCornerShape(10.dp),
         color = containerColor,
         contentColor = contentColor,
@@ -867,7 +917,7 @@ private fun CompactSourceActionChip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {

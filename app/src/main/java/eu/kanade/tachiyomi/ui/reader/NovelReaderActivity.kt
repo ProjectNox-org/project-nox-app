@@ -2482,16 +2482,16 @@ class NovelReaderActivity : ComponentActivity() {
                                             fallbackChaptersContent = fallbackMap,
                                         )
                                         result.onSuccess { epubFile ->
-                                            toast("EPUB salvo na pasta novels do Project Nox!")
+                                            toast(this@NovelReaderActivity.getString(MR.strings.novel_epub_saved.resourceId))
                                             eu.kanade.tachiyomi.extension.novel.epub.NovelEpubExporter.shareEpub(this@NovelReaderActivity, epubFile)
                                         }.onFailure { err ->
-                                            toast(err.message ?: "Erro ao exportar EPUB")
+                                            toast(err.message ?: this@NovelReaderActivity.getString(MR.strings.novel_epub_export_error.resourceId))
                                         }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Exportar capítulos baixados (.EPUB)")
+                                Text(stringResource(MR.strings.novel_export_downloaded_epub))
                             }
                         }
                     },

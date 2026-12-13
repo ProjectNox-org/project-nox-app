@@ -126,7 +126,7 @@ object SettingsDiscordScreen : SearchableSettings {
                     }
                 },
                 confirmButton = {
-                    TextButton(
+                    androidx.compose.material3.Button(
                         onClick = {
                             customMessagePref.set(tempMessage.trim())
                             if (enabled) DiscordRpcService.restart(context, preferences)
@@ -201,19 +201,27 @@ object SettingsDiscordScreen : SearchableSettings {
 
         return listOf(
             Preference.PreferenceItem.CustomPreference(
-                title = "Identidade e Privacidade Discord Nox",
+                title = stringResource(MR.strings.discord_nox_card_group),
             ) {
                 NoxExclusiveHeroCard(
                     icon = Icons.Outlined.Shield,
-                    title = "Discord Rich Presence",
+                    title = stringResource(MR.strings.pref_category_discord),
                     subtitle = if (activeAccount != null) {
-                        "Conectado como @${activeAccount.username} • Escudo NSFW ativo."
+                        stringResource(MR.strings.discord_card_connected_subtitle, activeAccount.username)
                     } else {
-                        "Identidade visual Project Nox + proteção automática contra conteúdo sensível."
+                        stringResource(MR.strings.discord_card_disconnected_subtitle)
                     },
-                    badgeText = if (enabled && activeAccount != null) "Ativo" else if (enabled) "Prévia" else "Desativado",
+                    badgeText = when {
+                        enabled && activeAccount != null -> stringResource(MR.strings.discord_badge_active)
+                        enabled -> stringResource(MR.strings.discord_badge_preview)
+                        else -> stringResource(MR.strings.discord_badge_disabled)
+                    },
                     badgeActive = enabled,
-                    primaryActionLabel = if (activeAccount == null) "Conectar conta" else "Gerenciar contas",
+                    primaryActionLabel = if (activeAccount == null) {
+                        stringResource(MR.strings.discord_action_connect)
+                    } else {
+                        stringResource(MR.strings.discord_action_manage)
+                    },
                     onPrimaryAction = {
                         if (activeAccount == null) {
                             navigator.push(DiscordLoginScreen())
@@ -634,16 +642,16 @@ private fun DiscordPresencePreviewCard(
             ) {
                 val chipPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 OutlinedButton(onClick = onSimulateManga, contentPadding = chipPadding) {
-                    Text("Mangá", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Text(stringResource(MR.strings.media_type_manga), style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
                 OutlinedButton(onClick = onSimulateAnimePaused, contentPadding = chipPadding) {
-                    Text("Anime", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Text(stringResource(MR.strings.label_anime), style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
                 OutlinedButton(onClick = onSimulateNovel, contentPadding = chipPadding) {
-                    Text("Novel %", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Text(stringResource(MR.strings.media_type_novel_percent), style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
                 OutlinedButton(onClick = onSimulateNsfw, contentPadding = chipPadding) {
-                    Text("Teste NSFW", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB74D))
+                    Text(stringResource(MR.strings.discord_test_nsfw), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB74D))
                 }
             }
         }

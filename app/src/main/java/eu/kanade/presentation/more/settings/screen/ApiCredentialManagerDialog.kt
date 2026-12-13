@@ -44,6 +44,8 @@ import eu.kanade.translation.api.ApiProviderGuide
 import eu.kanade.translation.api.ApiProviderMetadata
 import kotlinx.coroutines.launch
 import tachiyomi.domain.translation.TranslationPreferences
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import java.util.UUID
 
 /**
@@ -94,14 +96,14 @@ fun ApiCredentialManagerDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Gerenciador de APIs e Chaves",
+                    text = stringResource(MR.strings.api_key_manager_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 IconButton(onClick = { showTutorialFor = selectedGuide }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
-                        contentDescription = "Tutorial de configuração",
+                        contentDescription = stringResource(MR.strings.api_setup_tutorial_cd),
                     )
                 }
             }
@@ -300,13 +302,13 @@ fun ApiCredentialManagerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
-                    Text("Salvar perfil de credencial")
+                    Text(stringResource(MR.strings.api_credential_save_profile))
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismissRequest) {
-                Text("Fechar")
+                Text(stringResource(MR.strings.action_close))
             }
         },
     )

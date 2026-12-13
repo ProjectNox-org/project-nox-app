@@ -69,7 +69,7 @@ fun SourceFilterDialog(
                             onClick = onSaveFilter,
                             modifier = Modifier.padding(end = 8.dp),
                         ) {
-                            Text("Salvar")
+                            Text(stringResource(MR.strings.action_save))
                         }
                     }
 

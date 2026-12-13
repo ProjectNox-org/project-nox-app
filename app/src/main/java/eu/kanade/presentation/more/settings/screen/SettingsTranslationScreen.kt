@@ -1,7 +1,5 @@
 package eu.kanade.presentation.more.settings.screen
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
@@ -12,8 +10,11 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.translation.api.ApiCredentialsStore
+import eu.kanade.translation.recognizer.OcrEngineType
+import eu.kanade.translation.translator.TextTranslators
 import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.domain.translation.TranslationPreferences
+import tachiyomi.i18n.MR
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -52,31 +53,23 @@ object SettingsTranslationScreen : SearchableSettings {
             )
         }
 
-        val activeOcr = runCatching { translationPreferences.ocrEngine().get() }.getOrDefault(9)
-        val activeTrans = runCatching { translationPreferences.translationEngine().get() }.getOrDefault(10)
+        val activeOcrOrdinal by translationPreferences.ocrEngine().collectAsState()
+        val activeTransOrdinal by translationPreferences.translationEngine().collectAsState()
+        val activeOcrLabel = remember(activeOcrOrdinal) {
+            OcrEngineType.entries.getOrNull(activeOcrOrdinal)?.name ?: "MEGA"
+        }
+        val activeTransLabel = remember(activeTransOrdinal) {
+            TextTranslators.entries.getOrNull(activeTransOrdinal)?.name ?: "MEGA"
+        }
 
         return listOf(
-            Preference.PreferenceItem.CustomPreference(
-                title = stringResource(ATMR.strings.pref_category_translations),
-            ) {
-                NoxExclusiveHeroCard(
-                    icon = Icons.Outlined.Translate,
-                    title = "Tradução Automática Nox",
-                    subtitle = "Mega Tradutor + Mega OCR locais e gratuitos sem exigir API ou PC.",
-                    badgeText = if (activeOcr == 9 && activeTrans == 10) "Mega Ativo" else "Personalizado",
-                    badgeActive = true,
-                    primaryActionLabel = "Mangás",
-                    onPrimaryAction = { navigator.push(SettingsMangaTranslationScreen) },
-                    secondaryActionLabel = "Modelos locais",
-                    onSecondaryAction = { navigator.push(SettingsOcrModelsScreen) },
-                    onOpenTutorial = {
-                        navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TRANSLATION))
-                    },
-                )
-            },
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(ATMR.strings.pref_translation_hub_manga_title),
-                subtitle = stringResource(ATMR.strings.pref_translation_hub_manga_summary),
+                subtitle = stringResource(
+                    MR.strings.pref_translation_active_status,
+                    activeOcrLabel,
+                    activeTransLabel,
+                ),
                 onClick = { navigator.push(SettingsMangaTranslationScreen) },
             ),
             Preference.PreferenceItem.TextPreference(
@@ -101,6 +94,13 @@ object SettingsTranslationScreen : SearchableSettings {
                         title = stringResource(ATMR.strings.pref_translation_engine_catalog_title),
                         subtitle = stringResource(ATMR.strings.pref_translation_engine_catalog_summary),
                         onClick = { showRatingsDialog = true },
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(MR.strings.pref_translation_tutorial_title),
+                        subtitle = stringResource(MR.strings.pref_translation_tutorial_summary),
+                        onClick = {
+                            navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TRANSLATION))
+                        },
                     ),
                     Preference.PreferenceItem.InfoPreference(
                         title = stringResource(ATMR.strings.pref_translation_glossary_hint_summary),

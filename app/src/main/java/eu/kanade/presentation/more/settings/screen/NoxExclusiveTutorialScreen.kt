@@ -43,6 +43,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +102,7 @@ internal fun NoxExclusiveHeroCard(
     onPrimaryAction: (() -> Unit)? = null,
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
-    tutorialActionLabel: String = "Tutorial guiado",
+    tutorialActionLabel: String? = null,
     onOpenTutorial: () -> Unit,
 ) {
     val accent = if (badgeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
@@ -207,7 +209,11 @@ internal fun NoxExclusiveHeroCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(tutorialActionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        tutorialActionLabel ?: stringResource(MR.strings.nox_tutorial_guided_action),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -221,7 +227,7 @@ class NoxExclusiveTutorialScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val spec = remember(topic) { tutorialSpecFor(topic) }
+        val spec = tutorialSpecFor(topic)
 
         Scaffold(
             topBar = {
@@ -294,7 +300,7 @@ class NoxExclusiveTutorialScreen(
 
                 item(key = "steps_header") {
                     Text(
-                        text = "Passo a passo",
+                        text = stringResource(MR.strings.nox_tut_step_by_step),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -370,7 +376,7 @@ class NoxExclusiveTutorialScreen(
 
                 item(key = "faq_header") {
                     Text(
-                        text = "Dúvidas frequentes",
+                        text = stringResource(MR.strings.nox_tut_faq_header),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -435,131 +441,132 @@ private fun ResponsiveFaqCard(
     }
 }
 
+@Composable
 private fun tutorialSpecFor(topic: NoxExclusiveTutorialTopic): ExclusiveTutorialSpec = when (topic) {
     NoxExclusiveTutorialTopic.TRANSLATION -> ExclusiveTutorialSpec(
-        headerTitle = "Guia de Tradução do Nox",
-        heroTitle = "Mega OCR + Mega Tradutor",
-        heroSubtitle = "Qualidade máxima gratuita direto no celular, sem chave de API obrigatória e com opção de leitor instantâneo ou pré-renderizado.",
-        tipTitle = "OCR × Tradução — entenda a diferença",
-        tipBody = "O OCR lê as letras desenhadas na imagem e separa os balões; o Tradutor converte o texto reconhecido para o seu idioma, limpa a letra original sem cortar a borda do balão e diagrama a frase nova por cima.",
+        headerTitle = stringResource(MR.strings.nox_tut_tr_header),
+        heroTitle = stringResource(MR.strings.nox_tut_tr_hero_title),
+        heroSubtitle = stringResource(MR.strings.nox_tut_tr_hero_subtitle),
+        tipTitle = stringResource(MR.strings.nox_tut_tr_tip_title),
+        tipBody = stringResource(MR.strings.nox_tut_tr_tip_body),
         icon = Icons.Outlined.Translate,
         steps = listOf(
             TutorialStepSpec(
-                title = "Mega OCR como leitor padrão",
-                body = "Combina detecção local gratuita (PP-OCRv6, ML Kit e análise de contorno dos balões) e suporta japonês vertical, coreano, chinês, inglês e webtoons longos.",
+                title = stringResource(MR.strings.nox_tut_tr_step1_title),
+                body = stringResource(MR.strings.nox_tut_tr_step1_body),
             ),
             TutorialStepSpec(
-                title = "Mega Tradutor gratuito e híbrido",
-                body = "Orquestra o tradutor neural offline, glossário aprendido por obra e provedores online gratuitos sem chave (quando permitidos), com fallback explícito em modo offline estrito.",
+                title = stringResource(MR.strings.nox_tut_tr_step2_title),
+                body = stringResource(MR.strings.nox_tut_tr_step2_body),
             ),
             TutorialStepSpec(
-                title = "Capítulos baixados pré-renderizados",
-                body = "A marca de concluído (✓) só aparece depois que cada página já está limpa e diagramada em disco. Abrir e rolar no leitor fica tão fluido quanto o capítulo original.",
+                title = stringResource(MR.strings.nox_tut_tr_step3_title),
+                body = stringResource(MR.strings.nox_tut_tr_step3_body),
             ),
             TutorialStepSpec(
-                title = "Tradução ao vivo e Servidor no PC (opcional)",
-                body = "Ative a tradução ao vivo diretamente em capítulos online sem baixar antes — e se posteriormente baixar o capítulo, o cache reutiliza páginas já traduzidas. Se tiver PC na mesma Wi-Fi, você pode conectar um servidor auxiliar em Opções Avançadas.",
+                title = stringResource(MR.strings.nox_tut_tr_step4_title),
+                body = stringResource(MR.strings.nox_tut_tr_step4_body),
             ),
         ),
         faqs = listOf(
             TutorialFaqSpec(
-                question = "Funciona sem internet ou sem API paga?",
-                answer = "Sim. Com os pacotes locais instalados (ML Kit / PP-OCRv6), você pode traduzir 100% offline sem chave de API. O modo híbrido gratuito apenas complementa frases complexas quando você autorizar uso online.",
+                question = stringResource(MR.strings.nox_tut_tr_faq1_q),
+                answer = stringResource(MR.strings.nox_tut_tr_faq1_a),
             ),
             TutorialFaqSpec(
-                question = "Funciona corretamente com árabe e idiomas RTL?",
-                answer = "Sim. O renderizador aplica modelagem contextual Unicode (ligaduras, formas inicial/medial/final e ordem BiDi) mantendo cada fala exatamente dentro das coordenadas originais do balão.",
+                question = stringResource(MR.strings.nox_tut_tr_faq2_q),
+                answer = stringResource(MR.strings.nox_tut_tr_faq2_a),
             ),
         ),
     )
 
     NoxExclusiveTutorialTopic.TELEGRAM_CLOUD -> ExclusiveTutorialSpec(
-        headerTitle = "Guia da Nuvem Telegram",
-        heroTitle = "Backup e Acervo na Nuvem em 2 Passos",
-        heroSubtitle = "Guarde capítulos originais, traduzidos ou ambos com segurança no seu grupo ou fórum privado do Telegram.",
-        tipTitle = "Proteção contra perda local (Issue #47)",
-        tipBody = "Quando tradução automática e Nuvem Telegram estão ativas juntas, o Nox aguarda a tradução concluir antes de enviar e nunca apaga seus arquivos locais antes da confirmação de recuperabilidade no Telegram.",
+        headerTitle = stringResource(MR.strings.nox_tut_tgc_header),
+        heroTitle = stringResource(MR.strings.nox_tut_tgc_hero_title),
+        heroSubtitle = stringResource(MR.strings.nox_tut_tgc_hero_subtitle),
+        tipTitle = stringResource(MR.strings.nox_tut_tgc_tip_title),
+        tipBody = stringResource(MR.strings.nox_tut_tgc_tip_body),
         icon = Icons.Outlined.CloudSync,
         steps = listOf(
             TutorialStepSpec(
-                title = "1. Crie seu Bot em segundos",
-                body = "No assistente de 2 passos, toque em Abrir @BotFather, gere seu bot com /newbot e cole o token. O Nox valida o @usuário automaticamente.",
+                title = stringResource(MR.strings.nox_tut_tgc_step1_title),
+                body = stringResource(MR.strings.nox_tut_tgc_step1_body),
             ),
             TutorialStepSpec(
-                title = "2. Detecte seu grupo ou fórum",
-                body = "Adicione o bot como administrador do seu grupo privado (pode ser um Fórum com tópicos), envie qualquer mensagem nele e toque em Detectar chats — grupos de fórum exibem automaticamente os tópicos encontrados.",
+                title = stringResource(MR.strings.nox_tut_tgc_step2_title),
+                body = stringResource(MR.strings.nox_tut_tgc_step2_body),
             ),
             TutorialStepSpec(
-                title = "Escolha o modo de envio e tópicos",
-                body = "Defina se deseja enviar capítulos Originais, Somente Traduzidos (já diagramados em .cbz) ou Ambos, e escolha organizar tópicos do fórum por Obra, por Tipo de Mídia ou Manualmente.",
+                title = stringResource(MR.strings.nox_tut_tgc_step3_title),
+                body = stringResource(MR.strings.nox_tut_tgc_step3_body),
             ),
         ),
         faqs = listOf(
             TutorialFaqSpec(
-                question = "Meus tópicos antigos no fórum aparecem automaticamente?",
-                answer = "Toque em Descobrir tópicos no cartão principal da Nuvem Telegram: o Nox lê tópicos via Bot API e TDLib (quando disponível) e permite atribuí-los ou criar novos tópicos com 1 toque.",
+                question = stringResource(MR.strings.nox_tut_tgc_faq1_q),
+                answer = stringResource(MR.strings.nox_tut_tgc_faq1_a),
             ),
             TutorialFaqSpec(
-                question = "Onde ficam as opções avançadas (template de nome, Drive, Token)?",
-                answer = "Na seção Configurações Avançadas logo abaixo dos controles essenciais, mantendo o uso diário limpo e sem jargões.",
+                question = stringResource(MR.strings.nox_tut_tgc_faq2_q),
+                answer = stringResource(MR.strings.nox_tut_tgc_faq2_a),
             ),
         ),
     )
 
     NoxExclusiveTutorialTopic.TELEGRAM_EXTENSION -> ExclusiveTutorialSpec(
-        headerTitle = "Guia da Extensão Telegram",
-        heroTitle = "Catálogo Vivo de Canais e Grupos",
-        heroSubtitle = "Leia mangás, novels e arquivos publicados em canais ou fóruns do Telegram diretamente dentro da biblioteca do Nox.",
-        tipTitle = "Privacidade e Wi-Fi",
-        tipBody = "Sua sessão TDLib permanece exclusivamente no seu aparelho. Use o filtro Wi-Fi e o modo de organização automático para evitar baixar arquivos grandes em dados móveis.",
+        headerTitle = stringResource(MR.strings.nox_tut_tge_header),
+        heroTitle = stringResource(MR.strings.nox_tut_tge_hero_title),
+        heroSubtitle = stringResource(MR.strings.nox_tut_tge_hero_subtitle),
+        tipTitle = stringResource(MR.strings.nox_tut_tge_tip_title),
+        tipBody = stringResource(MR.strings.nox_tut_tge_tip_body),
         icon = Icons.Outlined.Forum,
         steps = listOf(
             TutorialStepSpec(
-                title = "Abra o Gerenciador da Extensão",
-                body = "Entre em Abrir Gerenciador da Extensão Telegram e adicione o @username, link de convite ou ID do canal/supergrupo desejado.",
+                title = stringResource(MR.strings.nox_tut_tge_step1_title),
+                body = stringResource(MR.strings.nox_tut_tge_step1_body),
             ),
             TutorialStepSpec(
-                title = "Escolha a organização",
-                body = "O modo Automático detecta se o canal publica uma única obra, várias obras por mensagem ou um tópico de fórum dedicado por série.",
+                title = stringResource(MR.strings.nox_tut_tge_step2_title),
+                body = stringResource(MR.strings.nox_tut_tge_step2_body),
             ),
             TutorialStepSpec(
-                title = "Sincronize e leia no Nox",
-                body = "Após sincronizar o canal, as obras aparecem na fonte Telegram do menu Explorar prontas para favoritar, ler e traduzir.",
+                title = stringResource(MR.strings.nox_tut_tge_step3_title),
+                body = stringResource(MR.strings.nox_tut_tge_step3_body),
             ),
         ),
         faqs = listOf(
             TutorialFaqSpec(
-                question = "Diferença entre Nuvem Telegram e Extensão Telegram?",
-                answer = "A Nuvem Telegram envia e restaura seus próprios backups/downloads para um grupo seu usando seu bot. A Extensão Telegram lê acervos publicados em canais e grupos usando sua conta conectada.",
+                question = stringResource(MR.strings.nox_tut_tge_faq1_q),
+                answer = stringResource(MR.strings.nox_tut_tge_faq1_a),
             ),
         ),
     )
 
     NoxExclusiveTutorialTopic.DISCORD -> ExclusiveTutorialSpec(
-        headerTitle = "Guia do Discord Rich Presence",
-        heroTitle = "Identidade Nox + Escudo de Privacidade NSFW",
-        heroSubtitle = "Mostre o que você está lendo ou assistindo com visual próprio do Project Nox e proteção automática de obras sensíveis.",
-        tipTitle = "Escudo Inteligente Antes do Envio",
-        tipBody = "O classificador analisa fonte NSFW, gêneros (+18, ecchi, hentai), categorias da biblioteca e marcadores antes de montar qualquer pacote para o Discord. Nada sensível sai do celular se o modo Ocultar ou Genérico estiver ativo.",
+        headerTitle = stringResource(MR.strings.nox_tut_dc_header),
+        heroTitle = stringResource(MR.strings.nox_tut_dc_hero_title),
+        heroSubtitle = stringResource(MR.strings.nox_tut_dc_hero_subtitle),
+        tipTitle = stringResource(MR.strings.nox_tut_dc_tip_title),
+        tipBody = stringResource(MR.strings.nox_tut_dc_tip_body),
         icon = Icons.Outlined.Shield,
         steps = listOf(
             TutorialStepSpec(
-                title = "Conecte sua conta via OAuth oficial",
-                body = "Toque em Conectar conta Discord para autenticar via fluxo OAuth oficial com suporte a múltiplas contas salvas.",
+                title = stringResource(MR.strings.nox_tut_dc_step1_title),
+                body = stringResource(MR.strings.nox_tut_dc_step1_body),
             ),
             TutorialStepSpec(
-                title = "Escolha a identidade visual",
-                body = "Alterne entre Assinatura Nox (padrão completo com capa enquadrada), Compacto ou Minimalista, além de status personalizado.",
+                title = stringResource(MR.strings.nox_tut_dc_step2_title),
+                body = stringResource(MR.strings.nox_tut_dc_step2_body),
             ),
             TutorialStepSpec(
-                title = "Configure o Escudo NSFW e modo Anônimo",
-                body = "Escolha entre Ocultar completamente (suspende o status ao abrir obra +18), Status genérico seguro (exibe apenas Project Nox • Sessão privada) ou Ocultar apenas a capa.",
+                title = stringResource(MR.strings.nox_tut_dc_step3_title),
+                body = stringResource(MR.strings.nox_tut_dc_step3_body),
             ),
         ),
         faqs = listOf(
             TutorialFaqSpec(
-                question = "Posso testar o visual e o Escudo NSFW sem publicar?",
-                answer = "Sim. O cartão de Prévia ao vivo no final da tela do Discord permite simular Mangá, Anime pausado, Novel e Teste NSFW localmente antes de conectar.",
+                question = stringResource(MR.strings.nox_tut_dc_faq1_q),
+                answer = stringResource(MR.strings.nox_tut_dc_faq1_a),
             ),
         ),
     )

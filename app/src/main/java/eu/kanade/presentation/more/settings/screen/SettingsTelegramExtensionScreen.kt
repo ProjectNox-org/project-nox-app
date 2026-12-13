@@ -39,9 +39,13 @@ object SettingsTelegramExtensionScreen : SearchableSettings {
                     icon = Icons.Outlined.Forum,
                     title = stringResource(MR.strings.tg_ext_tutorial_banner_title),
                     subtitle = stringResource(MR.strings.tg_ext_tutorial_banner_subtitle),
-                    badgeText = if (hasChannels) "Canais ativos" else "Pronto para uso",
+                    badgeText = if (hasChannels) {
+                        stringResource(MR.strings.tg_ext_badge_active)
+                    } else {
+                        stringResource(MR.strings.tg_ext_badge_ready)
+                    },
                     badgeActive = hasChannels,
-                    primaryActionLabel = "Abrir Gerenciador",
+                    primaryActionLabel = stringResource(MR.strings.tg_ext_open_manager_short),
                     onPrimaryAction = { navigator.push(TelegramExtensionScreen()) },
                     onOpenTutorial = {
                         navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TELEGRAM_EXTENSION))

@@ -89,21 +89,21 @@ object SettingsTelegramCloudScreen : SearchableSettings {
             ),
             Preference.PreferenceItem.ListPreference(
                 preference = preferences.cloudTranslationUploadMode,
-                title = "Envio ao traduzir capítulos",
+                title = stringResource(MR.strings.tg_cloud_translate_upload_mode_title),
                 entries = persistentMapOf(
-                    TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO.name to "Automático (envia traduzido se traduziu, senão original)",
-                    TelegramTranslationUploadMode.TRANSLATED.name to "Somente traduzido (aguarda concluir tradução antes de apagar)",
-                    TelegramTranslationUploadMode.ORIGINAL.name to "Somente original (aguarda tradução terminar sem apagar antes)",
-                    TelegramTranslationUploadMode.BOTH.name to "Ambos (envia original + versão traduzida)",
+                    TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO.name to stringResource(MR.strings.tg_cloud_translate_mode_auto),
+                    TelegramTranslationUploadMode.TRANSLATED.name to stringResource(MR.strings.tg_cloud_translate_mode_translated),
+                    TelegramTranslationUploadMode.ORIGINAL.name to stringResource(MR.strings.tg_cloud_translate_mode_original),
+                    TelegramTranslationUploadMode.BOTH.name to stringResource(MR.strings.tg_cloud_translate_mode_both),
                 ),
             ),
             Preference.PreferenceItem.ListPreference(
                 preference = preferences.cloudTopicOrganizeMode,
-                title = "Organização automática em tópicos do fórum",
+                title = stringResource(MR.strings.tg_cloud_topic_organize_title),
                 entries = persistentMapOf(
-                    TelegramTopicOrganizeMode.AUTO_BY_WORK.name to "Automático por obra (cria/reutiliza tópico da série)",
-                    TelegramTopicOrganizeMode.AUTO_BY_MEDIA.name to "Automático por tipo de mídia (Mangás / Traduzidos / Novels)",
-                    TelegramTopicOrganizeMode.MANUAL.name to "Manual / destino padrão único",
+                    TelegramTopicOrganizeMode.AUTO_BY_WORK.name to stringResource(MR.strings.tg_cloud_topic_mode_work),
+                    TelegramTopicOrganizeMode.AUTO_BY_MEDIA.name to stringResource(MR.strings.tg_cloud_topic_mode_media),
+                    TelegramTopicOrganizeMode.MANUAL.name to stringResource(MR.strings.tg_cloud_topic_mode_manual),
                 ),
             ),
             Preference.PreferenceItem.SwitchPreference(
@@ -114,16 +114,24 @@ object SettingsTelegramCloudScreen : SearchableSettings {
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(MR.strings.pref_telegram_cloud_manager),
                 subtitle = buildString {
-                    if (chatTitle.isNotBlank()) append(chatTitle) else append("Gerenciar acervo e destinos")
-                    if (isForum) append(" • Fórum ($topicCount tópicos)")
-                    append(" • Prévia: $previewFilename")
+                    if (chatTitle.isNotBlank()) {
+                        append(chatTitle)
+                    } else {
+                        append(stringResource(MR.strings.tg_cloud_manage_collection_fallback))
+                    }
+                    if (isForum) {
+                        append(" • ")
+                        append(stringResource(MR.strings.tg_cloud_forum_topics_badge, topicCount))
+                    }
+                    append(" • ")
+                    append(previewFilename)
                 },
                 onClick = {
                     navigator.push(TelegramCloudManagerScreen())
                 },
             ),
             Preference.PreferenceGroup(
-                title = "Configurações avançadas",
+                title = stringResource(MR.strings.tg_cloud_advanced_settings),
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.EditTextPreference(
                         preference = preferences.botToken,
@@ -147,17 +155,17 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                     ),
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.cloudUploadNamingMode,
-                        title = "Nomenclatura dos arquivos enviados",
+                        title = stringResource(MR.strings.pref_tg_upload_naming),
                         entries = persistentMapOf(
-                            TelegramUploadNamingMode.PRESERVE_ORIGINAL.name to "Preservar nome original limpo (sem prefixos técnicos)",
-                            TelegramUploadNamingMode.AUTO_ORGANIZED.name to "Organizado automático ({obra} - {capítulo}.{ext})",
-                            TelegramUploadNamingMode.CUSTOM_TEMPLATE.name to "Modelo personalizado",
+                            TelegramUploadNamingMode.PRESERVE_ORIGINAL.name to stringResource(MR.strings.pref_tg_naming_preserve),
+                            TelegramUploadNamingMode.AUTO_ORGANIZED.name to stringResource(MR.strings.pref_tg_naming_auto),
+                            TelegramUploadNamingMode.CUSTOM_TEMPLATE.name to stringResource(MR.strings.pref_tg_naming_custom),
                         ),
                     ),
                     Preference.PreferenceItem.EditTextPreference(
                         preference = preferences.cloudUploadNamingTemplate,
-                        title = "Modelo personalizado de arquivo",
-                        subtitle = "Tags: {title}, {chapter}, {volume}, {lang}, {ext} • Prévia: $previewFilename",
+                        title = stringResource(MR.strings.pref_tg_naming_custom_title),
+                        subtitle = stringResource(MR.strings.pref_tg_naming_custom_subtitle, previewFilename),
                         enabled = namingModeRaw == TelegramUploadNamingMode.CUSTOM_TEMPLATE.name,
                     ),
                     Preference.PreferenceItem.TextPreference(

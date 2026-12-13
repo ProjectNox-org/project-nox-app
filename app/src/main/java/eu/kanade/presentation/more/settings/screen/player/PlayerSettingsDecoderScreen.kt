@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.ui.player.Debanding
 import eu.kanade.tachiyomi.ui.player.settings.DecoderPreferences
 import kotlinx.collections.immutable.toImmutableMap
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -48,7 +49,7 @@ object PlayerSettingsDecoderScreen : SearchableSettings {
                     it.title
                 }.toImmutableMap(),
                 title = "Anime4K",
-                subtitle = "Super Resolução GLSL para Anime",
+                subtitle = stringResource(MR.strings.pref_anime4k_subtitle),
             ),
             Preference.PreferenceItem.ListPreference(
                 preference = debanding,

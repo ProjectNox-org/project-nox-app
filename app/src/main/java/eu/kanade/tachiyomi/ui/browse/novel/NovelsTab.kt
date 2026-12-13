@@ -120,7 +120,7 @@ fun novelsTab(
                                 eu.kanade.presentation.components.SourcesSearchBox(
                                     searchQuery = searchQuery,
                                     onChangeSearchQuery = viewModel::search,
-                                    placeholderText = stringResource(MR.strings.action_search_hint),
+                                    placeholderText = stringResource(MR.strings.action_search_for_extension),
                                     modifier = Modifier.padding(
                                         horizontal = 16.dp,
                                         vertical = 8.dp,

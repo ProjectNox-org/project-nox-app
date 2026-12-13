@@ -60,6 +60,8 @@ import eu.kanade.domain.feed.FeedSection
 import eu.kanade.domain.feed.FeedSectionKind
 import eu.kanade.domain.feed.SavedSearch
 import eu.kanade.domain.feed.SourceFilterSerializer
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.ui.browse.source.browse.SourceFilterDialog
 import eu.kanade.presentation.browse.FeedScreen
 import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.presentation.components.TabContent
@@ -206,7 +208,13 @@ fun feedTab(
         AddFeedSectionDialog(
             sources = availableSources,
             savedSearchesForSource = { sourceId -> viewModel.savedSearchesForSource(sourceId) },
+            getSourceFilters = viewModel::getSourceFilters,
             onDismiss = { viewModel.setAddVisible(false) },
+            onConfirmCustomFilter = { source, name, query, filters, saveReusable ->
+                viewModel.addCustomFilteredSection(source, name, query, filters, saveReusable)
+                viewModel.setAddVisible(false)
+                viewModel.setConfigVisible(false)
+            },
             onConfirm = { source, kind, query, savedSearch ->
                 if (kind == FeedSectionKind.SAVED_SEARCH && savedSearch != null) {
                     viewModel.addSavedSearchSection(source, savedSearch)
@@ -377,7 +385,7 @@ private fun FeedConfigSheet(
                 if (customSearchSections.isNotEmpty()) {
                     item(key = "custom_sections_header") {
                         Text(
-                            text = "Buscas e filtros salvos no Feed",
+                            text = stringResource(MR.strings.feed_custom_sections_header),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium, vertical = 8.dp),
@@ -434,13 +442,43 @@ private fun FeedConfigSheet(
 private fun AddFeedSectionDialog(
     sources: List<FeedViewModel.AvailableSource>,
     savedSearchesForSource: (Long) -> List<SavedSearch>,
+    getSourceFilters: (Long) -> FilterList,
     onDismiss: () -> Unit,
+    onConfirmCustomFilter: (FeedViewModel.AvailableSource, String, String, FilterList, Boolean) -> Unit,
     onConfirm: (FeedViewModel.AvailableSource, FeedSectionKind, String, SavedSearch?) -> Unit,
 ) {
     var selected by remember { mutableStateOf<FeedViewModel.AvailableSource?>(null) }
     var kind by remember { mutableStateOf(FeedSectionKind.LATEST) }
     var query by remember { mutableStateOf("") }
+    var customFilterName by remember { mutableStateOf("") }
     var selectedSaved by remember { mutableStateOf<SavedSearch?>(null) }
+    var configureCustomFilter by remember { mutableStateOf(false) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var sourceFilters by remember(selected?.id) {
+        mutableStateOf(selected?.let { getSourceFilters(it.id) } ?: FilterList(emptyList()))
+    }
+    var saveCustomAsReusable by remember { mutableStateOf(true) }
+    val customFilterSummary = remember(sourceFilters, selected?.id) {
+        val s = selected ?: return@remember ""
+        val json = SourceFilterSerializer.serialize(sourceFilters, getSourceFilters(s.id))
+        SourceFilterSerializer.summarize(json)
+    }
+
+    if (showFilterSheet && selected != null) {
+        SourceFilterDialog(
+            onDismissRequest = { showFilterSheet = false },
+            filters = sourceFilters,
+            onReset = {
+                val fresh = getSourceFilters(selected!!.id)
+                sourceFilters = fresh
+            },
+            onFilter = {
+                configureCustomFilter = true
+                showFilterSheet = false
+            },
+            onUpdate = { updated -> sourceFilters = FilterList(updated.toList()) },
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -459,19 +497,24 @@ private fun AddFeedSectionDialog(
                             modifier = Modifier.clickable {
                                 selected = source
                                 selectedSaved = null
+                                configureCustomFilter = false
                             },
                         )
                     }
                 }
             } else {
                 val savedList = remember(selected?.id) { savedSearchesForSource(selected!!.id) }
+                val hasFilters = remember(selected?.id) { getSourceFilters(selected!!.id).isNotEmpty() }
                 Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
                     Text(text = selected!!.name, style = MaterialTheme.typography.titleMedium)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         FeedSectionKind.entries.forEachIndexed { index, option ->
                             SegmentedButton(
                                 selected = kind == option,
-                                onClick = { kind = option },
+                                onClick = {
+                                    kind = option
+                                    configureCustomFilter = false
+                                },
                                 shape = SegmentedButtonDefaults.itemShape(
                                     index = index,
                                     count = FeedSectionKind.entries.size,
@@ -493,24 +536,88 @@ private fun AddFeedSectionDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (hasFilters) {
+                            TextButton(onClick = { showFilterSheet = true }) {
+                                Icon(imageVector = Icons.Outlined.Tune, contentDescription = null)
+                                Text(text = stringResource(MR.strings.feed_configure_filters))
+                            }
+                            if (customFilterSummary.isNotBlank()) {
+                                Text(
+                                    text = stringResource(MR.strings.feed_custom_filter_active, customFilterSummary),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     } else if (kind == FeedSectionKind.SAVED_SEARCH) {
-                        if (savedList.isEmpty()) {
+                        if (hasFilters) {
+                            Button(
+                                onClick = {
+                                    configureCustomFilter = true
+                                    selectedSaved = null
+                                    showFilterSheet = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(imageVector = Icons.Outlined.Tune, contentDescription = null)
+                                Text(text = stringResource(MR.strings.feed_configure_filters))
+                            }
+                            if (configureCustomFilter || customFilterSummary.isNotBlank()) {
+                                OutlinedTextField(
+                                    value = customFilterName,
+                                    onValueChange = { customFilterName = it },
+                                    label = { Text(stringResource(MR.strings.saved_search_name)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    label = { Text(stringResource(MR.strings.feed_saved_search_hint)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (customFilterSummary.isNotBlank()) {
+                                    Text(
+                                        text = stringResource(MR.strings.feed_custom_filter_active, customFilterSummary),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(MR.strings.feed_save_filter_toggle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = saveCustomAsReusable,
+                                        onCheckedChange = { saveCustomAsReusable = it },
+                                    )
+                                }
+                            }
+                        }
+                        if (savedList.isEmpty() && !hasFilters) {
                             Text(
-                                text = "Esta fonte ainda não possui filtros ou buscas salvas. Abra a fonte, configure os filtros e toque em \"Salvar\".",
+                                text = stringResource(MR.strings.feed_no_saved_searches_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        } else {
+                        } else if (savedList.isNotEmpty()) {
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 220.dp),
+                                    .heightIn(max = 180.dp),
                             ) {
                                 items(savedList, key = { it.id }) { saved ->
                                     val filterSummary = remember(saved.filtersJson) {
                                         SourceFilterSerializer.summarize(saved.filtersJson)
                                     }
-                                    val isChosen = selectedSaved?.id == saved.id
+                                    val isChosen = !configureCustomFilter && selectedSaved?.id == saved.id
                                     ListItem(
                                         headlineContent = { Text(saved.name) },
                                         supportingContent = {
@@ -526,10 +633,16 @@ private fun AddFeedSectionDialog(
                                         leadingContent = {
                                             androidx.compose.material3.RadioButton(
                                                 selected = isChosen,
-                                                onClick = { selectedSaved = saved },
+                                                onClick = {
+                                                    configureCustomFilter = false
+                                                    selectedSaved = saved
+                                                },
                                             )
                                         },
-                                        modifier = Modifier.clickable { selectedSaved = saved },
+                                        modifier = Modifier.clickable {
+                                            configureCustomFilter = false
+                                            selectedSaved = saved
+                                        },
                                     )
                                 }
                             }
@@ -539,15 +652,22 @@ private fun AddFeedSectionDialog(
             }
         },
         confirmButton = {
+            val usesCustom = (kind == FeedSectionKind.SAVED_SEARCH && configureCustomFilter && selectedSaved == null) ||
+                (kind == FeedSectionKind.SEARCH && customFilterSummary.isNotBlank())
             val canConfirm = selected != null && when (kind) {
-                FeedSectionKind.SEARCH -> query.isNotBlank()
-                FeedSectionKind.SAVED_SEARCH -> selectedSaved != null
+                FeedSectionKind.SEARCH -> query.isNotBlank() || customFilterSummary.isNotBlank()
+                FeedSectionKind.SAVED_SEARCH -> selectedSaved != null ||
+                    (configureCustomFilter && (customFilterSummary.isNotBlank() || query.isNotBlank()))
                 else -> true
             }
-            TextButton(
+            Button(
                 onClick = {
-                    val source = selected ?: return@TextButton
-                    onConfirm(source, kind, query.trim(), selectedSaved)
+                    val source = selected ?: return@Button
+                    if (usesCustom) {
+                        onConfirmCustomFilter(source, customFilterName, query, sourceFilters, saveCustomAsReusable)
+                    } else {
+                        onConfirm(source, kind, query.trim(), selectedSaved)
+                    }
                 },
                 enabled = canConfirm,
             ) {
@@ -562,21 +682,23 @@ private fun AddFeedSectionDialog(
     )
 }
 
+@Composable
 private fun FeedSectionKind.label(): String = when (this) {
-    FeedSectionKind.LATEST -> "Recentes"
-    FeedSectionKind.POPULAR -> "Populares"
-    FeedSectionKind.SEARCH -> "Busca"
-    FeedSectionKind.SAVED_SEARCH -> "Salvos"
+    FeedSectionKind.LATEST -> stringResource(MR.strings.feed_kind_latest)
+    FeedSectionKind.POPULAR -> stringResource(MR.strings.feed_kind_popular)
+    FeedSectionKind.SEARCH -> stringResource(MR.strings.feed_kind_search)
+    FeedSectionKind.SAVED_SEARCH -> stringResource(MR.strings.feed_kind_saved)
 }
 
+@Composable
 private fun FeedSection.label(): String = when (kind) {
-    FeedSectionKind.LATEST -> "Recentes"
-    FeedSectionKind.POPULAR -> "Populares"
-    FeedSectionKind.SEARCH -> "Busca: $query"
-    FeedSectionKind.SAVED_SEARCH -> buildString {
-        append("Filtro salvo: ")
-        append(savedSearchName?.takeIf { it.isNotBlank() } ?: query.ifBlank { "Personalizado" })
-    }
+    FeedSectionKind.LATEST -> stringResource(MR.strings.feed_kind_latest)
+    FeedSectionKind.POPULAR -> stringResource(MR.strings.feed_kind_popular)
+    FeedSectionKind.SEARCH -> "${stringResource(MR.strings.feed_kind_search)}: $query"
+    FeedSectionKind.SAVED_SEARCH -> stringResource(
+        MR.strings.feed_section_saved_prefix,
+        savedSearchName?.takeIf { it.isNotBlank() } ?: query.ifBlank { stringResource(MR.strings.feed_saved_custom_fallback) },
+    )
 }
 
 private fun FeedSection.listingQuery(): String? = when (kind) {

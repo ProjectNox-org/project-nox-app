@@ -98,17 +98,17 @@ fun CategoryCreateDialog(
                     androidx.compose.material3.FilterChip(
                         selected = selectedMedia == tachiyomi.domain.category.model.Category.MediaType.MANGA,
                         onClick = { selectedMedia = tachiyomi.domain.category.model.Category.MediaType.MANGA },
-                        label = { Text("Mangá") },
+                        label = { Text(stringResource(MR.strings.media_type_manga)) },
                     )
                     androidx.compose.material3.FilterChip(
                         selected = selectedMedia == tachiyomi.domain.category.model.Category.MediaType.ANIME,
                         onClick = { selectedMedia = tachiyomi.domain.category.model.Category.MediaType.ANIME },
-                        label = { Text("Anime") },
+                        label = { Text(stringResource(MR.strings.label_anime)) },
                     )
                     androidx.compose.material3.FilterChip(
                         selected = selectedMedia == tachiyomi.domain.category.model.Category.MediaType.NOVEL,
                         onClick = { selectedMedia = tachiyomi.domain.category.model.Category.MediaType.NOVEL },
-                        label = { Text("Novel") },
+                        label = { Text(stringResource(MR.strings.media_type_novel)) },
                     )
                 }
             }

@@ -138,7 +138,7 @@ fun ExtensionScreen(
                         SourcesSearchBox(
                             searchQuery = searchQuery,
                             onChangeSearchQuery = onChangeSearchQuery,
-                            placeholderText = stringResource(MR.strings.action_search_hint),
+                            placeholderText = stringResource(MR.strings.action_search_for_extension),
                             modifier = Modifier.padding(
                                 horizontal = MaterialTheme.padding.medium,
                                 vertical = MaterialTheme.padding.small,
