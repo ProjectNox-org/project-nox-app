@@ -4,6 +4,7 @@ import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.domain.track.interactor.SyncChapterProgressWithTrack
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupHistory
@@ -39,6 +40,7 @@ class MangaRestorer(
     private val getTracks: GetTracks = Injekt.get(),
     private val insertTrack: InsertTrack = Injekt.get(),
     fetchInterval: FetchInterval = Injekt.get(),
+    private val syncChapterProgressWithTrack: SyncChapterProgressWithTrack? = null,
 ) {
 
     private val timeZone = TimeZone.currentSystemDefault()
@@ -80,6 +82,13 @@ class MangaRestorer(
                 tracks = backupManga.tracking,
                 excludedScanlators = backupManga.excludedScanlators,
             )
+        }
+        val restoredId = getMangaByUrlAndSourceId.await(backupManga.url, backupManga.source)?.id
+        if (restoredId != null && backupManga.tracking.isNotEmpty()) {
+            runCatching {
+                val syncer = syncChapterProgressWithTrack ?: Injekt.get<SyncChapterProgressWithTrack>()
+                syncer.syncFromLocalTracks(restoredId, ignoreWatermark = true)
+            }
         }
     }
 

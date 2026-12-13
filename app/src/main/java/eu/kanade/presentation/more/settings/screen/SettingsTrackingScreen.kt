@@ -138,6 +138,11 @@ object SettingsTrackingScreen : SearchableSettings {
                     .associateWith { stringResource(it.titleRes) },
                 title = stringResource(MR.strings.pref_auto_update_manga_on_mark_read),
             ),
+            Preference.PreferenceItem.SwitchPreference(
+                preference = trackPreferences.autoSyncChapterProgressFromTrackers,
+                title = "Sincronizar capítulos lidos com trackers",
+                subtitle = "Marca automaticamente como lidos capítulos republicados, migrados ou restaurados até o progresso salvo no AniList, MyAnimeList e demais trackers, sem perder progresso local maior.",
+            ),
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.services),
                 preferenceItems = listOf(

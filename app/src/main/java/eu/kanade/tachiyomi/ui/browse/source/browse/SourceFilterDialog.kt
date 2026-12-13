@@ -10,8 +10,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,7 @@ fun SourceFilterDialog(
     onReset: () -> Unit,
     onFilter: () -> Unit,
     onUpdate: (FilterList) -> Unit,
+    onSaveFilter: (() -> Unit)? = null,
 ) {
     val updateFilters = { onUpdate(filters) }
 
@@ -47,7 +50,8 @@ fun SourceFilterDialog(
                 Row(
                     modifier = Modifier
                         .background(MaterialTheme.colorScheme.background)
-                        .padding(8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = onReset) {
                         Text(
@@ -59,6 +63,15 @@ fun SourceFilterDialog(
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
+
+                    if (onSaveFilter != null) {
+                        OutlinedButton(
+                            onClick = onSaveFilter,
+                            modifier = Modifier.padding(end = 8.dp),
+                        ) {
+                            Text("Salvar")
+                        }
+                    }
 
                     Button(onClick = {
                         onFilter()

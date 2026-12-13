@@ -286,6 +286,7 @@ object SettingsLibraryScreen : SearchableSettings {
     private fun getBehaviorGroup(
         libraryPreferences: LibraryPreferences,
     ): Preference.PreferenceGroup {
+        val navigator = LocalNavigator.currentOrThrow
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_behavior),
             preferenceItems = listOf(
@@ -330,6 +331,13 @@ object SettingsLibraryScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = libraryPreferences.hideMissingChapters,
                     title = stringResource(MR.strings.pref_hide_missing_chapter_indicators),
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Gerenciar duplicatas na biblioteca",
+                    subtitle = "Localiza obras repetidas separando Mangás, Animes e Novels.",
+                    onClick = {
+                        navigator.push(eu.kanade.tachiyomi.ui.library.duplicates.GlobalDuplicatesScreen())
+                    },
                 ),
             ),
         )

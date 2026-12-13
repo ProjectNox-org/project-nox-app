@@ -163,6 +163,9 @@ class MangaViewModel(
     )
 
     private val tasteProfile = eu.kanade.domain.manga.TasteProfile(getLibraryManga)
+    private val recommendationsRepository by lazy {
+        eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository()
+    }
 
     private data class MergeSnapshot(
         val mangasById: Map<Long, Manga> = emptyMap(),
@@ -539,7 +542,37 @@ class MangaViewModel(
                 .take(RECOMMENDATIONS_LIMIT)
 
             updateSuccessState {
-                it.copy(recommendations = recommendations, isLoadingRecommendations = false)
+                it.copy(recommendations = recommendations)
+            }
+
+            val mediaKind = when (targetBucket) {
+                "Anime" -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.ANIME
+                "Novel" -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.NOVEL
+                else -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.MANGA
+            }
+            val externalResults = runCatching {
+                recommendationsRepository.fetchAll(manga, mediaKind)
+            }.getOrDefault(emptyList())
+
+            val seenTitles = (
+                listOf(manga.title) + recommendations.map { it.title }
+                ).map { tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(it) }
+                .toMutableSet()
+
+            val externalItems = externalResults
+                .flatMap { it.items }
+                .filter { item ->
+                    val norm = tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(item.title)
+                    norm.isNotEmpty() && seenTitles.add(norm)
+                }
+                .take(16)
+
+            updateSuccessState {
+                it.copy(
+                    recommendations = recommendations,
+                    externalRecommendations = externalItems,
+                    isLoadingRecommendations = false,
+                )
             }
         }
     }
@@ -2030,6 +2063,7 @@ class MangaViewModel(
             val selectedMergeSource: Long? = null,
             val isMergeRankingOverridden: Boolean = false,
             val recommendations: List<Manga> = emptyList(),
+            val externalRecommendations: List<eu.kanade.tachiyomi.data.recommendations.RecommendationItem> = emptyList(),
             val isLoadingRecommendations: Boolean = false,
         ) : State {
             val isMerged: Boolean get() = mergeSources.size > 1

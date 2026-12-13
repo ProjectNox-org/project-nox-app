@@ -203,6 +203,9 @@ data object LibraryTab : Tab {
                             }
                         }
                     },
+                    onClickOpenDuplicates = {
+                        navigator.push(eu.kanade.tachiyomi.ui.library.duplicates.GlobalDuplicatesScreen())
+                    },
                     searchQuery = state.searchQuery,
                     onSearchQueryChange = viewModel::search,
                     // For scroll overlay when no tab

@@ -50,4 +50,14 @@ class TrackPreferences(
         "pref_auto_update_manga_on_mark_read",
         AutoTrackState.ALWAYS,
     )
+
+    val autoSyncChapterProgressFromTrackers: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_auto_sync_chapter_progress_from_trackers",
+        true,
+    )
+
+    val trackerChapterSyncWatermarks: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey("tracker_chapter_sync_watermarks"),
+        "{}",
+    )
 }

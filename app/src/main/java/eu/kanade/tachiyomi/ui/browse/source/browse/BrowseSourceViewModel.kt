@@ -16,8 +16,13 @@ import androidx.paging.cachedIn
 import androidx.paging.filter
 import androidx.paging.map
 import eu.kanade.core.preference.asState
+import eu.kanade.domain.feed.FeedPreferences
+import eu.kanade.domain.feed.FeedSection
+import eu.kanade.domain.feed.FeedSectionKind
+import eu.kanade.domain.feed.FilterApplyReport
 import eu.kanade.domain.feed.SavedSearch
 import eu.kanade.domain.feed.SavedSearchPreferences
+import eu.kanade.domain.feed.SourceFilterSerializer
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
@@ -69,6 +74,7 @@ import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
 class BrowseSourceViewModel(
     private val sourceId: Long,
     listingQuery: String?,
+    initialSavedSearchId: String? = null,
     sourceManager: SourceManager = Injekt.get(),
     sourcePreferences: SourcePreferences = Injekt.get(),
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
@@ -83,14 +89,19 @@ class BrowseSourceViewModel(
     private val addTracks: AddTracks = Injekt.get(),
     private val networkToLocalManga: tachiyomi.domain.manga.interactor.NetworkToLocalManga = Injekt.get(),
     private val savedSearchPreferences: SavedSearchPreferences = Injekt.get(),
+    private val feedPreferences: FeedPreferences = Injekt.get(),
     getIncognitoState: GetIncognitoState = Injekt.get(),
 ) : StateViewModel<BrowseSourceViewModel.State>(
-    State(Listing.valueOf(listingQuery), showHub = listingQuery == null),
+    State(
+        listing = Listing.valueOf(listingQuery),
+        showHub = listingQuery == null && initialSavedSearchId == null,
+    ),
 ) {
 
     companion object {
         val SOURCE_ID_KEY = CreationExtras.Key<Long>()
         val LISTING_QUERY_KEY = CreationExtras.Key<String?>()
+        val SAVED_SEARCH_ID_KEY = CreationExtras.Key<String?>()
         private const val HUB_PREVIEW_SIZE = 12
 
         val Factory = viewModelFactory {
@@ -98,6 +109,7 @@ class BrowseSourceViewModel(
                 BrowseSourceViewModel(
                     sourceId = get(SOURCE_ID_KEY)!!,
                     listingQuery = get(LISTING_QUERY_KEY),
+                    initialSavedSearchId = get(SAVED_SEARCH_ID_KEY),
                 )
             }
         }
@@ -120,11 +132,21 @@ class BrowseSourceViewModel(
     init {
         val initStartNs = System.nanoTime()
         val defaultFilters = source.getFilterList()
+        val initialSaved = initialSavedSearchId?.let(savedSearchPreferences::getById)
+            ?.takeIf { it.sourceId == sourceId }
+        val initialReport = initialSaved?.let { saved ->
+            SourceFilterSerializer.applyTo(defaultFilters, saved.filtersJson)
+        }
         mutableState.update {
             var query: String? = null
             var listing = it.listing
+            var showHub = it.showHub
 
-            if (listing is Listing.Search) {
+            if (initialSaved != null) {
+                query = initialSaved.query.takeIf { q -> q.isNotBlank() }
+                listing = Listing.Search(query = query, filters = defaultFilters)
+                showHub = false
+            } else if (listing is Listing.Search) {
                 query = listing.query
                 listing = Listing.Search(query, defaultFilters)
             }
@@ -133,6 +155,9 @@ class BrowseSourceViewModel(
                 listing = listing,
                 filters = defaultFilters,
                 toolbarQuery = query,
+                showHub = showHub,
+                activeSavedSearchId = initialSaved?.id,
+                filterWarning = initialReport?.let(::formatFilterWarning),
             )
         }
 
@@ -195,17 +220,119 @@ class BrowseSourceViewModel(
         mutableState.update { it.copy(showHub = true) }
     }
 
-    fun saveCurrentSearch(name: String) {
+    fun hasActiveFilters(): Boolean {
+        return SourceFilterSerializer.hasActiveDifferences(
+            current = state.value.filters,
+            defaults = source.getFilterList(),
+        )
+    }
+
+    fun currentFilterSummary(): String {
+        val json = SourceFilterSerializer.serialize(state.value.filters, source.getFilterList())
+        return SourceFilterSerializer.summarize(json)
+    }
+
+    fun canSaveCurrentSearchOrFilter(): Boolean {
+        val hasQuery = ((state.value.listing as? Listing.Search)?.query ?: state.value.toolbarQuery)
+            ?.isNotBlank() == true
+        return hasQuery || hasActiveFilters()
+    }
+
+    fun saveCurrentSearch(name: String): SavedSearch? {
         val query = (state.value.listing as? Listing.Search)?.query?.takeIf { it.isNotBlank() }
             ?: state.value.toolbarQuery?.takeIf { it.isNotBlank() }
-            ?: return
-        savedSearchPreferences.add(sourceId, name, query)
+            .orEmpty()
+        val filtersJson = SourceFilterSerializer.serialize(
+            filters = state.value.filters,
+            defaults = source.getFilterList(),
+        )
+        if (query.isBlank() && filtersJson.isBlank()) return null
+        val saved = savedSearchPreferences.add(
+            sourceId = sourceId,
+            name = name,
+            query = query,
+            filtersJson = filtersJson,
+        )
         _savedSearches.value = savedSearchPreferences.forSource(sourceId)
+        mutableState.update { it.copy(activeSavedSearchId = saved.id) }
+        return saved
+    }
+
+    fun renameSavedSearch(id: String, newName: String) {
+        if (newName.isBlank()) return
+        savedSearchPreferences.update(id = id, name = newName)
+        _savedSearches.value = savedSearchPreferences.forSource(sourceId)
+    }
+
+    fun applySavedSearch(saved: SavedSearch): FilterApplyReport {
+        val freshFilters = source.getFilterList()
+        val report = SourceFilterSerializer.applyTo(freshFilters, saved.filtersJson)
+        val cleanQuery = saved.query.takeIf { it.isNotBlank() }
+        val warning = formatFilterWarning(report)
+        mutableState.update {
+            it.copy(
+                listing = Listing.Search(query = cleanQuery, filters = freshFilters),
+                filters = freshFilters,
+                toolbarQuery = cleanQuery,
+                showHub = false,
+                activeSavedSearchId = saved.id,
+                filterWarning = warning,
+                refreshNonce = it.refreshNonce + 1L,
+            )
+        }
+        return report
+    }
+
+    fun pinSavedSearchToFeed(saved: SavedSearch): Boolean {
+        val media = when (source) {
+            is eu.kanade.tachiyomi.animesource.AnimeSource -> "Anime"
+            is eu.kanade.tachiyomi.novelsource.NovelSource,
+            is eu.kanade.tachiyomi.source.INovelSource,
+            -> "Novel"
+            else -> "Manga"
+        }
+        val alreadyPinned = feedPreferences.sections().any {
+            it.media == media && it.sourceId == sourceId && it.savedSearchId == saved.id
+        }
+        if (alreadyPinned) return false
+        feedPreferences.add(
+            FeedSection(
+                id = java.util.UUID.randomUUID().toString(),
+                sourceId = sourceId,
+                sourceName = source.name,
+                media = media,
+                kind = FeedSectionKind.SAVED_SEARCH,
+                query = saved.query,
+                savedSearchId = saved.id,
+                savedSearchName = saved.name,
+                filtersJson = saved.filtersJson,
+            ),
+        )
+        return true
+    }
+
+    fun clearFilterWarning() {
+        mutableState.update { it.copy(filterWarning = null) }
+    }
+
+    private fun formatFilterWarning(report: FilterApplyReport): String? {
+        if (report.missingFilters.isEmpty() && report.clampedFilters.isEmpty()) return null
+        val parts = mutableListOf<String>()
+        if (report.missingFilters.isNotEmpty()) {
+            parts += "Filtros removidos/alterados pela extensão: ${report.missingFilters.joinToString(", ")}"
+        }
+        if (report.clampedFilters.isNotEmpty()) {
+            parts += "Opções ajustadas: ${report.clampedFilters.joinToString(", ")}"
+        }
+        return parts.joinToString(" · ")
     }
 
     fun removeSavedSearch(id: String) {
         savedSearchPreferences.remove(id)
         _savedSearches.value = savedSearchPreferences.forSource(sourceId)
+        if (state.value.activeSavedSearchId == id) {
+            mutableState.update { it.copy(activeSavedSearchId = null) }
+        }
     }
 
     /**
@@ -531,6 +658,8 @@ class BrowseSourceViewModel(
         val dialog: Dialog? = null,
         val showHub: Boolean = true,
         val refreshNonce: Long = 0L,
+        val activeSavedSearchId: String? = null,
+        val filterWarning: String? = null,
     ) {
         val isUserQuery get() = listing is Listing.Search && !listing.query.isNullOrEmpty()
     }

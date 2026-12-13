@@ -149,6 +149,8 @@ fun MangaScreen(
     onSelectMergeSource: ((Long?) -> Unit)? = null,
     onSplitMergeSource: ((Long) -> Unit)? = null,
     onRecommendationClick: (Manga) -> Unit = {},
+    onExternalRecommendationClick: (eu.kanade.tachiyomi.data.recommendations.RecommendationItem) -> Unit = {},
+    onSeeAllRecommendationsClick: (() -> Unit)? = null,
     onEditInfoClicked: (() -> Unit)? = null,
 
     // For bottom action menu
@@ -312,6 +314,8 @@ fun MangaScreen(
             onSelectMergeSource = onSelectMergeSource,
             onSplitMergeSource = onSplitMergeSource,
             onRecommendationClick = onRecommendationClick,
+            onExternalRecommendationClick = onExternalRecommendationClick,
+            onSeeAllRecommendationsClick = onSeeAllRecommendationsClick,
             onEditInfoClicked = onEditInfoClicked,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
@@ -358,6 +362,8 @@ fun MangaScreen(
             onSelectMergeSource = onSelectMergeSource,
             onSplitMergeSource = onSplitMergeSource,
             onRecommendationClick = onRecommendationClick,
+            onExternalRecommendationClick = onExternalRecommendationClick,
+            onSeeAllRecommendationsClick = onSeeAllRecommendationsClick,
             onEditInfoClicked = onEditInfoClicked,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
@@ -414,6 +420,8 @@ private fun MangaScreenSmallImpl(
     onSplitMergeSource: ((Long) -> Unit)? = null,
     onEditNotesClicked: () -> Unit,
     onRecommendationClick: (Manga) -> Unit = {},
+    onExternalRecommendationClick: (eu.kanade.tachiyomi.data.recommendations.RecommendationItem) -> Unit = {},
+    onSeeAllRecommendationsClick: (() -> Unit)? = null,
     onEditInfoClicked: (() -> Unit)? = null,
     onToggleAutomaticTranslation: (() -> Unit)? = null,
     onExportEpubClicked: (() -> Unit)? = null,
@@ -630,18 +638,19 @@ private fun MangaScreenSmallImpl(
                         }
                     }
 
-                    if (state.manga.favorite || state.isMerged) {
-                        item(
-                            key = "recommendations",
-                            contentType = "recommendations",
-                        ) {
-                            MangaRecommendations(
-                                entries = state.recommendations,
-                                isLoading = state.isLoadingRecommendations,
-                                onMangaClick = onRecommendationClick,
-                                modifier = Modifier.padding(vertical = MaterialTheme.padding.small),
-                            )
-                        }
+                    item(
+                        key = "recommendations",
+                        contentType = "recommendations",
+                    ) {
+                        MangaRecommendations(
+                            entries = state.recommendations,
+                            externalEntries = state.externalRecommendations,
+                            isLoading = state.isLoadingRecommendations,
+                            onMangaClick = onRecommendationClick,
+                            onExternalClick = onExternalRecommendationClick,
+                            onSeeAllClick = onSeeAllRecommendationsClick,
+                            modifier = Modifier.padding(vertical = MaterialTheme.padding.small),
+                        )
                     }
 
                     item(
@@ -727,6 +736,8 @@ fun MangaScreenLargeImpl(
     onSplitMergeSource: ((Long) -> Unit)? = null,
     onEditNotesClicked: () -> Unit,
     onRecommendationClick: (Manga) -> Unit = {},
+    onExternalRecommendationClick: (eu.kanade.tachiyomi.data.recommendations.RecommendationItem) -> Unit = {},
+    onSeeAllRecommendationsClick: (() -> Unit)? = null,
     onEditInfoClicked: (() -> Unit)? = null,
     onToggleAutomaticTranslation: (() -> Unit)? = null,
     onExportEpubClicked: (() -> Unit)? = null,
@@ -941,18 +952,19 @@ fun MangaScreenLargeImpl(
                                 }
                             }
 
-                            if (state.manga.favorite || state.isMerged) {
-                                item(
-                                    key = "recommendations",
-                                    contentType = "recommendations",
-                                ) {
-                                    MangaRecommendations(
-                                        entries = state.recommendations,
-                                        isLoading = state.isLoadingRecommendations,
-                                        onMangaClick = onRecommendationClick,
-                                        modifier = Modifier.padding(vertical = MaterialTheme.padding.small),
-                                    )
-                                }
+                            item(
+                                key = "recommendations",
+                                contentType = "recommendations",
+                            ) {
+                                MangaRecommendations(
+                                    entries = state.recommendations,
+                                    externalEntries = state.externalRecommendations,
+                                    isLoading = state.isLoadingRecommendations,
+                                    onMangaClick = onRecommendationClick,
+                                    onExternalClick = onExternalRecommendationClick,
+                                    onSeeAllClick = onSeeAllRecommendationsClick,
+                                    modifier = Modifier.padding(vertical = MaterialTheme.padding.small),
+                                )
                             }
 
                             item(

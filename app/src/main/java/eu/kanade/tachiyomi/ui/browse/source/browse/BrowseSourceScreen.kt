@@ -2,37 +2,44 @@ package eu.kanade.tachiyomi.ui.browse.source.browse
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,7 +64,10 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import androidx.compose.foundation.layout.Arrangement
 import eu.kanade.core.util.ifSourceReady
+import eu.kanade.domain.feed.SavedSearch
+import eu.kanade.domain.feed.SourceFilterSerializer
 import eu.kanade.domain.nox.NoxDeviceAuthState
 import eu.kanade.domain.nox.NoxSiteAccountManager
 import eu.kanade.domain.nox.ProjectNoxConstants
@@ -101,6 +111,7 @@ import uy.kohesive.injekt.api.get
 data class BrowseSourceScreen(
     val sourceId: Long,
     private val listingQuery: String?,
+    val savedSearchId: String? = null,
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -119,12 +130,15 @@ data class BrowseSourceScreen(
             extras = CreationExtras {
                 set(BrowseSourceViewModel.SOURCE_ID_KEY, sourceId)
                 set(BrowseSourceViewModel.LISTING_QUERY_KEY, listingQuery)
+                set(BrowseSourceViewModel.SAVED_SEARCH_ID_KEY, savedSearchId)
             },
         )
         val state by viewModel.state.collectAsState()
         val hubState by viewModel.hub.collectAsState()
         val savedSearches by viewModel.savedSearches.collectAsState()
         var showSaveDialog by remember { mutableStateOf(false) }
+        var showSavedSearchesSheet by remember { mutableStateOf(false) }
+        var renameTarget by remember { mutableStateOf<SavedSearch?>(null) }
         val noxManager = remember { Injekt.get<NoxSiteAccountManager>() }
         val isOfficialNox = remember(sourceId) { noxManager.isOfficialProjectNoxSource(sourceId) }
         val noxSession by noxManager.session.collectAsState()
@@ -174,6 +188,15 @@ data class BrowseSourceScreen(
         val haptic = LocalHapticFeedback.current
         val uriHandler = LocalUriHandler.current
         val snackbarHostState = remember { SnackbarHostState() }
+        val isWideScreen = LocalConfiguration.current.screenWidthDp >= 520
+        val hasActiveFilters = remember(state.filters) { viewModel.hasActiveFilters() }
+        val canSaveCurrent = currentSearchQuery != null || hasActiveFilters
+
+        LaunchedEffect(state.filterWarning) {
+            val warning = state.filterWarning ?: return@LaunchedEffect
+            snackbarHostState.showSnackbar(warning)
+            viewModel.clearFilterWarning()
+        }
 
         val onHelpClick = { uriHandler.openUri(LocalSource.HELP_URL) }
         fun getSourceHomeUrl(source: Source?): String? = when (source) {
@@ -257,87 +280,27 @@ data class BrowseSourceScreen(
                         )
                     }
 
-                    if (!state.showHub) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                CompactSourceActionChip(
-                                    selected = state.listing == Listing.Popular,
-                                    icon = Icons.Outlined.Favorite,
-                                    label = stringResource(MR.strings.popular),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        viewModel.resetFilters()
-                                        viewModel.setListing(Listing.Popular)
-                                    },
-                                )
-                                if (viewModel.source.supportsLatest) {
-                                    CompactSourceActionChip(
-                                        selected = state.listing == Listing.Latest,
-                                        icon = Icons.Outlined.NewReleases,
-                                        label = stringResource(MR.strings.latest),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            viewModel.resetFilters()
-                                            viewModel.setListing(Listing.Latest)
-                                        },
-                                    )
-                                }
-                                if (state.filters.isNotEmpty()) {
-                                    CompactSourceActionChip(
-                                        selected = state.listing is Listing.Search,
-                                        icon = Icons.Outlined.FilterList,
-                                        label = stringResource(MR.strings.action_filter),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = viewModel::openFilterSheet,
-                                    )
-                                }
-                            }
-                            if (currentSearchQuery != null) {
-                                CompactSourceActionChip(
-                                    selected = false,
-                                    icon = Icons.Outlined.BookmarkAdd,
-                                    label = stringResource(MR.strings.saved_search_save),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = { showSaveDialog = true },
-                                )
-                            }
-                        }
-
-                        if (savedSearches.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = MaterialTheme.padding.small),
-                                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-                            ) {
-                                savedSearches.forEach { saved ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { viewModel.search(saved.query) },
-                                            label = { Text(saved.name) },
-                                        )
-                                        IconButton(onClick = { viewModel.removeSavedSearch(saved.id) }) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Close,
-                                                contentDescription = stringResource(MR.strings.action_delete),
-                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    SourceQuickActionGrid(
+                        isWide = isWideScreen,
+                        isHub = state.showHub,
+                        isPopularSelected = !state.showHub && state.listing == Listing.Popular,
+                        isLatestSupported = viewModel.source.supportsLatest,
+                        isLatestSelected = !state.showHub && state.listing == Listing.Latest,
+                        hasFilters = state.filters.isNotEmpty(),
+                        isFilterSelected = !state.showHub && state.listing is Listing.Search && hasActiveFilters,
+                        savedCount = savedSearches.size,
+                        isSavedSelected = state.activeSavedSearchId != null && !state.showHub,
+                        onPopularClick = {
+                            viewModel.resetFilters()
+                            viewModel.openListing(Listing.Popular)
+                        },
+                        onLatestClick = {
+                            viewModel.resetFilters()
+                            viewModel.openListing(Listing.Latest)
+                        },
+                        onFiltersClick = viewModel::openFilterSheet,
+                        onSavedSearchesClick = { showSavedSearchesSheet = true },
+                    )
 
                     HorizontalDivider()
                 }
@@ -391,6 +354,10 @@ data class BrowseSourceScreen(
                     onReset = viewModel::resetFilters,
                     onFilter = { viewModel.search(filters = state.filters) },
                     onUpdate = viewModel::setFilters,
+                    onSaveFilter = {
+                        viewModel.setDialog(null)
+                        showSaveDialog = true
+                    },
                 )
             }
             is BrowseSourceViewModel.Dialog.AddDuplicateManga -> {
@@ -435,13 +402,71 @@ data class BrowseSourceScreen(
             else -> {}
         }
 
-        if (showSaveDialog && currentSearchQuery != null) {
+        if (showSaveDialog) {
+            val defaultName = currentSearchQuery
+                ?: viewModel.currentFilterSummary().takeIf { it.isNotBlank() }
+                ?: "Filtro salvo"
             SaveSearchDialog(
-                query = currentSearchQuery,
+                defaultName = defaultName,
+                summary = buildString {
+                    if (currentSearchQuery != null) append("Busca: \"$currentSearchQuery\"")
+                    val fs = viewModel.currentFilterSummary()
+                    if (fs.isNotBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append("Filtros: $fs")
+                    }
+                },
                 onDismiss = { showSaveDialog = false },
                 onConfirm = { name ->
-                    viewModel.saveCurrentSearch(name)
+                    val saved = viewModel.saveCurrentSearch(name)
                     showSaveDialog = false
+                    if (saved != null) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Filtro salvo: ${saved.name}")
+                        }
+                    }
+                },
+            )
+        }
+
+        if (showSavedSearchesSheet) {
+            SavedSearchesSheet(
+                savedSearches = savedSearches,
+                activeSavedSearchId = state.activeSavedSearchId,
+                canSaveCurrent = canSaveCurrent,
+                onDismiss = { showSavedSearchesSheet = false },
+                onSaveCurrent = {
+                    showSavedSearchesSheet = false
+                    showSaveDialog = true
+                },
+                onApply = { saved ->
+                    showSavedSearchesSheet = false
+                    viewModel.applySavedSearch(saved)
+                },
+                onRename = { saved -> renameTarget = saved },
+                onPinToFeed = { saved ->
+                    val added = viewModel.pinSavedSearchToFeed(saved)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (added) {
+                                "\"${saved.name}\" adicionado ao Feed"
+                            } else {
+                                "\"${saved.name}\" já está no Feed"
+                            },
+                        )
+                    }
+                },
+                onDelete = { saved -> viewModel.removeSavedSearch(saved.id) },
+            )
+        }
+
+        renameTarget?.let { target ->
+            RenameSavedSearchDialog(
+                currentName = target.name,
+                onDismiss = { renameTarget = null },
+                onConfirm = { newName ->
+                    viewModel.renameSavedSearch(target.id, newName)
+                    renameTarget = null
                 },
             )
         }
@@ -497,15 +522,292 @@ data class BrowseSourceScreen(
 }
 
 @Composable
+private fun SourceQuickActionGrid(
+    isWide: Boolean,
+    isHub: Boolean,
+    isPopularSelected: Boolean,
+    isLatestSupported: Boolean,
+    isLatestSelected: Boolean,
+    hasFilters: Boolean,
+    isFilterSelected: Boolean,
+    savedCount: Int,
+    isSavedSelected: Boolean,
+    onPopularClick: () -> Unit,
+    onLatestClick: () -> Unit,
+    onFiltersClick: () -> Unit,
+    onSavedSearchesClick: () -> Unit,
+) {
+    val savedLabel = if (savedCount > 0) "Buscas salvas ($savedCount)" else "Buscas salvas"
+    val popChip: @Composable (Modifier) -> Unit = { mod ->
+        CompactSourceActionChip(
+            selected = !isHub && isPopularSelected,
+            icon = Icons.Outlined.Favorite,
+            label = stringResource(MR.strings.popular),
+            modifier = mod,
+            onClick = onPopularClick,
+        )
+    }
+    val latestChip: (@Composable (Modifier) -> Unit)? = if (isLatestSupported) {
+        { mod ->
+            CompactSourceActionChip(
+                selected = !isHub && isLatestSelected,
+                icon = Icons.Outlined.NewReleases,
+                label = stringResource(MR.strings.latest),
+                modifier = mod,
+                onClick = onLatestClick,
+            )
+        }
+    } else {
+        null
+    }
+    val filterChip: (@Composable (Modifier) -> Unit)? = if (hasFilters) {
+        { mod ->
+            CompactSourceActionChip(
+                selected = isFilterSelected,
+                icon = Icons.Outlined.FilterList,
+                label = stringResource(MR.strings.action_filter),
+                modifier = mod,
+                onClick = onFiltersClick,
+            )
+        }
+    } else {
+        null
+    }
+    val savedChip: @Composable (Modifier) -> Unit = { mod ->
+        CompactSourceActionChip(
+            selected = isSavedSelected,
+            icon = Icons.Outlined.Bookmarks,
+            label = savedLabel,
+            modifier = mod,
+            onClick = onSavedSearchesClick,
+        )
+    }
+
+    val items = listOfNotNull(popChip, latestChip, filterChip, savedChip)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (isWide || items.size <= 2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEach { chip -> chip(Modifier.weight(1f)) }
+            }
+        } else {
+            val rows = items.chunked(2)
+            rows.forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    pair.forEach { chip -> chip(Modifier.weight(1f)) }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedSearchesSheet(
+    savedSearches: List<SavedSearch>,
+    activeSavedSearchId: String?,
+    canSaveCurrent: Boolean,
+    onDismiss: () -> Unit,
+    onSaveCurrent: () -> Unit,
+    onApply: (SavedSearch) -> Unit,
+    onRename: (SavedSearch) -> Unit,
+    onPinToFeed: (SavedSearch) -> Unit,
+    onDelete: (SavedSearch) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Buscas e filtros salvos",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Button(
+                    onClick = onSaveCurrent,
+                    enabled = canSaveCurrent,
+                ) {
+                    Icon(Icons.Outlined.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Salvar atual")
+                }
+            }
+            if (!canSaveCurrent) {
+                Text(
+                    text = "Digite uma busca ou ajuste algum filtro em \"Filtros\" para salvar aqui e fixar no Feed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (savedSearches.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Nenhuma busca ou filtro salvo nesta extensão.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(savedSearches, key = { it.id }) { saved ->
+                        val isActive = saved.id == activeSavedSearchId
+                        val filterSummary = remember(saved.filtersJson) {
+                            SourceFilterSerializer.summarize(saved.filtersJson)
+                        }
+                        val subtitle = buildString {
+                            if (saved.query.isNotBlank()) append("Busca: \"${saved.query}\"")
+                            if (filterSummary.isNotBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(filterSummary)
+                            }
+                            if (isEmpty()) append("Filtro padrão")
+                        }
+                        Surface(
+                            onClick = { onApply(saved) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        text = saved.name,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = subtitle,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { onPinToFeed(saved) }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.RssFeed,
+                                                contentDescription = "Fixar no Feed",
+                                            )
+                                        }
+                                        IconButton(onClick = { onRename(saved) }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = "Renomear",
+                                            )
+                                        }
+                                        IconButton(onClick = { onDelete(saved) }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = stringResource(MR.strings.action_delete),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.heightIn(min = 12.dp))
+        }
+    }
+}
+
+@Composable
 private fun SaveSearchDialog(
-    query: String,
+    defaultName: String,
+    summary: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var name by remember { mutableStateOf(query) }
+    var name by remember { mutableStateOf(defaultName) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(MR.strings.saved_search_save)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (summary.isNotBlank()) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text(stringResource(MR.strings.saved_search_name)) },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }) {
+                Text(stringResource(MR.strings.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(MR.strings.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun RenameSavedSearchDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Renomear busca salva") },
         text = {
             OutlinedTextField(
                 value = name,
@@ -515,7 +817,10 @@ private fun SaveSearchDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name) }) {
+            TextButton(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank(),
+            ) {
                 Text(stringResource(MR.strings.action_save))
             }
         },

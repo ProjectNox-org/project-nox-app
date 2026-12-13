@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.feed.FeedPreferences
 import eu.kanade.domain.feed.FeedSection
 import eu.kanade.domain.feed.FeedSectionKind
+import eu.kanade.domain.feed.SavedSearch
+import eu.kanade.domain.feed.SavedSearchPreferences
+import eu.kanade.domain.feed.SourceFilterSerializer
 import eu.kanade.domain.source.interactor.GetEnabledAnimeSources
 import eu.kanade.domain.source.interactor.GetEnabledNovelSources
 import eu.kanade.domain.source.interactor.GetEnabledSources
@@ -58,7 +61,11 @@ class FeedViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val sourceTimeoutMs: Long = SOURCE_TIMEOUT_MS,
     private val batchTimeoutMs: Long = BATCH_TIMEOUT_MS,
+    private val savedSearchPreferences: SavedSearchPreferences? = null,
 ) : ViewModel() {
+
+    private fun resolveSavedSearchPreferences(): SavedSearchPreferences? =
+        savedSearchPreferences ?: runCatching { Injekt.get<SavedSearchPreferences>() }.getOrNull()
 
     data class Row(
         val source: Source,
@@ -593,15 +600,38 @@ class FeedViewModel(
         when (section.kind) {
             FeedSectionKind.POPULAR -> source.getPopularAnime(1).animes
             FeedSectionKind.LATEST -> source.getLatestUpdates(1).animes
-            FeedSectionKind.SEARCH -> source.getSearchAnime(1, section.query, source.getFilterList()).animes
+            FeedSectionKind.SEARCH, FeedSectionKind.SAVED_SEARCH -> {
+                val (query, filters) = resolveSearchParams(section) { source.getFilterList() }
+                source.getSearchAnime(1, query, filters).animes
+            }
         }
 
     private suspend fun loadManga(source: CatalogueSource, section: FeedSection): List<SManga> =
         when (section.kind) {
             FeedSectionKind.POPULAR -> source.getPopularManga(1).mangas
             FeedSectionKind.LATEST -> source.getLatestUpdates(1).mangas
-            FeedSectionKind.SEARCH -> source.getSearchManga(1, section.query, source.getFilterList()).mangas
+            FeedSectionKind.SEARCH, FeedSectionKind.SAVED_SEARCH -> {
+                val (query, filters) = resolveSearchParams(section) { source.getFilterList() }
+                source.getSearchManga(1, query, filters).mangas
+            }
         }
+
+    private fun <T : eu.kanade.tachiyomi.source.model.FilterList> resolveSearchParams(
+        section: FeedSection,
+        createFilterList: () -> T,
+    ): Pair<String, T> {
+        val latestSaved = section.savedSearchId?.let { resolveSavedSearchPreferences()?.getById(it) }
+        val effectiveQuery = (latestSaved?.query ?: section.query).trim()
+        val effectiveFiltersJson = (latestSaved?.filtersJson ?: section.filtersJson).trim()
+        val filters = createFilterList()
+        if (effectiveFiltersJson.isNotBlank()) {
+            SourceFilterSerializer.applyTo(filters, effectiveFiltersJson)
+        }
+        return effectiveQuery to filters
+    }
+
+    fun savedSearchesForSource(sourceId: Long): List<SavedSearch> =
+        resolveSavedSearchPreferences()?.forSource(sourceId).orEmpty()
 
     fun addSection(source: AvailableSource, kind: FeedSectionKind, query: String = "") {
         feedPreferences.add(
@@ -612,6 +642,23 @@ class FeedViewModel(
                 media = source.media,
                 kind = kind,
                 query = query,
+            ),
+        )
+        markConfigChanged(source.media)
+    }
+
+    fun addSavedSearchSection(source: AvailableSource, savedSearch: SavedSearch) {
+        feedPreferences.add(
+            FeedSection(
+                id = UUID.randomUUID().toString(),
+                sourceId = source.id,
+                sourceName = source.name,
+                media = source.media,
+                kind = FeedSectionKind.SAVED_SEARCH,
+                query = savedSearch.query,
+                savedSearchId = savedSearch.id,
+                savedSearchName = savedSearch.name,
+                filtersJson = savedSearch.filtersJson,
             ),
         )
         markConfigChanged(source.media)

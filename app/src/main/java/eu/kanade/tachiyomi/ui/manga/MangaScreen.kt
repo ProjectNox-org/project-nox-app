@@ -245,6 +245,33 @@ class MangaScreen(
             onSelectMergeSource = viewModel::selectMergeSource.takeIf { successState.isMerged },
             onSplitMergeSource = { sourceId: Long -> viewModel.splitMergeSources(listOf(sourceId)) }.takeIf { successState.isMerged },
             onRecommendationClick = { navigator.push(MangaScreen(it.id)) },
+            onExternalRecommendationClick = { item ->
+                val local = item.localManga
+                if (local != null) {
+                    navigator.push(MangaScreen(local.id, true))
+                } else {
+                    val searchScreen = when {
+                        isAnime -> GlobalAnimeSearchScreen(item.title)
+                        isNovel -> GlobalNovelSearchScreen(item.title)
+                        else -> GlobalSearchScreen(item.title)
+                    }
+                    navigator.push(searchScreen)
+                }
+            },
+            onSeeAllRecommendationsClick = {
+                val mediaKind = when {
+                    isAnime -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.ANIME
+                    isNovel -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.NOVEL
+                    else -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.MANGA
+                }
+                navigator.push(
+                    eu.kanade.tachiyomi.ui.manga.recommendations.RecommendationsScreen(
+                        mangaId = successState.manga.id,
+                        initialTitle = successState.manga.title,
+                        mediaKind = mediaKind,
+                    ),
+                )
+            },
             onEditInfoClicked = { navigator.push(EditMangaInfoScreen(successState.manga.id)) },
             onExportEpubClicked = if (isNovel) {
                 {

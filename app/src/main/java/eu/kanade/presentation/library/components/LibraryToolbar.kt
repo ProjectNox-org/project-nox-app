@@ -74,6 +74,7 @@ fun LibraryToolbar(
     onClickRefresh: () -> Unit,
     onClickGlobalUpdate: () -> Unit,
     onClickOpenRandomManga: () -> Unit,
+    onClickOpenDuplicates: (() -> Unit)? = null,
     searchQuery: String?,
     onSearchQueryChange: (String?) -> Unit,
     scrollBehavior: TopAppBarScrollBehavior?,
@@ -96,6 +97,7 @@ fun LibraryToolbar(
         onClickRefresh = onClickRefresh,
         onClickGlobalUpdate = onClickGlobalUpdate,
         onClickOpenRandomManga = onClickOpenRandomManga,
+        onClickOpenDuplicates = onClickOpenDuplicates,
         scrollBehavior = scrollBehavior,
         isMediaSelectorVisible = isMediaSelectorVisible,
     )
@@ -113,6 +115,7 @@ private fun LibraryRegularToolbar(
     onClickRefresh: () -> Unit,
     onClickGlobalUpdate: () -> Unit,
     onClickOpenRandomManga: () -> Unit,
+    onClickOpenDuplicates: (() -> Unit)? = null,
     scrollBehavior: TopAppBarScrollBehavior?,
     isMediaSelectorVisible: Boolean = true,
 ) {
@@ -134,6 +137,7 @@ private fun LibraryRegularToolbar(
                     onClickGlobalUpdate = onClickGlobalUpdate,
                     onClickRefresh = onClickRefresh,
                     onClickOpenRandomManga = onClickOpenRandomManga,
+                    onClickOpenDuplicates = onClickOpenDuplicates,
                     onClickOverflowMenu = openYokaiOverflow,
                 )
             } else {
@@ -195,6 +199,14 @@ private fun LibraryRegularToolbar(
                                     onClick = onClickOpenRandomManga,
                                 ),
                             )
+                            if (onClickOpenDuplicates != null) {
+                                add(
+                                    AppBar.OverflowAction(
+                                        title = "Gerenciar duplicatas",
+                                        onClick = onClickOpenDuplicates,
+                                    ),
+                                )
+                            }
                         }
                         AppBarActions(actionList)
                         NoxProfileAvatarButton()
@@ -226,6 +238,7 @@ private fun YokaiPillLibraryHeader(
     onClickGlobalUpdate: () -> Unit,
     onClickRefresh: () -> Unit,
     onClickOpenRandomManga: () -> Unit,
+    onClickOpenDuplicates: (() -> Unit)? = null,
     onClickOverflowMenu: (() -> Unit)?,
 ) {
     var showExtraMenu by remember { mutableStateOf(false) }
@@ -315,6 +328,15 @@ private fun YokaiPillLibraryHeader(
                                 onClickOpenRandomManga()
                             },
                         )
+                        if (onClickOpenDuplicates != null) {
+                            DropdownMenuItem(
+                                text = { Text("Gerenciar duplicatas") },
+                                onClick = {
+                                    showExtraMenu = false
+                                    onClickOpenDuplicates()
+                                },
+                            )
+                        }
                         if (onClickOverflowMenu != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(MR.strings.action_open_more)) },

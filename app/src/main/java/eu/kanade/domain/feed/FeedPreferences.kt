@@ -10,6 +10,7 @@ enum class FeedSectionKind {
     LATEST,
     POPULAR,
     SEARCH,
+    SAVED_SEARCH,
 }
 
 /**
@@ -25,6 +26,9 @@ data class FeedSection(
     val media: String,
     val kind: FeedSectionKind,
     val query: String = "",
+    val savedSearchId: String? = null,
+    val savedSearchName: String? = null,
+    val filtersJson: String = "",
 )
 
 /**

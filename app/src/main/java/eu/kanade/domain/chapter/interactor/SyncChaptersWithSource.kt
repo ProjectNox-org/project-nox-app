@@ -10,6 +10,8 @@ import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.domain.track.interactor.SyncChapterProgressWithTrack
+import eu.kanade.domain.track.service.TrackPreferences
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
@@ -24,6 +26,7 @@ import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.chapter.service.ChapterRecognition
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.source.local.isLocal
 import java.lang.Long.max
 import java.util.TreeSet
@@ -39,6 +42,8 @@ class SyncChaptersWithSource(
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val getExcludedScanlators: GetExcludedScanlators,
     private val libraryPreferences: LibraryPreferences,
+    private val getTracks: GetTracks? = null,
+    private val trackPreferences: TrackPreferences? = null,
 ) {
 
     /**
@@ -208,6 +213,32 @@ class SyncChaptersWithSource(
             changedOrDuplicateReadUrls.add(chapter.url)
 
             chapter
+        }
+
+        val trackAutoSyncEnabled = trackPreferences?.autoSyncChapterProgressFromTrackers?.get() ?: true
+        val tracksInteractor = getTracks
+        if (trackAutoSyncEnabled && tracksInteractor != null && updatedToAdd.isNotEmpty()) {
+            val maxTrackRead = runCatching {
+                tracksInteractor.await(manga.id).maxOfOrNull { it.lastChapterRead } ?: 0.0
+            }.getOrDefault(0.0)
+            if (maxTrackRead > 0.0) {
+                val removedUrls = removedChapters.mapTo(HashSet()) { it.url }
+                val combinedForContinuity = dbChapters.filterNot { it.url in removedUrls } + updatedToAdd
+                val matchedUrls = SyncChapterProgressWithTrack.computeChaptersToMarkRead(
+                    chapters = combinedForContinuity,
+                    targetLastChapterRead = maxTrackRead,
+                ).mapTo(HashSet()) { it.url }
+                if (matchedUrls.isNotEmpty()) {
+                    updatedToAdd = updatedToAdd.map { ch ->
+                        if (!ch.read && ch.url in matchedUrls) {
+                            changedOrDuplicateReadUrls.add(ch.url)
+                            ch.copy(read = true)
+                        } else {
+                            ch
+                        }
+                    }
+                }
+            }
         }
 
         if (removedChapters.isNotEmpty()) {

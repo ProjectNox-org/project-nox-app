@@ -58,6 +58,8 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.feed.FeedSection
 import eu.kanade.domain.feed.FeedSectionKind
+import eu.kanade.domain.feed.SavedSearch
+import eu.kanade.domain.feed.SourceFilterSerializer
 import eu.kanade.presentation.browse.FeedScreen
 import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.presentation.components.TabContent
@@ -167,7 +169,13 @@ fun feedTab(
                     onOpenSource = { sourceId -> navigator.push(BrowseSourceScreen(sourceId, null)) },
                     onOpenManga = { navigator.push(MangaScreen(it.id, true)) },
                     onOpenSection = { section ->
-                        navigator.push(BrowseSourceScreen(section.sourceId, section.listingQuery()))
+                        navigator.push(
+                            BrowseSourceScreen(
+                                sourceId = section.sourceId,
+                                listingQuery = section.listingQuery(),
+                                savedSearchId = section.savedSearchId,
+                            ),
+                        )
                     },
                     onConfigure = {
                         viewModel.setConfigVisible(true)
@@ -186,6 +194,7 @@ fun feedTab(
             sections = sections,
             onDismiss = { viewModel.setConfigVisible(false) },
             onToggle = { source, enabled -> viewModel.toggleSource(media, source, enabled) },
+            onRemoveSection = { sectionId -> viewModel.removeSection(sectionId, media) },
             onAddAdvanced = { viewModel.setAddVisible(true) },
             onMove = { sectionId, delta ->
                 viewModel.moveSection(sectionId, delta, media)
@@ -196,9 +205,14 @@ fun feedTab(
     if (showAdd) {
         AddFeedSectionDialog(
             sources = availableSources,
+            savedSearchesForSource = { sourceId -> viewModel.savedSearchesForSource(sourceId) },
             onDismiss = { viewModel.setAddVisible(false) },
-            onConfirm = { source, kind, query ->
-                viewModel.addSection(source, kind, query)
+            onConfirm = { source, kind, query, savedSearch ->
+                if (kind == FeedSectionKind.SAVED_SEARCH && savedSearch != null) {
+                    viewModel.addSavedSearchSection(source, savedSearch)
+                } else {
+                    viewModel.addSection(source, kind, query)
+                }
                 viewModel.setAddVisible(false)
                 viewModel.setConfigVisible(false)
             },
@@ -245,10 +259,14 @@ private fun FeedConfigSheet(
     sections: List<FeedSection>,
     onDismiss: () -> Unit,
     onToggle: (FeedViewModel.AvailableSource, Boolean) -> Unit,
+    onRemoveSection: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onAddAdvanced: () -> Unit,
 ) {
     val enabledBySource = remember(sections) { sections.associateBy { it.sourceId } }
+    val customSearchSections = remember(sections) {
+        sections.filter { it.kind == FeedSectionKind.SAVED_SEARCH || it.kind == FeedSectionKind.SEARCH }
+    }
     // Captured once per loaded source list. Re-sorting on every toggle made the row jump to the
     // end of the list, because the lazy list keeps its pixel offset while the item changes index.
     val orderedSources = remember(sources) {
@@ -356,6 +374,35 @@ private fun FeedConfigSheet(
                     )
                     HorizontalDivider()
                 }
+                if (customSearchSections.isNotEmpty()) {
+                    item(key = "custom_sections_header") {
+                        Text(
+                            text = "Buscas e filtros salvos no Feed",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium, vertical = 8.dp),
+                        )
+                    }
+                    items(customSearchSections, key = { "custom_${it.id}" }) { customSection ->
+                        ListItem(
+                            headlineContent = {
+                                Text(customSection.sourceName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            supportingContent = {
+                                Text(customSection.label(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            },
+                            trailingContent = {
+                                IconButton(onClick = { onRemoveSection(customSection.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = stringResource(MR.strings.action_delete),
+                                    )
+                                }
+                            },
+                        )
+                        HorizontalDivider()
+                    }
+                }
             }
 
             Row(
@@ -386,12 +433,14 @@ private fun FeedConfigSheet(
 @Composable
 private fun AddFeedSectionDialog(
     sources: List<FeedViewModel.AvailableSource>,
+    savedSearchesForSource: (Long) -> List<SavedSearch>,
     onDismiss: () -> Unit,
-    onConfirm: (FeedViewModel.AvailableSource, FeedSectionKind, String) -> Unit,
+    onConfirm: (FeedViewModel.AvailableSource, FeedSectionKind, String, SavedSearch?) -> Unit,
 ) {
     var selected by remember { mutableStateOf<FeedViewModel.AvailableSource?>(null) }
     var kind by remember { mutableStateOf(FeedSectionKind.LATEST) }
     var query by remember { mutableStateOf("") }
+    var selectedSaved by remember { mutableStateOf<SavedSearch?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -407,11 +456,15 @@ private fun AddFeedSectionDialog(
                         ListItem(
                             headlineContent = { Text(source.name) },
                             supportingContent = { Text(source.media) },
-                            modifier = Modifier.clickable { selected = source },
+                            modifier = Modifier.clickable {
+                                selected = source
+                                selectedSaved = null
+                            },
                         )
                     }
                 }
             } else {
+                val savedList = remember(selected?.id) { savedSearchesForSource(selected!!.id) }
                 Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
                     Text(text = selected!!.name, style = MaterialTheme.typography.titleMedium)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -424,7 +477,11 @@ private fun AddFeedSectionDialog(
                                     count = FeedSectionKind.entries.size,
                                 ),
                             ) {
-                                Text(option.label())
+                                Text(
+                                    text = option.label(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -436,17 +493,63 @@ private fun AddFeedSectionDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    } else if (kind == FeedSectionKind.SAVED_SEARCH) {
+                        if (savedList.isEmpty()) {
+                            Text(
+                                text = "Esta fonte ainda não possui filtros ou buscas salvas. Abra a fonte, configure os filtros e toque em \"Salvar\".",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp),
+                            ) {
+                                items(savedList, key = { it.id }) { saved ->
+                                    val filterSummary = remember(saved.filtersJson) {
+                                        SourceFilterSerializer.summarize(saved.filtersJson)
+                                    }
+                                    val isChosen = selectedSaved?.id == saved.id
+                                    ListItem(
+                                        headlineContent = { Text(saved.name) },
+                                        supportingContent = {
+                                            val desc = buildString {
+                                                if (saved.query.isNotBlank()) append("\"${saved.query}\"")
+                                                if (filterSummary.isNotBlank()) {
+                                                    if (isNotEmpty()) append(" · ")
+                                                    append(filterSummary)
+                                                }
+                                            }
+                                            if (desc.isNotBlank()) Text(desc)
+                                        },
+                                        leadingContent = {
+                                            androidx.compose.material3.RadioButton(
+                                                selected = isChosen,
+                                                onClick = { selectedSaved = saved },
+                                            )
+                                        },
+                                        modifier = Modifier.clickable { selectedSaved = saved },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
+            val canConfirm = selected != null && when (kind) {
+                FeedSectionKind.SEARCH -> query.isNotBlank()
+                FeedSectionKind.SAVED_SEARCH -> selectedSaved != null
+                else -> true
+            }
             TextButton(
                 onClick = {
                     val source = selected ?: return@TextButton
-                    onConfirm(source, kind, query.trim())
+                    onConfirm(source, kind, query.trim(), selectedSaved)
                 },
-                enabled = selected != null && (kind != FeedSectionKind.SEARCH || query.isNotBlank()),
+                enabled = canConfirm,
             ) {
                 Text(text = stringResource(MR.strings.action_add))
             }
@@ -463,16 +566,22 @@ private fun FeedSectionKind.label(): String = when (this) {
     FeedSectionKind.LATEST -> "Recentes"
     FeedSectionKind.POPULAR -> "Populares"
     FeedSectionKind.SEARCH -> "Busca"
+    FeedSectionKind.SAVED_SEARCH -> "Salvos"
 }
 
 private fun FeedSection.label(): String = when (kind) {
     FeedSectionKind.LATEST -> "Recentes"
     FeedSectionKind.POPULAR -> "Populares"
     FeedSectionKind.SEARCH -> "Busca: $query"
+    FeedSectionKind.SAVED_SEARCH -> buildString {
+        append("Filtro salvo: ")
+        append(savedSearchName?.takeIf { it.isNotBlank() } ?: query.ifBlank { "Personalizado" })
+    }
 }
 
-private fun FeedSection.listingQuery(): String = when (kind) {
+private fun FeedSection.listingQuery(): String? = when (kind) {
     FeedSectionKind.LATEST -> GetRemoteManga.QUERY_LATEST
     FeedSectionKind.POPULAR -> GetRemoteManga.QUERY_POPULAR
     FeedSectionKind.SEARCH -> query
+    FeedSectionKind.SAVED_SEARCH -> query.takeIf { it.isNotBlank() }
 }

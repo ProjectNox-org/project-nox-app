@@ -343,6 +343,10 @@ private fun FeedSection.label(): String = when (kind) {
     FeedSectionKind.POPULAR -> "Populares"
     FeedSectionKind.LATEST -> "Recentes"
     FeedSectionKind.SEARCH -> "Busca: $query"
+    FeedSectionKind.SAVED_SEARCH -> buildString {
+        append("Filtro salvo: ")
+        append(savedSearchName?.takeIf { it.isNotBlank() } ?: query.ifBlank { "Personalizado" })
+    }
 }
 
 @Composable

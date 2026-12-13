@@ -5,6 +5,7 @@ import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.merge.ReconcileMergedChapters
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.domain.track.interactor.SyncChapterProgressWithTrack
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
@@ -42,6 +43,7 @@ class MigrateMangaUseCase(
     private val updateMangaFromRemote: UpdateMangaFromRemote,
     private val mangaMergeManager: MangaMergeManager,
     private val reconcileMergedChapters: ReconcileMergedChapters,
+    private val syncChapterProgressWithTrack: SyncChapterProgressWithTrack? = null,
 ) {
     private val enhancedServices by lazy { trackerManager.trackers.filterIsInstance<EnhancedTracker>() }
 
@@ -94,7 +96,7 @@ class MigrateMangaUseCase(
             }
 
             // Update track
-            getTracks.await(current.id).mapNotNull { track ->
+            val migratedTracks = getTracks.await(current.id).mapNotNull { track ->
                 val updatedTrack = track.copy(mangaId = target.id)
 
                 val service = enhancedServices
@@ -106,8 +108,12 @@ class MigrateMangaUseCase(
                     updatedTrack
                 }
             }
-                .takeIf { it.isNotEmpty() }
-                ?.let { insertTrack.awaitAll(it) }
+            if (migratedTracks.isNotEmpty()) {
+                insertTrack.awaitAll(migratedTracks)
+            }
+            runCatching {
+                syncChapterProgressWithTrack?.syncFromLocalTracks(target.id, ignoreWatermark = true)
+            }
 
             // Delete downloaded
             if (MigrationFlag.REMOVE_DOWNLOAD in flags && currentSource != null) {
