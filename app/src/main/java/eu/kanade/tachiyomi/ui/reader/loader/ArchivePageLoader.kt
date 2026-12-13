@@ -17,6 +17,7 @@ internal class ArchivePageLoader(
     private val translations: Map<String, PageTranslation>,
     private val editorFactory: (String) -> TranslationPageEditor? = { null },
     private val renderedStreamFactory: (String, Int) -> (() -> InputStream)? = { _, _ -> null },
+    private val translationLookup: ((String) -> PageTranslation?)? = null,
 ) : PageLoader() {
     override var isLocal: Boolean = true
 
@@ -26,9 +27,15 @@ internal class ArchivePageLoader(
             .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
             .mapIndexed { i, entry ->
                 val rendered = renderedStreamFactory(entry.name, i)
+                val initialTranslation = if (rendered != null) null else (translations[entry.name] ?: translationLookup?.invoke(entry.name))
                 ReaderPage(i).apply {
                     pageKey = entry.name
-                    translation = translations[entry.name]
+                    translation = initialTranslation
+                    lazyTranslationLoader = if (rendered != null) {
+                        { translations[entry.name] ?: translationLookup?.invoke(entry.name) }
+                    } else {
+                        null
+                    }
                     translationEditor = editorFactory(entry.name)
                     translatedStream = rendered
                     renderedTranslationReady = rendered != null

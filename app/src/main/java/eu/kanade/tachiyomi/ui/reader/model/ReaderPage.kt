@@ -14,6 +14,7 @@ open class ReaderPage(
     var translationEditor: TranslationPageEditor? = null,
     var translatedStream: (() -> InputStream)? = null,
     var renderedTranslationReady: Boolean = false,
+    var lazyTranslationLoader: (() -> PageTranslation?)? = null,
     var pageKey: String = "",
 ) : Page(index, url, imageUrl, null) {
 

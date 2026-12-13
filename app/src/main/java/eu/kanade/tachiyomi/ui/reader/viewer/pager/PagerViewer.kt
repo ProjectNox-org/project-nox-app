@@ -404,13 +404,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         pager.setCurrentItem(currentItem, false)
     }
 
-    override fun refreshTranslations(page: ReaderPage) {
+    override fun refreshTranslations(page: ReaderPage, forceOverlay: Boolean) {
         (0 until pager.childCount)
             .asSequence()
             .map(pager::getChildAt)
             .filterIsInstance<PagerPageHolder>()
             .firstOrNull { it.page === page }
-            ?.refreshTranslationOverlay()
+            ?.refreshTranslationOverlay(forceOverlay)
     }
 
     /**

@@ -78,14 +78,28 @@ internal object LiveTranslationCache {
         }
     }
 
+    fun renderedPageFile(
+        context: Context,
+        chapterId: Long,
+        pageIndex: Int,
+    ): File = File(
+        context.cacheDir,
+        "$DIR/rendered/${CHAPTER_DIR_PREFIX}$chapterId/page_${pageIndex.coerceAtLeast(0).toString().padStart(4, '0')}.webp",
+    )
+
     fun clearChapter(context: Context, chapterId: Long) {
         val dir = File(context.cacheDir, DIR)
-        if (!dir.exists()) return
-        val prefix = "$CHAPTER_DIR_PREFIX$chapterId-"
-        dir.listFiles()?.forEach { file ->
-            if (file.name.startsWith(prefix)) {
-                file.delete()
+        if (dir.exists()) {
+            val prefix = "$CHAPTER_DIR_PREFIX$chapterId-"
+            dir.listFiles()?.forEach { file ->
+                if (file.name.startsWith(prefix)) {
+                    file.delete()
+                }
             }
+        }
+        val renderedDir = File(context.cacheDir, "$DIR/rendered/${CHAPTER_DIR_PREFIX}$chapterId")
+        if (renderedDir.exists()) {
+            renderedDir.deleteRecursively()
         }
     }
 }

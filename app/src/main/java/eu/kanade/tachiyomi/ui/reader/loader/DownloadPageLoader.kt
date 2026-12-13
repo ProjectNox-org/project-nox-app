@@ -45,12 +45,6 @@ internal class DownloadPageLoader(
             manga.title,
             source,
         )
-        val translations = translationManager.getChapterTranslation(
-            chapter.chapter.name,
-            chapter.chapter.scanlator,
-            manga.title,
-            source,
-        )
         val canEditTranslations = true
         val renderedPageLookup = translationManager.createRenderedPageLookup(
             chapterName = chapter.chapter.name,
@@ -58,10 +52,28 @@ internal class DownloadPageLoader(
             mangaTitle = manga.title,
             source = source,
         )
+        // Skip eager translations.json parsing when pages already have pre-rendered WebP images on disk.
+        val lazyTranslations: Map<String, PageTranslation> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            translationManager.getChapterTranslation(
+                chapter.chapter.name,
+                chapter.chapter.scanlator,
+                manga.title,
+                source,
+            )
+        }
         return if (chapterPath?.isFile == true) {
-            getPagesFromArchive(chapterPath, translations, canEditTranslations, renderedPageLookup)
+            getPagesFromArchive(
+                file = chapterPath,
+                canEditTranslations = canEditTranslations,
+                renderedPageLookup = renderedPageLookup,
+                translationLookup = { key -> lazyTranslations[key] },
+            )
         } else {
-            getPagesFromDirectory(translations, canEditTranslations, renderedPageLookup)
+            getPagesFromDirectory(
+                canEditTranslations = canEditTranslations,
+                renderedPageLookup = renderedPageLookup,
+                translationLookup = { key -> lazyTranslations[key] },
+            )
         }
     }
 
@@ -72,23 +84,24 @@ internal class DownloadPageLoader(
 
     private suspend fun getPagesFromArchive(
         file: UniFile,
-        translations: Map<String, PageTranslation>,
         canEditTranslations: Boolean,
         renderedPageLookup: (pageKey: String, pageIndex: Int) -> (() -> java.io.InputStream)?,
+        translationLookup: (pageKey: String) -> PageTranslation?,
     ): List<ReaderPage> {
         val loader = ArchivePageLoader(
             reader = file.archiveReader(context),
-            translations = translations,
+            translations = emptyMap(),
             editorFactory = if (canEditTranslations) ::createPageEditor else { _ -> null },
             renderedStreamFactory = renderedPageLookup,
+            translationLookup = translationLookup,
         ).also { archivePageLoader = it }
         return loader.getPages()
     }
 
     private fun getPagesFromDirectory(
-        translations: Map<String, PageTranslation>,
         canEditTranslations: Boolean,
         renderedPageLookup: (pageKey: String, pageIndex: Int) -> (() -> java.io.InputStream)?,
+        translationLookup: (pageKey: String) -> PageTranslation?,
     ): List<ReaderPage> {
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!)
         return pages.map { (fileName, page) ->
@@ -100,7 +113,12 @@ internal class DownloadPageLoader(
                 stream = { context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!! },
             ).apply {
                 pageKey = fileName
-                translation = translations[fileName]
+                translation = if (rendered != null) null else translationLookup(fileName)
+                lazyTranslationLoader = if (rendered != null) {
+                    { translationLookup(fileName) }
+                } else {
+                    null
+                }
                 translationEditor = if (canEditTranslations) createPageEditor(fileName) else null
                 translatedStream = rendered
                 renderedTranslationReady = rendered != null

@@ -1025,7 +1025,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 // Rebuilding the overlay while the dialog hierarchy was being dismissed
                 // could tear down the reader activity on some devices.
                 onResult(Result.success(Unit))
-                viewModelScope.launch { eventChannel.send(Event.RefreshTranslations(page)) }
+                viewModelScope.launch { eventChannel.send(Event.RefreshTranslations(page, forceOverlay = true)) }
             }.onFailure { error ->
                 onResult(Result.failure(error))
             }
@@ -1243,7 +1243,10 @@ class ReaderViewModel @JvmOverloads constructor(
 
     sealed interface Event {
         data object ReloadViewerChapters : Event
-        data class RefreshTranslations(val page: ReaderPage) : Event
+        data class RefreshTranslations(
+            val page: ReaderPage,
+            val forceOverlay: Boolean = false,
+        ) : Event
         data object PageChanged : Event
         data class SetOrientation(val orientation: Int) : Event
         data class SetCoverResult(val result: SetAsCoverResult) : Event

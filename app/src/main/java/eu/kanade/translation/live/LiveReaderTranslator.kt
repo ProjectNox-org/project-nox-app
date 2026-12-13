@@ -2,6 +2,8 @@ package eu.kanade.translation.live
 
 import android.app.ActivityManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.core.content.getSystemService
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.loader.ArchivePageLoader
@@ -9,9 +11,12 @@ import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.translation.TranslationManager
+import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.movedBy
+import eu.kanade.translation.model.normalizeTranslationText
+import eu.kanade.translation.presentation.TranslatedPageRenderer
 import eu.kanade.translation.recognizer.OcrEngineType
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.recognizer.online.PcServerConnection
@@ -190,6 +195,7 @@ class LiveReaderTranslator(
         private val incoming = ConcurrentHashMap<Int, List<Spill>>()
         private val sentBefore = HashMap<Int, MutableSet<Int>>()
         private var job: Job? = null
+        private var saveJob: Job? = null
         private var waitSkipped = false
 
         val isRunning: Boolean
@@ -211,6 +217,11 @@ class LiveReaderTranslator(
                     results[idx] = cached
                     own[idx] = cached
                     pages[idx].translation = cached
+                    val renderedFile = LiveTranslationCache.renderedPageFile(context, chapterId, idx)
+                    if (renderedFile.isFile && renderedFile.length() > 0L) {
+                        pages[idx].translatedStream = { renderedFile.inputStream() }
+                        pages[idx].renderedTranslationReady = true
+                    }
                 }
             }
 
@@ -373,7 +384,7 @@ class LiveReaderTranslator(
                                 for (idx in updatedIndices) {
                                     results[idx]?.let { show(pages[idx], it) }
                                 }
-                                save(cacheFile)
+                                scheduleSave(cacheFile)
 
                                 val refineId = translated.result.refineId
                                 val kept = keepRefineFile
@@ -415,6 +426,8 @@ class LiveReaderTranslator(
 
             workers.forEach { it.join() }
             refineJobs.forEach { it.join() }
+            saveJob?.cancel()
+            save(cacheFile)
         }
 
         private suspend fun refine(
@@ -474,8 +487,8 @@ class LiveReaderTranslator(
                         }
                     }
                 }
-                for ((idx, tr) in updated) show(pages[idx], tr)
-                save(cacheFile)
+                for ((idx, tr) in updated) show(pages[idx], tr, overwriteRendered = true)
+                scheduleSave(cacheFile)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -601,10 +614,89 @@ class LiveReaderTranslator(
             }
         }
 
-        private suspend fun show(page: ReaderPage, translation: PageTranslation) {
+        private suspend fun show(
+            page: ReaderPage,
+            translation: PageTranslation,
+            overwriteRendered: Boolean = false,
+        ) {
+            val hasRenderable = page.stream != null && translation.blocks.any {
+                normalizeTranslationText(it.translation).isNotEmpty() ||
+                    (it.eraseOnly && !it.aotPatchBase64.isNullOrBlank())
+            }
+            if (hasRenderable) {
+                val renderedFile = rasterizeLivePage(page, translation, overwriteRendered)
+                if (renderedFile != null) {
+                    page.translatedStream = { renderedFile.inputStream() }
+                    page.renderedTranslationReady = true
+                }
+            }
             withContext(Dispatchers.Main) {
                 page.translation = translation
                 onPageTranslated(page)
+            }
+        }
+
+        private suspend fun rasterizeLivePage(
+            page: ReaderPage,
+            translation: PageTranslation,
+            overwrite: Boolean,
+        ): File? {
+            val streamFn = page.stream ?: return null
+            val target = LiveTranslationCache.renderedPageFile(context, chapterId, page.index)
+            if (!overwrite && target.isFile && target.length() > 0L) {
+                return target
+            }
+            val options = TranslatedPageRenderer.RenderOptions(
+                font = TranslationFont.fromPreferenceValue(preferences.translationFont().get()),
+                fontPerBalloonType = runCatching { preferences.fontPerBalloonType().get() }.getOrDefault(true),
+                contourFitting = runCatching { preferences.balloonContourFitting().get() }.getOrDefault(true),
+                blendLettering = runCatching { preferences.blendLetteringIntoArt().get() }.getOrDefault(false),
+            )
+            val result = withContext(Dispatchers.Default) {
+                TranslatedPageRenderer.renderPage(
+                    context = context,
+                    openSourceStream = streamFn,
+                    page = translation,
+                    options = options,
+                )
+            } ?: return null
+            return try {
+                withContext(Dispatchers.IO) {
+                    target.parentFile?.mkdirs()
+                    val tmp = File(target.parentFile, "${target.name}.tmp")
+                    @Suppress("DEPRECATION")
+                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        Bitmap.CompressFormat.WEBP
+                    }
+                    tmp.outputStream().use { out ->
+                        if (!result.bitmap.compress(format, LIVE_WEBP_QUALITY, out)) {
+                            tmp.delete()
+                            return@withContext null
+                        }
+                    }
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        if (!tmp.renameTo(target)) {
+                            tmp.delete()
+                            return@withContext null
+                        }
+                    }
+                    target
+                }
+            } finally {
+                result.bitmap.recycle()
+            }
+        }
+
+        private fun scheduleSave(cacheFile: File) {
+            synchronized(fileLock) {
+                saveJob?.cancel()
+                saveJob = scope.launch(Dispatchers.IO) {
+                    delay(SAVE_DEBOUNCE_MS)
+                    save(cacheFile)
+                }
             }
         }
 
@@ -638,7 +730,9 @@ class LiveReaderTranslator(
         const val PAGES_BEHIND_DEFAULT = 3
         const val PAGES_AHEAD_LOW_RAM = 4
         const val PAGES_BEHIND_LOW_RAM = 2
-        const val NEIGHBOUR_WAIT_MS = 4_000L
+        const val NEIGHBOUR_WAIT_MS = 250L
+        const val SAVE_DEBOUNCE_MS = 1_500L
+        private const val LIVE_WEBP_QUALITY = 86
         const val REFINE_KEEP_BEHIND = 5
         const val CONTEXT_PAGES = 3
         const val CONTEXT_LINES = 24

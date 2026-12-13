@@ -56,6 +56,7 @@ class PagerPageHolder(
     // TachiyomiAT
     private var showTranslations = true
     private var translationsView: PagerTranslationsView? = null
+    private val reusableTranslationCoord = PointF()
 
     /**
      * Item that identifies this view. Needed by the adapter to not recreate views.
@@ -332,6 +333,9 @@ class PagerPageHolder(
     fun openTranslationBlockEditorAt(viewX: Float, viewY: Float): Boolean {
         if (!showTranslations || page.translationEditor == null) return false
         val pos = manualTranslationPosition(viewX, viewY) ?: return false
+        if (page.translation == null) {
+            page.translation = page.lazyTranslationLoader?.invoke()
+        }
         if (translationsView == null && page.translation != null) {
             addTranslationsView(force = true)
         }
@@ -369,11 +373,20 @@ class PagerPageHolder(
         addView(translationsView, MATCH_PARENT, MATCH_PARENT)
     }
 
-    fun refreshTranslationOverlay() {
+    fun refreshTranslationOverlay(forceOverlay: Boolean = false) {
+        if (!forceOverlay && page.renderedTranslationReady && page.translatedStream != null) {
+            removeView(translationsView)
+            translationsView = null
+            scope.launch { setImage() }
+            return
+        }
         if (page.renderedTranslationReady) {
             page.translatedStream = null
             page.renderedTranslationReady = false
             scope.launch { setImage() }
+        }
+        if (page.translation == null) {
+            page.translation = page.lazyTranslationLoader?.invoke()
         }
         if (translationsView == null) {
             addTranslationsView(force = true)
@@ -386,12 +399,18 @@ class PagerPageHolder(
 
     // TachiyomiAT
     private fun updateTranslationCoords(vi: SubsamplingScaleImageView) {
-        if (page.translation == null) return
-        val coords = vi.sourceToViewCoord(0f, 0f)
+        if (page.translation == null || (page.renderedTranslationReady && showTranslations)) return
+        val coords = vi.sourceToViewCoord(0f, 0f, reusableTranslationCoord)
         if (coords != null) {
-            translationsView?.viewTLState?.value = coords
+            val prev = translationsView?.viewTLState?.value
+            if (prev == null || kotlin.math.abs(prev.x - coords.x) > 0.5f || kotlin.math.abs(prev.y - coords.y) > 0.5f) {
+                translationsView?.viewTLState?.value = PointF(coords.x, coords.y)
+            }
         }
-        translationsView?.scaleState?.value = vi.scale
+        val curScale = vi.scale
+        if (translationsView?.scaleState?.value != curScale) {
+            translationsView?.scaleState?.value = curScale
+        }
     }
 
     private fun showErrorLayout(error: Throwable?): ReaderErrorBinding {

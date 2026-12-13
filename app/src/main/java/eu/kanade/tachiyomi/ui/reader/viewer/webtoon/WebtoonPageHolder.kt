@@ -82,7 +82,7 @@ class WebtoonPageHolder(
             showTranslationsJob = readerPreferences.showTranslations.changes().onEach {
                 val changed = showTranslations != it
                 showTranslations = it
-                val currentPage = page
+                val currentPage = this@WebtoonPageHolder.page
                 if (changed && currentPage?.translatedStream != null) {
                     clearTranslationsView()
                     setImage(currentPage)
@@ -109,18 +109,29 @@ class WebtoonPageHolder(
         val currentPage = page ?: return false
         if (!showTranslations || currentPage.translationEditor == null) return false
         val pos = manualTranslationPosition(viewX, viewY) ?: return false
+        if (currentPage.translation == null) {
+            currentPage.translation = currentPage.lazyTranslationLoader?.invoke()
+        }
         if (translationsView == null && currentPage.translation != null) {
             addTranslationsView(currentPage, force = true)
         }
         return translationsView?.openBlockEditorAt(pos.x, pos.y) == true
     }
 
-    fun refreshTranslationOverlay() {
+    fun refreshTranslationOverlay(forceOverlay: Boolean = false) {
         val currentPage = page ?: return
+        if (!forceOverlay && currentPage.renderedTranslationReady && currentPage.translatedStream != null) {
+            clearTranslationsView()
+            scope.launch { setImage(currentPage) }
+            return
+        }
         if (currentPage.renderedTranslationReady) {
             currentPage.translatedStream = null
             currentPage.renderedTranslationReady = false
             scope.launch { setImage(currentPage) }
+        }
+        if (currentPage.translation == null) {
+            currentPage.translation = currentPage.lazyTranslationLoader?.invoke()
         }
         if (translationsView == null) {
             addTranslationsView(currentPage, force = true)

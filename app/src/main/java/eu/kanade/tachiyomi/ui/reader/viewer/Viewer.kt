@@ -26,8 +26,8 @@ interface Viewer {
      */
     fun setChapters(chapters: ViewerChapters)
 
-    /** Refreshes only the translation overlay after an in-reader edit. */
-    fun refreshTranslations(page: ReaderPage) {}
+    /** Refreshes translation display or overlay after live rasterization or an in-reader edit. */
+    fun refreshTranslations(page: ReaderPage, forceOverlay: Boolean = false) {}
 
     /**
      * Tells this viewer to move to the given [page].

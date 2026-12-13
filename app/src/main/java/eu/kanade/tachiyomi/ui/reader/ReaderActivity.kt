@@ -243,7 +243,7 @@ class ReaderActivity : BaseActivity() {
                     }
                     is ReaderViewModel.Event.RefreshTranslations -> {
                         runCatching {
-                            viewModel.state.value.viewer?.refreshTranslations(event.page)
+                            viewModel.state.value.viewer?.refreshTranslations(event.page, event.forceOverlay)
                         }.onFailure { error ->
                             logcat(LogPriority.ERROR, error)
                         }

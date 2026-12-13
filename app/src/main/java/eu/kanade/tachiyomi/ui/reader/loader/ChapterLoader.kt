@@ -98,9 +98,44 @@ class ChapterLoader(
                 downloadProvider,
             )
             source is LocalSource -> source.getFormat(chapter.chapter).let { format ->
+                val translationManager = Injekt.get<eu.kanade.translation.TranslationManager>()
+                val renderedLookup = translationManager.createRenderedPageLookup(
+                    chapterName = dbChapter.name,
+                    chapterScanlator = dbChapter.scanlator,
+                    mangaTitle = manga.title,
+                    source = source,
+                )
+                val lazyTranslations by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+                    translationManager.getChapterTranslation(
+                        chapterName = dbChapter.name,
+                        scanlator = dbChapter.scanlator,
+                        title = manga.title,
+                        source = source,
+                    )
+                }
+                val editorFactory: (String) -> eu.kanade.translation.model.TranslationPageEditor? = { key ->
+                    translationManager.createPageEditor(
+                        chapterName = dbChapter.name,
+                        scanlator = dbChapter.scanlator,
+                        mangaTitle = manga.title,
+                        source = source,
+                        pageKey = key,
+                    )
+                }
                 when (format) {
-                    is Format.Directory -> DirectoryPageLoader(format.file)
-                    is Format.Archive -> ArchivePageLoader(format.file.archiveReader(context), emptyMap())
+                    is Format.Directory -> DirectoryPageLoader(
+                        file = format.file,
+                        renderedStreamFactory = renderedLookup,
+                        translationLookup = { key -> lazyTranslations[key] },
+                        editorFactory = editorFactory,
+                    )
+                    is Format.Archive -> ArchivePageLoader(
+                        reader = format.file.archiveReader(context),
+                        translations = emptyMap(),
+                        editorFactory = editorFactory,
+                        renderedStreamFactory = renderedLookup,
+                        translationLookup = { key -> lazyTranslations[key] },
+                    )
                     is Format.Epub -> EpubPageLoader(format.file.epubReader(context))
                     is Format.Pdf -> PdfPageLoader(context, format.file)
                 }
