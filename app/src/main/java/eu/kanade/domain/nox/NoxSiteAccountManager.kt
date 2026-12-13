@@ -26,7 +26,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.CacheControl
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -86,6 +90,7 @@ class NoxSiteAccountManager(
 ) {
     private val vault = NoxSiteVault(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val apiClient: OkHttpClient by lazy { buildNoxApiClient(networkHelper.client) }
     private val refreshMutex = Mutex()
     private val syncQueueMutex = Mutex()
     private val telemetryMutex = Mutex()
@@ -674,9 +679,11 @@ class NoxSiteAccountManager(
         }
         _session.value = null
         syncHostSessionFlags(null)
+        _ranking.value = null
         _history.value = emptyList()
         _achievements.value = null
         _sessionsList.value = emptyList()
+        mangaSyncMap.clear()
         _deviceAuthState.value = NoxDeviceAuthState.Idle
         setAdultCatalogConfig(enabled = false, mode = "normal")
     }
@@ -1542,12 +1549,12 @@ class NoxSiteAccountManager(
         }
 
         val req = buildRequest(url, method, jsonBody, tokenToUse)
-        val firstResp = networkHelper.client.newCall(req).await()
+        val firstResp = apiClient.newCall(req).await()
         if (authenticated && firstResp.code == 401 && tokenToUse != null) {
             firstResp.close()
             val newToken =
-                refreshAccessToken(failedToken = tokenToUse) ?: return networkHelper.client.newCall(req).await()
-            return networkHelper.client.newCall(buildRequest(url, method, jsonBody, newToken)).await()
+                refreshAccessToken(failedToken = tokenToUse) ?: return apiClient.newCall(req).await()
+            return apiClient.newCall(buildRequest(url, method, jsonBody, newToken)).await()
         }
         return firstResp
     }
@@ -1557,6 +1564,8 @@ class NoxSiteAccountManager(
             .url(url)
             .cacheControl(CacheControl.FORCE_NETWORK)
             .header("Accept", "application/json")
+            .removeHeader("Origin")
+            .removeHeader("Referer")
         if (!token.isNullOrBlank()) {
             builder.header("Authorization", "Bearer $token")
         }
@@ -1595,7 +1604,7 @@ class NoxSiteAccountManager(
         if (refresh.isBlank()) return@withLock null
 
         val resp = runCatching {
-            networkHelper.client.newCall(
+            apiClient.newCall(
                 buildRequest(
                     url = "${ProjectNoxConstants.OFFICIAL_SITE_URL}/api/mihon/v1/auth/refresh",
                     method = "POST",
@@ -1664,5 +1673,48 @@ class NoxSiteAccountManager(
         private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private val UUID_FIND_REGEX =
             Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+        private const val MIHON_API_PREFIX = "/api/mihon/"
+
+        internal fun isSiteSessionCookieName(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return lower == "nox-auth-token" ||
+                lower.startsWith("nox-auth-token.") ||
+                (lower.startsWith("sb-") && lower.contains("-auth-token"))
+        }
+
+        internal fun buildNoxApiClient(baseClient: OkHttpClient): OkHttpClient {
+            val delegateJar = baseClient.cookieJar
+            val filteredJar = object : CookieJar {
+                override fun loadForRequest(url: HttpUrl): List<Cookie> {
+                    val cookies = delegateJar.loadForRequest(url)
+                    return if (url.encodedPath.startsWith(MIHON_API_PREFIX)) {
+                        cookies.filterNot { isSiteSessionCookieName(it.name) }
+                    } else {
+                        cookies
+                    }
+                }
+
+                override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                    if (!url.encodedPath.startsWith(MIHON_API_PREFIX)) {
+                        delegateJar.saveFromResponse(url, cookies)
+                    }
+                }
+            }
+            return baseClient.newBuilder()
+                .cookieJar(filteredJar)
+                .addInterceptor { chain ->
+                    val orig = chain.request()
+                    if (orig.url.encodedPath.startsWith(MIHON_API_PREFIX)) {
+                        val cleaned = orig.newBuilder()
+                            .removeHeader("Origin")
+                            .removeHeader("Referer")
+                            .build()
+                        chain.proceed(cleaned)
+                    } else {
+                        chain.proceed(orig)
+                    }
+                }
+                .build()
+        }
     }
 }

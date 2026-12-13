@@ -1,0 +1,190 @@
+package eu.kanade.domain.nox
+
+import eu.kanade.tachiyomi.data.backup.restore.restorers.BackupPreferenceSanitizer
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+class Phase3ProfileAndSiteAuthUnitTest {
+
+    private class InMemoryCookieJar(initial: List<Cookie> = emptyList()) : CookieJar {
+        val stored = initial.toMutableList()
+        override fun loadForRequest(url: HttpUrl): List<Cookie> = stored.filter { it.matches(url) }
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            stored += cookies
+        }
+    }
+
+    @Test
+    fun isSiteSessionCookieNameMatchesSupabaseAndNoxAuthCookiesOnly() {
+        assertTrue(NoxSiteAccountManager.isSiteSessionCookieName("nox-auth-token"))
+        assertTrue(NoxSiteAccountManager.isSiteSessionCookieName("NOX-AUTH-TOKEN.0"))
+        assertTrue(NoxSiteAccountManager.isSiteSessionCookieName("sb-xyz123-auth-token"))
+        assertTrue(NoxSiteAccountManager.isSiteSessionCookieName("sb-xyz123-auth-token.1"))
+        assertFalse(NoxSiteAccountManager.isSiteSessionCookieName("cf_clearance"))
+        assertFalse(NoxSiteAccountManager.isSiteSessionCookieName("session_prefs"))
+    }
+
+    @Test
+    fun buildNoxApiClientStripsAuthCookiesAndOriginRefererOnMihonApiOnly() {
+        val capturedWireHeaders = CopyOnWriteArrayList<Map<String, String>>()
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val serverThread = thread(isDaemon = true) {
+            repeat(2) {
+                runCatching {
+                    server.accept().use { sock ->
+                        val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                        val hdrs = HashMap<String, String>()
+                        reader.readLine() // request line
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val idx = line.indexOf(':')
+                            if (idx > 0) {
+                                hdrs[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                            }
+                        }
+                        capturedWireHeaders += hdrs
+                        val out = sock.getOutputStream()
+                        out.write(
+                            (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Length: 2\r\n" +
+                                    "Set-Cookie: nox-auth-token=polluted; Path=/\r\n" +
+                                    "Connection: close\r\n\r\n{}"
+                                ).toByteArray(),
+                        )
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        try {
+            val host = "127.0.0.1"
+            val cookies = listOf(
+                Cookie.Builder().domain(host).path("/").name("nox-auth-token").value("secret-jwt").build(),
+                Cookie.Builder().domain(host).path("/").name("sb-prod-auth-token.0").value("chunk0").build(),
+                Cookie.Builder().domain(host).path("/").name("cf_clearance").value("keep-me").build(),
+            )
+            val rawJar = InMemoryCookieJar(cookies)
+            val baseClient = OkHttpClient.Builder().cookieJar(rawJar).build()
+            val apiClient = NoxSiteAccountManager.buildNoxApiClient(baseClient)
+
+            apiClient.newCall(
+                Request.Builder()
+                    .url("http://$host:$port/api/mihon/v1/auth/login")
+                    .header("Origin", "https://evil.example")
+                    .header("Referer", "https://projectnox.org/")
+                    .post("{}".toRequestBody("application/json".toMediaType()))
+                    .build(),
+            ).execute().close()
+
+            // Set-Cookie from /api/mihon/* must not pollute base jar
+            assertEquals(3, rawJar.stored.size)
+
+            apiClient.newCall(
+                Request.Builder()
+                    .url("http://$host:$port/obra/solo")
+                    .get()
+                    .build(),
+            ).execute().close()
+
+            serverThread.join(2_000)
+            assertEquals(2, capturedWireHeaders.size)
+
+            val apiHdrs = capturedWireHeaders[0]
+            assertNull(apiHdrs["origin"])
+            assertNull(apiHdrs["referer"])
+            assertEquals("cf_clearance=keep-me", apiHdrs["cookie"])
+
+            val webHdrs = capturedWireHeaders[1]
+            assertTrue(webHdrs["cookie"]?.contains("nox-auth-token=secret-jwt") == true)
+        } finally {
+            runCatching { server.close() }
+        }
+    }
+
+    @Test
+    fun liveContractSiteLoginDoesNotReturn403OrigemInvalidaWhenCookieJarHasAuthCookie() {
+        val rawJar = InMemoryCookieJar(
+            listOf(
+                Cookie.Builder()
+                    .domain("projectnox.org")
+                    .path("/")
+                    .name("nox-auth-token")
+                    .value("stale.webview.token")
+                    .build(),
+            ),
+        )
+        val rawClient = OkHttpClient.Builder().cookieJar(rawJar).build()
+        val apiClient = NoxSiteAccountManager.buildNoxApiClient(rawClient)
+        val media = "application/json; charset=utf-8".toMediaType()
+
+        // Raw client with cookie reproduces 403 Origem inválida on live projectnox.org
+        rawClient.newCall(
+            Request.Builder()
+                .url("https://projectnox.org/api/mihon/v1/auth/login")
+                .header("Accept", "application/json")
+                .post("{}".toRequestBody(media))
+                .build(),
+        ).execute().use { rawResp ->
+            assertEquals(403, rawResp.code)
+        }
+
+        // Hardened apiClient bypasses cookie-CSRF conflict legitimately (returns 400 invalid_request, NOT 403)
+        apiClient.newCall(
+            Request.Builder()
+                .url("https://projectnox.org/api/mihon/v1/auth/login")
+                .header("Accept", "application/json")
+                .post("{}".toRequestBody(media))
+                .build(),
+        ).execute().use { cleanResp ->
+            assertNotEquals(403, cleanResp.code)
+            assertEquals(400, cleanResp.code)
+        }
+    }
+
+    @Test
+    fun backupSanitizerProtectsLocalProfileAndVaultFromForeignBackups() {
+        val foreignDecisionProfile = BackupPreferenceSanitizer.evaluate(
+            key = "nox_showcase_profile_v1",
+            value = "{\"displayName\":\"Other\"}",
+            origin = BackupPreferenceSanitizer.Origin.FOREIGN_OR_LEGACY,
+            existingLocalValue = "{\"displayName\":\"Owner\"}",
+        )
+        assertTrue(foreignDecisionProfile is BackupPreferenceSanitizer.Decision.Reject)
+
+        val foreignDecisionXp = BackupPreferenceSanitizer.evaluate(
+            key = "nox_gamification_state_v1",
+            value = "{\"xp\":0}",
+            origin = BackupPreferenceSanitizer.Origin.FOREIGN_OR_LEGACY,
+            existingLocalValue = "{\"xp\":500}",
+        )
+        assertTrue(foreignDecisionXp is BackupPreferenceSanitizer.Decision.Reject)
+
+        val vaultDecision = BackupPreferenceSanitizer.evaluate(
+            key = "__PRIVATE_nox_app_site_vault_v1",
+            value = "leaked",
+            origin = BackupPreferenceSanitizer.Origin.PROJECT_NOX,
+            existingLocalValue = null,
+        )
+        assertTrue(vaultDecision is BackupPreferenceSanitizer.Decision.Reject)
+    }
+}

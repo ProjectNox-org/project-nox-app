@@ -20,12 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import eu.kanade.domain.gamification.NoxGamificationManager
 import eu.kanade.tachiyomi.ui.profile.NoxShowcaseScreen
 import tachiyomi.i18n.MR
@@ -49,12 +52,25 @@ fun NoxProfileAvatarButton(
     }
     val profileState = gamificationManager?.profile?.collectAsState()
     val profile = profileState?.value
+    val context = LocalContext.current
     val avatarFile = remember(profile?.avatarPath, profile?.showAvatar) {
         val path = profile?.avatarPath.orEmpty()
         if (profile?.showAvatar == true && path.isNotBlank()) {
             File(path).takeIf { it.exists() && it.length() > 0L }
         } else {
             null
+        }
+    }
+    val avatarStamp = avatarFile?.lastModified() ?: 0L
+    val avatarRequest = remember(avatarFile?.absolutePath, avatarStamp, context) {
+        avatarFile?.let { file ->
+            val key = "lib_avatar_${file.absolutePath}_$avatarStamp"
+            ImageRequest.Builder(context)
+                .data(file)
+                .memoryCacheKey(key)
+                .diskCacheKey(key)
+                .crossfade(false)
+                .build()
         }
     }
     val initial = remember(profile?.displayName) {
@@ -78,9 +94,9 @@ fun NoxProfileAvatarButton(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                avatarFile != null -> {
+                avatarRequest != null -> {
                     AsyncImage(
-                        model = avatarFile,
+                        model = avatarRequest,
                         contentDescription = stringResource(MR.strings.label_showcase),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

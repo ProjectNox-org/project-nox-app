@@ -63,6 +63,7 @@ object BackupPreferenceSanitizer {
         "nox_api_credential_profiles_v1",
         "mymemory_contact_email",
         "pref_telegram_bot_token",
+        "__PRIVATE_nox_app_site_vault_v1",
     )
 
     private val foreignQuarantinedKeys = setOf(
@@ -124,6 +125,8 @@ object BackupPreferenceSanitizer {
         "pref_custom_background_gif_path",
         "pref_custom_background_png_path",
         "pref_custom_accent_hex",
+        "nox_showcase_profile_v1",
+        "nox_gamification_state_v1",
     )
 
     private val foreignQuarantinedPrefixes = listOf(
@@ -159,6 +162,9 @@ object BackupPreferenceSanitizer {
     ): Decision {
         if (key == SCHEMA_ORIGIN_KEY || key == SCHEMA_VERSION_KEY || key.startsWith("__APP_STATE_")) {
             return Decision.Reject("internal schema or app-state marker")
+        }
+        if (key == "__PRIVATE_nox_app_site_vault_v1") {
+            return Decision.Reject("hardware-bound site account vault")
         }
 
         // Never overwrite non-blank local credentials/secrets with empty values from a backup.

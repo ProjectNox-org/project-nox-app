@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import coil3.compose.AsyncImage
 import eu.kanade.domain.nox.NoxDeviceAuthState
 import eu.kanade.domain.nox.NoxSiteAccountManager
 import eu.kanade.domain.nox.ProjectNoxConstants
@@ -93,7 +94,7 @@ fun NoxShowcaseCloudSection(
     val cardColor = if (isDark) Color(0xFF140D26) else Color(0xFFF5F0FF)
     val inkPrimary = if (isDark) Color.White else Color(0xFF1E1038)
     val inkSecondary = if (isDark) Color(0xFFD8B4FE) else Color(0xFF5B21B6)
-    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("pt-BR")) }
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
     LaunchedEffect(Unit) {
         if (session != null) {
@@ -134,20 +135,20 @@ fun NoxShowcaseCloudSection(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_nox_large),
-                        contentDescription = "Project Nox",
+                        contentDescription = stringResource(MR.strings.nox_cloud_account_title),
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(10.dp)),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Conta Oficial Project Nox",
+                            text = stringResource(MR.strings.nox_cloud_account_title),
                             color = inkPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                         )
                         Text(
-                            text = "Conecte para sincronizar histórico, catálogo +18 e ganhar XP real",
+                            text = stringResource(MR.strings.nox_cloud_account_desc),
                             color = inkSecondary,
                             fontSize = 11.sp,
                             maxLines = 2,
@@ -161,9 +162,54 @@ fun NoxShowcaseCloudSection(
                 ) {
                     Icon(Icons.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Entrar na minha conta Project Nox", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(MR.strings.nox_cloud_sign_in_cta), fontWeight = FontWeight.SemiBold)
                 }
             } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val siteAvatarUrl = s.avatarUrl.takeIf { it.isNotBlank() }
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = CloudPurple.copy(alpha = 0.20f),
+                        border = BorderStroke(1.dp, CloudPurple.copy(alpha = 0.55f)),
+                    ) {
+                        if (siteAvatarUrl != null) {
+                            AsyncImage(
+                                model = siteAvatarUrl,
+                                contentDescription = s.displayName.ifBlank { s.username },
+                                modifier = Modifier.clip(CircleShape),
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_nox_large),
+                                contentDescription = s.displayName.ifBlank { s.username },
+                                modifier = Modifier.clip(CircleShape),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = s.displayName.ifBlank { s.username },
+                            color = inkPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val titleSuffix = s.equippedTitle.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                        Text(
+                            text = "@${s.username}$titleSuffix",
+                            color = inkSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -171,7 +217,7 @@ fun NoxShowcaseCloudSection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Progresso na Conta Project Nox",
+                            text = stringResource(MR.strings.nox_cloud_progress_title),
                             color = inkSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -184,7 +230,11 @@ fun NoxShowcaseCloudSection(
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val rankTxt = if (s.rankPosition > 0) "Ranking #${s.rankPosition}" else stringResource(MR.strings.showcase_ranking_active)
+                        val rankTxt = if (s.rankPosition > 0) {
+                            stringResource(MR.strings.nox_cloud_rank_number, s.rankPosition)
+                        } else {
+                            stringResource(MR.strings.showcase_ranking_active)
+                        }
                         Surface(
                             color = goldColor.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(8.dp),
@@ -197,16 +247,21 @@ fun NoxShowcaseCloudSection(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
+                        val syncedToast = stringResource(MR.strings.nox_cloud_synced_toast)
                         IconButton(
                             onClick = {
                                 scope.launch {
                                     manager.flushOfflineQueue()
                                     manager.refreshProfile()
-                                    context.toast("Conta Project Nox sincronizada!")
+                                    context.toast(syncedToast)
                                 }
                             },
                         ) {
-                            Icon(Icons.Outlined.Sync, contentDescription = "Sincronizar", tint = inkSecondary)
+                            Icon(
+                                Icons.Outlined.Sync,
+                                contentDescription = stringResource(MR.strings.nox_cloud_sync_cd),
+                                tint = inkSecondary,
+                            )
                         }
                     }
                 }
@@ -227,16 +282,25 @@ fun NoxShowcaseCloudSection(
                 ) {
                     Text(
                         text = if (s.xpEligible) {
-                            "Cota antifraude: ${s.hourlyUsed}/${s.hourlyLimit} cap/h · ${s.dailyUsed}/${s.dailyLimit} cap/dia"
+                            stringResource(
+                                MR.strings.nox_cloud_antifraud_quota,
+                                s.hourlyUsed,
+                                s.hourlyLimit,
+                                s.dailyUsed,
+                                s.dailyLimit,
+                            )
                         } else {
-                            "XP pausado: ${s.xpReason.ifBlank { "indisponível" }}"
+                            stringResource(
+                                MR.strings.nox_cloud_xp_paused,
+                                s.xpReason.ifBlank { stringResource(MR.strings.nox_cloud_xp_unavailable) },
+                            )
                         },
                         color = inkSecondary,
                         fontSize = 11.sp,
                     )
                     if (pendingSync > 0) {
                         Text(
-                            text = "Fila offline: $pendingSync",
+                            text = stringResource(MR.strings.nox_cloud_offline_queue, pendingSync),
                             color = goldColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -260,7 +324,7 @@ fun NoxShowcaseCloudSection(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Ranking", color = inkPrimary, fontSize = 12.sp, maxLines = 1)
+                        Text(stringResource(MR.strings.nox_cloud_ranking_btn), color = inkPrimary, fontSize = 12.sp, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
@@ -277,7 +341,7 @@ fun NoxShowcaseCloudSection(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Sessões", color = inkPrimary, fontSize = 12.sp, maxLines = 1)
+                        Text(stringResource(MR.strings.nox_cloud_sessions_btn), color = inkPrimary, fontSize = 12.sp, maxLines = 1)
                     }
                 }
 
@@ -299,13 +363,14 @@ fun NoxShowcaseCloudSection(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Ver perfil no site", color = inkSecondary, fontSize = 12.sp)
+                        Text(stringResource(MR.strings.nox_cloud_view_site_profile), color = inkSecondary, fontSize = 12.sp)
                     }
+                    val disconnectedToast = stringResource(MR.strings.nox_cloud_disconnected_toast)
                     TextButton(
                         onClick = {
                             scope.launch {
                                 manager.logout()
-                                context.toast("Desconectado do Project Nox.")
+                                context.toast(disconnectedToast)
                             }
                         },
                     ) {
@@ -317,7 +382,7 @@ fun NoxShowcaseCloudSection(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            "Desconectar",
+                            stringResource(MR.strings.nox_cloud_disconnect),
                             color = if (isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
                             fontSize = 12.sp,
                         )
@@ -353,17 +418,18 @@ fun NoxShowcaseCloudSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = CloudPurple)
-                    Text("Dispositivos conectados (${devices.size})")
+                    Text(stringResource(MR.strings.nox_cloud_devices_title, devices.size))
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (devices.isEmpty()) {
                         Text(
-                            text = "Nenhuma sessão ativa encontrada ou carregando...",
+                            text = stringResource(MR.strings.nox_cloud_devices_empty),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     } else {
+                        val revokedToast = stringResource(MR.strings.nox_cloud_session_revoked)
                         devices.take(8).forEach { dev ->
                             val cleanDevName = dev.deviceName
                                 .replace(Regex("^unknown\\s+", RegexOption.IGNORE_CASE), "")
@@ -381,14 +447,22 @@ fun NoxShowcaseCloudSection(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = if (dev.isCurrent) "$cleanDevName · Este aparelho" else cleanDevName,
+                                            text = if (dev.isCurrent) {
+                                                stringResource(MR.strings.nox_cloud_device_current, cleanDevName)
+                                            } else {
+                                                cleanDevName
+                                            },
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 13.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${dev.clientKind} · ${dev.scopes.size} permissões",
+                                            text = stringResource(
+                                                MR.strings.nox_cloud_device_scopes,
+                                                dev.clientKind,
+                                                dev.scopes.size,
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                         )
                                     }
@@ -396,11 +470,11 @@ fun NoxShowcaseCloudSection(
                                         onClick = {
                                             scope.launch {
                                                 val ok = manager.revokeRemoteSession(dev.id)
-                                                if (ok) context.toast("Sessão encerrada.")
+                                                if (ok) context.toast(revokedToast)
                                             }
                                         },
                                     ) {
-                                        Text("Revogar", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                        Text(stringResource(MR.strings.nox_cloud_revoke), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                                     }
                                 }
                             }

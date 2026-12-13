@@ -923,21 +923,26 @@ fun NoxDeviceAuthDialog(
         }.getOrNull()
     }
 
+    val enterIdError = stringResource(MR.strings.nox_auth_enter_identifier)
+    val enterPassError = stringResource(MR.strings.nox_auth_enter_password)
+    val enter2faError = stringResource(MR.strings.nox_auth_enter_2fa)
+    val recoverEnterIdError = stringResource(MR.strings.nox_auth_recover_enter_id)
+
     fun submitLogin() {
         if (isLoading) return
         val cleanId = identifier.trim()
         if (cleanId.isEmpty()) {
-            errorMessage = "Informe seu e-mail ou @usuário."
+            errorMessage = enterIdError
             infoMessage = null
             return
         }
         if (password.isEmpty()) {
-            errorMessage = "Informe sua senha."
+            errorMessage = enterPassError
             infoMessage = null
             return
         }
         if (requiresTwoFactor && totpCode.isBlank()) {
-            errorMessage = "Informe o código 2FA para continuar."
+            errorMessage = enter2faError
             infoMessage = null
             return
         }
@@ -950,7 +955,7 @@ fun NoxDeviceAuthDialog(
             isLoading = false
             when (result) {
                 is NoxDirectLoginResult.Success -> {
-                    context.toast("Bem-vindo, ${result.displayName}!")
+                    context.toast(context.getString(MR.strings.nox_auth_welcome.resourceId, result.displayName))
                     onLoginSuccess(result.displayName)
                 }
                 is NoxDirectLoginResult.RequiresTwoFactor -> {
@@ -988,7 +993,7 @@ fun NoxDeviceAuthDialog(
                         maxLines = 1,
                     )
                     Text(
-                        text = "Entre com e-mail ou @usuário",
+                        text = stringResource(MR.strings.nox_auth_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -1095,7 +1100,7 @@ fun NoxDeviceAuthDialog(
                             if (clean.isEmpty()) {
                                 showWebRecoverLink = true
                                 infoMessage = null
-                                errorMessage = "Informe seu e-mail ou @usuário acima para recuperar a senha."
+                                errorMessage = recoverEnterIdError
                                 return@TextButton
                             }
                             isLoading = true
@@ -1113,7 +1118,7 @@ fun NoxDeviceAuthDialog(
                             }
                         },
                     ) {
-                        Text("Esqueci minha senha", fontSize = 12.sp)
+                        Text(stringResource(MR.strings.nox_auth_forgot_password), fontSize = 12.sp)
                     }
 
                     if (showWebRecoverLink) {
@@ -1130,7 +1135,7 @@ fun NoxDeviceAuthDialog(
                                 }
                             },
                         ) {
-                            Text("Abrir site", fontSize = 12.sp)
+                            Text(stringResource(MR.strings.nox_auth_open_site), fontSize = 12.sp)
                         }
                     }
                 }
@@ -1148,7 +1153,7 @@ fun NoxDeviceAuthDialog(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                Text("Entrar")
+                Text(stringResource(MR.strings.nox_auth_sign_in))
             }
         },
         dismissButton = {
@@ -1156,7 +1161,7 @@ fun NoxDeviceAuthDialog(
                 onClick = onDismiss,
                 enabled = !isLoading,
             ) {
-                Text("Cancelar")
+                Text(stringResource(MR.strings.action_cancel))
             }
         },
     )

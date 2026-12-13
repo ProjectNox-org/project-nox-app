@@ -275,27 +275,22 @@ class NoxShowcaseScreen : Screen() {
                         val bannerFile = remember(profile.bannerPath) {
                             profile.bannerPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
                         }
-                        val remoteBanner = noxSession?.bannerUrl?.takeIf { it.isNotBlank() }
+                        val bannerStamp = bannerFile?.lastModified() ?: 0L
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(160.dp)
                                 .clickable { openEditDialog() },
                         ) {
-                            key(remoteBanner ?: profile.bannerPath) {
-                                if (remoteBanner != null) {
-                                    AsyncImage(
-                                        model = remoteBanner,
-                                        contentDescription = stringResource(MR.strings.showcase_pick_banner),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else if (bannerFile != null) {
-                                    val bannerReq = remember(bannerFile, context) {
+                            key(profile.bannerPath, bannerStamp) {
+                                if (bannerFile != null) {
+                                    val bannerReq = remember(bannerFile, bannerStamp, context) {
+                                        val cacheKey = "showcase_banner_${bannerFile.name}_$bannerStamp"
                                         ImageRequest.Builder(context)
                                             .data(bannerFile)
                                             .crossfade(false)
-                                            .memoryCacheKey("showcase_banner_${bannerFile.name}")
+                                            .memoryCacheKey(cacheKey)
+                                            .diskCacheKey(cacheKey)
                                             .build()
                                     }
                                     AsyncImage(
@@ -357,13 +352,8 @@ class NoxShowcaseScreen : Screen() {
                                 val avatarFile = remember(profile.avatarPath) {
                                     profile.avatarPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
                                 }
-                                val remoteAvatar = noxSession?.avatarUrl?.takeIf { it.isNotBlank() }
-                                val effectiveFrameColor = remember(noxSession?.frameColor) {
-                                    runCatching {
-                                        val hex = noxSession?.frameColor.orEmpty()
-                                        if (hex.startsWith("#")) Color(android.graphics.Color.parseColor(hex)) else null
-                                    }.getOrNull()
-                                } ?: MaterialTheme.colorScheme.tertiary
+                                val avatarStamp = avatarFile?.lastModified() ?: 0L
+                                val effectiveFrameColor = MaterialTheme.colorScheme.tertiary
                                 Box(
                                     modifier = Modifier
                                         .size(96.dp)
@@ -377,21 +367,15 @@ class NoxShowcaseScreen : Screen() {
                                             .border(3.dp, effectiveFrameColor, CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        key(remoteAvatar ?: profile.avatarPath) {
-                                            if (remoteAvatar != null) {
-                                                AsyncImage(
-                                                    model = remoteAvatar,
-                                                    contentDescription = noxSession?.displayName
-                                                        ?: stringResource(MR.strings.showcase_pick_avatar),
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
-                                            } else if (avatarFile != null) {
-                                                val avatarReq = remember(avatarFile, context) {
+                                        key(profile.avatarPath, avatarStamp) {
+                                            if (avatarFile != null) {
+                                                val avatarReq = remember(avatarFile, avatarStamp, context) {
+                                                    val cacheKey = "showcase_avatar_${avatarFile.name}_$avatarStamp"
                                                     ImageRequest.Builder(context)
                                                         .data(avatarFile)
                                                         .crossfade(false)
-                                                        .memoryCacheKey("showcase_avatar_${avatarFile.name}")
+                                                        .memoryCacheKey(cacheKey)
+                                                        .diskCacheKey(cacheKey)
                                                         .build()
                                                 }
                                                 AsyncImage(
@@ -403,10 +387,7 @@ class NoxShowcaseScreen : Screen() {
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
                                             } else {
-                                                val effectiveName = noxSession?.displayName?.ifBlank {
-                                                    noxSession?.username
-                                                } ?: profile.displayName
-                                                val initial = effectiveName.ifBlank { "N" }.take(1).uppercase()
+                                                val initial = profile.displayName.ifBlank { "N" }.take(1).uppercase()
                                                 Text(
                                                     text = initial,
                                                     style = MaterialTheme.typography.headlineLarge,
@@ -437,9 +418,7 @@ class NoxShowcaseScreen : Screen() {
                             }
                             if (profile.showName) {
                                 Spacer(Modifier.height(8.dp))
-                                val heroName = noxSession?.let { s ->
-                                    s.displayName.ifBlank { s.username }
-                                } ?: profile.displayName.ifBlank {
+                                val heroName = profile.displayName.ifBlank {
                                     stringResource(MR.strings.showcase_default_name)
                                 }
                                 Text(
@@ -447,21 +426,9 @@ class NoxShowcaseScreen : Screen() {
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                noxSession?.let { s ->
-                                    val titlePart = s.equippedTitle.takeIf {
-                                        it.isNotBlank()
-                                    }?.let { " · $it" }.orEmpty()
-                                    Text(
-                                        text = "@${s.username}$titlePart",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
                             }
                             if (profile.showBio) {
-                                val heroBio = noxSession?.bio?.takeIf { it.isNotBlank() }
-                                    ?: profile.bio.ifBlank { stringResource(MR.strings.showcase_default_bio) }
+                                val heroBio = profile.bio.ifBlank { stringResource(MR.strings.showcase_default_bio) }
                                 Text(
                                     text = heroBio,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -493,7 +460,7 @@ class NoxShowcaseScreen : Screen() {
                             )
                         }
                     }
-                } else if (profile.showLevelXp && noxSession == null) {
+                } else if (profile.showLevelXp) {
                     item(key = "xp_card") {
                         Surface(
                             modifier = Modifier
@@ -1010,6 +977,22 @@ class NoxShowcaseScreen : Screen() {
                                 ) {
                                     Text(stringResource(MR.strings.showcase_remove_banner))
                                 }
+                            }
+                        }
+
+                        noxSession?.let { siteSession ->
+                            val importedToast = stringResource(MR.strings.showcase_imported_from_site)
+                            OutlinedButton(
+                                onClick = {
+                                    val siteName = siteSession.displayName.ifBlank { siteSession.username }.trim()
+                                    if (siteName.isNotBlank()) draftName = siteName.take(40)
+                                    val siteBio = siteSession.bio.trim()
+                                    if (siteBio.isNotBlank()) draftBio = siteBio.take(120)
+                                    context.toast(importedToast)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(MR.strings.showcase_import_from_site))
                             }
                         }
 
