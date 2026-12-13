@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GetApp
@@ -30,6 +31,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,8 +104,8 @@ fun ExtensionScreen(
     ) {
         when {
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
-            state.isEmpty && state.selectedRepoUrl == null && !state.groupByRepo -> {
-                val msg = if (!searchQuery.isNullOrEmpty()) {
+            state.isEmpty && state.availableRepos.isEmpty() -> {
+                val msg = if (!searchQuery.isNullOrBlank()) {
                     MR.strings.no_results_found
                 } else {
                     MR.strings.empty_screen
@@ -111,19 +113,24 @@ fun ExtensionScreen(
                 EmptyScreen(
                     stringRes = msg,
                     modifier = Modifier.padding(contentPadding),
-                    actions = listOf(
-                        EmptyScreenAction(
-                            stringRes = MR.strings.extensionStores,
-                            icon = Icons.Outlined.Settings,
-                            onClick = { navigator.push(ExtensionStoresScreen()) },
-                        ),
-                    ),
+                    actions = if (searchQuery.isNullOrBlank()) {
+                        listOf(
+                            EmptyScreenAction(
+                                stringRes = MR.strings.extensionStores,
+                                icon = Icons.Outlined.Settings,
+                                onClick = { navigator.push(ExtensionStoresScreen()) },
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    },
                 )
             }
             else -> {
                 ExtensionContent(
                     state = state,
                     contentPadding = contentPadding,
+                    searchQuery = searchQuery,
                     onLongClickItem = onLongClickItem,
                     onClickItemCancel = onClickItemCancel,
                     onOpenWebView = onOpenWebView,
@@ -145,6 +152,7 @@ fun ExtensionScreen(
 private fun ExtensionContent(
     state: ExtensionsViewModel.State,
     contentPadding: PaddingValues,
+    searchQuery: String?,
     onLongClickItem: (Extension) -> Unit,
     onClickItemCancel: (Extension) -> Unit,
     onOpenWebView: (Extension.Available) -> Unit,
@@ -160,13 +168,26 @@ private fun ExtensionContent(
     val context = LocalContext.current
     var trustState by remember { mutableStateOf<Extension.Untrusted?>(null) }
     val installGranted = rememberRequestPackageInstallsPermissionState(initialValue = true)
-    val useAnimations = remember(state.items) {
-        var total = 0
-        for (list in state.items.values) {
-            total += list.size
-            if (total > 80) break
+    val listState = rememberLazyListState()
+    var lastScrollTrigger by remember { mutableStateOf(Triple(searchQuery, state.selectedRepoUrl, state.groupByRepo)) }
+    LaunchedEffect(state.items, searchQuery, state.selectedRepoUrl, state.groupByRepo) {
+        val currentTrigger = Triple(searchQuery, state.selectedRepoUrl, state.groupByRepo)
+        if (lastScrollTrigger != currentTrigger) {
+            lastScrollTrigger = currentTrigger
+            listState.scrollToItem(0)
         }
-        total <= 80
+    }
+    val useAnimations = remember(state.items, searchQuery) {
+        if (!searchQuery.isNullOrBlank()) {
+            false
+        } else {
+            var total = 0
+            for (list in state.items.values) {
+                total += list.size
+                if (total > 80) break
+            }
+            total <= 80
+        }
     }
     val keyedSections = remember(state.items) {
         state.items.entries.mapIndexed { sectionIndex, (header, items) ->
@@ -197,6 +218,7 @@ private fun ExtensionContent(
     }
 
     FastScrollLazyColumn(
+        state = listState,
         contentPadding = contentPadding + topSmallPaddingValues,
     ) {
         if (!installGranted && state.installer?.requiresSystemPermission == true) {
@@ -218,6 +240,19 @@ private fun ExtensionContent(
                     groupByRepo = state.groupByRepo,
                     onSelectRepo = onSelectRepo,
                     onToggleGroupByRepo = onToggleGroupByRepo,
+                )
+            }
+        }
+
+        if (keyedSections.isEmpty()) {
+            item(key = "extensions-empty-state", contentType = "emptyState") {
+                EmptyScreen(
+                    stringRes = if (!searchQuery.isNullOrBlank()) {
+                        MR.strings.no_results_found
+                    } else {
+                        MR.strings.empty_screen
+                    },
+                    modifier = Modifier.fillParentMaxHeight(0.65f),
                 )
             }
         }

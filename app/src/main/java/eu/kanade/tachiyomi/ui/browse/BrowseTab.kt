@@ -117,12 +117,8 @@ data object BrowseTab : Tab {
 
         val extensionsViewModel = viewModel<ExtensionsViewModel>()
         val animeExtensionsViewModel = viewModel<AnimeExtensionsViewModel>()
-        val animeExtensionsSearchQuery by remember(animeExtensionsViewModel) {
-            animeExtensionsViewModel.state.map { it.searchQuery }.distinctUntilChanged()
-        }.collectAsState(initial = null)
-        val extensionsSearchQuery by remember(extensionsViewModel) {
-            extensionsViewModel.state.map { it.searchQuery }.distinctUntilChanged()
-        }.collectAsState(initial = null)
+        val animeExtensionsSearchQuery by animeExtensionsViewModel.searchQuery.collectAsState()
+        val extensionsSearchQuery by extensionsViewModel.searchQuery.collectAsState()
 
         val novelsViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelsViewModel>()
         val feedViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.feed.FeedViewModel>()

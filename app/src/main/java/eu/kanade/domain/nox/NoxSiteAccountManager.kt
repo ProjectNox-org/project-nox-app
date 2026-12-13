@@ -2,6 +2,7 @@ package eu.kanade.domain.nox
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.await
@@ -126,6 +127,26 @@ class NoxSiteAccountManager(
     private val _adultCatalogMode = MutableStateFlow(readExtensionCatalogModePref())
     val adultCatalogMode: StateFlow<String> = _adultCatalogMode.asStateFlow()
 
+    private val _headerExpanded = MutableStateFlow(readHeaderExpandedPref())
+    val headerExpanded: StateFlow<Boolean> = _headerExpanded.asStateFlow()
+
+    private val _catalogConfigVersion = MutableStateFlow(0L)
+    val catalogConfigVersion: StateFlow<Long> = _catalogConfigVersion.asStateFlow()
+
+    private val noxExtensionPrefs: SharedPreferences by lazy {
+        app.getSharedPreferences("source_${ProjectNoxConstants.OFFICIAL_SOURCE_ID}", Context.MODE_PRIVATE)
+    }
+
+    @Volatile
+    private var isReconcilingAdultPrefs = false
+
+    private val extensionPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (isReconcilingAdultPrefs) return@OnSharedPreferenceChangeListener
+        if (key == PREF_ADULT_ENABLED || key == PREF_CATALOG_MODE) {
+            reconcileAdultPrefsFromStore(changedKey = key)
+        }
+    }
+
     private val mangaSyncMap = ConcurrentHashMap<Long, MutableStateFlow<NoxMangaSyncSummary>>()
 
     private var authPollingJob: Job? = null
@@ -172,12 +193,22 @@ class NoxSiteAccountManager(
     private var pendingCompletePage: Int? = null
 
     init {
+        runCatching {
+            noxExtensionPrefs.registerOnSharedPreferenceChangeListener(extensionPrefsListener)
+            syncHostSessionFlags(_session.value)
+            reconcileAdultPrefsFromStore(changedKey = null, bumpVersion = false)
+        }
         if (_session.value != null) {
             scope.launch {
                 refreshProfile()
                 flushOfflineQueue()
             }
         }
+    }
+
+    fun isAdultAccountEligible(session: NoxVaultSession? = _session.value): Boolean {
+        if (session == null) return false
+        return !session.ageStatus.trim().equals("MINOR", ignoreCase = true)
     }
 
     fun isOfficialProjectNoxSource(sourceId: Long): Boolean {
@@ -277,6 +308,7 @@ class NoxSiteAccountManager(
                     )
                     vault.saveSession(initial)
                     _session.value = initial
+                    syncHostSessionFlags(initial)
                     val refreshed = refreshProfile().getOrElse { initial }
                     _deviceAuthState.value = NoxDeviceAuthState.Authorized(
                         refreshed.displayName.ifBlank { refreshed.username.ifBlank { "Leitor Nox" } },
@@ -382,6 +414,7 @@ class NoxSiteAccountManager(
                     )
                     vault.saveSession(initial)
                     _session.value = initial
+                    syncHostSessionFlags(initial)
                     val refreshed = refreshProfile().getOrElse { initial }
                     val display = refreshed.displayName.ifBlank { refreshed.username.ifBlank { "Leitor Nox" } }
                     _deviceAuthState.value = NoxDeviceAuthState.Authorized(display)
@@ -509,8 +542,18 @@ class NoxSiteAccountManager(
                 seasonNumber = dto.ranking?.season?.number ?: 0,
                 unlockedAchievements = dto.achievements?.unlockedCount ?: 0,
                 totalAchievements = dto.achievements?.totalActive ?: 0,
-                adultAllowed = dto.preferences?.adultAllowed == true,
-                blurNsfw = dto.preferences?.blurNsfw != false,
+                ageStatus = dto.preferences?.ageStatus
+                    ?.trim()
+                    ?.uppercase()
+                    ?.takeIf { it == "ADULT" || it == "MINOR" || it == "UNKNOWN" }
+                    ?: "UNKNOWN",
+                adultAllowed = (dto.preferences?.adultAllowed == true) ||
+                    !(dto.preferences?.ageStatus?.trim().equals("MINOR", ignoreCase = true)),
+                blurNsfw = if (dto.preferences?.ageStatus?.trim().equals("MINOR", ignoreCase = true)) {
+                    true
+                } else {
+                    dto.preferences?.blurNsfw != false
+                },
                 xpEligible = dto.capabilities?.xpEligible == true,
                 xpReason = dto.capabilities?.xpReason.orEmpty(),
                 hourlyLimit = dto.xpLimits?.hourlyLimit ?: 20,
@@ -522,7 +565,8 @@ class NoxSiteAccountManager(
             )
             vault.saveSession(updated)
             _session.value = updated
-            if (!updated.adultAllowed) {
+            syncHostSessionFlags(updated)
+            if (!isAdultAccountEligible(updated)) {
                 setAdultCatalogConfig(enabled = false, mode = "normal")
             }
             scope.launch { refreshHistory(limit = 20) }
@@ -629,6 +673,7 @@ class NoxSiteAccountManager(
             _pendingSyncCount.value = 0
         }
         _session.value = null
+        syncHostSessionFlags(null)
         _history.value = emptyList()
         _achievements.value = null
         _sessionsList.value = emptyList()
@@ -637,27 +682,106 @@ class NoxSiteAccountManager(
     }
 
     fun setAdultCatalogConfig(enabled: Boolean, mode: String? = null) {
-        val eligible = _session.value?.adultAllowed == true
-        val effectiveEnabled = enabled && eligible
-        val effectiveMode = if (!effectiveEnabled) {
-            "normal"
+        val eligible = isAdultAccountEligible()
+        val normalizedRequested = mode?.lowercase()?.takeIf { it in VALID_CATALOG_MODES }
+        val effectiveEnabled: Boolean
+        val effectiveMode: String
+        if (!eligible) {
+            effectiveEnabled = false
+            effectiveMode = "normal"
+        } else if (normalizedRequested != null) {
+            when (normalizedRequested) {
+                "normal" -> {
+                    effectiveEnabled = false
+                    effectiveMode = "normal"
+                }
+                "adult", "all" -> {
+                    effectiveEnabled = enabled
+                    effectiveMode = if (enabled) normalizedRequested else "normal"
+                }
+                else -> {
+                    effectiveEnabled = false
+                    effectiveMode = "normal"
+                }
+            }
         } else {
-            when (mode ?: _adultCatalogMode.value) {
-                "adult", "all", "normal" -> mode ?: _adultCatalogMode.value
-                else -> "normal"
+            effectiveEnabled = enabled
+            val currentMode = _adultCatalogMode.value.lowercase()
+            effectiveMode = if (!enabled) {
+                "normal"
+            } else if (currentMode == "adult" || currentMode == "all") {
+                currentMode
+            } else {
+                "all"
             }
         }
+
+        writeAdultPrefsSynced(effectiveEnabled, effectiveMode, bumpVersion = true)
+    }
+
+    private fun reconcileAdultPrefsFromStore(changedKey: String?, bumpVersion: Boolean = true) {
+        val storedEnabled = readExtensionAdultPref()
+        val storedMode = readExtensionCatalogModePref().lowercase()
+        val eligible = isAdultAccountEligible()
+
+        val (targetEnabled, targetMode) = when {
+            !eligible -> false to "normal"
+            changedKey == PREF_CATALOG_MODE -> when (storedMode) {
+                "adult", "all" -> true to storedMode
+                else -> false to "normal"
+            }
+            changedKey == PREF_ADULT_ENABLED -> if (!storedEnabled) {
+                false to "normal"
+            } else if (storedMode == "adult" || storedMode == "all") {
+                true to storedMode
+            } else {
+                true to "all"
+            }
+            else -> when {
+                !storedEnabled && (storedMode == "adult" || storedMode == "all") -> false to "normal"
+                storedEnabled && storedMode !in listOf("adult", "all") -> true to "all"
+                storedEnabled -> true to storedMode
+                else -> false to "normal"
+            }
+        }
+
+        val changedState = targetEnabled != _adultCatalogEnabled.value ||
+            targetMode != _adultCatalogMode.value ||
+            targetEnabled != storedEnabled ||
+            targetMode != storedMode
+
+        if (changedState) {
+            writeAdultPrefsSynced(targetEnabled, targetMode, bumpVersion = bumpVersion)
+        }
+    }
+
+    private fun writeAdultPrefsSynced(enabled: Boolean, mode: String, bumpVersion: Boolean) {
+        isReconcilingAdultPrefs = true
+        try {
+            runCatching {
+                noxExtensionPrefs.edit()
+                    .putBoolean(PREF_ADULT_ENABLED, enabled)
+                    .putString(PREF_CATALOG_MODE, mode)
+                    .apply()
+            }
+        } finally {
+            isReconcilingAdultPrefs = false
+        }
+        val stateChanged = _adultCatalogEnabled.value != enabled || _adultCatalogMode.value != mode
+        _adultCatalogEnabled.value = enabled
+        _adultCatalogMode.value = mode
+        if (bumpVersion && stateChanged) {
+            _catalogConfigVersion.value = _catalogConfigVersion.value + 1L
+        }
+    }
+
+    private fun syncHostSessionFlags(session: NoxVaultSession?) {
         runCatching {
-            app.getSharedPreferences(
-                "source_${ProjectNoxConstants.OFFICIAL_SOURCE_ID}",
-                Context.MODE_PRIVATE,
-            ).edit()
-                .putBoolean("pref_show_adult_18", effectiveEnabled)
-                .putString("pref_catalog_mode", effectiveMode)
+            noxExtensionPrefs.edit()
+                .putBoolean(PREF_NOX_HOST_SESSION_ACTIVE, session != null)
+                .putString(PREF_NOX_HOST_AGE_STATUS, session?.ageStatus ?: "UNKNOWN")
                 .apply()
         }
-        _adultCatalogEnabled.value = effectiveEnabled
-        _adultCatalogMode.value = effectiveMode
     }
 
     fun isProgressSyncEnabled(): Boolean {
@@ -665,6 +789,27 @@ class NoxSiteAccountManager(
             app.getSharedPreferences("source_${ProjectNoxConstants.OFFICIAL_SOURCE_ID}", Context.MODE_PRIVATE)
                 .getBoolean("pref_sync_progress", true)
         }.getOrDefault(true)
+    }
+
+    fun setHeaderExpanded(expanded: Boolean) {
+        runCatching {
+            app.getSharedPreferences("source_${ProjectNoxConstants.OFFICIAL_SOURCE_ID}", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(PREF_HEADER_EXPANDED, expanded)
+                .apply()
+        }
+        _headerExpanded.value = expanded
+    }
+
+    fun toggleHeaderExpanded() {
+        setHeaderExpanded(!_headerExpanded.value)
+    }
+
+    private fun readHeaderExpandedPref(): Boolean {
+        return runCatching {
+            app.getSharedPreferences("source_${ProjectNoxConstants.OFFICIAL_SOURCE_ID}", Context.MODE_PRIVATE)
+                .getBoolean(PREF_HEADER_EXPANDED, false)
+        }.getOrDefault(false)
     }
 
     private fun readExtensionAdultPref(): Boolean {
@@ -1127,7 +1272,7 @@ class NoxSiteAccountManager(
             if (!it.isSuccessful) return
             runCatching { json.decodeFromString<NoxReadingCompleteResponse>(it.body.string()) }.getOrNull()
         } ?: return
-        if (result.awarded && result.xpGained > 0) {
+        if ((result.awarded && result.xpGained > 0) || result.newlyUnlockedAchievements.isNotEmpty()) {
             onRewardConfirmed(chapterUuid, result, chapterTitle)
         }
     }
@@ -1156,9 +1301,11 @@ class NoxSiteAccountManager(
             runCatching { json.decodeFromString<NoxReadingCompleteResponse>(it.body.string()) }.getOrNull()
         } ?: return
 
-        if (result.awarded && result.xpGained > 0) {
-            onRewardConfirmed(chapterUuid, result, chapterTitle)
-            return
+        if ((result.awarded && result.xpGained > 0) || result.newlyUnlockedAchievements.isNotEmpty()) {
+            val markTerminal = result.awarded ||
+                (result.reason != "reading_time_not_met" && result.reason != "insufficient_reading_events")
+            onRewardConfirmed(chapterUuid, result, chapterTitle, markTerminal = markTerminal)
+            if (markTerminal) return
         }
 
         // If user genuinely arrived at the final page before minimum reading dwell/heartbeats elapsed,
@@ -1209,9 +1356,18 @@ class NoxSiteAccountManager(
                             }
                         }
                         if (retryDto != null) {
-                            if (retryDto.awarded && retryDto.xpGained > 0) {
-                                onRewardConfirmed(chapterUuid, retryDto, chapterTitle)
-                                shouldStop = true
+                            if ((retryDto.awarded && retryDto.xpGained > 0) ||
+                                retryDto.newlyUnlockedAchievements.isNotEmpty()
+                            ) {
+                                val markTerminal = retryDto.awarded ||
+                                    (
+                                        retryDto.reason != "reading_time_not_met" &&
+                                            retryDto.reason != "insufficient_reading_events"
+                                        )
+                                onRewardConfirmed(chapterUuid, retryDto, chapterTitle, markTerminal = markTerminal)
+                                if (markTerminal) {
+                                    shouldStop = true
+                                }
                             } else if (retryDto.reason != "reading_time_not_met" &&
                                 retryDto.reason != "insufficient_reading_events"
                             ) {
@@ -1234,8 +1390,9 @@ class NoxSiteAccountManager(
         chapterUuid: String,
         result: NoxReadingCompleteResponse,
         chapterTitle: String,
+        markTerminal: Boolean = true,
     ) {
-        if (activeChapterUuid == chapterUuid) {
+        if (markTerminal && activeChapterUuid == chapterUuid) {
             activeChapterCompletedClaimed = true
             heartbeatTickerJob?.cancel()
             readerDelayRetryJob?.cancel()
@@ -1265,7 +1422,12 @@ class NoxSiteAccountManager(
                 achievements = result.newlyUnlockedAchievements,
             ),
         )
-        scope.launch { refreshProfile() }
+        scope.launch {
+            refreshProfile()
+            if (result.newlyUnlockedAchievements.isNotEmpty()) {
+                refreshAchievements()
+            }
+        }
     }
 
     private fun resetActiveReaderTelemetry() {
@@ -1493,6 +1655,12 @@ class NoxSiteAccountManager(
     }
 
     companion object {
+        internal const val PREF_HEADER_EXPANDED = "pref_nox_header_expanded"
+        internal const val PREF_ADULT_ENABLED = "pref_show_adult_18"
+        internal const val PREF_CATALOG_MODE = "pref_catalog_mode"
+        internal const val PREF_NOX_HOST_SESSION_ACTIVE = "pref_nox_host_session_active"
+        internal const val PREF_NOX_HOST_AGE_STATUS = "pref_nox_host_age_status"
+        private val VALID_CATALOG_MODES = setOf("normal", "adult", "all")
         private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private val UUID_FIND_REGEX =
             Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")

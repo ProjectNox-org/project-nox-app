@@ -187,6 +187,9 @@ class AppModule(
                 nh.projectNoxAuthRefreshProvider = { failedToken ->
                     manager.refreshAccessTokenBlocking(failedToken)
                 }
+                nh.projectNoxIncludeMediaAuth = {
+                    manager.adultCatalogEnabled.value
+                }
             }
         }
         addSingletonFactory {

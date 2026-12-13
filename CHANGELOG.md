@@ -3,6 +3,62 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.7
+
+### 🇧🇷 Português (Brasil)
+
+> **BETA (`0.3.7` — `versionCode 27`):** atualização focada em **pesquisa instantânea de extensões**, **usabilidade no catálogo**, **painel recolhível do Project Nox**, **sincronização de preferências +18** e **integração completa de conquistas de leitura**. O aplicativo permanece oficialmente em fase **BETA** — faça sempre um **backup local antes de atualizar**.
+
+#### Download recomendado
+<!-- DOWNLOAD_ASSETS_TABLE -->
+- **Qual escolher?** Se tiver dúvida sobre a arquitetura do seu aparelho, baixe o APK **Universal**; para celulares modernos de 64 bits com download menor, escolha **ARM64 (`arm64-v8a`)**.
+- **Como atualizar:** caso já utilize uma versão `0.3.x BETA` oficial, basta instalar o novo APK por cima sem precisar desinstalar (seus dados, biblioteca, categorias, histórico e configurações são preservados).
+- **Verificação de integridade (SHA-256):** confira os hashes em [`SHA256SUMS.txt`](https://github.com/ProjectNox-org/project-nox-app/releases/download/v0.3.7/SHA256SUMS.txt).
+
+#### 🔎 Pesquisa instantânea de extensões e fontes
+- **Filtragem automática em tempo real:** corrigida a pesquisa nas abas de extensões de **Mangá, Anime e Light Novel** (`ExtensionsViewModel`, `AnimeExtensionsViewModel`, `NovelsViewModel`, `BrowseTab`, `NovelsTab` e `AppBar`), filtrando os resultados automaticamente conforme você digita — sem exigir pressionar Enter.
+- **Normalização de acentos e diacríticos:** buscas com ou sem acentuação (como `Mangá Livre` / `Manga Livre`) agora retornam os mesmos resultados de forma consistente (`ExtensionSearchHelper` e `SourceSearchMatcher`), com alternância limpa ao apagar ou trocar termos.
+
+#### 🎨 Painel de perfil recolhível e layout do catálogo
+- **Painel de perfil do Project Nox recolhido por padrão:** adicionado controle para recolher e expandir o cartão oficial no catálogo, com persistência da preferência do usuário e apresentação compacta e discreta quando recolhido, preservando integralmente o painel expandido com avatar/banner sincronizados (`avatar_crop`/`banner_crop`), XP, nível, títulos e ranking.
+- **Botões do catálogo distribuídos por toda a largura:** reorganizados e alinhados proporcionalmente os botões **Popular**, **Recentes** e **Filtrar** (além de **Salvar busca** quando disponível) com áreas de toque confortáveis, melhor legibilidade em telas menores e aplicação uniforme para **todas as extensões**.
+
+#### 🔞 Sincronização de preferências +18 e elegibilidade
+- **Fonte única de verdade e atualização imediata:** unificada a sincronização entre o botão `+18` do painel do Project Nox e as configurações da extensão (**Exibir conteúdo adulto (+18)** e modo de catálogo), recarregando o catálogo instantaneamente ao alternar sem reiniciar o app.
+- **Alinhamento de elegibilidade adulta:** corrigidos bloqueios indevidos em contas elegíveis logadas mantendo o conteúdo adulto oculto por padrão e preservando o bloqueio estrito para visitantes anônimos e contas `MINOR`.
+
+#### 🏆 Conquistas de leitura e integração oficial Project Nox
+- **Integração de conquistas com o site:** corrigido o disparo e a exibição de conquistas de leitura no leitor (`NoxReaderXpToastOverlay`), apresentando a recompensa e o bônus de XP mesmo quando o XP base do capítulo está em cooldown, limite diário/horário ou já contabilizado.
+- **Refinamentos de integração e rede:** aprimorada a comunicação entre o aplicativo (`NoxSiteAccountManager`, `NetworkHelper`, sessão do host) e a extensão oficial Project Nox (`1.6.2`), garantindo estabilidade e compatibilidade com Mihon e forks.
+
+---
+
+### 🇺🇸 English
+
+> **BETA (`0.3.7` — `versionCode 27`):** focused update bringing **instant extension search**, **catalog usability improvements**, **collapsible Project Nox profile panel**, **synced +18 preferences**, and **reading achievement integration**. The app remains officially in **BETA** — always keep a **local backup before updating**.
+
+#### Recommended download
+<!-- DOWNLOAD_ASSETS_TABLE -->
+- **Which build to pick?** If you are unsure which CPU architecture your device uses, download the **Universal** APK; for modern 64-bit phones with a smaller download, choose **ARM64 (`arm64-v8a`)**.
+- **How to update:** if you are already running an earlier official `0.3.x BETA` release, simply install the new APK over it without uninstalling (your library, categories, history, and settings remain intact).
+- **Integrity verification (SHA-256):** verify checksums in [`SHA256SUMS.txt`](https://github.com/ProjectNox-org/project-nox-app/releases/download/v0.3.7/SHA256SUMS.txt).
+
+#### 🔎 Instant extension and source search
+- **Automatic real-time filtering:** fixed search across **Manga, Anime, and Light Novel** extension tabs (`ExtensionsViewModel`, `AnimeExtensionsViewModel`, `NovelsViewModel`, `BrowseTab`, `NovelsTab`, and `AppBar`) so results filter immediately while typing without requiring Enter.
+- **Accent and diacritic normalization:** queries with or without accents (such as `Mangá Livre` / `Manga Livre`) match consistently (`ExtensionSearchHelper` and `SourceSearchMatcher`), switching cleanly as you edit or clear search terms.
+
+#### 🎨 Collapsible profile panel and catalog layout
+- **Project Nox profile panel collapsed by default:** added a collapse/expand toggle with saved user preference and a minimalist compact bar when collapsed, while preserving the full expanded card with synced avatar/banner framing (`avatar_crop`/`banner_crop`), XP, level, titles, and ranking.
+- **Full-width catalog action buttons:** redistributed and aligned **Popular**, **Latest/Recentes**, and **Filter** buttons (plus **Save search** when applicable) proportionally across the screen with comfortable tap targets and clear readability across **all extensions**.
+
+#### 🔞 +18 preference sync and eligibility alignment
+- **Single source of truth & instant refresh:** unified synchronization between the Project Nox panel `+18` toggle and the extension preferences (**Show adult content (+18)** and default catalog mode), refreshing the catalog immediately on change without restarting the app.
+- **Adult eligibility alignment:** fixed false blocks for eligible signed-in accounts while keeping +18 hidden by default and strictly enforcing anonymous and `MINOR` account restrictions.
+
+#### 🏆 Reading achievements & official Project Nox integration
+- **Website reading achievement integration:** fixed achievement triggering and reader overlay feedback (`NoxReaderXpToastOverlay`), surfacing unlocked reading achievements and reward XP even when chapter XP hits cooldown, hourly/daily limits, or prior award guards.
+- **Extension integration & network refinements:** improved coordination between the app (`NoxSiteAccountManager`, `NetworkHelper`, host session state) and the official Project Nox extension (`1.6.2`), preserving full compatibility with Mihon and forks.
+
 ## 0.3.6
 
 ### 🇧🇷 Português (Brasil)

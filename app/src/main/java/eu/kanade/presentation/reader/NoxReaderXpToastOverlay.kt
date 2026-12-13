@@ -79,29 +79,36 @@ fun NoxReaderXpToastOverlay(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
+                        val totalDisplayXp = reward.xpGained + reward.achievements.sumOf { it.xpReward }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "Capítulo concluído",
+                                text = if (reward.xpGained <= 0 && reward.achievements.isNotEmpty()) {
+                                    "Conquista desbloqueada"
+                                } else {
+                                    "Capítulo concluído"
+                                },
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Surface(
-                                color = gold.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(6.dp),
-                            ) {
-                                Text(
-                                    text = "+${reward.xpGained} XP",
-                                    color = gold,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+                            if (totalDisplayXp > 0) {
+                                Surface(
+                                    color = gold.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Text(
+                                        text = "+$totalDisplayXp XP",
+                                        color = gold,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                         }
 

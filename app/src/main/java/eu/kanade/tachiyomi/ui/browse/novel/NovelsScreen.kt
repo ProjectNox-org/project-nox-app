@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.Public
@@ -25,6 +26,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +57,7 @@ import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.icons.FlagEmoji
+import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.theme.header
 import tachiyomi.presentation.core.util.secondaryItemAlpha
 
@@ -64,6 +67,7 @@ private val novelIconPlaceholderPainter = ColorPainter(Color(0x1F888888))
 fun NovelsScreen(
     state: NovelsViewModel.State,
     contentPadding: PaddingValues,
+    searchQuery: String? = null,
     onInstallExtension: (NovelPlugin) -> Unit,
     onUninstallExtension: (String) -> Unit,
     onUpdateExtension: (NovelExtension.Installed) -> Unit,
@@ -73,8 +77,26 @@ fun NovelsScreen(
 ) {
     var detailsExtension by remember { mutableStateOf<NovelExtension.Installed?>(null) }
     var uninstallConfirmPlugin by remember { mutableStateOf<NovelPlugin?>(null) }
+    val listState = rememberLazyListState()
+    var lastScrollTrigger by remember { mutableStateOf(Triple(searchQuery, state.selectedRepoUrl, state.groupByRepo)) }
+    LaunchedEffect(
+        state.isEmpty,
+        state.availableSections,
+        state.installed,
+        state.updates,
+        searchQuery,
+        state.selectedRepoUrl,
+        state.groupByRepo,
+    ) {
+        val currentTrigger = Triple(searchQuery, state.selectedRepoUrl, state.groupByRepo)
+        if (lastScrollTrigger != currentTrigger) {
+            lastScrollTrigger = currentTrigger
+            listState.scrollToItem(0)
+        }
+    }
 
     FastScrollLazyColumn(
+        state = listState,
         contentPadding = contentPadding,
     ) {
         if (state.availableRepos.isNotEmpty()) {
@@ -85,6 +107,19 @@ fun NovelsScreen(
                     groupByRepo = state.groupByRepo,
                     onSelectRepo = onSelectRepo,
                     onToggleGroupByRepo = onToggleGroupByRepo,
+                )
+            }
+        }
+
+        if (state.isEmpty) {
+            item(key = "novel-empty-state", contentType = "emptyState") {
+                EmptyScreen(
+                    stringRes = if (!searchQuery.isNullOrBlank()) {
+                        MR.strings.no_results_found
+                    } else {
+                        MR.strings.empty_screen
+                    },
+                    modifier = Modifier.fillParentMaxHeight(0.65f),
                 )
             }
         }
@@ -148,7 +183,7 @@ fun NovelsScreen(
             }
             items(
                 items = sectionItems,
-                key = { "available_${it.plugin.id}_${it.plugin.lang}_${it.plugin.repoUrl.orEmpty()}" },
+                key = { "available_${sectionIndex}_${it.plugin.id}_${it.plugin.lang}_${it.plugin.repoUrl.orEmpty()}" },
                 contentType = { "novelExtension" },
             ) { extension ->
                 NovelExtensionItem(

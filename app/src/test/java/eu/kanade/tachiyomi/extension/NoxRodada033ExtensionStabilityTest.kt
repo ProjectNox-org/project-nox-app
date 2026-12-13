@@ -12,9 +12,6 @@ import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
 import eu.kanade.tachiyomi.ui.browse.novel.buildNovelAvailableSections
 import eu.kanade.tachiyomi.ui.browse.novel.collectNovelRepoOptions
 import eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher
-import mihon.domain.extension.model.displayRepoName
-import mihon.domain.extension.model.resolveDisplayRepoName
-import org.junit.jupiter.api.Assertions.assertNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -26,9 +23,12 @@ import mihon.data.extension.model.NetworkLegacyExtension
 import mihon.data.extension.model.toAvailableExtensions
 import mihon.data.extension.service.ExtensionStoreService
 import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.model.displayRepoName
+import mihon.domain.extension.model.resolveDisplayRepoName
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -395,5 +395,99 @@ class NoxRodada033ExtensionStabilityTest {
         assertEquals(2, groupedByRepoAndLang.size)
         assertTrue(groupedByRepoAndLang.any { it.first == "Custom Novel Repo · Português (Brasil)" })
         assertTrue(groupedByRepoAndLang.any { it.first == "Custom Novel Repo · English" })
+    }
+
+    @Test
+    fun `extension search matches punctuation multiword spaceless and package names across manga anime and novel`() {
+        val mangaExt = Extension.Available(
+            name = "MangaDex (PT-BR)",
+            isAnime = false,
+            isTorrent = false,
+            pkgName = "eu.kanade.tachiyomi.extension.pt.mangadex",
+            apkUrl = "https://example.org/mangadex.apk",
+            iconUrl = "https://example.org/mangadex.png",
+            libVersion = 1.0,
+            versionCode = 1,
+            versionName = "1.0.0",
+            lang = "pt-BR",
+            isNsfw = false,
+            sources = listOf(
+                Extension.Available.Source(
+                    id = 1001L,
+                    name = "Project-Nox",
+                    lang = "pt-BR",
+                    baseUrl = "https://projectnox.org",
+                ),
+            ),
+            store = sampleStore(),
+        )
+        val animeExt = mangaExt.copy(
+            name = "AnimeFire: HD",
+            isAnime = true,
+            pkgName = "eu.kanade.tachiyomi.animeextension.pt.animefire",
+            sources = listOf(
+                Extension.Available.Source(
+                    id = 2002L,
+                    name = "Animes-Brasil",
+                    lang = "pt-BR",
+                    baseUrl = "https://animesbrasil.example.org",
+                ),
+            ),
+        )
+        val mangaKey = ExtensionSearchHelper.buildKey(mangaExt)
+        val animeKey = ExtensionSearchHelper.buildKey(animeExt)
+
+        // Punctuation & multi-word & spaceless matching for Manga
+        assertTrue(ExtensionSearchHelper.matches(mangaExt, mangaKey, SourceSearchMatcher.splitTerms("mangadex pt")))
+        assertTrue(ExtensionSearchHelper.matches(mangaExt, mangaKey, SourceSearchMatcher.splitTerms("projectnox")))
+        assertTrue(ExtensionSearchHelper.matches(mangaExt, mangaKey, SourceSearchMatcher.splitTerms("project nox")))
+        assertTrue(ExtensionSearchHelper.matches(mangaExt, mangaKey, SourceSearchMatcher.splitTerms("pt mangadex")))
+
+        // Punctuation & spaceless matching for Anime
+        assertTrue(ExtensionSearchHelper.matches(animeExt, animeKey, SourceSearchMatcher.splitTerms("animefire hd")))
+        assertTrue(ExtensionSearchHelper.matches(animeExt, animeKey, SourceSearchMatcher.splitTerms("animes brasil")))
+        assertTrue(ExtensionSearchHelper.matches(animeExt, animeKey, SourceSearchMatcher.splitTerms("animesbrasil")))
+        assertFalse(ExtensionSearchHelper.matches(animeExt, animeKey, SourceSearchMatcher.splitTerms("novelfull")))
+
+        // Repo name / generic URL noise must NOT match unrelated extensions
+        assertFalse(ExtensionSearchHelper.matches(animeExt, animeKey, SourceSearchMatcher.splitTerms("project nox")))
+        assertFalse(ExtensionSearchHelper.matches(animeExt, animeKey, SourceSearchMatcher.splitTerms("manga")))
+
+        // Punctuation & spaceless matching for Novel
+        val novelBlob = SourceSearchMatcher.buildNormalizedBlob(
+            "Re:Library - Novels",
+            "re_library",
+        )
+        assertTrue(SourceSearchMatcher.matchesPreNormalized(novelBlob, SourceSearchMatcher.splitTerms("re library")))
+        assertTrue(SourceSearchMatcher.matchesPreNormalized(novelBlob, SourceSearchMatcher.splitTerms("relibrary")))
+        assertTrue(
+            SourceSearchMatcher.matchesPreNormalized(novelBlob, SourceSearchMatcher.splitTerms("library novels")),
+        )
+        assertFalse(SourceSearchMatcher.matchesPreNormalized(novelBlob, SourceSearchMatcher.splitTerms("mangadex")))
+
+        // Accented and plain queries for Mangá Livre / Manga Livre
+        val mangaLivreExt = mangaExt.copy(
+            name = "Manga Livre.to",
+            pkgName = "eu.kanade.tachiyomi.extension.pt.mangalivre",
+            sources = listOf(
+                Extension.Available.Source(
+                    id = 3003L,
+                    name = "Mangá Livre",
+                    lang = "pt-BR",
+                    baseUrl = "https://mangalivre.example.org",
+                ),
+            ),
+        )
+        val mangaLivreKey = ExtensionSearchHelper.buildKey(mangaLivreExt)
+        assertTrue(
+            ExtensionSearchHelper.matches(mangaLivreExt, mangaLivreKey, SourceSearchMatcher.splitTerms("Mangá Livre")),
+        )
+        assertTrue(
+            ExtensionSearchHelper.matches(mangaLivreExt, mangaLivreKey, SourceSearchMatcher.splitTerms("Manga Livre")),
+        )
+        assertTrue(
+            ExtensionSearchHelper.matches(mangaLivreExt, mangaLivreKey, SourceSearchMatcher.splitTerms("mangalivre")),
+        )
+        assertFalse(ExtensionSearchHelper.matches(mangaExt, mangaKey, SourceSearchMatcher.splitTerms("Mangá Livre")))
     }
 }

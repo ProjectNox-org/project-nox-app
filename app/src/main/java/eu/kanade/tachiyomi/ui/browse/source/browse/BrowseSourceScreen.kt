@@ -1,13 +1,19 @@
 package eu.kanade.tachiyomi.ui.browse.source.browse
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Close
@@ -24,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,12 +41,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -117,6 +130,15 @@ data class BrowseSourceScreen(
         val noxSession by noxManager.session.collectAsState()
         val noxAdultEnabled by noxManager.adultCatalogEnabled.collectAsState()
         val noxAdultMode by noxManager.adultCatalogMode.collectAsState()
+        val noxHeaderExpanded by noxManager.headerExpanded.collectAsState()
+        val noxCatalogConfigVersion by noxManager.catalogConfigVersion.collectAsState()
+        var lastObservedCatalogConfigVersion by remember { mutableStateOf(noxCatalogConfigVersion) }
+        LaunchedEffect(isOfficialNox, noxCatalogConfigVersion) {
+            if (isOfficialNox && noxCatalogConfigVersion != lastObservedCatalogConfigVersion) {
+                lastObservedCatalogConfigVersion = noxCatalogConfigVersion
+                viewModel.refreshNoxCatalog()
+            }
+        }
         val noxPendingSync by noxManager.pendingSyncCount.collectAsState()
         val noxHistory by noxManager.history.collectAsState()
         val noxAuthState by noxManager.deviceAuthState.collectAsState()
@@ -203,6 +225,8 @@ data class BrowseSourceScreen(
                             adultMode = noxAdultMode,
                             pendingSyncCount = noxPendingSync,
                             latestHistory = noxHistory.firstOrNull(),
+                            isExpanded = noxHeaderExpanded,
+                            onToggleExpanded = noxManager::toggleHeaderExpanded,
                             onConnectClick = { showNoxAuthDialog = true },
                             onOpenProfileClick = {
                                 val targetProfileUrl = noxSession?.profileUrl?.takeIf { it.isNotBlank() }
@@ -223,82 +247,72 @@ data class BrowseSourceScreen(
                                     showNoxAuthDialog = true
                                 } else {
                                     val (nextEnabled, nextMode) = when {
-                                        !noxAdultEnabled -> true to "adult"
-                                        noxAdultMode == "adult" -> true to "all"
+                                        !noxAdultEnabled || noxAdultMode == "normal" -> true to "all"
+                                        noxAdultMode == "all" -> true to "adult"
                                         else -> false to "normal"
                                     }
                                     noxManager.setAdultCatalogConfig(enabled = nextEnabled, mode = nextMode)
-                                    viewModel.refreshNoxCatalog()
                                 }
                             },
                         )
                     }
 
                     if (!state.showHub) {
-                        Row(
+                        Column(
                             modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = MaterialTheme.padding.small),
-                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            FilterChip(
-                                selected = state.listing == Listing.Popular,
-                                onClick = {
-                                    viewModel.resetFilters()
-                                    viewModel.setListing(Listing.Popular)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Favorite,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(FilterChipDefaults.IconSize),
-                                    )
-                                },
-                                label = {
-                                    Text(text = stringResource(MR.strings.popular))
-                                },
-                            )
-                            if (viewModel.source.supportsLatest) {
-                                FilterChip(
-                                    selected = state.listing == Listing.Latest,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CompactSourceActionChip(
+                                    selected = state.listing == Listing.Popular,
+                                    icon = Icons.Outlined.Favorite,
+                                    label = stringResource(MR.strings.popular),
+                                    modifier = Modifier.weight(1f),
                                     onClick = {
                                         viewModel.resetFilters()
-                                        viewModel.setListing(Listing.Latest)
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.NewReleases,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = {
-                                        Text(text = stringResource(MR.strings.latest))
+                                        viewModel.setListing(Listing.Popular)
                                     },
                                 )
+                                if (viewModel.source.supportsLatest) {
+                                    CompactSourceActionChip(
+                                        selected = state.listing == Listing.Latest,
+                                        icon = Icons.Outlined.NewReleases,
+                                        label = stringResource(MR.strings.latest),
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.resetFilters()
+                                            viewModel.setListing(Listing.Latest)
+                                        },
+                                    )
+                                }
+                                if (state.filters.isNotEmpty()) {
+                                    CompactSourceActionChip(
+                                        selected = state.listing is Listing.Search,
+                                        icon = Icons.Outlined.FilterList,
+                                        label = stringResource(MR.strings.action_filter),
+                                        modifier = Modifier.weight(1f),
+                                        onClick = viewModel::openFilterSheet,
+                                    )
+                                }
                             }
-                            if (state.filters.isNotEmpty()) {
-                                FilterChip(
-                                    selected = state.listing is Listing.Search,
-                                    onClick = viewModel::openFilterSheet,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.FilterList,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = {
-                                        Text(text = stringResource(MR.strings.action_filter))
-                                    },
+                            if (currentSearchQuery != null) {
+                                CompactSourceActionChip(
+                                    selected = false,
+                                    icon = Icons.Outlined.BookmarkAdd,
+                                    label = stringResource(MR.strings.saved_search_save),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { showSaveDialog = true },
                                 )
                             }
                         }
 
-                        if (savedSearches.isNotEmpty() || currentSearchQuery != null) {
+                        if (savedSearches.isNotEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .horizontalScroll(rememberScrollState())
@@ -306,7 +320,7 @@ data class BrowseSourceScreen(
                                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                             ) {
                                 savedSearches.forEach { saved ->
-                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         FilterChip(
                                             selected = false,
                                             onClick = { viewModel.search(saved.query) },
@@ -320,20 +334,6 @@ data class BrowseSourceScreen(
                                             )
                                         }
                                     }
-                                }
-                                if (currentSearchQuery != null) {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { showSaveDialog = true },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.BookmarkAdd,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                            )
-                                        },
-                                        label = { Text(stringResource(MR.strings.saved_search_save)) },
-                                    )
                                 }
                             }
                         }
@@ -525,4 +525,62 @@ private fun SaveSearchDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CompactSourceActionChip(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderStroke = if (selected) {
+        null
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 40.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = borderStroke,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

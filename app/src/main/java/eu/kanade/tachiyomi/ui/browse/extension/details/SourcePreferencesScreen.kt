@@ -24,6 +24,7 @@ import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.DialogPreference
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
@@ -32,6 +33,8 @@ import androidx.preference.getOnBindEditTextListener
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.core.util.ifSourceReady
+import eu.kanade.domain.nox.NoxSiteAccountManager
+import eu.kanade.domain.nox.ProjectNoxConstants
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
@@ -39,6 +42,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.sourcePreferences
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.widget.TachiyomiTextInputEditText.Companion.setIncognito
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -169,6 +173,9 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
         }
 
         val solverrPreferences = Injekt.get<SourcePreferences>()
+        if (sourceId == ProjectNoxConstants.OFFICIAL_SOURCE_ID) {
+            bindOfficialNoxAdultPreferences(sourceScreen)
+        }
         val solverrSwitch = SwitchPreferenceCompat(requireContext()).apply {
             key = "solverr_bypass_$sourceId"
             title = "Bypass Cloudflare (Solverr)"
@@ -186,6 +193,71 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
         sourceScreen.addPreference(solverrSwitch)
 
         return sourceScreen
+    }
+
+    private fun bindOfficialNoxAdultPreferences(sourceScreen: PreferenceScreen) {
+        val noxManager = Injekt.get<NoxSiteAccountManager>()
+        val adultSwitch = sourceScreen.findPreference<SwitchPreferenceCompat>(NoxSiteAccountManager.PREF_ADULT_ENABLED)
+        val catalogModePref = sourceScreen.findPreference<ListPreference>(NoxSiteAccountManager.PREF_CATALOG_MODE)
+
+        val currentEnabled = noxManager.adultCatalogEnabled.value
+        val currentMode = noxManager.adultCatalogMode.value
+        adultSwitch?.isChecked = currentEnabled
+        catalogModePref?.value = currentMode
+
+        var syncingWidgets = false
+        adultSwitch?.setOnPreferenceChangeListener { _, newValue ->
+            if (syncingWidgets) return@setOnPreferenceChangeListener true
+            val enable = newValue == true
+            if (enable && noxManager.session.value == null) {
+                requireContext().toast("Entre na sua conta Project Nox para habilitar o conteúdo +18.")
+                return@setOnPreferenceChangeListener false
+            }
+            if (enable && !noxManager.isAdultAccountEligible()) {
+                requireContext().toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                return@setOnPreferenceChangeListener false
+            }
+            val targetMode = if (!enable) {
+                "normal"
+            } else {
+                val curr = catalogModePref?.value ?: currentMode
+                if (curr == "adult" || curr == "all") curr else "all"
+            }
+            syncingWidgets = true
+            try {
+                if (catalogModePref != null && catalogModePref.value != targetMode) {
+                    catalogModePref.value = targetMode
+                }
+            } finally {
+                syncingWidgets = false
+            }
+            noxManager.setAdultCatalogConfig(enabled = enable, mode = targetMode)
+            true
+        }
+
+        catalogModePref?.setOnPreferenceChangeListener { _, newValue ->
+            if (syncingWidgets) return@setOnPreferenceChangeListener true
+            val mode = newValue?.toString()?.lowercase() ?: "normal"
+            val wantsAdult = mode == "adult" || mode == "all"
+            if (wantsAdult && noxManager.session.value == null) {
+                requireContext().toast("Entre na sua conta Project Nox para habilitar o conteúdo +18.")
+                return@setOnPreferenceChangeListener false
+            }
+            if (wantsAdult && !noxManager.isAdultAccountEligible()) {
+                requireContext().toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                return@setOnPreferenceChangeListener false
+            }
+            syncingWidgets = true
+            try {
+                if (adultSwitch != null && adultSwitch.isChecked != wantsAdult) {
+                    adultSwitch.isChecked = wantsAdult
+                }
+            } finally {
+                syncingWidgets = false
+            }
+            noxManager.setAdultCatalogConfig(enabled = wantsAdult, mode = if (wantsAdult) mode else "normal")
+            true
+        }
     }
 
     companion object {
