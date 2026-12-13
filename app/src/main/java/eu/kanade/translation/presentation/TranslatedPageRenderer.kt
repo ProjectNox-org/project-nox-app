@@ -357,13 +357,12 @@ object TranslatedPageRenderer {
             measureWidth = ::measureWidth,
         )
 
-        val smallWholePx = max(6f, minFontPx * 0.68f)
-        val emergencySplitPx = max(5f, minFontPx * 0.65f)
+        val readableFloorPx = (if (isRtl) max(minFontPx, 9f) else max(minFontPx, 8f)).coerceAtMost(maxFontPx)
         val shaped = solveContourWith(minFontPx, allowWordSplit = false).takeIf {
             TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
-        } ?: solveContourWith(smallWholePx, allowWordSplit = false).takeIf {
+        } ?: solveContourWith(readableFloorPx, allowWordSplit = false).takeIf {
             TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
-        } ?: solveContourWith(emergencySplitPx, allowWordSplit = true)
+        } ?: solveContourWith(readableFloorPx, allowWordSplit = true)
 
         if (TranslationBlockFitGuard.verifyResultFitsWithoutClipping(shaped, boxH)) {
             return PlannedText(
@@ -397,9 +396,9 @@ object TranslatedPageRenderer {
             boxHeightPx = wallH,
             contourLeftFractions = rectLeftFracs,
             contourRightFractions = rectRightFracs,
-            minFontSizePx = 5f.coerceAtMost(maxFontPx),
+            minFontSizePx = readableFloorPx,
             maxFontSizePx = maxFontPx,
-            lineHeightMultiplier = 1.10f,
+            lineHeightMultiplier = lhMult,
             horizontalPaddingPx = max(wallW * 0.03f, 2f),
             anchorYFraction = null,
             measureLineHeight = ::measureLineHeight,

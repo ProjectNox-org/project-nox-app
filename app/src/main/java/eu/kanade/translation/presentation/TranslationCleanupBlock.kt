@@ -58,7 +58,14 @@ fun TranslationCleanupBlock(
     if (block.regionType == TranslationBlock.REGION_TYPE_LABEL && !block.layoutCustomized && !block.eraseOnly) {
         return
     }
-    if (!block.layoutCustomized && block.translation.isNotBlank()) {
+    val cleanup = block.resolveCleanup(pageWidth, pageHeight, experimentalMaskPageValid)
+    if (cleanup is NoCleanup) {
+        return
+    }
+    if (!block.layoutCustomized &&
+        block.translation.isNotBlank() &&
+        (cleanup !is DbnetMaskCleanup || (block.width > 8f && block.height > 8f))
+    ) {
         val density = LocalDensity.current
         val textMeasurer = rememberTextMeasurer()
         val baseTextStyle = LocalTextStyle.current
@@ -91,7 +98,7 @@ fun TranslationCleanupBlock(
             return
         }
     }
-    when (val cleanup = block.resolveCleanup(pageWidth, pageHeight, experimentalMaskPageValid)) {
+    when (cleanup) {
         is LegacyCleanup -> {
             val color = block.backgroundColor?.let { Color(it) } ?: Color.White
             if (color.alpha == 0f) return
