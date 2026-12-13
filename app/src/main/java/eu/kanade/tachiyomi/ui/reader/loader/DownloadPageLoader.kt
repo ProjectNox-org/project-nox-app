@@ -52,10 +52,16 @@ internal class DownloadPageLoader(
             source,
         )
         val canEditTranslations = true
+        val renderedPageLookup = translationManager.createRenderedPageLookup(
+            chapterName = chapter.chapter.name,
+            chapterScanlator = chapter.chapter.scanlator,
+            mangaTitle = manga.title,
+            source = source,
+        )
         return if (chapterPath?.isFile == true) {
-            getPagesFromArchive(chapterPath, translations, canEditTranslations)
+            getPagesFromArchive(chapterPath, translations, canEditTranslations, renderedPageLookup)
         } else {
-            getPagesFromDirectory(translations, canEditTranslations)
+            getPagesFromDirectory(translations, canEditTranslations, renderedPageLookup)
         }
     }
 
@@ -68,21 +74,13 @@ internal class DownloadPageLoader(
         file: UniFile,
         translations: Map<String, PageTranslation>,
         canEditTranslations: Boolean,
+        renderedPageLookup: (pageKey: String, pageIndex: Int) -> (() -> java.io.InputStream)?,
     ): List<ReaderPage> {
         val loader = ArchivePageLoader(
             reader = file.archiveReader(context),
             translations = translations,
             editorFactory = if (canEditTranslations) ::createPageEditor else { _ -> null },
-            renderedStreamFactory = { entryName, idx ->
-                translationManager.findRenderedPageStream(
-                    chapterName = chapter.chapter.name,
-                    chapterScanlator = chapter.chapter.scanlator,
-                    mangaTitle = manga.title,
-                    source = source,
-                    pageKey = entryName,
-                    pageIndex = idx,
-                )
-            },
+            renderedStreamFactory = renderedPageLookup,
         ).also { archivePageLoader = it }
         return loader.getPages()
     }
@@ -90,17 +88,11 @@ internal class DownloadPageLoader(
     private fun getPagesFromDirectory(
         translations: Map<String, PageTranslation>,
         canEditTranslations: Boolean,
+        renderedPageLookup: (pageKey: String, pageIndex: Int) -> (() -> java.io.InputStream)?,
     ): List<ReaderPage> {
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!)
         return pages.map { (fileName, page) ->
-            val rendered = translationManager.findRenderedPageStream(
-                chapterName = chapter.chapter.name,
-                chapterScanlator = chapter.chapter.scanlator,
-                mangaTitle = manga.title,
-                source = source,
-                pageKey = fileName,
-                pageIndex = page.index,
-            )
+            val rendered = renderedPageLookup(fileName, page.index)
             ReaderPage(
                 index = page.index,
                 url = page.url,

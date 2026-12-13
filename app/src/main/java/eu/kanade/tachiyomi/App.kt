@@ -221,14 +221,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         val syncPreferences = Injekt.get<SyncPreferences>()
         if (syncPreferences.isEnabled() && syncPreferences.syncOnAppStart().get()) {
-            CoroutineScope(Dispatchers.IO).launch {
+            warmupScope.launch {
                 Migrator.await()
                 SyncManager(this@App).syncData()
             }
         }
 
         if (!eu.kanade.translation.detection.DbnetProcess.isWorker(this)) {
-            CoroutineScope(Dispatchers.IO).launch {
+            warmupScope.launch {
                 kotlinx.coroutines.delay(1_500L)
                 eu.kanade.translation.OcrChapterCheckpointStore.pruneStale(this@App)
                 runCatching {

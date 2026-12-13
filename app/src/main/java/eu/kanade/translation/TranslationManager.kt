@@ -827,6 +827,20 @@ class TranslationManager(
         return renderedStore.openRenderedStream(file)
     }
 
+    fun createRenderedPageLookup(
+        chapterName: String,
+        chapterScanlator: String?,
+        mangaTitle: String,
+        source: Source,
+    ): (pageKey: String, pageIndex: Int) -> (() -> java.io.InputStream)? {
+        val mangaDir = provider.findMangaDir(mangaTitle, source) ?: return { _, _ -> null }
+        return renderedStore.createRenderedPageLookup(
+            mangaTranslationDir = mangaDir,
+            chapterName = chapterName,
+            chapterScanlator = chapterScanlator,
+        )
+    }
+
     fun getRenderedChapterFiles(
         chapterName: String,
         chapterScanlator: String?,

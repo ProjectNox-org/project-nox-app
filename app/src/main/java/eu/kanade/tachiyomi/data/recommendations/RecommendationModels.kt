@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.recommendations
 
+import androidx.compose.runtime.Immutable
 import tachiyomi.domain.manga.model.Manga
 
 enum class RecommendationMediaKind {
@@ -8,6 +9,7 @@ enum class RecommendationMediaKind {
     NOVEL,
 }
 
+@Immutable
 data class RecommendationItem(
     val id: String,
     val title: String,
@@ -18,6 +20,7 @@ data class RecommendationItem(
     val localManga: Manga? = null,
 )
 
+@Immutable
 data class RecommendationProviderResult(
     val providerId: String,
     val providerName: String,

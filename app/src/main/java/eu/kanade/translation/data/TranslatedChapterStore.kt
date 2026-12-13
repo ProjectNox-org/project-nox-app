@@ -185,6 +185,39 @@ class TranslatedChapterStore(
         return dir.findFile(renderedPageFileName(pageIndex))?.takeIf { it.isFile && it.length() > 0L }
     }
 
+    /**
+     * Builds an O(1) lookup for pre-rendered chapter pages so [DownloadPageLoader] opens
+     * chapter directory, manifest JSON, and SAF/UniFile listing only ONCE per chapter open
+     * instead of O(N) disk/SAF walks on long webtoons.
+     */
+    fun createRenderedPageLookup(
+        mangaTranslationDir: UniFile?,
+        chapterName: String,
+        chapterScanlator: String?,
+    ): (pageKey: String, pageIndex: Int) -> (() -> InputStream)? {
+        val dir = findChapterDir(mangaTranslationDir, chapterName, chapterScanlator)
+            ?: return { _, _ -> null }
+        val manifest = readManifest(dir)
+        val filesByName = dir.listFiles()
+            .orEmpty()
+            .asSequence()
+            .filter { it.isFile && it.length() > 0L && !it.name.isNullOrBlank() }
+            .associateBy { it.name!! }
+        return { pageKey, pageIndex ->
+            val entry = manifest?.pages?.get(pageKey)
+            val resolvedFile = if (entry != null) {
+                if (entry.state == RenderedPageState.COMPLETED || entry.state == RenderedPageState.PARTIAL) {
+                    entry.renderedFileName?.let { filesByName[it] }
+                } else {
+                    null
+                }
+            } else {
+                filesByName[renderedPageFileName(pageIndex)]
+            }
+            resolvedFile?.let(::openRenderedStream)
+        }
+    }
+
     fun getRenderedChapterFiles(
         mangaTranslationDir: UniFile?,
         chapterName: String,
