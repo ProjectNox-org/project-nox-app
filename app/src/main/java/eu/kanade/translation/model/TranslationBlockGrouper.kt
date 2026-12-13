@@ -421,6 +421,9 @@ object TranslationBlockGrouper {
         blocks: List<TranslationBlock>,
         readingOrderMode: Int,
     ): Comparator<TranslationBlock> {
+        if (readingOrderMode == 0 && blocks.isNotEmpty() && blocks.all { it.readingOrder != null }) {
+            return serverOrder
+        }
         val useRtl = when (readingOrderMode) {
             1 -> true
             2 -> false
@@ -439,6 +442,7 @@ object TranslationBlockGrouper {
     }
 
     private val readingOrder = compareBy<TranslationBlock> { it.y }.thenBy { it.x }
+    private val serverOrder = compareBy<TranslationBlock> { it.readingOrder ?: Int.MAX_VALUE }.thenBy { it.y }.thenBy { it.x }
     private const val MAX_ANGLE_DIFFERENCE = 12f; private const val MIN_SHARED_BALLOON_RATIO = 0.15f; private const val DIAGONAL_SHARED_BALLOON_RATIO = 0.55f; private const val MAX_DIAGONAL_LOBE_OVERLAP = 0.25f; private const val MIN_DIAGONAL_CENTER_SHIFT_RATIO = 0.55f; private const val MAX_STAGGERED_LOBE_OVERLAP = 0.50f; private const val MIN_STAGGERED_CENTER_SHIFT_RATIO = 0.38f; private const val MAX_CENTER_OFFSET_RATIO = 0.65f; private const val MAX_GLYPH_GAP = 2.0f; private const val MAX_COMIC_PARAGRAPH_GLYPH_GAP = 2.8f; private const val MAX_PADDLE_PARAGRAPH_GLYPH_GAP = 2.6f; private const val MAX_CONNECTOR_GLYPH_GAP = 3.8f; private const val MAX_DETECTED_LAYOUT_GLYPH_GAP = 0.85f; private const val MIN_HORIZONTAL_OVERLAP = 0.15f; private const val MAX_COLOR_DISTANCE_SQUARED = 4_900; private const val MAX_VISUAL_SIZE_RATIO = 2.2f
     private val continuationConnectors = setOf("a", "an", "the", "of", "to", "in", "on", "at", "from", "for", "with", "by", "and", "or", "but", "my", "your", "his", "her", "our", "their", "this", "that", "o", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "ao", "aos", "à", "às", "para", "por", "com", "sem", "pelo", "pela", "num", "numa", "e", "ou", "mas", "meu", "minha", "seu", "sua", "nosso", "nossa", "que")
 }

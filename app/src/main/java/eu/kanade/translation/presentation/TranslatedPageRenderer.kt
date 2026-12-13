@@ -27,11 +27,11 @@ import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationLayoutCollisionResolver
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.clamped
+import eu.kanade.translation.model.fontSourceSymHeight
 import eu.kanade.translation.model.normalizeTranslationText
 import eu.kanade.translation.model.resolveCleanup
 import eu.kanade.translation.model.resolvedLayoutRegion
 import eu.kanade.translation.model.sourceRegion
-import eu.kanade.translation.model.withReliableSourceMetrics
 import java.io.InputStream
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -256,6 +256,10 @@ object TranslatedPageRenderer {
         val typeface: android.graphics.Typeface,
         val fitsInsideBubble: Boolean,
         val rotationDeg: Float,
+        val boxLeftFraction: Float = 0f,
+        val boxRightFraction: Float = 1f,
+        val boxTopFraction: Float = 0f,
+        val boxBottomFraction: Float = 1f,
     )
 
     private fun planBlockText(
@@ -282,7 +286,8 @@ object TranslatedPageRenderer {
             text = cleanText,
             fontPerBalloonType = options.fontPerBalloonType,
         )
-        val symH = block.withReliableSourceMetrics().symHeight * scaleY
+        val baseSymH = block.fontSourceSymHeight() * scaleY
+        val symH = if (!block.balloonDetected) baseSymH * 1.15f else baseSymH
         val sourceCeiling = (symH * 1.45f).coerceIn(12f, 96f)
         val maxFontPx = if (block.balloonDetected) sourceCeiling.coerceAtMost(84f) else min(sourceCeiling, 64f)
         val minFontPx = if (TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())) {
@@ -310,6 +315,11 @@ object TranslatedPageRenderer {
             null
         }
 
+        val noBubbleBg = !block.balloonDetected && block.backgroundColor == null
+        val isOutlined = block.outlineColor?.takeIf { usefulOutline(block, it) } != null ||
+            noBubbleBg ||
+            (!block.aotPatchBase64.isNullOrBlank() && !block.balloonDetected)
+
         val probePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = typeface
             if (isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
@@ -317,44 +327,102 @@ object TranslatedPageRenderer {
 
         fun measureWidth(sample: String, fontSizePx: Float): Float {
             probePaint.textSize = fontSizePx
-            return probePaint.measureText(sample)
+            val strokeExtra = if (isOutlined) (fontSizePx * 0.16f).coerceIn(2f, 8f) else 0f
+            return probePaint.measureText(sample) * 1.06f + strokeExtra
         }
 
         fun measureLineHeight(fontSizePx: Float, nominalLh: Float): Float {
             probePaint.textSize = fontSizePx
             val fm = probePaint.fontMetrics
             val glyphH = (fm.descent - fm.ascent) + if (isRtl) fontSizePx * 0.14f else 0f
-            return max(nominalLh, glyphH)
+            val strokeExtra = if (isOutlined) (fontSizePx * 0.10f).coerceIn(1f, 4f) else 0f
+            return max(nominalLh, glyphH + strokeExtra)
         }
 
-        val shaped = BalloonTextShaper.solve(
+        val lhMult = if (isRtl) 1.22f else TranslationBlockFitGuard.SAFE_LINE_HEIGHT_MULTIPLIER
+
+        fun solveContourWith(floorPx: Float, allowWordSplit: Boolean) = BalloonTextShaper.solve(
             text = cleanText,
             boxWidthPx = boxW,
             boxHeightPx = boxH,
             contourLeftFractions = effLeft,
             contourRightFractions = effRight,
-            minFontSizePx = minFontPx,
+            minFontSizePx = floorPx.coerceAtMost(maxFontPx),
             maxFontSizePx = maxFontPx,
-            lineHeightMultiplier = if (isRtl) 1.22f else TranslationBlockFitGuard.SAFE_LINE_HEIGHT_MULTIPLIER,
+            lineHeightMultiplier = lhMult,
             horizontalPaddingPx = padPx,
             anchorYFraction = anchorY,
             measureLineHeight = ::measureLineHeight,
+            allowWordSplit = allowWordSplit,
             measureWidth = ::measureWidth,
         )
 
-        val fits = TranslationBlockFitGuard.verifyResultFitsWithoutClipping(shaped, boxH)
+        val smallWholePx = max(6f, minFontPx * 0.68f)
+        val emergencySplitPx = max(5f, minFontPx * 0.65f)
+        val shaped = solveContourWith(minFontPx, allowWordSplit = false).takeIf {
+            TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
+        } ?: solveContourWith(smallWholePx, allowWordSplit = false).takeIf {
+            TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
+        } ?: solveContourWith(emergencySplitPx, allowWordSplit = true)
+
+        if (TranslationBlockFitGuard.verifyResultFitsWithoutClipping(shaped, boxH)) {
+            return PlannedText(
+                lines = shaped.lines,
+                fontSizePx = shaped.fontSizePx,
+                lineHeightPx = shaped.lineHeightPx,
+                yOffsetPx = shaped.yOffsetPx,
+                isRtl = isRtl,
+                useContourSlices = hasContour,
+                leftFracs = effLeft,
+                rightFracs = effRight,
+                typeface = typeface,
+                fitsInsideBubble = true,
+                rotationDeg = rotation,
+            )
+        }
+
+        // Cronos wallbox fallback: fit inside largest inscribed safe rectangle of the balloon before giving up.
+        val wallRect = if (hasContour) BalloonTextShaper.inscribedRect(effLeft, effRight) else null
+        val wallL = wallRect?.get(0)?.coerceIn(0.02f, 0.45f) ?: 0.04f
+        val wallR = wallRect?.get(1)?.coerceIn((wallL + 0.20f).coerceAtMost(0.98f), 0.98f) ?: 0.96f
+        val wallT = wallRect?.get(2)?.coerceIn(0.02f, 0.45f) ?: 0.04f
+        val wallB = wallRect?.get(3)?.coerceIn((wallT + 0.20f).coerceAtMost(0.98f), 0.98f) ?: 0.96f
+        val wallW = (boxW * (wallR - wallL)).coerceAtLeast(8f)
+        val wallH = (boxH * (wallB - wallT)).coerceAtLeast(8f)
+        val rectLeftFracs = listOf(0.02f, 0.02f, 0.02f)
+        val rectRightFracs = listOf(0.98f, 0.98f, 0.98f)
+        val wallShaped = BalloonTextShaper.solve(
+            text = cleanText,
+            boxWidthPx = wallW,
+            boxHeightPx = wallH,
+            contourLeftFractions = rectLeftFracs,
+            contourRightFractions = rectRightFracs,
+            minFontSizePx = 5f.coerceAtMost(maxFontPx),
+            maxFontSizePx = maxFontPx,
+            lineHeightMultiplier = 1.10f,
+            horizontalPaddingPx = max(wallW * 0.03f, 2f),
+            anchorYFraction = null,
+            measureLineHeight = ::measureLineHeight,
+            allowWordSplit = true,
+            measureWidth = ::measureWidth,
+        )
+        val wallFits = TranslationBlockFitGuard.verifyResultFitsWithoutClipping(wallShaped, wallH)
         return PlannedText(
-            lines = shaped.lines,
-            fontSizePx = shaped.fontSizePx,
-            lineHeightPx = shaped.lineHeightPx,
-            yOffsetPx = shaped.yOffsetPx,
+            lines = wallShaped.lines,
+            fontSizePx = wallShaped.fontSizePx,
+            lineHeightPx = wallShaped.lineHeightPx,
+            yOffsetPx = wallShaped.yOffsetPx,
             isRtl = isRtl,
-            useContourSlices = hasContour,
-            leftFracs = effLeft,
-            rightFracs = effRight,
+            useContourSlices = false,
+            leftFracs = rectLeftFracs,
+            rightFracs = rectRightFracs,
             typeface = typeface,
-            fitsInsideBubble = fits,
+            fitsInsideBubble = wallFits,
             rotationDeg = rotation,
+            boxLeftFraction = wallL,
+            boxRightFraction = wallR,
+            boxTopFraction = wallT,
+            boxBottomFraction = wallB,
         )
     }
 
@@ -423,10 +491,16 @@ object TranslatedPageRenderer {
             null
         }
 
-        val boxW = boxRect.width().coerceAtLeast(4f)
-        val boxH = boxRect.height().coerceAtLeast(4f)
+        val targetRect = RectF(
+            boxRect.left + boxRect.width() * plan.boxLeftFraction,
+            boxRect.top + boxRect.height() * plan.boxTopFraction,
+            boxRect.left + boxRect.width() * plan.boxRightFraction,
+            boxRect.top + boxRect.height() * plan.boxBottomFraction,
+        )
+        val boxW = targetRect.width().coerceAtLeast(4f)
+        val boxH = targetRect.height().coerceAtLeast(4f)
         val totalTextH = plan.lines.size * plan.lineHeightPx
-        val startY = boxRect.top + if (plan.useContourSlices) {
+        val startY = targetRect.top + if (plan.useContourSlices) {
             plan.yOffsetPx.coerceIn(0f, (boxH - totalTextH).coerceAtLeast(0f))
         } else {
             ((boxH - totalTextH) * 0.5f).coerceAtLeast(0f)
@@ -445,39 +519,49 @@ object TranslatedPageRenderer {
 
         plan.lines.forEachIndexed { idx, line ->
             val yTop = startY + idx * plan.lineHeightPx
-            val yTopFrac = ((yTop - boxRect.top) / boxH).coerceIn(0f, 1f)
-            val yBotFrac = ((yTop + plan.lineHeightPx - boxRect.top) / boxH).coerceIn(0f, 1f)
+            val yTopFrac = ((yTop - targetRect.top) / boxH).coerceIn(0f, 1f)
+            val yBotFrac = ((yTop + plan.lineHeightPx - targetRect.top) / boxH).coerceIn(0f, 1f)
             val slice = BalloonTextShaper.bandSpan(plan.leftFracs, plan.rightFracs, yTopFrac, yBotFrac)
-            val sliceLeft = boxRect.left + boxW * slice.leftFraction
+            val sliceLeft = targetRect.left + boxW * slice.leftFraction
             val sliceW = (boxW * slice.widthFraction).roundToInt().coerceAtLeast(4)
+            val sliceCenterX = sliceLeft + sliceW * 0.5f
+            val measuredLinePx = maxOf(
+                fillPaint.measureText(line),
+                strokePaint?.measureText(line) ?: 0f,
+            ) + (strokePaint?.strokeWidth ?: 0f) + 4f
+            val drawW = max(sliceW, ceil(measuredLinePx).toInt()).coerceAtMost(boxW.roundToInt().coerceAtLeast(sliceW))
+            val drawLeft = (sliceCenterX - drawW * 0.5f)
+                .coerceIn(targetRect.left, (targetRect.right - drawW).coerceAtLeast(targetRect.left))
 
             if (strokePaint != null) {
                 val strokeLayout = StaticLayout.Builder
-                    .obtain(line, 0, line.length, strokePaint, sliceW)
+                    .obtain(line, 0, line.length, strokePaint, drawW)
                     .setAlignment(Layout.Alignment.ALIGN_CENTER)
                     .setTextDirection(dir)
+                    .setMaxLines(1)
                     .setIncludePad(false)
                     .build()
                 canvas.save()
-                canvas.translate(sliceLeft, yTop)
+                canvas.translate(drawLeft, yTop)
                 strokeLayout.draw(canvas)
                 canvas.restore()
             }
 
             val fillLayout = StaticLayout.Builder
-                .obtain(line, 0, line.length, fillPaint, sliceW)
+                .obtain(line, 0, line.length, fillPaint, drawW)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setTextDirection(dir)
+                .setMaxLines(1)
                 .setIncludePad(false)
                 .build()
             canvas.save()
-            canvas.translate(sliceLeft, yTop)
+            canvas.translate(drawLeft, yTop)
             fillLayout.draw(canvas)
             canvas.restore()
 
             if (fillLayout.lineCount > 0) {
-                val lineLeft = sliceLeft + fillLayout.getLineLeft(0)
-                val lineRight = sliceLeft + fillLayout.getLineRight(0)
+                val lineLeft = drawLeft + fillLayout.getLineLeft(0)
+                val lineRight = drawLeft + fillLayout.getLineRight(0)
                 minLeft = min(minLeft, lineLeft)
                 maxRight = max(maxRight, lineRight)
                 minTop = min(minTop, yTop)

@@ -65,6 +65,12 @@ class PaddleWebtoonTilerTest {
     }
 
     @Test
+    fun `webtoon tiler defaults keep at least 736px detection width`() {
+        assertEquals(736, PaddleWebtoonTiler.TARGET_MIN_DET_WIDTH)
+        assertEquals(576, PaddleWebtoonTiler.LOW_RAM_MIN_DET_WIDTH)
+    }
+
+    @Test
     fun `isClippedAtTileSeam flags boxes touching internal seam edges when covered by neighbor tile`() {
         val prevTile = PaddleWebtoonTiler.TileWindow(0, 1800)
         val currTile = PaddleWebtoonTiler.TileWindow(1650, 3450)

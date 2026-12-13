@@ -35,13 +35,13 @@ internal object MegaTranslatorConsensus {
 
     private val noxtermRegex = Regex("""NOXTERM\d{4}ZXQ""", RegexOption.IGNORE_CASE)
     private val ptEuLeakRegex = Regex(
-        """(?i)(?<!\p{L})(est[aá]s?|estou|estamos|est[aã]o|estava)\s+a\s+\p{L}{2,}(ar|er|ir)(?!\p{L})""",
+        """(?iu)(?<!\p{L})(est[aá]s?|estou|estamos|est[aã]o|estava)\s+a\s+\p{L}{2,}(ar|er|ir)(?!\p{L})""",
     )
     private val enNegationRegex = Regex(
-        """(?i)(?<!\p{L})(not|n't|never|no|nothing|nobody|nowhere|neither|cannot|can't|won't|don't|didn't|doesn't|isn't|aren't|wasn't|weren't)(?!\p{L})""",
+        """(?iu)(?<!\p{L})(not|n't|never|no|nothing|nobody|nowhere|neither|cannot|can't|won't|don't|didn't|doesn't|isn't|aren't|wasn't|weren't)(?!\p{L})""",
     )
-    private val esNegationRegex = Regex("""(?i)(?<!\p{L})(no|nunca|jam[aá]s|nada|nadie|tampoco)(?!\p{L})""")
-    private val ptNegationRegex = Regex("""(?i)(?<!\p{L})(n[aã]o|nunca|jamais|nada|ningu[eé]m|nenhum|nem)(?!\p{L})""")
+    private val esNegationRegex = Regex("""(?iu)(?<!\p{L})(no|nunca|jam[aá]s|nada|nadie|tampoco)(?!\p{L})""")
+    private val ptNegationRegex = Regex("""(?iu)(?<!\p{L})(n[aã]o|nunca|jamais|nada|ningu[eé]m|nenhum|nem)(?!\p{L})""")
     private val arNegationTokens = listOf("لا", "لم", "لن", "ليس", "ما", "أبدا", "أبداً")
 
     fun isAlreadyInTargetLanguage(
@@ -288,13 +288,13 @@ class MegaTranslator(
     private val cachePrefStoreProvider: () -> PreferenceStore = { Injekt.get() },
     private val isOnlineFn: () -> Boolean = { true },
     private val googleFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
-        GoogleTranslator(from, to)
+        GoogleTranslator(from, to, useCache = false)
     },
     private val myMemoryFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
-        MyMemoryTranslator(from, to, contactEmail = contactEmail)
+        MyMemoryTranslator(from, to, contactEmail = contactEmail, useCache = false)
     },
     private val mlKitFactory: (TextRecognizerLanguage, TextTranslatorLanguage, Boolean) -> TextTranslator = { from, to, strict ->
-        MLKitTranslator(from, to, strictOffline = strict)
+        MLKitTranslator(from, to, strictOffline = strict, useCache = false)
     },
 ) : TextTranslator {
 
@@ -302,7 +302,16 @@ class MegaTranslator(
         pages: MutableMap<String, PageTranslation>,
         context: ComicTranslationContext,
     ) {
-        val sequentialBlocks = pages.values.flatMap { it.blocks }
+        val blockPageKeys = ArrayList<String>()
+        val pageDimensions = HashMap<String, Pair<Float, Float>>(pages.size)
+        val sequentialBlocks = ArrayList<TranslationBlock>()
+        pages.forEach { (pageKey, page) ->
+            pageDimensions[pageKey] = page.imgWidth to page.imgHeight
+            page.blocks.forEach { b ->
+                blockPageKeys += pageKey
+                sequentialBlocks += b
+            }
+        }
         if (sequentialBlocks.isEmpty()) return
 
         val prefStore = runCatching { cachePrefStoreProvider() }.getOrNull()
@@ -340,23 +349,29 @@ class MegaTranslator(
 
         if (!useOnline) {
             check(mlKitSupported) {
-                "Par ${fromLang.code}->${toLang.code} não suportado pelo pacote offline ML Kit; ative acesso online gratuito ou escolha idioma compatível."
+                if (strictOffline || !isOnlineFn()) {
+                    "Par ${fromLang.code}->${toLang.code} não suportado offline pelo ML Kit; conecte-se com consentimento online ou escolha idioma compatível."
+                } else {
+                    "Par ${fromLang.code}->${toLang.code} requer download do pacote offline ou consentimento para tradução online gratuita em Configurações -> Tradução."
+                }
             }
             translateSubsetWithEngine(
                 engine = mlKitFactory(fromLang, toLang, true),
                 items = toTranslateBlocks,
+                blockPageKeys = blockPageKeys,
+                pageDimensions = pageDimensions,
                 context = context,
             )
             finalizeAndCache(toTranslateBlocks, normalizedSources, context, prefStore, engineUsed = "mlkit_offline")
             return
         }
 
-        // Primary free online pass
+        // Primary free online pass (without polluting shared TranslationCache so escalated engines run cleanly)
         val primaryCandidates = Array<String?>(toTranslateBlocks.size) { null }
         var primaryError: Throwable? = null
         val google = googleFactory(fromLang, toLang)
         try {
-            translateSubsetWithEngine(google, toTranslateBlocks, context)
+            translateSubsetWithEngine(google, toTranslateBlocks, blockPageKeys, pageDimensions, context)
             for (idx in toTranslateBlocks.indices) {
                 primaryCandidates[idx] = toTranslateBlocks[idx].second.translation
             }
@@ -396,9 +411,9 @@ class MegaTranslator(
         val offlineCandidates = HashMap<Int, String>(escalatedIndices.size)
 
         if (escalatedIndices.isNotEmpty()) {
-            val escalatedItems = escalatedIndices.map { idx ->
-                val (_, block) = toTranslateBlocks[idx]
-                idx to TranslationBlock(
+            val myMemSub = escalatedIndices.map { idx ->
+                val (seqIdx, block) = toTranslateBlocks[idx]
+                val clone = TranslationBlock(
                     text = block.text,
                     x = block.x,
                     y = block.y,
@@ -408,13 +423,21 @@ class MegaTranslator(
                     symHeight = block.symHeight,
                     angle = block.angle,
                 )
+                Triple(idx, seqIdx, clone)
             }
-            val myMemSub = escalatedItems.map { (idx, clone) -> idx to clone }
             val myMemory = myMemoryFactory(fromLang, toLang)
             try {
-                runCatching { translateSubsetWithEngine(myMemory, myMemSub, context) }
+                runCatching {
+                    translateSubsetWithEngine(
+                        engine = myMemory,
+                        items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
+                        blockPageKeys = blockPageKeys,
+                        pageDimensions = pageDimensions,
+                        context = context,
+                    )
+                }
                     .onSuccess {
-                        myMemSub.forEach { (origIdx, clone) ->
+                        myMemSub.forEach { (origIdx, _, clone) ->
                             if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
                         }
                     }
@@ -425,8 +448,8 @@ class MegaTranslator(
 
             if (mlKitSupported) {
                 val mlItems = escalatedIndices.map { idx ->
-                    val (_, block) = toTranslateBlocks[idx]
-                    idx to TranslationBlock(
+                    val (seqIdx, block) = toTranslateBlocks[idx]
+                    val clone = TranslationBlock(
                         text = block.text,
                         x = block.x,
                         y = block.y,
@@ -436,13 +459,22 @@ class MegaTranslator(
                         symHeight = block.symHeight,
                         angle = block.angle,
                     )
+                    Triple(idx, seqIdx, clone)
                 }
                 // Check strict offline cache first so we don't force huge downloads unexpectedly during online run
                 val mlKit = mlKitFactory(fromLang, toLang, true)
                 try {
-                    runCatching { translateSubsetWithEngine(mlKit, mlItems, context) }
+                    runCatching {
+                        translateSubsetWithEngine(
+                            engine = mlKit,
+                            items = mlItems.map { (_, seqIdx, clone) -> seqIdx to clone },
+                            blockPageKeys = blockPageKeys,
+                            pageDimensions = pageDimensions,
+                            context = context,
+                        )
+                    }
                         .onSuccess {
-                            mlItems.forEach { (origIdx, clone) ->
+                            mlItems.forEach { (origIdx, _, clone) ->
                                 if (clone.translation.isNotBlank()) offlineCandidates[origIdx] = clone.translation
                             }
                         }
@@ -496,16 +528,21 @@ class MegaTranslator(
     private suspend fun translateSubsetWithEngine(
         engine: TextTranslator,
         items: List<Pair<Int, TranslationBlock>>,
+        blockPageKeys: List<String>,
+        pageDimensions: Map<String, Pair<Float, Float>>,
         context: ComicTranslationContext,
     ) {
         if (items.isEmpty()) return
-        val tempPages = linkedMapOf(
-            "mega_batch" to PageTranslation(
-                blocks = items.map { it.second }.toMutableList(),
-                imgWidth = 1000f,
-                imgHeight = 1000f,
-            ),
-        )
+        val grouped = LinkedHashMap<String, MutableList<TranslationBlock>>()
+        items.forEach { (seqIdx, block) ->
+            val key = blockPageKeys.getOrNull(seqIdx) ?: "page_0"
+            grouped.getOrPut(key) { mutableListOf() }.add(block)
+        }
+        val tempPages = LinkedHashMap<String, PageTranslation>(grouped.size)
+        grouped.forEach { (key, blocks) ->
+            val (w, h) = pageDimensions[key] ?: (1000f to 1000f)
+            tempPages[key] = PageTranslation(blocks = blocks, imgWidth = w, imgHeight = h)
+        }
         engine.translate(tempPages, context)
     }
 

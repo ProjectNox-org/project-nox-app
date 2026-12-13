@@ -1,11 +1,13 @@
 package eu.kanade.translation
 
+import eu.kanade.translation.detection.OpenCvPageInpainter
 import eu.kanade.translation.memory.AniListGlossarySeeder
 import eu.kanade.translation.memory.LearnedGlossary
 import eu.kanade.translation.memory.LearnedGlossaryFile
 import eu.kanade.translation.memory.LearnedGlossaryStore
 import eu.kanade.translation.memory.LearnedGlossaryTerm
 import eu.kanade.translation.model.TranslationBlock
+import eu.kanade.translation.model.TranslationBlockGrouper
 import eu.kanade.translation.model.TranslationPageFontNormalizer
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.recognizer.BlankRowCuts
@@ -242,5 +244,34 @@ class CronosPortsTest {
 
         every { consentPref.get() } returns true
         assertTrue(AniListGlossarySeeder.isNetworkAllowed(prefs))
+    }
+
+    @Test
+    fun `inpainter targets mid-tone gradient balloons while skipping captionOnly and grouper honors serverOrder`() {
+        val midToneBlock = TranslationBlock(
+            text = "SCREAM",
+            translation = "GRITO",
+            width = 140f,
+            height = 50f,
+            x = 40f,
+            y = 40f,
+            symHeight = 20f,
+            symWidth = 12f,
+            angle = 0f,
+            balloonDetected = true,
+            backgroundColor = (0xFF shl 24) or (120 shl 16) or (120 shl 8) or 120,
+        )
+        assertTrue(OpenCvPageInpainter.isEligibleForLocalInpaint(midToneBlock))
+        assertFalse(OpenCvPageInpainter.isEligibleForLocalInpaint(midToneBlock.copy(captionOnly = true)))
+
+        val whiteBlock = midToneBlock.copy(backgroundColor = (0xFF shl 24) or (250 shl 16) or (250 shl 8) or 250)
+        assertFalse(OpenCvPageInpainter.isEligibleForLocalInpaint(whiteBlock))
+
+        val b1 = midToneBlock.copy(x = 10f, y = 200f, readingOrder = 2)
+        val b2 = midToneBlock.copy(x = 100f, y = 50f, readingOrder = 0)
+        val b3 = midToneBlock.copy(x = 200f, y = 100f, readingOrder = 1)
+        val comparator = TranslationBlockGrouper.resolveOrderComparator(listOf(b1, b2, b3), readingOrderMode = 0)
+        val sorted = listOf(b1, b2, b3).sortedWith(comparator)
+        assertEquals(listOf(0, 1, 2), sorted.map { it.readingOrder })
     }
 }

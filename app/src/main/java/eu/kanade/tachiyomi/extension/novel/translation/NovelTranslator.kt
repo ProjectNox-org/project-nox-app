@@ -643,7 +643,7 @@ object NovelTranslator {
         strictOffline: Boolean,
         previousContext: String?,
     ): String {
-        if (strictOffline && engine != TextTranslators.MLKIT) {
+        if (strictOffline && engine != TextTranslators.MLKIT && engine != TextTranslators.MEGA) {
             throw NovelTranslationAttemptException(
                 NovelTranslationFailure(
                     kind = NovelTranslationFailureKind.OFFLINE_BLOCKED,
@@ -652,7 +652,7 @@ object NovelTranslator {
                 ),
             )
         }
-        if (engine == TextTranslators.MLKIT) {
+        if (engine == TextTranslators.MLKIT || (engine == TextTranslators.MEGA && strictOffline)) {
             val onlyWifi = runCatching { translationPreferences.autoTranslateOnlyWifi().get() }.getOrDefault(false)
             return translateWithMlKit(
                 text = text,
@@ -674,6 +674,7 @@ object NovelTranslator {
         } catch (primaryFailure: NovelTranslationAttemptException) {
             val online = isDeviceOnline()
             val canOfflineMlKit = !online ||
+                engine == TextTranslators.MEGA ||
                 primaryFailure.failure.kind == NovelTranslationFailureKind.OFFLINE_BLOCKED
             if (canOfflineMlKit) {
                 val localResult = translateWithMlKit(text, sl, tl, allowModelDownload = false)
@@ -685,7 +686,9 @@ object NovelTranslator {
                 TranslationFallbackEngine.fromValue(rawFallback)
             }.getOrDefault(TranslationFallbackEngine.NONE)
 
-            if (strictOffline || (engine == TextTranslators.GOOGLE && online) || fallbackMode == TranslationFallbackEngine.NONE ||
+            if (strictOffline ||
+                ((engine == TextTranslators.GOOGLE || engine == TextTranslators.MEGA) && online && fallbackMode == TranslationFallbackEngine.GOOGLE) ||
+                fallbackMode == TranslationFallbackEngine.NONE ||
                 !primaryFailure.failure.isRetryable
             ) {
                 throw primaryFailure
@@ -715,8 +718,7 @@ object NovelTranslator {
         previousContext: String?,
     ): String {
         return when (engine) {
-            TextTranslators.MEGA -> runCatching { translateWithGoogle(text, sl, tl) }
-                .getOrElse { translateWithMyMemory(text, sl, tl, defaultClient) }
+            TextTranslators.MEGA -> translateNovelWithMegaConsensus(text, sl, tl)
             TextTranslators.GOOGLE -> translateWithGoogle(text, sl, tl)
             TextTranslators.MYMEMORY -> translateWithMyMemory(text, sl, tl, defaultClient)
             TextTranslators.GEMINI -> translateWithGemini(text, tl, defaultClient)
@@ -730,6 +732,54 @@ object NovelTranslator {
                 NovelTranslationFailure(NovelTranslationFailureKind.CONFIGURATION, "Unexpected MLKIT route"),
             )
         }
+    }
+
+    private suspend fun translateNovelWithMegaConsensus(
+        text: String,
+        sl: String,
+        tl: String,
+    ): String {
+        val fromEnum = eu.kanade.translation.recognizer.TextRecognizerLanguage.entries.firstOrNull {
+            it.code.equals(sl.substringBefore('-'), ignoreCase = true)
+        } ?: eu.kanade.translation.recognizer.TextRecognizerLanguage.ENGLISH
+        val toEnum = eu.kanade.translation.translator.TextTranslatorLanguage.entries.firstOrNull {
+            it.code.equals(tl, ignoreCase = true) ||
+                it.code.substringBefore('-').equals(tl.substringBefore('-'), ignoreCase = true)
+        } ?: eu.kanade.translation.translator.TextTranslatorLanguage.PORTUGUESE
+
+        val googleOut = runCatching { translateWithGoogle(text, sl, tl) }.getOrNull()
+        val needsEscalation = googleOut.isNullOrBlank() ||
+            eu.kanade.translation.translator.MegaTranslatorConsensus.shouldEscalateForVerification(
+                sourceText = text,
+                candidate = googleOut,
+                fromLang = fromEnum,
+                toLang = toEnum,
+            )
+        if (!needsEscalation) {
+            return googleOut!!
+        }
+
+        val candidates = mutableListOf<eu.kanade.translation.translator.MegaTranslatorConsensus.EngineCandidate>()
+        if (!googleOut.isNullOrBlank()) {
+            candidates += eu.kanade.translation.translator.MegaTranslatorConsensus.EngineCandidate("google", googleOut)
+        }
+        val myMemoryOut = runCatching { translateWithMyMemory(text, sl, tl, defaultClient) }.getOrNull()
+        if (!myMemoryOut.isNullOrBlank()) {
+            candidates += eu.kanade.translation.translator.MegaTranslatorConsensus.EngineCandidate("mymemory", myMemoryOut)
+        }
+        val mlKitOut = runCatching { translateWithMlKit(text, sl, tl, allowModelDownload = false) }.getOrNull()
+        if (!mlKitOut.isNullOrBlank()) {
+            candidates += eu.kanade.translation.translator.MegaTranslatorConsensus.EngineCandidate("mlkit", mlKitOut)
+        }
+        if (candidates.isEmpty()) {
+            return translateWithMyMemory(text, sl, tl, defaultClient)
+        }
+        return eu.kanade.translation.translator.MegaTranslatorConsensus.selectBestCandidate(
+            sourceText = text,
+            candidates = candidates,
+            fromLang = fromEnum,
+            toLang = toEnum,
+        ).text
     }
 
     internal fun targetLanguagePromptName(tl: String): String {

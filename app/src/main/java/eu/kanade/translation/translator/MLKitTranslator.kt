@@ -21,6 +21,7 @@ class MLKitTranslator(
     override val fromLang: TextRecognizerLanguage,
     override val toLang: TextTranslatorLanguage,
     private val strictOffline: Boolean = false,
+    private val useCache: Boolean = true,
 ) : TextTranslator {
 
     private val targetLanguageTag = TranslateLanguage.fromLanguageTag(toLang.code) ?: TranslateLanguage.ENGLISH
@@ -42,7 +43,11 @@ class MLKitTranslator(
 
         val normalizedTexts = sequentialBlocks.map { normalizeOcrText(it.text) }
         val preparedTexts = normalizedTexts.map { TranslationGlossary.prepare(it, context) }
-        val cached = normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it) }
+        val cached = if (useCache) {
+            normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it) }
+        } else {
+            List(sequentialBlocks.size) { null }
+        }
 
         val uniqueKeyToIdx = LinkedHashMap<String, Int>()
         val uniquePreparedInputs = mutableListOf<String>()
@@ -102,7 +107,7 @@ class MLKitTranslator(
                 translatedText = finalTranslation,
                 context = context,
             )
-            if (cached[index] == null) {
+            if (useCache && cached[index] == null) {
                 TranslationCache.put(
                     context = context,
                     fromLang = fromLang,

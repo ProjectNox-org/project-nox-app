@@ -28,6 +28,7 @@ class GoogleTranslator(
     private val maxRateLimitRetries: Int = 2,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val sleepFn: suspend (Long) -> Unit = { ms -> delay(ms) },
+    private val useCache: Boolean = true,
 ) : TextTranslator {
 
     override suspend fun translate(
@@ -40,8 +41,12 @@ class GoogleTranslator(
         val prefStore = runCatching { cachePrefStoreProvider() }.getOrNull()
         val normalizedTexts = sequentialBlocks.map { normalizeOcrText(it.text) }
         val preparedTexts = normalizedTexts.map { TranslationGlossary.prepare(it, context, prefStore) }
-        val cached = if (prefStore != null) {
-            normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it, prefStore) }
+        val cached = if (useCache) {
+            if (prefStore != null) {
+                normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it, prefStore) }
+            } else {
+                normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it) }
+            }
         } else {
             List(sequentialBlocks.size) { null }
         }
@@ -100,10 +105,12 @@ class GoogleTranslator(
                 prefStore = prefStore,
             )
         } finally {
-            if (prefStore != null) {
-                TranslationCache.flush(prefStore)
-            } else {
-                TranslationCache.flush()
+            if (useCache) {
+                if (prefStore != null) {
+                    TranslationCache.flush(prefStore)
+                } else {
+                    TranslationCache.flush()
+                }
             }
         }
     }
@@ -258,23 +265,25 @@ class GoogleTranslator(
                 context = context,
                 preferenceStore = prefStore,
             )
-            if (prefStore != null) {
-                TranslationCache.put(
-                    context = context,
-                    fromLang = fromLang,
-                    toLang = toLang,
-                    source = normalizedTexts[blockIndex],
-                    target = block.translation,
-                    preferenceStore = prefStore,
-                )
-            } else {
-                TranslationCache.put(
-                    context = context,
-                    fromLang = fromLang,
-                    toLang = toLang,
-                    source = normalizedTexts[blockIndex],
-                    target = block.translation,
-                )
+            if (useCache) {
+                if (prefStore != null) {
+                    TranslationCache.put(
+                        context = context,
+                        fromLang = fromLang,
+                        toLang = toLang,
+                        source = normalizedTexts[blockIndex],
+                        target = block.translation,
+                        preferenceStore = prefStore,
+                    )
+                } else {
+                    TranslationCache.put(
+                        context = context,
+                        fromLang = fromLang,
+                        toLang = toLang,
+                        source = normalizedTexts[blockIndex],
+                        target = block.translation,
+                    )
+                }
             }
         }
     }

@@ -166,4 +166,62 @@ class MegaTranslatorTest {
         assertEquals(0, onlineCalled)
         assertEquals(2, offlineCalled)
     }
+
+    @Test
+    fun `online ensemble preserves multi-page structure and rescues dropped negation without cache poisoning`() = runTest {
+        val prefStore = tachiyomi.core.common.preference.InMemoryPreferenceStore()
+        val seenPageCounts = mutableListOf<Int>()
+        val fakeGoogle = object : TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(pages: MutableMap<String, PageTranslation>, context: ComicTranslationContext) {
+                seenPageCounts += pages.size
+                val blocks = pages.values.flatMap { it.blocks }
+                // Simulate broken Google output dropping negation on block 0 while succeeding on block 1
+                if (blocks.isNotEmpty()) blocks[0].translation = "Abra essa porta 7!"
+                if (blocks.size > 1) blocks[1].translation = "Nós vamos avançar."
+            }
+            override fun close() = Unit
+        }
+        val escalatedSeen = mutableListOf<String>()
+        val fakeMyMemory = object : TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(pages: MutableMap<String, PageTranslation>, context: ComicTranslationContext) {
+                pages.values.flatMap { it.blocks }.forEach { b ->
+                    escalatedSeen += b.text
+                    b.translation = "NÃO abra essa porta 7!"
+                }
+            }
+            override fun close() = Unit
+        }
+        val fakeMlKit = object : TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(pages: MutableMap<String, PageTranslation>, context: ComicTranslationContext) = Unit
+            override fun close() = Unit
+        }
+
+        val mega = MegaTranslator(
+            fromLang = TextRecognizerLanguage.ENGLISH,
+            toLang = TextTranslatorLanguage.PORTUGUESE,
+            strictOffline = false,
+            onlineConsentGranted = true,
+            cachePrefStoreProvider = { prefStore },
+            isOnlineFn = { true },
+            googleFactory = { _, _ -> fakeGoogle },
+            myMemoryFactory = { _, _ -> fakeMyMemory },
+            mlKitFactory = { _, _, _ -> fakeMlKit },
+        )
+        val pages = linkedMapOf(
+            "01.jpg" to PageTranslation(mutableListOf(block("Do NOT open door 7!")), 800f, 1200f),
+            "02.jpg" to PageTranslation(mutableListOf(block("We will move forward.")), 800f, 1200f),
+        )
+        mega.translate(pages, ComicTranslationContext("Tower Guard", "Ch 5"))
+
+        assertEquals(listOf(2), seenPageCounts, "MegaTranslator must preserve real multi-page map rather than flattening into 1 batch page")
+        assertEquals(listOf("Do NOT open door 7!"), escalatedSeen)
+        assertEquals("NÃO abra essa porta 7!", pages["01.jpg"]!!.blocks.single().translation)
+        assertEquals("Nós vamos avançar.", pages["02.jpg"]!!.blocks.single().translation)
+    }
 }

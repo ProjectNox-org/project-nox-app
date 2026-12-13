@@ -186,7 +186,7 @@ class NoxRodada034SpeedAndDefaultsTest {
 
             assertEquals(OcrEngineType.MEGA_OCR.preferenceValue, prefs.ocrEngine().get())
             assertEquals(TextTranslators.MEGA.ordinal, prefs.translationEngine().get())
-            assertEquals(TextTranslators.GOOGLE.ordinal, prefs.novelTranslationEngine().get())
+            assertEquals(TextTranslators.MEGA.ordinal, prefs.novelTranslationEngine().get())
             assertEquals(TranslationFallbackEngine.ML_KIT.preferenceValue, prefs.translationFallbackEngine().get())
             assertEquals(TranslationFallbackEngine.ML_KIT.preferenceValue, prefs.novelTranslationFallbackEngine().get())
             assertFalse(prefs.onlineTranslationConsentGranted().get())
@@ -271,7 +271,7 @@ class NoxRodada034SpeedAndDefaultsTest {
         assertEquals(2, prefs.autoTranslateMaxParallelPages().get())
         assertFalse(prefs.onlineTranslationConsentGranted().get())
         assertTrue(prefs.onlineTranslationConsentGranted().isSet())
-        assertEquals(TextTranslators.GOOGLE.ordinal, prefs.novelTranslationEngine().get())
+        assertEquals(TextTranslators.MEGA.ordinal, prefs.novelTranslationEngine().get())
         assertEquals("AUTO", prefs.novelTranslateFromLanguage().get())
     }
 

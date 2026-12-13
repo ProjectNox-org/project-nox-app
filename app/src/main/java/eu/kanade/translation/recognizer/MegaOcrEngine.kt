@@ -319,7 +319,12 @@ class MegaOcrEngine(
             return MlKitOcrEngine(appContext, language) to "mlkit"
         }
         val detLimit = if (tier == MemoryTier.HIGH) 1280 else 960
-        val paddle = PaddleOcrEngine(appContext, language, detLimitSideLen = detLimit)
+        val minDetWidth = if (tier == MemoryTier.LOW) {
+            PaddleWebtoonTiler.LOW_RAM_MIN_DET_WIDTH
+        } else {
+            PaddleWebtoonTiler.TARGET_MIN_DET_WIDTH
+        }
+        val paddle = PaddleOcrEngine(appContext, language, detLimitSideLen = detLimit, targetMinDetWidth = minDetWidth)
         val tag = if (language == TextRecognizerLanguage.KOREAN) "paddle_ko_v5" else "paddle_v6"
         val useDbnet = language == TextRecognizerLanguage.ENGLISH &&
             !isMemoryTightNow() &&

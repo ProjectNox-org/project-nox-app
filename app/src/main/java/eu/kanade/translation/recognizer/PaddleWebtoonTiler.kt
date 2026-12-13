@@ -26,6 +26,13 @@ internal object PaddleWebtoonTiler {
         blankRows: BooleanArray? = null,
     ): List<TileWindow> {
         if (imageWidth <= 0 || imageHeight <= 0) return emptyList()
+        // Regular comic/manga pages (aspect ratio <= 1.85) already retain sharp width (>= ~480px)
+        // in a single 960px pass without introducing seam cuts across middle balloons.
+        if (imageHeight <= (imageWidth * STANDARD_PAGE_MAX_ASPECT).toInt() &&
+            imageHeight <= (detLimitSideLen * 1.45f).toInt()
+        ) {
+            return listOf(TileWindow(0, imageHeight))
+        }
         val effectiveMinWidth = min(imageWidth, targetMinDetWidth).coerceAtLeast(1)
         val maxUntiledHeight = ((detLimitSideLen.toLong() * imageWidth) / effectiveMinWidth)
             .toInt()
@@ -145,7 +152,9 @@ internal object PaddleWebtoonTiler {
     }
 
     private const val DEFAULT_DET_LIMIT_SIDE_LEN = 960
-    private const val TARGET_MIN_DET_WIDTH = 416
+    private const val STANDARD_PAGE_MAX_ASPECT = 1.85f
+    internal const val TARGET_MIN_DET_WIDTH = 736
+    internal const val LOW_RAM_MIN_DET_WIDTH = 576
     private const val OVERLAP_WIDTH_RATIO = 0.22f
     private const val MIN_OVERLAP_PX = 128
     private const val MAX_OVERLAP_PX = 256

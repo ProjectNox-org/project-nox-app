@@ -18,6 +18,7 @@ class PaddleOcrEngine(
     context: Context,
     override val language: TextRecognizerLanguage,
     private val detLimitSideLen: Int = 960,
+    private val targetMinDetWidth: Int = PaddleWebtoonTiler.TARGET_MIN_DET_WIDTH,
 ) : OcrEngine {
     override val type = OcrEngineType.PADDLE_OCR
 
@@ -68,7 +69,13 @@ class PaddleOcrEngine(
             } else {
                 null
             }
-            val tiles = PaddleWebtoonTiler.planTiles(probedW, probedH, blankRows = blankRows)
+            val tiles = PaddleWebtoonTiler.planTiles(
+                imageWidth = probedW,
+                imageHeight = probedH,
+                detLimitSideLen = detLimitSideLen,
+                targetMinDetWidth = targetMinDetWidth,
+                blankRows = blankRows,
+            )
 
             if (tiles.size <= 1) {
                 val bitmap = image.openInputStream().use { BitmapFactory.decodeStream(it) }

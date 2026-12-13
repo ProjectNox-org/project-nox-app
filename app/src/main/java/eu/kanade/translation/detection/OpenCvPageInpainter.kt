@@ -30,11 +30,27 @@ object OpenCvPageInpainter {
 
     fun isEligibleForLocalInpaint(block: TranslationBlock): Boolean {
         if (block.translation.isBlank()) return false
+        if (block.captionOnly || block.eraseOnly) return false
         if (!block.aotPatchBase64.isNullOrBlank()) return false
         if (block.regionType == TranslationBlock.REGION_TYPE_LABEL) return false
         return !block.balloonDetected ||
             block.backgroundColor == null ||
-            block.regionType == TranslationBlock.REGION_TYPE_SFX
+            block.regionType == TranslationBlock.REGION_TYPE_SFX ||
+            midToneBalloon(block)
+    }
+
+    /**
+     * Adapted from Cronos (Copyright (C) 2026 Thierry, AGPL-3.0-only):
+     * A balloon whose measured fill is mid-tone (neither clean light nor dark fill) is usually a gradient
+     * or textured balloon; painting its average color covers the art, so inpaint it cleanly instead.
+     */
+    private fun midToneBalloon(block: TranslationBlock): Boolean {
+        val c = block.backgroundColor ?: return false
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        val luma = (r * 299 + g * 587 + b * 114) / 1000
+        return luma in 56..199
     }
 
     fun inpaintPage(bitmap: Bitmap, page: PageTranslation): Int {
