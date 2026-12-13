@@ -3,6 +3,46 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.3.7
+
+### 🇧🇷 Português (Brasil)
+
+> **BETA (`0.3.7` — `versionCode 27`):** atualização focada em usabilidade, pesquisa instantânea e refinamentos na integração oficial com a extensão **Project Nox**. O aplicativo permanece oficialmente em fase **BETA** — faça sempre um **backup local antes de atualizar**.
+
+#### Download recomendado
+<!-- DOWNLOAD_ASSETS_TABLE -->
+- **Qual escolher?** Se tiver dúvida sobre a arquitetura do seu aparelho, baixe o APK **Universal**; para celulares modernos de 64 bits com download menor, escolha **ARM64 (`arm64-v8a`)**.
+- **Como atualizar:** caso já utilize uma versão `0.3.x BETA` oficial, basta instalar o novo APK por cima sem precisar desinstalar (seus dados, biblioteca, categorias, histórico e configurações são preservados).
+- **Verificação de integridade (SHA-256):** confira os hashes em [`SHA256SUMS.txt`](https://github.com/ProjectNox-org/project-nox-app/releases/download/v0.3.7/SHA256SUMS.txt).
+
+#### 🔗 Novidades e correções
+- Corrigida a pesquisa instantânea de extensões.
+- Adicionada a opção de recolher e expandir o painel de perfil do Project Nox.
+- Melhorada a organização e distribuição dos botões do catálogo.
+- Corrigida a sincronização das preferências de conteúdo +18.
+- Corrigida a integração das conquistas de leitura com o site.
+- Melhorias na integração com a extensão oficial Project Nox.
+
+---
+
+### 🇺🇸 English
+
+> **BETA (`0.3.7` — `versionCode 27`):** focused usability, instant extension search, and **official Project Nox extension** integration refinements. The app remains officially in **BETA** — always keep a **local backup before updating**.
+
+#### Recommended download
+<!-- DOWNLOAD_ASSETS_TABLE -->
+- **Which build to pick?** If you are unsure which CPU architecture your device uses, download the **Universal** APK; for modern 64-bit phones with a smaller download, choose **ARM64 (`arm64-v8a`)**.
+- **How to update:** if you are already running an earlier official `0.3.x BETA` release, simply install the new APK over it without uninstalling (your library, categories, history, and settings remain intact).
+- **Integrity verification (SHA-256):** verify checksums in [`SHA256SUMS.txt`](https://github.com/ProjectNox-org/project-nox-app/releases/download/v0.3.7/SHA256SUMS.txt).
+
+#### 🔗 Changes and fixes
+- Fixed instant extension search.
+- Added the option to collapse and expand the Project Nox profile panel.
+- Improved catalog button organization and layout distribution.
+- Fixed +18 adult content preference synchronization.
+- Fixed reading achievement integration with the website.
+- Improved integration with the official Project Nox extension.
+
 ## 0.3.6
 
 ### 🇧🇷 Português (Brasil)

@@ -94,6 +94,9 @@ class NetworkHelper(
     @Volatile
     var projectNoxAuthRefreshProvider: ((failedToken: String) -> String?)? = null
 
+    @Volatile
+    var projectNoxIncludeMediaAuth: (() -> Boolean)? = null
+
     val client = clientBuilder
         .addInterceptor(
             SolverrInterceptor(preferences, cookieJar, ::defaultUserAgentProvider),
@@ -104,10 +107,13 @@ class NetworkHelper(
         .addInterceptor { chain ->
             val req = chain.request()
             val url = req.url
-            val isSafeNoxApi = url.scheme.equals("https", ignoreCase = true) &&
-                url.host.equals("projectnox.org", ignoreCase = true) &&
-                url.encodedPath.startsWith("/api/mihon/") &&
-                !url.encodedPath.startsWith("/api/mihon/v1/auth/")
+            val path = url.encodedPath
+            val isNoxHost = url.scheme.equals("https", ignoreCase = true) &&
+                url.host.equals("projectnox.org", ignoreCase = true)
+            val isProtectedNoxEndpoint = (path.startsWith("/api/mihon/") && !path.startsWith("/api/mihon/v1/auth/")) ||
+                path.startsWith("/api/media/") ||
+                ((path.startsWith("/media/") || path.startsWith("/midia/")) && projectNoxIncludeMediaAuth?.invoke() == true)
+            val isSafeNoxApi = isNoxHost && isProtectedNoxEndpoint
             if (!isSafeNoxApi || req.header("Authorization") != null) {
                 return@addInterceptor chain.proceed(req)
             }

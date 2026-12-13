@@ -50,6 +50,7 @@ data class NoxVaultSession(
     val seasonNumber: Int = 0,
     val unlockedAchievements: Int = 0,
     val totalAchievements: Int = 0,
+    val ageStatus: String = "UNKNOWN",
     val adultAllowed: Boolean = false,
     val blurNsfw: Boolean = true,
     val xpEligible: Boolean = false,

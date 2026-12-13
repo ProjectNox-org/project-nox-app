@@ -3,6 +3,7 @@ package eu.kanade.presentation.browse.components
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +32,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.NoAdultContent
@@ -123,6 +126,8 @@ fun NoxSourceBrandHeader(
     onOpenRankingClick: () -> Unit,
     onContinueLastReadClick: (NoxHistoryItemDto) -> Unit,
     onToggleAdultCatalog: () -> Unit,
+    isExpanded: Boolean = false,
+    onToggleExpanded: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -167,28 +172,47 @@ fun NoxSourceBrandHeader(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(16.dp),
-        tonalElevation = if (isDark) 4.dp else 2.dp,
-        shadowElevation = 2.dp,
-        color = cardBase,
+            .padding(
+                horizontal = 12.dp,
+                vertical = if (isExpanded) 6.dp else 1.dp,
+            )
+            .animateContentSize(animationSpec = tween(durationMillis = 200)),
+        shape = RoundedCornerShape(if (isExpanded) 16.dp else 8.dp),
+        tonalElevation = if (isExpanded) (if (isDark) 4.dp else 2.dp) else 0.dp,
+        shadowElevation = if (isExpanded) 2.dp else 0.dp,
+        color = if (isExpanded) {
+            cardBase
+        } else if (isDark) {
+            Color(0xFF14111D).copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .border(
-                    width = 1.dp,
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            NoxPurpleStrong.copy(alpha = if (isDark) 0.70f else 0.45f),
-                            goldColor.copy(alpha = if (session != null) 0.55f else 0.25f),
-                            NoxPurpleStrong.copy(alpha = if (isDark) 0.50f else 0.35f),
-                        ),
-                    ),
-                    shape = RoundedCornerShape(16.dp),
+                    width = if (isExpanded) 1.dp else 0.75.dp,
+                    brush = if (isExpanded) {
+                        Brush.horizontalGradient(
+                            listOf(
+                                NoxPurpleStrong.copy(alpha = if (isDark) 0.70f else 0.45f),
+                                goldColor.copy(alpha = if (session != null) 0.55f else 0.25f),
+                                NoxPurpleStrong.copy(alpha = if (isDark) 0.50f else 0.35f),
+                            ),
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f),
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f),
+                            ),
+                        )
+                    },
+                    shape = RoundedCornerShape(if (isExpanded) 16.dp else 8.dp),
                 ),
         ) {
-            if (session == null) {
+            if (isExpanded && session == null) {
                 Image(
                     painter = painterResource(id = R.drawable.nox_bg_obsidian_nebula),
                     contentDescription = null,
@@ -200,7 +224,7 @@ fun NoxSourceBrandHeader(
                         .matchParentSize()
                         .background(Brush.horizontalGradient(listOf(overlayStart, overlayMid, overlayEnd))),
                 )
-            } else {
+            } else if (isExpanded && session != null) {
                 // Dedicated clean high-resolution banner showcase stage on top (92.dp), mirroring site profile banner
                 Box(
                     modifier = Modifier
@@ -253,367 +277,572 @@ fun NoxSourceBrandHeader(
                     )
 
                     Surface(
-                        color = Color.Black.copy(alpha = 0.45f),
+                        onClick = onToggleExpanded,
+                        color = Color.Black.copy(alpha = 0.50f),
                         shape = RoundedCornerShape(99.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp),
                     ) {
-                        Text(
-                            text = "PROJECT NOX",
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                        ) {
+                            Text(
+                                text = "PROJECT NOX",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp,
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowUp,
+                                contentDescription = "Recolher painel Project Nox",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = if (session == null) 10.dp else 58.dp,
-                        bottom = 10.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (session == null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_nox_large),
-                            contentDescription = "Project Nox",
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, NoxPurpleStrong.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "PROJECT NOX OFICIAL",
-                                color = goldColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp,
-                            )
-                            Text(
-                                text = "Entre para sincronizar perfil, +18 e XP",
-                                color = subColor,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+            if (!isExpanded) {
+                val frameColor = remember(session?.frameColor, isDark) {
+                    val raw = session?.frameColor.orEmpty()
+                    runCatching {
+                        if (raw.startsWith("#")) {
+                            Color(android.graphics.Color.parseColor(raw))
+                        } else {
+                            if (isDark) NoxPurplePrimary else NoxPurpleStrong
                         }
-                        Button(
-                            onClick = onConnectClick,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = NoxPurpleStrong,
-                                contentColor = Color.White,
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Login,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "Entrar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                } else {
-                    val frameColor = remember(session.frameColor, isDark) {
-                        runCatching {
-                            if (session.frameColor.startsWith("#")) {
-                                Color(android.graphics.Color.parseColor(session.frameColor))
-                            } else {
-                                if (isDark) NoxPurplePrimary else NoxPurpleStrong
-                            }
-                        }.getOrDefault(if (isDark) NoxPurplePrimary else NoxPurpleStrong)
-                    }
-                    val avatarAlign = remember(session.avatarCropX, session.avatarCropY) {
-                        noxCropAlignment(session.avatarCropX, session.avatarCropY)
-                    }
-                    val avatarZoom = session.avatarCropZoom.coerceIn(1f, 3f)
+                    }.getOrDefault(if (isDark) NoxPurplePrimary else NoxPurpleStrong)
+                }
 
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = onOpenProfileClick),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .clickable(onClick = onToggleExpanded)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(cardBase)
-                                .padding(2.dp)
-                                .clip(CircleShape)
-                                .background(if (isDark) Color(0xFF23153D) else Color(0xFFDDD6FE))
-                                .border(2.dp, frameColor, CircleShape)
-                                .clipToBounds(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (avatarRequest != null) {
-                                AsyncImage(
-                                    model = avatarRequest,
-                                    contentDescription = session.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    alignment = avatarAlign,
-                                    filterQuality = FilterQuality.High,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = avatarZoom
-                                            scaleY = avatarZoom
-                                            transformOrigin = TransformOrigin.Center
-                                        },
-                                )
-                            } else {
-                                Text(
-                                    text = session.displayName.ifBlank { session.username }.take(1).uppercase(),
-                                    color = titleColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
-                                )
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 34.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        if (session == null) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_nox_large),
+                                contentDescription = "Project Nox",
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                            )
+                            Text(
+                                text = "Project Nox",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                onClick = onConnectClick,
+                                color = NoxPurpleStrong.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(5.dp),
                             ) {
                                 Text(
-                                    text = session.displayName.ifBlank { session.username },
-                                    color = titleColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
+                                    text = "Entrar",
+                                    color = Color.White,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                )
+                            }
+                        } else {
+                            val avatarAlign = remember(session.avatarCropX, session.avatarCropY) {
+                                noxCropAlignment(session.avatarCropX, session.avatarCropY)
+                            }
+                            val avatarZoom = session.avatarCropZoom.coerceIn(1f, 3f)
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color(0xFF23153D) else Color(0xFFDDD6FE))
+                                    .border(0.75.dp, frameColor.copy(alpha = 0.7f), CircleShape)
+                                    .clipToBounds()
+                                    .clickable(onClick = onOpenProfileClick),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (avatarRequest != null) {
+                                    AsyncImage(
+                                        model = avatarRequest,
+                                        contentDescription = session.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = avatarAlign,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = avatarZoom
+                                                scaleY = avatarZoom
+                                                transformOrigin = TransformOrigin.Center
+                                            },
+                                    )
+                                } else {
+                                    Text(
+                                        text = session.displayName.ifBlank { session.username }.take(1).uppercase(),
+                                        color = titleColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val displayName = session.displayName.ifBlank { session.username }
+                                val xpText = numberFmt.format(session.seasonXp.coerceAtLeast(session.xp))
+                                Text(
+                                    text = "$displayName · Nv.${session.level} · $xpText XP",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 10.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (session.equippedTitle.isNotBlank()) {
-                                    Surface(
-                                        color = if (isDark) {
-                                            NoxPurpleStrong.copy(
-                                                alpha = 0.45f,
+                                if (session.rankPosition > 0) {
+                                    Text(
+                                        text = "#${session.rankPosition}",
+                                        color = goldColor.copy(alpha = 0.85f),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable(onClick = onOpenRankingClick),
+                                    )
+                                }
+                            }
+
+                            val adultBg = if (adultEnabled) {
+                                if (isDark) Color(0xFF5E1125).copy(alpha = 0.72f) else Color(0xFFFEE2E2)
+                            } else {
+                                Color.Transparent
+                            }
+                            val adultTxt = if (adultEnabled) {
+                                if (isDark) Color(0xFFFFCDD2) else Color(0xFF9F1239)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            }
+                            val isAdultEligible = !session.ageStatus.equals("MINOR", ignoreCase = true)
+                            Surface(
+                                onClick = {
+                                    if (!isAdultEligible) {
+                                        context.toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                                    } else {
+                                        onToggleAdultCatalog()
+                                    }
+                                },
+                                color = adultBg,
+                                shape = RoundedCornerShape(4.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        !adultEnabled || adultMode == "normal" -> "+18"
+                                        adultMode == "adult" -> "Só +18"
+                                        else -> "+18 On"
+                                    },
+                                    color = adultTxt,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "Expandir painel Project Nox",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+
+                    if (session != null) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.5.dp),
+                            color = goldColor.copy(alpha = 0.70f),
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = if (session == null) 10.dp else 58.dp,
+                            bottom = 10.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (session == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_nox_large),
+                                contentDescription = "Project Nox",
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, NoxPurpleStrong.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "PROJECT NOX OFICIAL",
+                                    color = goldColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp,
+                                )
+                                Text(
+                                    text = "Entre para sincronizar perfil, +18 e XP",
+                                    color = subColor,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Button(
+                                onClick = onConnectClick,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = NoxPurpleStrong,
+                                    contentColor = Color.White,
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Login,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = "Entrar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Surface(
+                                onClick = onToggleExpanded,
+                                color = pillBg,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, pillBorder),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowUp,
+                                    contentDescription = "Recolher painel Project Nox",
+                                    tint = titleColor,
+                                    modifier = Modifier
+                                        .padding(5.dp)
+                                        .size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        val frameColor = remember(session.frameColor, isDark) {
+                            runCatching {
+                                if (session.frameColor.startsWith("#")) {
+                                    Color(android.graphics.Color.parseColor(session.frameColor))
+                                } else {
+                                    if (isDark) NoxPurplePrimary else NoxPurpleStrong
+                                }
+                            }.getOrDefault(if (isDark) NoxPurplePrimary else NoxPurpleStrong)
+                        }
+                        val avatarAlign = remember(session.avatarCropX, session.avatarCropY) {
+                            noxCropAlignment(session.avatarCropX, session.avatarCropY)
+                        }
+                        val avatarZoom = session.avatarCropZoom.coerceIn(1f, 3f)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenProfileClick),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(cardBase)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color(0xFF23153D) else Color(0xFFDDD6FE))
+                                    .border(2.dp, frameColor, CircleShape)
+                                    .clipToBounds(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (avatarRequest != null) {
+                                    AsyncImage(
+                                        model = avatarRequest,
+                                        contentDescription = session.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = avatarAlign,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = avatarZoom
+                                                scaleY = avatarZoom
+                                                transformOrigin = TransformOrigin.Center
+                                            },
+                                    )
+                                } else {
+                                    Text(
+                                        text = session.displayName.ifBlank { session.username }.take(1).uppercase(),
+                                        color = titleColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 20.sp,
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 34.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = session.displayName.ifBlank { session.username },
+                                        color = titleColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (session.equippedTitle.isNotBlank()) {
+                                        Surface(
+                                            color = if (isDark) {
+                                                NoxPurpleStrong.copy(
+                                                    alpha = 0.45f,
+                                                )
+                                            } else {
+                                                Color(0xFF7C3AED).copy(alpha = 0.14f)
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                        ) {
+                                            Text(
+                                                text = session.equippedTitle,
+                                                color = if (isDark) NoxPurpleSoft else Color(0xFF5B21B6),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                             )
-                                        } else {
-                                            Color(0xFF7C3AED).copy(alpha = 0.14f)
-                                        },
-                                        shape = RoundedCornerShape(6.dp),
+                                        }
+                                    }
+                                }
+
+                                val xpText = numberFmt.format(session.seasonXp.coerceAtLeast(session.xp))
+                                Text(
+                                    text = "Nível ${session.level} · $xpText XP (${session.progressPercent}%)",
+                                    color = subColor,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = goldColor,
+                                    trackColor = if (isDark) {
+                                        Color.White.copy(
+                                            alpha = 0.16f,
+                                        )
+                                    } else {
+                                        Color(0xFF6D28D9).copy(alpha = 0.16f)
+                                    },
+                                )
+                            }
+
+                            if (session.rankPosition > 0) {
+                                Surface(
+                                    onClick = onOpenRankingClick,
+                                    color = goldColor.copy(alpha = if (isDark) 0.18f else 0.12f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, goldColor.copy(alpha = 0.55f)),
+                                    modifier = Modifier.padding(top = 34.dp),
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     ) {
                                         Text(
-                                            text = session.equippedTitle,
-                                            color = if (isDark) NoxPurpleSoft else Color(0xFF5B21B6),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            text = "#${session.rankPosition}",
+                                            color = goldColor,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp,
+                                        )
+                                        Text(
+                                            text = "RANK",
+                                            color = if (isDark) Color(0xFFFDE68A) else goldColor,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
                                         )
                                     }
                                 }
                             }
+                        }
 
-                            val xpText = numberFmt.format(session.seasonXp.coerceAtLeast(session.xp))
-                            Text(
-                                text = "Nível ${session.level} · $xpText XP (${session.progressPercent}%)",
-                                color = subColor,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-
-                            LinearProgressIndicator(
-                                progress = { animatedProgress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
-                                color = goldColor,
-                                trackColor = if (isDark) {
-                                    Color.White.copy(
-                                        alpha = 0.16f,
+                        if (latestHistory != null) {
+                            Surface(
+                                onClick = { onContinueLastReadClick(latestHistory) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isDark) {
+                                    NoxPurpleStrong.copy(
+                                        alpha = 0.30f,
                                     )
                                 } else {
-                                    Color(0xFF6D28D9).copy(alpha = 0.16f)
+                                    Color(0xFF7C3AED).copy(alpha = 0.12f)
                                 },
+                                border = BorderStroke(1.dp, NoxPurpleStrong.copy(alpha = 0.40f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayArrow,
+                                        contentDescription = null,
+                                        tint = goldColor,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    val cleanChapter = latestHistory.chapterDisplayNumber.trim()
+                                    val chapterTxt = when {
+                                        cleanChapter.startsWith("Capítulo", ignoreCase = true) ||
+                                            cleanChapter.equals("Prólogo", ignoreCase = true) ||
+                                            cleanChapter.equals("Epílogo", ignoreCase = true) -> cleanChapter
+                                        else -> "Capítulo $cleanChapter"
+                                    }
+                                    val resumeTxt = "Continuar: ${latestHistory.workTitle} · $chapterTxt"
+                                    Text(
+                                        text = resumeTxt,
+                                        color = titleColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (pendingSyncCount > 0) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Sync,
+                                            contentDescription = null,
+                                            tint = goldColor,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Balanced equal-width quick actions so zero pills ever clip off the screen edge
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (session != null) {
+                            NoxCompactHeaderPill(
+                                text = "Perfil",
+                                icon = Icons.Outlined.AccountCircle,
+                                iconTint = if (isDark) NoxPurpleSoft else NoxPurpleStrong,
+                                textColor = titleColor,
+                                bg = pillBg,
+                                border = pillBorder,
+                                onClick = onOpenProfileClick,
+                                modifier = Modifier.weight(1f),
                             )
                         }
 
-                        if (session.rankPosition > 0) {
-                            Surface(
-                                onClick = onOpenRankingClick,
-                                color = goldColor.copy(alpha = if (isDark) 0.18f else 0.12f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, goldColor.copy(alpha = 0.55f)),
-                                modifier = Modifier.padding(top = 34.dp),
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                ) {
-                                    Text(
-                                        text = "#${session.rankPosition}",
-                                        color = goldColor,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
-                                    )
-                                    Text(
-                                        text = "RANK",
-                                        color = if (isDark) Color(0xFFFDE68A) else goldColor,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (latestHistory != null) {
-                        Surface(
-                            onClick = { onContinueLastReadClick(latestHistory) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isDark) {
-                                NoxPurpleStrong.copy(
-                                    alpha = 0.30f,
-                                )
-                            } else {
-                                Color(0xFF7C3AED).copy(alpha = 0.12f)
-                            },
-                            border = BorderStroke(1.dp, NoxPurpleStrong.copy(alpha = 0.40f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PlayArrow,
-                                    contentDescription = null,
-                                    tint = goldColor,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                val cleanChapter = latestHistory.chapterDisplayNumber.trim()
-                                val chapterTxt = when {
-                                    cleanChapter.startsWith("Capítulo", ignoreCase = true) ||
-                                        cleanChapter.equals("Prólogo", ignoreCase = true) ||
-                                        cleanChapter.equals("Epílogo", ignoreCase = true) -> cleanChapter
-                                    else -> "Capítulo $cleanChapter"
-                                }
-                                val resumeTxt = "Continuar: ${latestHistory.workTitle} · $chapterTxt"
-                                Text(
-                                    text = resumeTxt,
-                                    color = titleColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (pendingSyncCount > 0) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Sync,
-                                        contentDescription = null,
-                                        tint = goldColor,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Balanced equal-width quick actions so zero pills ever clip off the screen edge
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (session != null) {
                         NoxCompactHeaderPill(
-                            text = "Perfil",
-                            icon = Icons.Outlined.AccountCircle,
-                            iconTint = if (isDark) NoxPurpleSoft else NoxPurpleStrong,
-                            textColor = titleColor,
+                            text = "Ranking",
+                            icon = Icons.Outlined.EmojiEvents,
+                            iconTint = goldColor,
+                            textColor = if (isDark) Color(0xFFFDE68A) else Color(0xFF78350F),
                             bg = pillBg,
-                            border = pillBorder,
-                            onClick = onOpenProfileClick,
+                            border = goldColor.copy(alpha = 0.35f),
+                            onClick = onOpenRankingClick,
                             modifier = Modifier.weight(1f),
                         )
-                    }
 
-                    NoxCompactHeaderPill(
-                        text = "Ranking",
-                        icon = Icons.Outlined.EmojiEvents,
-                        iconTint = goldColor,
-                        textColor = if (isDark) Color(0xFFFDE68A) else Color(0xFF78350F),
-                        bg = pillBg,
-                        border = goldColor.copy(alpha = 0.35f),
-                        onClick = onOpenRankingClick,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    val adultLabel = when {
-                        !adultEnabled -> "+18: Oculto"
-                        adultMode == "adult" -> "+18: Só +18"
-                        else -> "+18: Tudo"
-                    }
-                    val adultBg = if (adultEnabled) {
-                        if (isDark) Color(0xFF5E1125).copy(alpha = 0.90f) else Color(0xFFFEE2E2)
-                    } else {
-                        pillBg
-                    }
-                    val adultBorder = if (adultEnabled) Color(0xFFE11D48).copy(alpha = 0.65f) else pillBorder
-                    val adultTxt = if (adultEnabled) {
-                        if (isDark) Color(0xFFFFE4E6) else Color(0xFF9F1239)
-                    } else {
-                        subColor
-                    }
-                    NoxCompactHeaderPill(
-                        text = adultLabel,
-                        icon = if (session?.adultAllowed ==
-                            true
-                        ) {
-                            Icons.Outlined.NoAdultContent
+                        val isAdultEligible = session != null && !session.ageStatus.equals("MINOR", ignoreCase = true)
+                        val adultLabel = when {
+                            !adultEnabled || adultMode == "normal" -> "+18: Oculto"
+                            adultMode == "adult" -> "+18: Só +18"
+                            else -> "+18: Tudo"
+                        }
+                        val adultBg = if (adultEnabled && adultMode != "normal") {
+                            if (isDark) Color(0xFF5E1125).copy(alpha = 0.90f) else Color(0xFFFEE2E2)
                         } else {
-                            Icons.Outlined.Lock
-                        },
-                        iconTint = if (adultEnabled) Color(0xFFE11D48) else subColor,
-                        textColor = adultTxt,
-                        bg = adultBg,
-                        border = adultBorder,
-                        onClick = {
-                            if (session == null) {
-                                context.toast("Entre na sua conta Project Nox para gerenciar o catálogo +18.")
-                                onConnectClick()
-                            } else if (!session.adultAllowed) {
-                                context.toast("Conteúdo +18 restrito à sua idade confirmada no site.")
+                            pillBg
+                        }
+                        val adultBorder = if (adultEnabled && adultMode != "normal") {
+                            Color(0xFFE11D48).copy(alpha = 0.65f)
+                        } else {
+                            pillBorder
+                        }
+                        val adultTxt = if (adultEnabled && adultMode != "normal") {
+                            if (isDark) Color(0xFFFFE4E6) else Color(0xFF9F1239)
+                        } else {
+                            subColor
+                        }
+                        NoxCompactHeaderPill(
+                            text = adultLabel,
+                            icon = if (isAdultEligible) {
+                                Icons.Outlined.NoAdultContent
                             } else {
-                                onToggleAdultCatalog()
-                            }
-                        },
-                        modifier = Modifier.weight(1.15f),
-                    )
+                                Icons.Outlined.Lock
+                            },
+                            iconTint = if (adultEnabled && adultMode != "normal") Color(0xFFE11D48) else subColor,
+                            textColor = adultTxt,
+                            bg = adultBg,
+                            border = adultBorder,
+                            onClick = {
+                                if (session == null) {
+                                    context.toast("Entre na sua conta Project Nox para gerenciar o catálogo +18.")
+                                    onConnectClick()
+                                } else if (!isAdultEligible) {
+                                    context.toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                                } else {
+                                    onToggleAdultCatalog()
+                                }
+                            },
+                            modifier = Modifier.weight(1.15f),
+                        )
+                    }
                 }
             }
         }

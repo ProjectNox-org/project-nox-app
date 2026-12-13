@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.browse.novel
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -81,25 +82,39 @@ fun novelsTab(
                 enabled = !state.isLoading,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    BackHandler(enabled = searchQuery != null) {
+                        viewModel.search(null)
+                    }
+
                     when {
                         state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
-                        state.isEmpty && state.selectedRepoUrl == null && !state.groupByRepo -> {
+                        state.isEmpty && state.availableRepos.isEmpty() -> {
+                            val msg = if (!searchQuery.isNullOrBlank()) {
+                                MR.strings.no_results_found
+                            } else {
+                                MR.strings.empty_screen
+                            }
                             EmptyScreen(
-                                stringRes = MR.strings.empty_screen,
+                                stringRes = msg,
                                 modifier = Modifier.padding(contentPadding),
-                                actions = listOf(
-                                    EmptyScreenAction(
-                                        stringRes = MR.strings.extensionStores,
-                                        icon = Icons.Outlined.Settings,
-                                        onClick = { navigator.push(ExtensionStoresScreen()) },
-                                    ),
-                                ),
+                                actions = if (searchQuery.isNullOrBlank()) {
+                                    listOf(
+                                        EmptyScreenAction(
+                                            stringRes = MR.strings.extensionStores,
+                                            icon = Icons.Outlined.Settings,
+                                            onClick = { navigator.push(ExtensionStoresScreen()) },
+                                        ),
+                                    )
+                                } else {
+                                    emptyList()
+                                },
                             )
                         }
                         else -> {
                             NovelsScreen(
                                 state = state,
                                 contentPadding = contentPadding,
+                                searchQuery = searchQuery,
                                 onInstallExtension = viewModel::installExtension,
                                 onUninstallExtension = viewModel::uninstallExtension,
                                 onUpdateExtension = viewModel::updateExtension,

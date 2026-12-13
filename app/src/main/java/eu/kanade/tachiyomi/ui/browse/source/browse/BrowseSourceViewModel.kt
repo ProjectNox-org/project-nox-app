@@ -442,7 +442,12 @@ class BrowseSourceViewModel(
     }
 
     fun refreshNoxCatalog() {
-        mutableState.update { it.copy(refreshNonce = it.refreshNonce + 1L) }
+        mutableState.update {
+            it.copy(
+                refreshNonce = it.refreshNonce + 1L,
+                filters = source.getFilterList(),
+            )
+        }
         loadHub(force = true)
     }
 
