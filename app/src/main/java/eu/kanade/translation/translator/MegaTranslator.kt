@@ -1,0 +1,562 @@
+package eu.kanade.translation.translator
+
+import eu.kanade.translation.memory.TranslationCache
+import eu.kanade.translation.memory.TranslationGlossary
+import eu.kanade.translation.model.PageTranslation
+import eu.kanade.translation.model.TranslationBlock
+import eu.kanade.translation.model.TranslationRecoveryPolicy
+import eu.kanade.translation.presentation.TranslationScriptHelper
+import eu.kanade.translation.recognizer.TextRecognizerLanguage
+import kotlinx.coroutines.CancellationException
+import logcat.LogPriority
+import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.core.common.util.system.logcat
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.util.Locale
+import kotlin.math.max
+
+/**
+ * Pure, deterministic consensus, escalation, and scoring core for [MegaTranslator].
+ * Validates script fidelity (including EN->AR RTL and PT-BR fluency), numbers, negations,
+ * glossary placeholders, and inter-engine agreement without ever defaulting blindly to "longest".
+ */
+internal object MegaTranslatorConsensus {
+
+    data class EngineCandidate(
+        val engineTag: String,
+        val text: String,
+    )
+
+    data class SelectionResult(
+        val text: String,
+        val winnerEngine: String,
+    )
+
+    private val noxtermRegex = Regex("""NOXTERM\d{4}ZXQ""", RegexOption.IGNORE_CASE)
+    private val ptEuLeakRegex = Regex(
+        """(?i)(?<!\p{L})(est[aá]s?|estou|estamos|est[aã]o|estava)\s+a\s+\p{L}{2,}(ar|er|ir)(?!\p{L})""",
+    )
+    private val enNegationRegex = Regex(
+        """(?i)(?<!\p{L})(not|n't|never|no|nothing|nobody|nowhere|neither|cannot|can't|won't|don't|didn't|doesn't|isn't|aren't|wasn't|weren't)(?!\p{L})""",
+    )
+    private val esNegationRegex = Regex("""(?i)(?<!\p{L})(no|nunca|jam[aá]s|nada|nadie|tampoco)(?!\p{L})""")
+    private val ptNegationRegex = Regex("""(?i)(?<!\p{L})(n[aã]o|nunca|jamais|nada|ningu[eé]m|nenhum|nem)(?!\p{L})""")
+    private val arNegationTokens = listOf("لا", "لم", "لن", "ليس", "ما", "أبدا", "أبداً")
+
+    fun isAlreadyInTargetLanguage(
+        text: String,
+        fromLang: TextRecognizerLanguage,
+        toLang: TextTranslatorLanguage,
+    ): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return true
+        if (clean.none(Char::isLetter)) return true
+        if (fromLang.code.equals(toLang.code, ignoreCase = true)) return true
+        if (toLang == TextTranslatorLanguage.ARABIC) {
+            val hasArabic = TranslationScriptHelper.containsArabicOrRtl(clean)
+            val hasLatinOrCjk = clean.any { it in 'A'..'Z' || it in 'a'..'z' || TranslationScriptHelper.containsCjk(it.toString()) }
+            if (hasArabic && !hasLatinOrCjk) return true
+        }
+        return false
+    }
+
+    fun shouldEscalateForVerification(
+        sourceText: String,
+        candidate: String,
+        fromLang: TextRecognizerLanguage,
+        toLang: TextTranslatorLanguage,
+    ): Boolean {
+        val cleanSource = normalizeOcrText(sourceText)
+        val cleanCand = normalizeOcrText(candidate)
+        if (cleanSource.isEmpty() || cleanSource.none(Char::isLetter)) return false
+        if (TranslationRecoveryPolicy.isWatermarkOrCredit(cleanSource)) return false
+
+        if (cleanCand.isBlank()) return true
+        if (cleanCand.contains("__YMX_BLOCK", ignoreCase = true)) return true
+        if (cleanCand.endsWith("null", ignoreCase = true) && !cleanSource.endsWith("null", ignoreCase = true)) return true
+        if (TranslationQualityGuard.shouldRetry(cleanSource, cleanCand, fromLang, toLang)) return true
+
+        val sourceTokens = noxtermRegex.findAll(cleanSource).map { it.value.uppercase(Locale.ROOT) }.toSet()
+        if (sourceTokens.any { token -> !cleanCand.contains(token, ignoreCase = true) }) return true
+
+        val sourceDigits = normalizedDigitTokens(cleanSource)
+        if (sourceDigits.isNotEmpty() && sourceDigits != normalizedDigitTokens(cleanCand)) return true
+
+        if (hasClearNegation(cleanSource, fromLang.code) && !hasClearNegation(cleanCand, toLang.code)) {
+            return true
+        }
+
+        if (toLang == TextTranslatorLanguage.ARABIC &&
+            cleanCand.any(Char::isLetter) &&
+            !TranslationScriptHelper.containsArabicOrRtl(cleanCand)
+        ) {
+            return true
+        }
+        if (toLang == TextTranslatorLanguage.PORTUGUESE && TranslationScriptHelper.containsCjk(cleanCand)) {
+            return true
+        }
+
+        if (cleanSource.length >= 12) {
+            val ratio = cleanCand.length.toFloat() / cleanSource.length.toFloat()
+            if (ratio < 0.25f || ratio > 4.0f) return true
+        }
+
+        val cjkSource = fromLang != TextRecognizerLanguage.ENGLISH
+        if (cjkSource && cleanSource.count { !it.isWhitespace() } in 2..14) {
+            return true
+        }
+        return false
+    }
+
+    fun selectBestCandidate(
+        sourceText: String,
+        candidates: List<EngineCandidate>,
+        fromLang: TextRecognizerLanguage,
+        toLang: TextTranslatorLanguage,
+    ): SelectionResult {
+        val nonBlank = candidates.map { it.copy(text = normalizeOcrText(it.text)) }
+            .filter { it.text.isNotBlank() }
+        if (nonBlank.isEmpty()) return SelectionResult("", "none")
+        if (nonBlank.size == 1) return SelectionResult(nonBlank.first().text, nonBlank.first().engineTag)
+
+        val scored = nonBlank.mapIndexed { idx, candidate ->
+            val peers = nonBlank.filterIndexed { otherIdx, _ -> otherIdx != idx }
+            val score = scoreCandidate(sourceText, candidate.text, peers.map { it.text }, fromLang, toLang) +
+                engineReliabilityPrior(candidate.engineTag, toLang)
+            candidate to score
+        }
+        val best = scored.maxByOrNull { it.second }?.first ?: nonBlank.first()
+        return SelectionResult(best.text, best.engineTag)
+    }
+
+    fun scoreCandidate(
+        sourceText: String,
+        candidate: String,
+        peerCandidates: List<String>,
+        fromLang: TextRecognizerLanguage,
+        toLang: TextTranslatorLanguage,
+    ): Double {
+        val cleanSource = normalizeOcrText(sourceText)
+        val cleanCand = normalizeOcrText(candidate)
+        if (cleanCand.isBlank()) return -1_000.0
+
+        var score = 0.0
+
+        // Penalize untranslated echo when source isn't a pure invariant/name.
+        if (cleanSource.equals(cleanCand, ignoreCase = true) && !isLikelyInvariant(cleanSource)) {
+            score -= 60.0
+        }
+        if (cleanCand.contains("__YMX_BLOCK", ignoreCase = true)) score -= 80.0
+        if (cleanCand.endsWith("null", ignoreCase = true) && !cleanSource.endsWith("null", ignoreCase = true)) {
+            score -= 40.0
+        }
+
+        // Script fidelity
+        when (toLang) {
+            TextTranslatorLanguage.ARABIC -> {
+                val arabicChars = cleanCand.count { TranslationScriptHelper.containsArabicOrRtl(it.toString()) }
+                val totalLetters = cleanCand.count(Char::isLetter).coerceAtLeast(1)
+                val arabicRatio = arabicChars.toDouble() / totalLetters
+                score += arabicRatio * 40.0
+                if (arabicChars == 0 && cleanCand.any(Char::isLetter)) score -= 50.0
+            }
+            TextTranslatorLanguage.PORTUGUESE -> {
+                if (TranslationScriptHelper.containsCjk(cleanCand)) score -= 55.0
+                if (ptEuLeakRegex.containsMatchIn(cleanCand)) score -= 28.0
+                if (fromLang == TextRecognizerLanguage.ENGLISH &&
+                    TranslationQualityGuard.shouldRetry(cleanSource, cleanCand, fromLang, toLang)
+                ) {
+                    score -= 40.0
+                }
+            }
+            else -> Unit
+        }
+
+        // Numeric integrity
+        val srcDigits = normalizedDigitTokens(cleanSource)
+        if (srcDigits.isNotEmpty()) {
+            val candDigits = normalizedDigitTokens(cleanCand)
+            score += if (srcDigits == candDigits) 18.0 else -24.0
+        }
+
+        // Negation preservation
+        if (hasClearNegation(cleanSource, fromLang.code)) {
+            score += if (hasClearNegation(cleanCand, toLang.code)) 18.0 else -30.0
+        }
+
+        // Protected glossary token preservation
+        val srcTokens = noxtermRegex.findAll(cleanSource).map { it.value.uppercase(Locale.ROOT) }.toSet()
+        if (srcTokens.isNotEmpty()) {
+            score += if (srcTokens.all { cleanCand.contains(it, ignoreCase = true) }) 25.0 else -50.0
+        }
+
+        // Inter-engine semantic/trigram agreement avoids picking single-engine hallucinations
+        if (peerCandidates.isNotEmpty()) {
+            val maxSim = peerCandidates.maxOf { peer -> characterTrigramJaccard(cleanCand, peer) }
+            score += maxSim * 20.0
+        }
+
+        // Speech-bubble length calibration (reward natural proportionality, penalize truncation/bloat)
+        val srcLen = cleanSource.length.coerceAtLeast(1)
+        val ratio = cleanCand.length.toFloat() / srcLen.toFloat()
+        score += when {
+            ratio < 0.25f -> -25.0
+            ratio in 0.45f..1.85f -> 10.0
+            ratio > 3.2f -> -18.0
+            else -> 0.0
+        }
+        return score
+    }
+
+    private fun engineReliabilityPrior(tag: String, toLang: TextTranslatorLanguage): Double = when (tag) {
+        "google" -> 4.0
+        "mymemory" -> 2.5
+        "mlkit" -> if (toLang == TextTranslatorLanguage.ARABIC) 1.0 else 2.0
+        else -> 0.0
+    }
+
+    private fun isLikelyInvariant(text: String): Boolean {
+        if (text.contains("NOXTERM", ignoreCase = true)) return true
+        if (text.none(Char::isLetter)) return true
+        val words = text.split(' ').filter { it.isNotBlank() }
+        return words.size == 1 && words.first().length <= 12 && words.first().all { it.code < 0x0250 }
+    }
+
+    internal fun normalizedDigitTokens(text: String): List<String> {
+        val normalized = buildString(text.length) {
+            text.forEach { ch ->
+                append(
+                    when (ch) {
+                        in '\u0660'..'\u0669' -> ('0' + (ch - '\u0660'))
+                        in '\u06F0'..'\u06F9' -> ('0' + (ch - '\u06F0'))
+                        else -> ch
+                    },
+                )
+            }
+        }
+        return Regex("\\d+").findAll(normalized).map { it.value }.toList()
+    }
+
+    private fun hasClearNegation(text: String, langCode: String): Boolean {
+        return when (langCode.lowercase(Locale.ROOT).substringBefore('-')) {
+            "en" -> enNegationRegex.containsMatchIn(text)
+            "es" -> esNegationRegex.containsMatchIn(text)
+            "pt" -> ptNegationRegex.containsMatchIn(text)
+            "ar" -> arNegationTokens.any { text.contains(it) }
+            "ja" -> text.contains("ない") || text.contains("ません") || text.contains("じゃ") || text.contains("ぬ")
+            "ko" -> text.contains("안 ") || text.contains("못") || text.contains("않") || text.contains("없")
+            "zh" -> text.contains("不") || text.contains("没") || text.contains("沒") || text.contains("别") || text.contains("別")
+            else -> false
+        }
+    }
+
+    internal fun characterTrigramJaccard(a: String, b: String): Double {
+        val na = a.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+        val nb = b.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+        if (na.isEmpty() || nb.isEmpty()) return 0.0
+        if (na == nb) return 1.0
+        if (na.length < 3 || nb.length < 3) {
+            val ca = na.toSet()
+            val cb = nb.toSet()
+            val union = (ca union cb).size.coerceAtLeast(1)
+            return (ca intersect cb).size.toDouble() / union
+        }
+        val ta = HashSet<String>(na.length)
+        val tb = HashSet<String>(nb.length)
+        for (i in 0..na.length - 3) ta += na.substring(i, i + 3)
+        for (i in 0..nb.length - 3) tb += nb.substring(i, i + 3)
+        val union = (ta union tb).size.coerceAtLeast(1)
+        return (ta intersect tb).size.toDouble() / union
+    }
+}
+
+/**
+ * Mega Tradutor: unified, free hybrid translator combining:
+ * 1. Offline-first execution via Google ML Kit + series glossary + PT-BR post-editing when strict
+ *    offline mode is enabled, offline/unconsented downloads run, or network is absent.
+ * 2. Consented free online ensemble (`GoogleTranslator` primary -> selective escalation of weak,
+ *    duplicated, negation-dropped, numeric-mismatched, script-broken, or short ambiguous CJK
+ *    blocks to `MyMemoryTranslator` + local `MLKitTranslator`, resolved via [MegaTranslatorConsensus]).
+ */
+class MegaTranslator(
+    override val fromLang: TextRecognizerLanguage,
+    override val toLang: TextTranslatorLanguage,
+    private val contactEmail: String = "",
+    private val strictOffline: Boolean = false,
+    private val onlineConsentGranted: Boolean = false,
+    private val cachePrefStoreProvider: () -> PreferenceStore = { Injekt.get() },
+    private val isOnlineFn: () -> Boolean = { true },
+    private val googleFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
+        GoogleTranslator(from, to)
+    },
+    private val myMemoryFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
+        MyMemoryTranslator(from, to, contactEmail = contactEmail)
+    },
+    private val mlKitFactory: (TextRecognizerLanguage, TextTranslatorLanguage, Boolean) -> TextTranslator = { from, to, strict ->
+        MLKitTranslator(from, to, strictOffline = strict)
+    },
+) : TextTranslator {
+
+    override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: ComicTranslationContext,
+    ) {
+        val sequentialBlocks = pages.values.flatMap { it.blocks }
+        if (sequentialBlocks.isEmpty()) return
+
+        val prefStore = runCatching { cachePrefStoreProvider() }.getOrNull()
+        val normalizedSources = sequentialBlocks.map { normalizeOcrText(it.text) }
+        val toTranslateBlocks = mutableListOf<Pair<Int, TranslationBlock>>()
+
+        for (i in sequentialBlocks.indices) {
+            val block = sequentialBlocks[i]
+            val src = normalizedSources[i]
+            if (MegaTranslatorConsensus.isAlreadyInTargetLanguage(src, fromLang, toLang)) {
+                block.translation = src
+                continue
+            }
+            val cached = if (prefStore != null) {
+                TranslationCache.get(context, fromLang, toLang, src, prefStore)
+            } else {
+                TranslationCache.get(context, fromLang, toLang, src)
+            }
+            if (cached != null) {
+                block.translation = TranslationGlossary.apply(
+                    sourceText = block.text,
+                    translatedText = cached,
+                    context = context,
+                    preferenceStore = prefStore,
+                )
+                continue
+            }
+            toTranslateBlocks += i to block
+        }
+
+        if (toTranslateBlocks.isEmpty()) return
+
+        val useOnline = !strictOffline && onlineConsentGranted && isOnlineFn()
+        val mlKitSupported = toLang in TextTranslatorLanguage.mlkitSupportedLanguages()
+
+        if (!useOnline) {
+            check(mlKitSupported) {
+                "Par ${fromLang.code}->${toLang.code} não suportado pelo pacote offline ML Kit; ative acesso online gratuito ou escolha idioma compatível."
+            }
+            translateSubsetWithEngine(
+                engine = mlKitFactory(fromLang, toLang, true),
+                items = toTranslateBlocks,
+                context = context,
+            )
+            finalizeAndCache(toTranslateBlocks, normalizedSources, context, prefStore, engineUsed = "mlkit_offline")
+            return
+        }
+
+        // Primary free online pass
+        val primaryCandidates = Array<String?>(toTranslateBlocks.size) { null }
+        var primaryError: Throwable? = null
+        val google = googleFactory(fromLang, toLang)
+        try {
+            translateSubsetWithEngine(google, toTranslateBlocks, context)
+            for (idx in toTranslateBlocks.indices) {
+                primaryCandidates[idx] = toTranslateBlocks[idx].second.translation
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            primaryError = err
+            logcat(LogPriority.WARN) {
+                "[MegaTranslator] Primary online pass failed (${err::class.simpleName}); falling back across free engines"
+            }
+        } finally {
+            runCatching { google.close() }
+        }
+
+        // Determine which blocks need secondary verification / escalation
+        val currentTranslations = toTranslateBlocks.mapIndexed { i, (_, b) -> primaryCandidates[i] ?: b.translation }
+        val duplicateSuspicious = findSuspiciousDuplicateTranslationIndices(
+            sourceTexts = toTranslateBlocks.map { (_, b) -> b.text },
+            translations = currentTranslations,
+        )
+
+        val escalatedIndices = if (primaryError != null) {
+            toTranslateBlocks.indices.toList()
+        } else {
+            toTranslateBlocks.indices.filter { idx ->
+                idx in duplicateSuspicious ||
+                    MegaTranslatorConsensus.shouldEscalateForVerification(
+                        sourceText = toTranslateBlocks[idx].second.text,
+                        candidate = currentTranslations[idx],
+                        fromLang = fromLang,
+                        toLang = toLang,
+                    )
+            }
+        }
+
+        val secondaryCandidates = HashMap<Int, String>(escalatedIndices.size)
+        val offlineCandidates = HashMap<Int, String>(escalatedIndices.size)
+
+        if (escalatedIndices.isNotEmpty()) {
+            val escalatedItems = escalatedIndices.map { idx ->
+                val (_, block) = toTranslateBlocks[idx]
+                idx to TranslationBlock(
+                    text = block.text,
+                    x = block.x,
+                    y = block.y,
+                    width = block.width,
+                    height = block.height,
+                    symWidth = block.symWidth,
+                    symHeight = block.symHeight,
+                    angle = block.angle,
+                )
+            }
+            val myMemSub = escalatedItems.map { (idx, clone) -> idx to clone }
+            val myMemory = myMemoryFactory(fromLang, toLang)
+            try {
+                runCatching { translateSubsetWithEngine(myMemory, myMemSub, context) }
+                    .onSuccess {
+                        myMemSub.forEach { (origIdx, clone) ->
+                            if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
+                        }
+                    }
+                    .onFailure { if (it is CancellationException) throw it }
+            } finally {
+                runCatching { myMemory.close() }
+            }
+
+            if (mlKitSupported) {
+                val mlItems = escalatedIndices.map { idx ->
+                    val (_, block) = toTranslateBlocks[idx]
+                    idx to TranslationBlock(
+                        text = block.text,
+                        x = block.x,
+                        y = block.y,
+                        width = block.width,
+                        height = block.height,
+                        symWidth = block.symWidth,
+                        symHeight = block.symHeight,
+                        angle = block.angle,
+                    )
+                }
+                // Check strict offline cache first so we don't force huge downloads unexpectedly during online run
+                val mlKit = mlKitFactory(fromLang, toLang, true)
+                try {
+                    runCatching { translateSubsetWithEngine(mlKit, mlItems, context) }
+                        .onSuccess {
+                            mlItems.forEach { (origIdx, clone) ->
+                                if (clone.translation.isNotBlank()) offlineCandidates[origIdx] = clone.translation
+                            }
+                        }
+                        .onFailure { if (it is CancellationException) throw it }
+                } finally {
+                    runCatching { mlKit.close() }
+                }
+            }
+        }
+
+        var anyProduced = false
+        var rescuedCount = 0
+        for (idx in toTranslateBlocks.indices) {
+            val (_, block) = toTranslateBlocks[idx]
+            val pool = buildList {
+                primaryCandidates[idx]?.takeIf { it.isNotBlank() }?.let {
+                    add(MegaTranslatorConsensus.EngineCandidate("google", it))
+                }
+                secondaryCandidates[idx]?.takeIf { it.isNotBlank() }?.let {
+                    add(MegaTranslatorConsensus.EngineCandidate("mymemory", it))
+                }
+                offlineCandidates[idx]?.takeIf { it.isNotBlank() }?.let {
+                    add(MegaTranslatorConsensus.EngineCandidate("mlkit", it))
+                }
+            }
+            if (pool.isNotEmpty()) {
+                val selected = MegaTranslatorConsensus.selectBestCandidate(
+                    sourceText = block.text,
+                    candidates = pool,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                )
+                if (selected.text.isNotBlank()) {
+                    if (selected.winnerEngine != "google") rescuedCount++
+                    block.translation = selected.text
+                    anyProduced = true
+                }
+            }
+        }
+
+        if (!anyProduced && primaryError != null) {
+            throw primaryError
+        }
+
+        finalizeAndCache(toTranslateBlocks, normalizedSources, context, prefStore, engineUsed = "mega_ensemble")
+        logcat(LogPriority.DEBUG) {
+            "[MegaTranslator] translated=${toTranslateBlocks.size} escalated=${escalatedIndices.size} rescued=$rescuedCount"
+        }
+    }
+
+    private suspend fun translateSubsetWithEngine(
+        engine: TextTranslator,
+        items: List<Pair<Int, TranslationBlock>>,
+        context: ComicTranslationContext,
+    ) {
+        if (items.isEmpty()) return
+        val tempPages = linkedMapOf(
+            "mega_batch" to PageTranslation(
+                blocks = items.map { it.second }.toMutableList(),
+                imgWidth = 1000f,
+                imgHeight = 1000f,
+            ),
+        )
+        engine.translate(tempPages, context)
+    }
+
+    private fun finalizeAndCache(
+        items: List<Pair<Int, TranslationBlock>>,
+        normalizedSources: List<String>,
+        context: ComicTranslationContext,
+        prefStore: PreferenceStore?,
+        engineUsed: String,
+    ) {
+        items.forEach { (seqIdx, block) ->
+            val raw = block.translation
+            if (raw.isBlank()) return@forEach
+            val postEdited = postEditMachineTranslation(
+                sourceText = normalizedSources[seqIdx],
+                translatedText = raw,
+                targetLanguage = toLang,
+            )
+            val finalText = TranslationGlossary.apply(
+                sourceText = block.text,
+                translatedText = postEdited,
+                context = context,
+                preferenceStore = prefStore,
+            )
+            block.translation = finalText
+            if (prefStore != null) {
+                TranslationCache.put(
+                    context = context,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    source = "${normalizedSources[seqIdx]}",
+                    target = finalText,
+                    preferenceStore = prefStore,
+                )
+            } else {
+                TranslationCache.put(
+                    context = context,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    source = normalizedSources[seqIdx],
+                    target = finalText,
+                )
+            }
+        }
+        if (prefStore != null) {
+            TranslationCache.flush(prefStore)
+        } else {
+            TranslationCache.flush()
+        }
+        logcat(LogPriority.VERBOSE) { "[MegaTranslator] finalized ${items.size} items via $engineUsed" }
+    }
+
+    override fun close() = Unit
+}

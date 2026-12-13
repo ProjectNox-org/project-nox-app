@@ -226,6 +226,25 @@ object NovelTranslatorEngineCatalog {
                 "Limite diário de caracteres e blocos curtos por requisição.",
             ),
         ),
+        NovelTranslatorEngineInfo(
+            engine = TextTranslators.MEGA,
+            title = "Mega Tradutor (Recomendado • Híbrido Gratuito)",
+            category = "Offline + Online gratuito consensual",
+            isOffline = false,
+            supportsHtmlPreservation = true,
+            supportsGlossary = true,
+            supportsBatchQueue = true,
+            recommendedConcurrency = 2,
+            maxFragmentChars = 2_400,
+            validationStatus = "Validado em suíte unitária com fallback offline ML Kit e consenso multi-motor",
+            pricingSummary = "100% gratuito sem API Key (offline ML Kit ou Google + MyMemory com consentimento)",
+            pros = listOf(
+                "Mantém fallback offline confiável e escolhe o melhor candidato por consenso e fidelidade numérica/negativa.",
+            ),
+            cons = listOf(
+                "Caminho online requer internet e consentimento prévio.",
+            ),
+        ),
     )
 
     /** Viability matrix for bundling or downloading alternative local NMT stacks on Android. */

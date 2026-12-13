@@ -8,6 +8,8 @@ data class PageTranslation(
     var blocks: MutableList<TranslationBlock> = mutableListOf(),
     var imgWidth: Float = 0f,
     var imgHeight: Float = 0f,
+    /** Server-erased background patches (adapted from Cronos, Thierry); cleared once materialized into blocks. */
+    var serverPatches: List<ServerPatch> = emptyList(),
 ) {
     companion object {
         val EMPTY = PageTranslation()
@@ -44,6 +46,17 @@ data class TranslationBlock(
     var contourLeftFractions: List<Float> = emptyList(),
     var contourRightFractions: List<Float> = emptyList(),
     var overflowRequiresInspector: Boolean = false,
+    var outlineColor: Int? = null,
+    var eraseOnly: Boolean = false,
+    var captionOnly: Boolean = false,
+    var pageFontSymHeight: Float? = null,
+    var serverBalloon: Int? = null,
+    var serverPanel: Int? = null,
+    var readingOrder: Int? = null,
+    var fontStyle: String? = null,
+    var gradientTopColor: Int? = null,
+    var gradientBottomColor: Int? = null,
+    var outlineWidthPx: Float? = null,
 ) {
     companion object {
         const val REGION_TYPE_DIALOGUE = "DIALOGUE"
@@ -53,6 +66,28 @@ data class TranslationBlock(
         const val REGION_TYPE_THOUGHT = "THOUGHT"
         const val REGION_TYPE_LABEL = "LABEL"
     }
+}
+
+@Serializable
+data class ServerPatch(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val png: String,
+)
+
+fun TranslationBlock.movedBy(dy: Float): TranslationBlock {
+    fun TranslationRegion.moved() = copy(y = y + dy)
+    return copy(
+        y = y + dy,
+        cleanupRegion = cleanupRegion?.moved(),
+        layoutRegion = layoutRegion?.moved(),
+        sourceRegions = sourceRegions.map { it.moved() },
+        sourceCleanupRegions = sourceCleanupRegions.map { it.moved() },
+        dbnetCleanupMask = null,
+        aotPatchRegion = aotPatchRegion?.moved(),
+    )
 }
 
 /**

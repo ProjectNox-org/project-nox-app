@@ -81,6 +81,7 @@ class ReliableTextTranslator(
             }
         }
 
+        var fallbackFinished = false
         if (failed.isNotEmpty() && fallbackFactory != null) {
             clearFailedBlocks(failed, context)
             val fallbackPages = pagesFor(failed, pages)
@@ -94,9 +95,10 @@ class ReliableTextTranslator(
                     fallbackFailure = fallbackFailure,
                 )
             }
+            fallbackFinished = true
         }
 
-        if (primaryFailure != null) {
+        if (primaryFailure != null && !fallbackFinished) {
             clearFailedBlocks(failed, context)
             throw primaryFailure
         }

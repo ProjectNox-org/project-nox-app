@@ -23,6 +23,7 @@ internal object PaddleWebtoonTiler {
         imageHeight: Int,
         detLimitSideLen: Int = DEFAULT_DET_LIMIT_SIDE_LEN,
         targetMinDetWidth: Int = TARGET_MIN_DET_WIDTH,
+        blankRows: BooleanArray? = null,
     ): List<TileWindow> {
         if (imageWidth <= 0 || imageHeight <= 0) return emptyList()
         val effectiveMinWidth = min(imageWidth, targetMinDetWidth).coerceAtLeast(1)
@@ -56,8 +57,20 @@ internal object PaddleWebtoonTiler {
                 }
                 break
             }
-            windows += TileWindow(top, top + tileHeight)
-            top += step
+            val snappedBottom = BlankRowCuts.snapBottom(
+                uniform = blankRows,
+                top = top,
+                maxHeight = tileHeight,
+                window = min(tileHeight / 3, MAX_GUTTER_SNAP_WINDOW_PX),
+            )
+            val bottom = snappedBottom?.coerceIn(top + overlap + MIN_TAIL_HEIGHT_PX, top + tileHeight)
+                ?: (top + tileHeight)
+            windows += TileWindow(top, bottom)
+            top = if (snappedBottom != null) {
+                (bottom - overlap / 3).coerceAtLeast(top + step / 2)
+            } else {
+                top + step
+            }
         }
         return windows
     }
@@ -141,4 +154,5 @@ internal object PaddleWebtoonTiler {
     private const val MIN_VERTICAL_DUPLICATE_OVERLAP = 0.55f
     private const val MIN_HORIZONTAL_DUPLICATE_OVERLAP = 0.50f
     private const val MIN_AREA_DUPLICATE_OVERLAP = 0.50f
+    private const val MAX_GUTTER_SNAP_WINDOW_PX = 320
 }

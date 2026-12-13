@@ -46,6 +46,7 @@ internal fun translationEngineSettings(engine: TextTranslators): List<Translatio
         TextTranslators.LIBRE_TRANSLATE,
         TextTranslators.CUSTOM_OPENAI,
         TextTranslators.MYMEMORY,
+        TextTranslators.MEGA,
         -> emptyList()
     }
 }
@@ -127,6 +128,7 @@ internal fun localizedTranslatorLabel(translator: TextTranslators): String {
         TextTranslators.LIBRE_TRANSLATE -> stringResource(ATMR.strings.translator_libretranslate)
         TextTranslators.CUSTOM_OPENAI -> stringResource(ATMR.strings.translator_custom_openai)
         TextTranslators.MYMEMORY -> stringResource(ATMR.strings.translator_mymemory)
+        TextTranslators.MEGA -> stringResource(ATMR.strings.translator_mega)
     }
 }
 
@@ -152,6 +154,8 @@ internal fun localizedOcrEngineLabel(engine: OcrEngineType): String {
         OcrEngineType.GOOGLE_CLOUD_VISION -> stringResource(ATMR.strings.ocr_google_vision_api)
         OcrEngineType.AZURE_AI_VISION -> stringResource(ATMR.strings.ocr_azure_vision_api)
         OcrEngineType.CUSTOM_VISION_API -> stringResource(ATMR.strings.ocr_custom_vision_api)
+        OcrEngineType.MEGA_OCR -> stringResource(ATMR.strings.ocr_mega_local)
+        OcrEngineType.PC_SERVER -> stringResource(ATMR.strings.ocr_pc_server)
     }
 }
 
@@ -302,7 +306,7 @@ internal fun buildTranslatorCredentialPreferences(
                 ),
             )
         }
-        TextTranslators.MYMEMORY -> {
+        TextTranslators.MYMEMORY, TextTranslators.MEGA -> {
             items.add(
                 Preference.PreferenceItem.EditTextPreference(
                     preference = translationPreferences.myMemoryEmail(),

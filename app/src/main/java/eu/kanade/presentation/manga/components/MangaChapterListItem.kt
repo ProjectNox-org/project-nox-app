@@ -86,6 +86,10 @@ fun MangaChapterListItem(
     fillermark: Boolean = false,
     previewUrl: String? = null,
     summary: String? = null,
+    onLiveTranslateClick: (() -> Unit)? = null,
+    onLiveTranslateWhole: (() -> Unit)? = null,
+    onLiveTranslateStop: (() -> Unit)? = null,
+    liveTranslateProgress: eu.kanade.translation.live.LiveProgress? = null,
     modifier: Modifier = Modifier,
 ) {
     var summaryExpanded by remember { mutableStateOf(false) }
@@ -259,6 +263,15 @@ fun MangaChapterListItem(
                 }
             }
             // TachiyomiAT
+            if (onLiveTranslateClick != null && downloadStateProvider() != Download.State.DOWNLOADED) {
+                ChapterLiveTranslateButton(
+                    onClick = onLiveTranslateClick,
+                    onTranslateWhole = onLiveTranslateWhole,
+                    progress = liveTranslateProgress,
+                    onStop = onLiveTranslateStop,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
             if (onTranslationClick != null &&
                 (downloadStateProvider() == Download.State.DOWNLOADED ||
                     translationStateProvider() != Translation.State.NOT_TRANSLATED ||

@@ -12,6 +12,9 @@ open class ReaderPage(
     var stream: (() -> InputStream)? = null,
     var translation: PageTranslation? = null,
     var translationEditor: TranslationPageEditor? = null,
+    var translatedStream: (() -> InputStream)? = null,
+    var renderedTranslationReady: Boolean = false,
+    var pageKey: String = "",
 ) : Page(index, url, imageUrl, null) {
 
     open lateinit var chapter: ReaderChapter

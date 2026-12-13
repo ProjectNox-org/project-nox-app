@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -18,10 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.toFontFamily
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.isVisible
 import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.detection.DbnetCleanupMask
@@ -33,7 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class PagerTranslationsView : AbstractComposeView {
 
-    private val translation: PageTranslation
+    private var translation by mutableStateOf(PageTranslation.EMPTY)
     private val font: TranslationFont
     private val fontFamily: FontFamily
     private val editor: TranslationPageEditor?
@@ -68,7 +71,10 @@ class PagerTranslationsView : AbstractComposeView {
     private var refreshRevision by mutableStateOf(0)
     private var editingBlockIndexState by mutableStateOf<Int?>(null)
 
-    fun refreshContent() {
+    fun refreshContent(updated: PageTranslation? = null) {
+        if (updated != null) {
+            translation = updated
+        }
         refreshRevision++
     }
 
@@ -98,30 +104,33 @@ class PagerTranslationsView : AbstractComposeView {
         var contentRevision by remember { mutableStateOf(0) }
         val pageW = translation.imgWidth.takeIf { it > 0f } ?: 1f
         val pageH = translation.imgHeight.takeIf { it > 0f } ?: 1f
-        Box(
-            modifier = Modifier
-                .wrapContentSize(Alignment.TopStart, unbounded = true)
-                .requiredSize(pageW.pxToDp(), pageH.pxToDp())
-                .graphicsLayer {
-                    val tl = viewTLCompose.value
-                    val s = scaleCompose.value
-                    translationX = tl.x
-                    translationY = tl.y
-                    scaleX = s
-                    scaleY = s
-                    transformOrigin = TransformOrigin(0f, 0f)
-                },
-        ) {
-            val visibleRevision = contentRevision + refreshRevision
-            key(visibleRevision) {
-                TextBlockBackground(1f)
-                TextBlockContent(
-                    zoomScale = 1f,
-                    contentRevision = visibleRevision,
-                    onEdit = editor?.let {
-                        { index -> editingBlockIndexState = index }
+        // Lock page pixel coordinates to physical LTR regardless of Android UI locale (fixes Issue #59 RTL mirroring)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(
+                modifier = Modifier
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .requiredSize(pageW.pxToDp(), pageH.pxToDp())
+                    .graphicsLayer {
+                        val tl = viewTLCompose.value
+                        val s = scaleCompose.value
+                        translationX = tl.x
+                        translationY = tl.y
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(0f, 0f)
                     },
-                )
+            ) {
+                val visibleRevision = contentRevision + refreshRevision
+                key(visibleRevision) {
+                    TextBlockBackground(1f)
+                    TextBlockContent(
+                        zoomScale = 1f,
+                        contentRevision = visibleRevision,
+                        onEdit = editor?.let {
+                            { index -> editingBlockIndexState = index }
+                        },
+                    )
+                }
             }
         }
         val blockIndex = editingBlockIndexState

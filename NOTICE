@@ -85,7 +85,17 @@ Seção 13 da GNU GPLv3 e da GNU AGPLv3:
 - `BSL-1.0`: TDLib (cliente Telegram nativo).
 - `OFL-1.1` (SIL Open Font License 1.1): fontes tipográficas em
   `app/src/main/assets/licenses/fonts/` (`balsamiq-sans`, `bubble-sans`,
-  `comic-spice`).
+  `comic-spice`, `noto-sans-arabic`).
+
+2.5. Contribuições AGPL-3.0-only incorporadas de forks derivados
+- Cronos (https://github.com/thierrysuceli/project-nox-app, commits até `b18b099a`,
+  Copyright (C) 2026 Thierry e colaboradores) — AGPL-3.0-only: algoritmos de
+  contorno e geometria de balões (`BalloonTextShaper`, `ServerBalloonGeometry`,
+  `TranslationPageFontNormalizer`, `BlankRowCuts`, `SyllableBreaker`), efeitos
+  de tipografia (`GradientInk`, `LetteringBlend`, `TranslationTypeFonts`),
+  glossário aprendido por obra (`LearnedGlossary`, `AniListGlossarySeeder`),
+  tradução ao vivo no leitor (`LiveReaderTranslator`, `LivePageStitcher`,
+  `LiveRefinement`) e cliente opcional de servidor OCR em rede local.
 
 ================================================================================
 3. DEPENDÊNCIAS EXTERNAS DO GOOGLE & PERMISSÃO DA SEÇÃO 7 / SECTION 7 PERMISSION

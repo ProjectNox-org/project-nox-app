@@ -57,13 +57,13 @@ internal object TranslationRecoveryPolicy {
         val letters = compact.count(Char::isLetter)
         val words = block.text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
 
-        if (words.isEmpty() || words.all { it in soundEffects } ||
-            words.any { word -> word.length >= 4 && word.toSet().size <= 2 } ||
+        if (words.isEmpty() || words.all(::isNoiseWord) ||
             (compact.length >= 3 && compact.toSet().size == 1 && compact.first() in '\u4E00'..'\u9FFF')
         ) {
             return false
         }
 
+        if (isSidewaysLine(block, layout)) return true
         if (widthToHeight >= 0.38f) {
             if (block.balloonDetected) {
                 return letters >= 2
@@ -76,13 +76,25 @@ internal object TranslationRecoveryPolicy {
         return hasStrongNarrowDialogueEvidence(block, layout)
     }
 
+    fun isSidewaysLine(
+        block: TranslationBlock,
+        layout: TranslationRegion = block.layoutRegion ?: block.defaultLayoutRegion(),
+    ): Boolean {
+        if (block.balloonDetected) return false
+        val letters = block.text.count(Char::isLetter)
+        val words = block.text.split(' ', '\n', ',', '.').count { w -> w.any(Char::isLetter) }
+        val lines = block.text.lineSequence().count { it.isNotBlank() }
+        val tiltedOrSingleColumn = abs(block.angle) >= 45f || lines <= 1
+        return tiltedOrSingleColumn && block.height >= 4f * block.width && layout.height >= 3f * layout.width && letters >= 12 && words >= 3
+    }
+
     private fun hasStrongNarrowDialogueEvidence(block: TranslationBlock, layout: TranslationRegion): Boolean {
         if (isWatermarkOrCredit(block.text)) return false
         val compact = block.text.filterNot(Char::isWhitespace)
         val letters = compact.count(Char::isLetter)
         val words = block.text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
         if (letters < 3 || words.isEmpty()) return false
-        if (words.all { it in soundEffects } || words.any { word -> word.length >= 4 && word.toSet().size <= 2 }) {
+        if (words.all(::isNoiseWord)) {
             return false
         }
         if (!block.balloonDetected || block.backgroundColor == null ||
@@ -107,6 +119,9 @@ internal object TranslationRecoveryPolicy {
 
         return true
     }
+
+    private fun isNoiseWord(word: String): Boolean =
+        word in soundEffects || (word.length >= 4 && word.toSet().size <= 2)
 
     private val soundEffects = setOf(
         "bam", "bang", "boom", "crash", "thud", "thump", "rumble", "whoosh", "swish", "crack",

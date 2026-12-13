@@ -46,7 +46,7 @@ class OcrEngineTypeTest {
         val preferences = TranslationPreferences(InMemoryPreferenceStore())
 
         assertEquals("ocr_engine", preferences.ocrEngine().key())
-        assertEquals(OcrEngineType.AUTO_SMART.preferenceValue, preferences.ocrEngine().get())
+        assertEquals(OcrEngineType.MEGA_OCR.preferenceValue, preferences.ocrEngine().get())
     }
 }
 

@@ -107,7 +107,7 @@ class FeedViewModelTest {
         vm.load("Manga")
 
         val terminal = withTimeout(5_000L) {
-            vm.state.first { it is FeedViewModel.State.Success } as FeedViewModel.State.Success
+            vm.state.first { it is FeedViewModel.State.Success && !it.isRefreshing } as FeedViewModel.State.Success
         }
         assertTrue(terminal.isConfigured)
         assertTrue(terminal.rows.isEmpty())

@@ -10,6 +10,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -18,6 +19,7 @@ import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.translation.TranslationConcurrencyController
 import eu.kanade.translation.TranslationQueueStore
 import eu.kanade.translation.api.ApiCredentialsStore
@@ -27,14 +29,20 @@ import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.recognizer.OcrEngineCatalog
 import eu.kanade.translation.recognizer.OcrEngineType
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
+import eu.kanade.translation.recognizer.online.PcServerConnection
 import eu.kanade.translation.translator.TextTranslatorLanguage
 import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslationFallbackEngine
+import eu.kanade.translation.translator.TranslationNetworkHelper
 import eu.kanade.translation.translator.TranslatorEngineCatalog
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.domain.translation.TranslationLlmProvider
 import tachiyomi.domain.translation.TranslationPreferences
@@ -92,7 +100,7 @@ object SettingsMangaTranslationScreen : SearchableSettings {
         if (showTranslatorSelector) {
             val idx by translationPreferences.translationEngine().collectAsState()
             val consent by translationPreferences.onlineTranslationConsentGranted().collectAsState()
-            val selected = TextTranslators.entries.getOrNull(idx) ?: TextTranslators.GOOGLE
+            val selected = TextTranslators.entries.getOrNull(idx) ?: TextTranslators.MEGA
             TranslatorEngineSelectorDialog(
                 selectedEngine = selected,
                 isNovel = false,
@@ -111,9 +119,12 @@ object SettingsMangaTranslationScreen : SearchableSettings {
 
         val toLangRaw by translationPreferences.translateToLanguage().collectAsState()
         val translatorIdx by translationPreferences.translationEngine().collectAsState()
+        val consentGranted by translationPreferences.onlineTranslationConsentGranted().collectAsState()
         var targetOfflinePackMissing by remember { mutableStateOf(false) }
-        LaunchedEffect(toLangRaw, translatorIdx) {
-            val isLocalTranslator = (TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MLKIT) == TextTranslators.MLKIT
+        LaunchedEffect(toLangRaw, translatorIdx, consentGranted) {
+            val selectedEnum = TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MEGA
+            val isLocalTranslator = selectedEnum == TextTranslators.MLKIT ||
+                (selectedEnum == TextTranslators.MEGA && !consentGranted)
             if (!isLocalTranslator) {
                 targetOfflinePackMissing = false
                 return@LaunchedEffect
@@ -202,7 +213,7 @@ object SettingsMangaTranslationScreen : SearchableSettings {
         onOpenTutorial: (ApiProviderGuide) -> Unit,
     ): Preference.PreferenceGroup {
         val selectedIndex by translationPreferences.translationEngine().collectAsState()
-        val selectedEngine = TextTranslators.entries.getOrNull(selectedIndex) ?: TextTranslators.GOOGLE
+        val selectedEngine = TextTranslators.entries.getOrNull(selectedIndex) ?: TextTranslators.MEGA
         val catalogEntry = TranslatorEngineCatalog.byOrdinal(selectedEngine.ordinal)
         val llmProvider = selectedEngine.llmProvider
         LaunchedEffect(llmProvider) {
@@ -268,6 +279,11 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                     onClick = onOpenModels,
                 ),
             )
+            add(
+                Preference.PreferenceItem.InfoPreference(
+                    title = stringResource(ATMR.strings.pref_translation_mode_transparency_info),
+                ),
+            )
         }
         return Preference.PreferenceGroup(
             title = stringResource(ATMR.strings.pref_group_engine),
@@ -288,9 +304,29 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                     subtitle = stringResource(ATMR.strings.pref_auto_translate_download_sub),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.liveTranslateOnline(),
+                    title = stringResource(ATMR.strings.pref_live_translate_online),
+                    subtitle = stringResource(ATMR.strings.pref_live_translate_online_sub),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.preRenderDownloadedTranslations(),
+                    title = stringResource(ATMR.strings.pref_prerender_downloaded_translations),
+                    subtitle = stringResource(ATMR.strings.pref_prerender_downloaded_translations_sub),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = translationPreferences.balloonContourFitting(),
                     title = stringResource(ATMR.strings.pref_balloon_contour_fitting),
                     subtitle = stringResource(ATMR.strings.pref_balloon_contour_fitting_sub),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.keepStylizedOriginal(),
+                    title = stringResource(ATMR.strings.pref_keep_stylized_original),
+                    subtitle = stringResource(ATMR.strings.pref_keep_stylized_original_sub),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.fontPerBalloonType(),
+                    title = stringResource(ATMR.strings.pref_font_per_balloon_type),
+                    subtitle = stringResource(ATMR.strings.pref_font_per_balloon_type_sub),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = translationPreferences.translateSoundEffects(),
@@ -340,6 +376,7 @@ object SettingsMangaAdvancedTranslationScreen : SearchableSettings {
 
         return listOf(
             getCleanupAndVisionGroup(translationPreferences),
+            getPcOcrServerGroup(translationPreferences),
             getDownloadRulesGroup(translationPreferences, queueStore),
             getOfflineAndFallbackGroup(translationPreferences),
             getPerformanceAndToolsGroup(
@@ -457,6 +494,70 @@ object SettingsMangaAdvancedTranslationScreen : SearchableSettings {
         return Preference.PreferenceGroup(
             title = stringResource(ATMR.strings.pref_group_ocr),
             preferenceItems = items.toImmutableList(),
+        )
+    }
+
+    @Composable
+    private fun getPcOcrServerGroup(
+        translationPreferences: TranslationPreferences,
+    ): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        return Preference.PreferenceGroup(
+            title = stringResource(ATMR.strings.pref_pc_ocr_server_group),
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = translationPreferences.ocrPcServerUrl(),
+                    title = stringResource(ATMR.strings.pref_pc_ocr_server_url),
+                    subtitle = stringResource(ATMR.strings.pref_pc_ocr_server_url_sub),
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = translationPreferences.ocrPcServerPassword(),
+                    title = stringResource(ATMR.strings.pref_pc_ocr_server_password),
+                    subtitle = stringResource(ATMR.strings.pref_pc_ocr_server_password_sub),
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(ATMR.strings.pref_pc_ocr_server_test),
+                    subtitle = stringResource(ATMR.strings.pref_pc_ocr_server_test_sub),
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val configured = translationPreferences.ocrPcServerUrl().get().trim()
+                            val password = translationPreferences.ocrPcServerPassword().get().trim()
+                            val client = TranslationNetworkHelper.sharedClient.newBuilder()
+                                .connectTimeout(3, TimeUnit.SECONDS)
+                                .readTimeout(5, TimeUnit.SECONDS)
+                                .build()
+                            val urls = (PcServerConnection.candidates(configured) + PcServerConnection.discover())
+                                .filter { PcServerConnection.isLocalNetworkAddress(it) }
+                                .distinct()
+                            var healthyBase: String? = null
+                            for (base in urls) {
+                                val ok = runCatching {
+                                    client.newCall(okhttp3.Request.Builder().url("$base/saude").build()).await().use { res ->
+                                        PcServerConnection.isValidHealthResponse(res.code, res.body.string())
+                                    }
+                                }.getOrDefault(false)
+                                if (ok) {
+                                    healthyBase = base
+                                    break
+                                }
+                            }
+                            val statusText = when {
+                                healthyBase != null && password.isNotEmpty() ->
+                                    PcServerConnection.pairNow(client, translationPreferences, password).message(healthyBase)
+                                healthyBase != null -> "LAN PC OCR OK: $healthyBase"
+                                else -> "PC OCR server not found on LAN (local Mega OCR stays active)"
+                            }
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(context, statusText, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.InfoPreference(
+                    title = stringResource(ATMR.strings.pref_pc_ocr_server_lan_notice),
+                ),
+            ),
         )
     }
 

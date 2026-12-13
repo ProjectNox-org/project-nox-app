@@ -119,10 +119,16 @@ import kotlin.time.Duration.Companion.seconds
 class ReaderActivity : BaseActivity() {
 
     companion object {
-        fun newIntent(context: Context, mangaId: Long?, chapterId: Long?): Intent {
+        fun newIntent(
+            context: Context,
+            mangaId: Long?,
+            chapterId: Long?,
+            liveTranslate: Boolean = false,
+        ): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
                 putExtra("chapter", chapterId)
+                putExtra("live_translate", liveTranslate)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
         }
@@ -301,6 +307,15 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
+            val liveWaitingPage by viewModel.liveTranslateWaitingPage.collectAsState()
+            liveWaitingPage?.let { page ->
+                eu.kanade.presentation.reader.LiveTranslateWaitOverlay(
+                    pageNumber = page,
+                    onReadNow = viewModel::skipLiveTranslateWait,
+                    modifier = Modifier.zIndex(15f),
+                )
+            }
+
             NoxReaderXpToastOverlay(
                 reward = activeReward,
                 modifier = Modifier
@@ -413,6 +428,18 @@ class ReaderActivity : BaseActivity() {
      * Set menu visibility again on activity resume to apply immersive mode again if needed.
      * Helps with rotations.
      */
+    override fun onStart() {
+        super.onStart()
+        viewModel.resumeLiveTranslation()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            viewModel.pauseLiveTranslation()
+        }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         noxSiteManager.onReaderForegroundChanged(true)

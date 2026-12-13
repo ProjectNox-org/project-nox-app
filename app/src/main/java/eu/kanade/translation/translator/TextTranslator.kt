@@ -27,6 +27,7 @@ data class ComicTranslationContext(
     val mangaTitle: String,
     val chapterName: String,
     val onProgress: ((completedPages: Int, totalPages: Int, completedBatches: Int, totalBatches: Int) -> Unit)? = null,
+    val previousLines: List<Pair<String, String>> = emptyList(),
 ) {
     companion object {
         val EMPTY = ComicTranslationContext(mangaTitle = "", chapterName = "")
@@ -47,6 +48,7 @@ enum class TextTranslators(
     LIBRE_TRANSLATE("LibreTranslate [Open Source]"),
     CUSTOM_OPENAI("Custom OpenAI / Ollama [API]"),
     MYMEMORY("MyMemory [Online Gratuito]"),
+    MEGA("Mega Tradutor [Recomendado • Híbrido Gratuito]"),
     ;
 
     val isLocalOffline: Boolean
@@ -58,10 +60,11 @@ enum class TextTranslators(
         origin: TranslationRequestOrigin = TranslationRequestOrigin.USER_ACTION,
     ): TextTranslators {
         val strictOffline = runCatching { pref.translationStrictOfflineMode().get() }.getOrDefault(false)
-        if (strictOffline && !isLocalOffline) {
-            return MLKIT
+        if (strictOffline) {
+            return if (this == MEGA) MEGA else MLKIT
         }
         val consentGranted = runCatching { pref.onlineTranslationConsentGranted().get() }.getOrDefault(false)
+        if (this == MEGA) return MEGA
         // Never transmit recognized text externally during unattended background downloads until user consents.
         if (origin == TranslationRequestOrigin.DOWNLOAD_COMPLETION &&
             !isLocalOffline &&
@@ -80,13 +83,13 @@ enum class TextTranslators(
         origin: TranslationRequestOrigin = TranslationRequestOrigin.USER_ACTION,
     ): TextTranslator {
         val strictOffline = runCatching { pref.translationStrictOfflineMode().get() }.getOrDefault(false)
-        check(!strictOffline || this == MLKIT) {
+        check(!strictOffline || this == MLKIT || this == MEGA) {
             "Modo estritamente offline ativo: motor online '$label' bloqueado para evitar chamadas de rede."
         }
         val effectiveEngine = resolveEffectiveEngine(pref, toLang, origin)
-        val delegate = effectiveEngine.buildRaw(pref, fromLang, toLang, strictOffline)
         val consentGranted = runCatching { pref.onlineTranslationConsentGranted().get() }.getOrDefault(false)
-        val rawFallback = if (strictOffline) {
+        val delegate = effectiveEngine.buildRaw(pref, fromLang, toLang, strictOffline, consentGranted)
+        val rawFallback = if (strictOffline || effectiveEngine == MEGA) {
             null
         } else {
             TranslationFallbackEngine
@@ -106,12 +109,12 @@ enum class TextTranslators(
         }
         return ReliableTextTranslator(
             delegate = delegate,
-            retryFactory = { effectiveEngine.buildRaw(pref, fromLang, toLang, strictOffline) },
+            retryFactory = { effectiveEngine.buildRaw(pref, fromLang, toLang, strictOffline, consentGranted) },
             fallbackFactory = fallback?.let { engine ->
-                { engine.buildRaw(pref, fromLang, toLang, strictOffline) }
+                { engine.buildRaw(pref, fromLang, toLang, strictOffline, consentGranted) }
             },
             deferGoogleRateLimitToAutoResume = (
-                effectiveEngine == GOOGLE &&
+                (effectiveEngine == GOOGLE || effectiveEngine == MEGA) &&
                     origin != TranslationRequestOrigin.DOWNLOAD_COMPLETION
                 ),
         )
@@ -132,8 +135,9 @@ enum class TextTranslators(
         fromLang: TextRecognizerLanguage,
         toLang: TextTranslatorLanguage,
         strictOffline: Boolean = runCatching { pref.translationStrictOfflineMode().get() }.getOrDefault(false),
+        consentGranted: Boolean = runCatching { pref.onlineTranslationConsentGranted().get() }.getOrDefault(false),
     ): TextTranslator {
-        check(!strictOffline || this == MLKIT) {
+        check(!strictOffline || this == MLKIT || this == MEGA) {
             "Modo estritamente offline ativo: motor online '$label' bloqueado."
         }
         val maxOutputTokens = pref.translationEngineMaxOutputTokens().get().toIntOrNull() ?: 8914
@@ -154,6 +158,14 @@ enum class TextTranslators(
             LIBRE_TRANSLATE -> LibreTranslateTextTranslator(fromLang, toLang, pref)
             CUSTOM_OPENAI -> CustomOpenAiTextTranslator(fromLang, toLang, pref)
             MYMEMORY -> MyMemoryTranslator(fromLang, toLang, contactEmail = pref.myMemoryEmail().get())
+            MEGA -> MegaTranslator(
+                fromLang = fromLang,
+                toLang = toLang,
+                contactEmail = pref.myMemoryEmail().get(),
+                strictOffline = strictOffline,
+                onlineConsentGranted = consentGranted,
+                isOnlineFn = ::isDeviceOnline,
+            )
         }
     }
 
@@ -161,8 +173,8 @@ enum class TextTranslators(
         fun fromPref(pref: Preference<Int>): TextTranslators {
             val translator = entries.getOrNull(pref.get())
             if (translator == null) {
-                pref.set(GOOGLE.ordinal)
-                return GOOGLE
+                pref.set(MEGA.ordinal)
+                return MEGA
             }
             return translator
         }

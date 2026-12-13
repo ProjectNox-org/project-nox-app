@@ -29,6 +29,34 @@ object BalloonTextShaper {
         val yOffsetPx: Float = 0f,
     )
 
+    /**
+     * Adapted from Cronos (Copyright (C) 2026 Thierry, AGPL-3.0-only).
+     * Largest inscribed rectangle that stays inside the contour slices, as fractions of the box
+     * `(left, right, top, bottom)`.
+     */
+    fun inscribedRect(leftFractions: List<Float>, rightFractions: List<Float>): FloatArray? {
+        val n = leftFractions.size
+        if (n < 3 || n != rightFractions.size) return null
+        var bestArea = 0f
+        var best: FloatArray? = null
+        for (top in 0 until n) {
+            var left = 0f
+            var right = 1f
+            for (bottom in top until n) {
+                left = maxOf(left, leftFractions[bottom])
+                right = minOf(right, rightFractions[bottom])
+                val width = right - left
+                if (width <= 0f) break
+                val area = width * (bottom - top + 1) / n
+                if (area > bestArea) {
+                    bestArea = area
+                    best = floatArrayOf(left, right, top.toFloat() / n, (bottom + 1).toFloat() / n)
+                }
+            }
+        }
+        return best
+    }
+
     fun interpolateSlice(
         contourLeftFractions: List<Float>,
         contourRightFractions: List<Float>,
@@ -45,7 +73,7 @@ object BalloonTextShaper {
             val r = contourRightFractions[0].coerceIn((l + 0.08f).coerceAtMost(1f), 1f)
             return SliceSpan(l, r)
         }
-        val pos = yFraction.coerceIn(0f, 1f) * (n - 1)
+        val pos = (yFraction.coerceIn(0f, 1f) * n - 0.5f).coerceIn(0f, (n - 1).toFloat())
         val lo = floor(pos).toInt().coerceIn(0, n - 1)
         val hi = (lo + 1).toInt().coerceIn(0, n - 1)
         val t = pos - lo
@@ -122,6 +150,8 @@ object BalloonTextShaper {
         lineHeightMultiplier: Float = 1.14f,
         horizontalPaddingPx: Float = 4f,
         measureLineHeight: ((fontSizePx: Float, lineHeightPx: Float) -> Float)? = null,
+        allowWordSplit: Boolean = true,
+        anchorYFraction: Float? = null,
         measureWidth: (sample: String, fontSizePx: Float) -> Float,
     ): ShapedResult {
         val cleaned = text.replace(Regex("\\s+"), " ").trim()
@@ -161,7 +191,8 @@ object BalloonTextShaper {
         val descenderReserve = (loBound * 0.18f).coerceIn(1.5f, 6f)
         val vertPad = maxOf(baseVertPad, descenderReserve)
         val usableHeightPx = (boxHeightPx - 2f * vertPad).coerceAtLeast(1f)
-        val visualCenterY = computeVisualCenterYFraction(contourLeftFractions, contourRightFractions)
+        val visualCenterY = anchorYFraction?.takeIf { it.isFinite() }?.coerceIn(0.15f, 0.85f)
+            ?: computeVisualCenterYFraction(contourLeftFractions, contourRightFractions)
 
         fun resolveLineHeight(fontPx: Float, leading: Float): Float {
             val nominal = fontPx * leading
@@ -226,6 +257,17 @@ object BalloonTextShaper {
         }
 
         // Stage 3: safe minimum readable fallback with clean hyphenation inside tightest band chords
+        if (!allowWordSplit) {
+            return ShapedResult(
+                lines = listOf(cleaned),
+                fontSizePx = loBound,
+                lineHeightPx = resolveLineHeight(loBound, leadings.last()),
+                fitsInside = false,
+                maxLineWidthUsedPx = 0f,
+                overflowRequiresInspector = true,
+                yOffsetPx = vertPad,
+            )
+        }
         val fallbackLeading = leadings.last()
         val fallbackLineH = resolveLineHeight(loBound, fallbackLeading)
         val maxRows = floor(usableHeightPx / fallbackLineH).toInt().coerceAtLeast(1)
@@ -428,13 +470,19 @@ object BalloonTextShaper {
                         current.append(rem)
                         break
                     }
-                    var cut = rem.length - 1
-                    while (cut > 1 && measureWidth(rem.substring(0, cut), fontSizePx) > rowAvail) {
-                        cut--
+                    var cut = SyllableBreaker.breakPoints(rem)
+                        .lastOrNull { p -> measureWidth("${rem.substring(0, p)}-", fontSizePx) <= rowAvail }
+                    val usedSyllableHyphen = cut != null
+                    if (cut == null) {
+                        var rawCut = rem.length - 1
+                        while (rawCut > 1 && measureWidth(rem.substring(0, rawCut), fontSizePx) > rowAvail) {
+                            rawCut--
+                        }
+                        cut = rawCut.coerceAtLeast(1)
                     }
-                    val safeCut = cut.coerceAtLeast(1)
-                    lines += rem.substring(0, safeCut)
-                    rem = rem.substring(safeCut)
+                    val prefix = rem.substring(0, cut)
+                    lines += if (usedSyllableHyphen && !prefix.endsWith('-')) "$prefix-" else prefix
+                    rem = rem.substring(cut)
                 }
             }
         }

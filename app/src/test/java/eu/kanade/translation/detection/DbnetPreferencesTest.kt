@@ -17,7 +17,7 @@ class DbnetPreferencesTest {
         assertEquals("inpainter_aot", aotPref.key())
         aotPref.set(false)
         assertFalse(aotPref.get())
-        assertEquals(2, preferences.ocrEngine().get())
+        assertEquals(9, preferences.ocrEngine().get())
         assertEquals("ocr_engine", preferences.ocrEngine().key())
     }
 }

@@ -52,6 +52,8 @@ import eu.kanade.translation.memory.GlossaryCategory
 import eu.kanade.translation.memory.GlossaryPresetType
 import eu.kanade.translation.memory.GlossaryPresets
 import eu.kanade.translation.memory.GlossarySaveResult
+import eu.kanade.translation.memory.LearnedGlossaryFile
+import eu.kanade.translation.memory.LearnedGlossaryStore
 import eu.kanade.translation.memory.TranslationGlossaryManager
 import eu.kanade.translation.memory.TranslationMemoryEntry
 import eu.kanade.translation.memory.TranslationMemoryEntryType
@@ -92,10 +94,25 @@ class TranslationGlossaryScreen(
         var learnedCorrectionCount by remember {
             mutableStateOf(TranslationGlossaryManager.learnedCorrectionCount(translationContext))
         }
+        var learnedFiles by remember {
+            mutableStateOf(
+                LearnedGlossaryStore.listAllFiles().filter {
+                    it.mangaTitle.equals(mangaTitle.trim(), ignoreCase = true)
+                },
+            )
+        }
+        var totalLearnedLibraries by remember {
+            mutableStateOf(LearnedGlossaryStore.listAllFiles().sumOf { it.terms.size })
+        }
 
         fun refresh() {
             entries = TranslationGlossaryManager.list(translationContext)
             learnedCorrectionCount = TranslationGlossaryManager.learnedCorrectionCount(translationContext)
+            val allLearned = LearnedGlossaryStore.listAllFiles()
+            learnedFiles = allLearned.filter {
+                it.mangaTitle.equals(mangaTitle.trim(), ignoreCase = true)
+            }
+            totalLearnedLibraries = allLearned.sumOf { it.terms.size }
         }
 
         Scaffold(
@@ -350,10 +367,103 @@ class TranslationGlossaryScreen(
                     }
                 }
                 item {
-                    Text(
-                        text = "",
-                        modifier = Modifier.padding(bottom = 12.dp),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 16.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(ATMR.strings.glossary_learned_section_title),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = stringResource(ATMR.strings.glossary_learned_section_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (learnedFiles.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        learnedFiles.forEach { f ->
+                                            LearnedGlossaryStore.clearManga(f.mangaTitle, f.sourceLanguage, f.targetLanguage)
+                                        }
+                                        refresh()
+                                        message = context.stringResource(ATMR.strings.translation_glossary_cleared)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(stringResource(ATMR.strings.glossary_learned_clear_manga))
+                                }
+                            }
+                            if (totalLearnedLibraries > 0) {
+                                OutlinedButton(
+                                    onClick = {
+                                        LearnedGlossaryStore.clearAll()
+                                        refresh()
+                                        message = context.stringResource(ATMR.strings.translation_glossary_cleared)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(stringResource(ATMR.strings.glossary_learned_clear_all))
+                                }
+                            }
+                        }
+                        if (learnedFiles.isEmpty()) {
+                            Text(
+                                text = stringResource(ATMR.strings.glossary_learned_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            learnedFiles.forEach { file: LearnedGlossaryFile ->
+                                Text(
+                                    text = "${file.sourceLanguage} → ${file.targetLanguage} (${file.terms.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                file.terms.forEach { learnedTerm ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(learnedTerm.src, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                text = "${learnedTerm.dst} • ${learnedTerm.origin}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                LearnedGlossaryStore.removeTerm(
+                                                    mangaTitle = file.mangaTitle,
+                                                    sourceLanguage = file.sourceLanguage,
+                                                    targetLanguage = file.targetLanguage,
+                                                    termSource = learnedTerm.src,
+                                                )
+                                                refresh()
+                                                message = context.stringResource(ATMR.strings.translation_glossary_term_removed)
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Delete,
+                                                contentDescription = stringResource(ATMR.strings.translation_glossary_remove_term),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

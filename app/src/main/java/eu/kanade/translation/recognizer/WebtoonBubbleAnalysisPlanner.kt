@@ -33,6 +33,7 @@ internal object WebtoonBubbleAnalysisPlanner {
         pageHeight: Int,
         maxSlicePixels: Long = DEFAULT_MAX_ANALYSIS_PIXELS,
         overlapPx: Int = DEFAULT_SLICE_OVERLAP_PX,
+        blankRows: BooleanArray? = null,
     ): List<SliceWindow> {
         if (pageWidth <= 0 || pageHeight <= 0) return emptyList()
         val maxSliceHeight = (maxSlicePixels / pageWidth.coerceAtLeast(1))
@@ -65,8 +66,20 @@ internal object WebtoonBubbleAnalysisPlanner {
                 }
                 break
             }
-            slices += SliceWindow(top, top + maxSliceHeight)
-            top += step
+            val snappedBottom = BlankRowCuts.snapBottom(
+                uniform = blankRows,
+                top = top,
+                maxHeight = maxSliceHeight,
+                window = min(maxSliceHeight / 3, 320),
+            )
+            val bottom = snappedBottom?.coerceIn(top + clampedOverlap + MIN_TAIL_HEIGHT_PX, top + maxSliceHeight)
+                ?: (top + maxSliceHeight)
+            slices += SliceWindow(top, bottom)
+            top = if (snappedBottom != null) {
+                (bottom - clampedOverlap / 3).coerceAtLeast(top + step / 2)
+            } else {
+                top + step
+            }
         }
         return slices
     }

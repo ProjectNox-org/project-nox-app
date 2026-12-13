@@ -237,7 +237,7 @@ class FeedViewModel(
                 var failed = 0
                 var completed = 0
 
-                fun publish() {
+                fun publish(isRefreshing: Boolean) {
                     val orderedRows = rowsByIndex.filterNotNull().distinctBy { it.rowKey }
                     val snapshot = CachedFeed(
                         allSources = emptyList(),
@@ -247,7 +247,7 @@ class FeedViewModel(
                         isConfigured = true,
                     )
                     cache[key] = snapshot
-                    emitSuccess(snapshot, isRefreshing = false, isLoadingMore = false)
+                    emitSuccess(snapshot, isRefreshing = isRefreshing, isLoadingMore = false)
                 }
 
                 val batchScope = CoroutineScope(SupervisorJob(kotlin.coroutines.coroutineContext[Job]) + ioDispatcher)
@@ -278,7 +278,7 @@ class FeedViewModel(
                             } else {
                                 rowsByIndex[idx] = row
                             }
-                            publish()
+                            publish(isRefreshing = completed < configured.size)
                         }
                     }
                     if (completed < configured.size) {
@@ -288,7 +288,7 @@ class FeedViewModel(
                     results.close()
                     batchScope.cancel()
                 }
-                publish()
+                publish(isRefreshing = false)
                 refreshAvailableSources(media)
                 return@launch
             }

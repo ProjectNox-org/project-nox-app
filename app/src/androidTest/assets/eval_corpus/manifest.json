@@ -1,0 +1,296 @@
+{
+  "dev": [
+    {
+      "id": "dev_en_manhwa_01",
+      "file": "dev/dev_en_manhwa_01.png",
+      "lang": "en",
+      "target": "pt-BR",
+      "width": 1080,
+      "height": 1600,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "shout",
+          "text": "WAIT FOR ME! YOU CANNOT GO ALONE!",
+          "bbox": [
+            110,
+            110,
+            420,
+            220
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "Don't worry. I'll be back soon.",
+          "bbox": [
+            570,
+            385,
+            380,
+            190
+          ]
+        },
+        {
+          "id": 2,
+          "type": "caption",
+          "text": "Three years had passed since the northern gate fell.",
+          "bbox": [
+            110,
+            880,
+            440,
+            130
+          ]
+        },
+        {
+          "id": 3,
+          "type": "dialogue",
+          "text": "Arthur, look at the sky! Something is coming!",
+          "bbox": [
+            510,
+            1140,
+            440,
+            240
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dev_en_double_bubbles_02",
+      "file": "dev/dev_en_double_bubbles_02.png",
+      "lang": "en",
+      "target": "pt-BR",
+      "width": 1080,
+      "height": 1440,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "dialogue",
+          "text": "Did you hear what he said?",
+          "bbox": [
+            180,
+            190,
+            360,
+            220
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "No, I wasn't listening at all.",
+          "bbox": [
+            510,
+            230,
+            360,
+            220
+          ]
+        },
+        {
+          "id": 2,
+          "type": "dialogue",
+          "text": "Narrow balloon test!",
+          "bbox": [
+            170,
+            840,
+            260,
+            360
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dev_ja_vertical_03",
+      "file": "dev/dev_ja_vertical_03.png",
+      "lang": "ja",
+      "target": "pt-BR",
+      "width": 1000,
+      "height": 1400,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "shout",
+          "text": "早く逃げろ！",
+          "bbox": [
+            620,
+            100,
+            260,
+            400
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "まだ間に合う！",
+          "bbox": [
+            120,
+            150,
+            280,
+            420
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dev_ko_webtoon_04",
+      "file": "dev/dev_ko_webtoon_04.png",
+      "lang": "ko",
+      "target": "pt-BR",
+      "width": 800,
+      "height": 3200,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "dialogue",
+          "text": "지금 바로 출발하자!",
+          "bbox": [
+            180,
+            240,
+            440,
+            220
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "기다려, 아직 준비가 안 됐어.",
+          "bbox": [
+            160,
+            1480,
+            480,
+            240
+          ]
+        },
+        {
+          "id": 2,
+          "type": "shout",
+          "text": "시간이 없어!",
+          "bbox": [
+            180,
+            2640,
+            440,
+            220
+          ]
+        }
+      ]
+    }
+  ],
+  "final": [
+    {
+      "id": "final_en_to_ar_manhwa_01",
+      "file": "final/final_en_to_ar_manhwa_01.png",
+      "lang": "en",
+      "target": "ar",
+      "width": 1080,
+      "height": 1800,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "dialogue",
+          "text": "We have to find the key before midnight arrives.",
+          "bbox": [
+            100,
+            150,
+            400,
+            220
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "There are 7 floors above the ancient tower.",
+          "bbox": [
+            595,
+            445,
+            370,
+            230
+          ]
+        },
+        {
+          "id": 2,
+          "type": "dialogue",
+          "text": "Keep moving forward!",
+          "bbox": [
+            105,
+            920,
+            250,
+            400
+          ]
+        },
+        {
+          "id": 3,
+          "type": "caption",
+          "text": "Floor 7 - Gate of Shadows Danger Level: S-Rank",
+          "bbox": [
+            520,
+            1350,
+            460,
+            170
+          ]
+        }
+      ]
+    },
+    {
+      "id": "final_en_complex_bg_02",
+      "file": "final/final_en_complex_bg_02.png",
+      "lang": "en",
+      "target": "pt-BR",
+      "width": 1080,
+      "height": 1440,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "outside_bubble",
+          "text": "IMPOSSIBLE!",
+          "bbox": [
+            320,
+            270,
+            440,
+            95
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "The barrier shattered in a single strike!",
+          "bbox": [
+            280,
+            1080,
+            520,
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "id": "final_zh_manhua_03",
+      "file": "final/final_zh_manhua_03.png",
+      "lang": "zh",
+      "target": "pt-BR",
+      "width": 1000,
+      "height": 1500,
+      "blocks": [
+        {
+          "id": 0,
+          "type": "shout",
+          "text": "这不可能！",
+          "bbox": [
+            500,
+            190,
+            400,
+            220
+          ]
+        },
+        {
+          "id": 1,
+          "type": "dialogue",
+          "text": "我们必须立刻撤退。",
+          "bbox": [
+            90,
+            685,
+            460,
+            230
+          ]
+        }
+      ]
+    }
+  ]
+}

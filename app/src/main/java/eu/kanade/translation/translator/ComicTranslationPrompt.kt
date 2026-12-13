@@ -1,5 +1,7 @@
 package eu.kanade.translation.translator
 
+import eu.kanade.translation.memory.LearnedGlossaryStore
+import eu.kanade.translation.memory.LearnedGlossaryTerm
 import eu.kanade.translation.memory.TranslationGlossary
 import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TranslationBlock
@@ -8,6 +10,7 @@ import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun normalizeOcrText(text: String): String {
@@ -94,6 +97,9 @@ internal fun buildComicTranslationPrompt(
         - In webtoons/manhwa, when a single sentence is split vertically across consecutive strip images or bubbles, translate each region in flow so the sequence reads continuously without merging array items.
         - Keep RPG/system notifications, status windows, skills, and quests (e.g., [Status], [Skill], Level Up) in crisp, idiomatic game-UI style.
         - Silently repair only obvious OCR mistakes when the surrounding context makes the intended text clear.
+        - A word split with a hyphen across OCR lines ("PROMIS- ING", "every- one") is one word.
+        - Japanese OCR text may carry the printed furigana reading in parentheses right after kanji, e.g. 宇宙(そら) or 大丈夫(だいじょうぶ): use it to read names correctly, never output the reading itself.
+        - Sighs, groans, gasps, yawns and drawn-out interjections ("Haaa...", "Ugh", "Yawn...") are dialogue too: translate with natural target-language interjections of similar length and punctuation.
         - Produce fluent comic dialogue that sounds written by a human editor, never a literal sequence of dictionary substitutions.
         - Preserve meaning, emotion, politeness level, jokes, names, honorifics, and recurring terminology consistently.
         - Do not invent information that is absent from the source.
@@ -103,20 +109,30 @@ internal fun buildComicTranslationPrompt(
 
         Output rules:
         - Return only one valid JSON object, without Markdown or explanations.
-        - Preserve every input key, array order, and array length exactly.
+        - Preserve every input key, array order, and array length exactly. The only optional extra key allowed is "$LEARNED_TERMS_KEY".
         - NEVER merge two adjacent array items into one string or skip an item; each input index i MUST map 1-to-1 to output index i.
         - Every output item must be a string containing only its final translation.
         - Preserve any placeholder token matching NOXTERM0000ZXQ verbatim in its translated position without altering, splitting, or removing it.
         - Never translate watermarks, credits, chapter notes, scanlation group names, or site links; keep that element's slot as "" inside the JSON array (e.g., {"001.jpg": [""]}). NEVER output bare "" or {} instead of a JSON object containing every input key.
+        - Terminology memory (optional): you may add "$LEARNED_TERMS_KEY": [{"src": "...", "dst": "..."}] for new proper nouns or series-specific terms in this input not already listed in the glossary (at most 15 entries; omit if nothing new).
     """.trimIndent()
 }
+
+internal const val LEARNED_TERMS_KEY = "__terms__"
 
 internal fun buildComicTranslationRequest(
     context: ComicTranslationContext,
     inputJson: String,
     relevantText: String? = inputJson,
+    fromLang: TextRecognizerLanguage? = null,
+    toLang: TextTranslatorLanguage? = null,
 ): String {
-    val glossary = TranslationGlossary.instructions(context, relevantText)
+    val learnedTerms = if (fromLang != null && toLang != null) {
+        LearnedGlossaryStore.terms(context.mangaTitle, fromLang, toLang)
+    } else {
+        emptyList()
+    }
+    val glossary = TranslationGlossary.instructions(context, relevantText, learnedTerms)
     return formatComicTranslationRequest(
         context = context,
         inputJson = inputJson,
@@ -143,12 +159,86 @@ internal fun formatComicTranslationRequest(
             appendLine(glossary)
             appendLine()
         }
+        if (context.previousLines.isNotEmpty()) {
+            appendLine("Previous lines of this chapter, already translated (context only; do NOT output these):")
+            context.previousLines.forEach { (original, translated) ->
+                append("- ").append(JSONObject.quote(original)).append(" => ").appendLine(JSONObject.quote(translated))
+            }
+            appendLine()
+        }
         appendLine("Translate the following sequential chapter JSON:")
         append(inputJson)
     }
 }
 
-internal fun parseComicTranslationResponse(response: String): JSONObject {
+internal data class ComicTranslationResponse(
+    val pages: JSONObject,
+    val terms: List<LearnedGlossaryTerm>,
+)
+
+internal fun parseComicTranslationResponse(response: String): JSONObject =
+    parseComicTranslationResponseWithTerms(response).pages
+
+internal fun parseComicTranslationResponseWithTerms(response: String): ComicTranslationResponse {
+    val pages = parseComicTranslationJson(response)
+    val terms = if (pages.has(LEARNED_TERMS_KEY)) {
+        extractLearnedTerms(pages.opt(LEARNED_TERMS_KEY))
+    } else {
+        extractLearnedTermsFromRaw(response)
+    }
+    pages.remove(LEARNED_TERMS_KEY)
+    return ComicTranslationResponse(pages, terms)
+}
+
+internal fun extractLearnedTerms(value: Any?): List<LearnedGlossaryTerm> {
+    val result = mutableListOf<LearnedGlossaryTerm>()
+    when (value) {
+        is JSONArray -> {
+            for (index in 0 until value.length()) {
+                val item = value.optJSONObject(index) ?: continue
+                val src = item.optString("src", "").trim()
+                val dst = item.optString("dst", "").trim()
+                if (src.isNotEmpty() && dst.isNotEmpty()) result += LearnedGlossaryTerm(src, dst)
+            }
+        }
+        is JSONObject -> {
+            value.keys().forEach { key ->
+                val dst = value.optString(key, "").trim()
+                if (key.isNotBlank() && dst.isNotEmpty()) result += LearnedGlossaryTerm(key.trim(), dst)
+            }
+        }
+    }
+    return result
+}
+
+private val LEARNED_TERM_OBJECT_REGEX = Regex(
+    """\{\s*"src"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"dst"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}""",
+)
+
+internal fun extractLearnedTermsFromRaw(raw: String): List<LearnedGlossaryTerm> {
+    val keyIndex = raw.indexOf("\"$LEARNED_TERMS_KEY\"")
+    if (keyIndex < 0) return emptyList()
+    return LEARNED_TERM_OBJECT_REGEX.findAll(raw, keyIndex).mapNotNull { match ->
+        val src = decodeJsonStringOrNull(match.groupValues[1])?.trim().orEmpty()
+        val dst = decodeJsonStringOrNull(match.groupValues[2])?.trim().orEmpty()
+        if (src.isEmpty() || dst.isEmpty()) null else LearnedGlossaryTerm(src, dst)
+    }.toList()
+}
+
+private fun decodeJsonStringOrNull(escaped: String): String? =
+    runCatching { JSONObject("""{"v":"$escaped"}""").getString("v") }.getOrNull()
+
+internal fun learnComicTerms(
+    context: ComicTranslationContext,
+    fromLang: TextRecognizerLanguage,
+    toLang: TextTranslatorLanguage,
+    terms: List<LearnedGlossaryTerm>,
+) {
+    if (terms.isEmpty() || context.mangaTitle.isBlank()) return
+    runCatching { LearnedGlossaryStore.learn(context, fromLang, toLang, terms) }
+}
+
+private fun parseComicTranslationJson(response: String): JSONObject {
     val clean = response.trim()
         .removePrefix("```json")
         .removePrefix("```JSON")
@@ -176,6 +266,7 @@ internal fun repairTruncatedComicTranslationJson(raw: String): JSONObject {
 
     for (match in pageEntryRegex.findAll(raw)) {
         val rawPageKey = match.groupValues[1]
+        if (rawPageKey == LEARNED_TERMS_KEY) continue
         val arrayContent = match.groupValues[2]
 
         val elements = stringElementRegex.findAll(arrayContent).map { strMatch ->

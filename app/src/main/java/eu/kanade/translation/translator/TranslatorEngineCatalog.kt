@@ -32,6 +32,30 @@ object TranslatorEngineCatalog {
 
     val all: List<TranslatorEngineRatingInfo> = listOf(
         TranslatorEngineRatingInfo(
+            ordinalId = 10,
+            id = "mega",
+            title = "Mega Tradutor (Recomendado • Híbrido Gratuito)",
+            isLocalOffline = false,
+            overallScore = 8.4,
+            qualityNote = "Orquestra Google + verificação MyMemory/ML Kit apenas em blocos ambíguos/fracos, com glossário da obra e pós-edição PT-BR/RTL.",
+            speedNote = "Rápido em lote e totalmente funcional 100% offline via ML Kit quando offline estrito ou sem rede.",
+            pricingSummary = "100% gratuito, sem conta e sem chave de API obrigatória (opcionalmente aceita e-mail no MyMemory)",
+            requiresApiKey = false,
+            requiresAccount = false,
+            supportsNovels = true,
+            supportsManga = true,
+            measurementStatus = "Ensemble unificado gratuito (offline-capable + consenso online sem API key)",
+            pros = listOf(
+                "Zero API Key, zero PC: escolhe o melhor candidato entre Google, MyMemory e ML Kit local.",
+                "Respeita modo offline estrito e consentimento sem nunca enviar diálogos sem autorização.",
+                "Pontua preservação numérica, negações, tokens de glossário e script de destino (incl. Árabe RTL e PT-BR).",
+            ),
+            cons = listOf(
+                "No modo 100% offline, depende dos pacotes ML Kit baixados (~30 MB/idioma).",
+            ),
+            recommendedFor = "Padrão recomendado para todos os usuários no Android sem API Key.",
+        ),
+        TranslatorEngineRatingInfo(
             ordinalId = 0,
             id = "mlkit",
             title = "Google ML Kit (Offline)",

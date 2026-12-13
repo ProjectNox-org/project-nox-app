@@ -6,12 +6,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,7 +52,10 @@ fun TranslationCleanupBlock(
     fontFamily: FontFamily = FontFamily.Default,
     layoutOverride: ResolvedBlockLayout? = null,
 ) {
-    if (block.regionType == TranslationBlock.REGION_TYPE_LABEL && !block.layoutCustomized) {
+    if (block.captionOnly || (block.eraseOnly && block.aotPatchBase64.isNullOrBlank())) {
+        return
+    }
+    if (block.regionType == TranslationBlock.REGION_TYPE_LABEL && !block.layoutCustomized && !block.eraseOnly) {
         return
     }
     if (!block.layoutCustomized && block.translation.isNotBlank()) {
@@ -126,7 +133,7 @@ fun TranslationCleanupBlock(
                     }
                     Canvas(
                         modifier = Modifier
-                            .offset((layout.x * scaleFactor).pxToDp(), (layout.y * scaleFactor).pxToDp())
+                            .absoluteOffset((layout.x * scaleFactor).pxToDp(), (layout.y * scaleFactor).pxToDp())
                             .requiredSize(
                                 (layout.width * scaleFactor).pxToDp(),
                                 (layout.height * scaleFactor).pxToDp(),
@@ -139,7 +146,7 @@ fun TranslationCleanupBlock(
                     val shape = RoundedCornerShape((safeCornerRadius * scaleFactor).pxToDp())
                     Box(
                         modifier = Modifier
-                            .offset((layout.x * scaleFactor).pxToDp(), (layout.y * scaleFactor).pxToDp())
+                            .absoluteOffset((layout.x * scaleFactor).pxToDp(), (layout.y * scaleFactor).pxToDp())
                             .requiredSize(
                                 (layout.width * scaleFactor).pxToDp(),
                                 (layout.height * scaleFactor).pxToDp(),
@@ -195,7 +202,7 @@ fun TranslationCleanupBlock(
                 val cleanupShape = RoundedCornerShape((effectiveRadius * scaleFactor).pxToDp())
                 Box(
                     modifier = Modifier
-                        .offset((adjustedX * scaleFactor).pxToDp(), (adjustedY * scaleFactor).pxToDp())
+                        .absoluteOffset((adjustedX * scaleFactor).pxToDp(), (adjustedY * scaleFactor).pxToDp())
                         .requiredSize(
                             (adjustedWidth * scaleFactor).pxToDp(),
                             (adjustedHeight * scaleFactor).pxToDp(),
@@ -243,7 +250,7 @@ fun TranslationCleanupBlock(
             val originY = bounds[1]
             Canvas(
                 modifier = Modifier
-                    .offset((originX * scaleFactor).pxToDp(), (originY * scaleFactor).pxToDp())
+                    .absoluteOffset((originX * scaleFactor).pxToDp(), (originY * scaleFactor).pxToDp())
                     .requiredSize(
                         (bounds[2] * scaleFactor).pxToDp(),
                         (bounds[3] * scaleFactor).pxToDp(),
@@ -261,29 +268,32 @@ fun TranslationCleanupBlock(
             }
         }
         is AotPatchCleanup -> {
-            val patchBitmap = remember(cleanup.patchBase64) {
-                decodeCachedAotPatch(cleanup.patchBase64)
+            val cached = remember(cleanup.patchBase64) { aotPatchBitmapCache[cleanup.patchBase64] }
+            val patchBitmap by produceState(initialValue = cached, cleanup.patchBase64) {
+                if (value == null) value = withContext(Dispatchers.Default) { decodeCachedAotPatch(cleanup.patchBase64) }
             }
             val region = cleanup.region
             if (patchBitmap != null) {
                 Image(
-                    bitmap = patchBitmap,
+                    bitmap = patchBitmap!!,
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     filterQuality = FilterQuality.Medium,
                     modifier = Modifier
-                        .offset((region.x * scaleFactor).pxToDp(), (region.y * scaleFactor).pxToDp())
+                        .absoluteOffset((region.x * scaleFactor).pxToDp(), (region.y * scaleFactor).pxToDp())
                         .requiredSize(
                             (region.width * scaleFactor).pxToDp(),
                             (region.height * scaleFactor).pxToDp(),
                         ),
                 )
+            } else if (cached == null) {
+                Unit
             } else {
                 val fallbackColor = block.backgroundColor?.let { Color(it) } ?: Color.White
                 if (fallbackColor.alpha > 0f) {
                     Box(
                         modifier = Modifier
-                            .offset((region.x * scaleFactor).pxToDp(), (region.y * scaleFactor).pxToDp())
+                            .absoluteOffset((region.x * scaleFactor).pxToDp(), (region.y * scaleFactor).pxToDp())
                             .requiredSize(
                                 (region.width * scaleFactor).pxToDp(),
                                 (region.height * scaleFactor).pxToDp(),
@@ -306,7 +316,7 @@ private val aotPatchBitmapCache: MutableMap<String, androidx.compose.ui.graphics
         },
     )
 
-private fun decodeCachedAotPatch(patchBase64: String): androidx.compose.ui.graphics.ImageBitmap? {
+internal fun decodeCachedAotPatch(patchBase64: String): androidx.compose.ui.graphics.ImageBitmap? {
     aotPatchBitmapCache[patchBase64]?.let { return it }
     val decoded = runCatching {
         val bytes = Base64.decode(patchBase64, Base64.DEFAULT)

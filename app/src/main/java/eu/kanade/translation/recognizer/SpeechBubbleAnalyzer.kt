@@ -49,7 +49,8 @@ class SpeechBubbleAnalyzer(
         val cleanup = block.defaultCleanupRegion(pageWidth.toFloat(), pageHeight.toFloat())
         val fallbackLayout = block.defaultLayoutRegion(pageWidth.toFloat(), pageHeight.toFloat())
         val backgroundSample = sampleBackgroundColor(block)
-        val detectedLayout = backgroundSample?.takeIf { it.confidence >= MIN_DETECTION_CONFIDENCE }?.let { detectBalloonInterior(block, it.color) }
+        val detected = backgroundSample?.takeIf { it.confidence >= MIN_DETECTION_CONFIDENCE }?.let { detectBalloonInterior(block, it.color) }
+        val detectedLayout = detected?.region
         val overlayColor = backgroundSample?.takeIf { it.confidence >= MIN_OVERLAY_CONFIDENCE }?.color
         val originalSources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
         val resolvedFallbackLayout = if (detectedLayout == null && overlayColor != null) {
@@ -58,13 +59,8 @@ class SpeechBubbleAnalyzer(
             fallbackLayout
         }
         val resolvedLayoutInitial = (detectedLayout ?: resolvedFallbackLayout).clamped(pageWidth.toFloat(), pageHeight.toFloat())
-        val isCaptionBox = detectedLayout != null && overlayColor != null && !hasCurvedOuterCorners(
-            left = toBitmapX(resolvedLayoutInitial.x),
-            right = toBitmapX(resolvedLayoutInitial.x + resolvedLayoutInitial.width),
-            top = toBitmapY(resolvedLayoutInitial.y),
-            bottom = toBitmapY(resolvedLayoutInitial.y + resolvedLayoutInitial.height),
-            backgroundColor = overlayColor,
-        ) && (resolvedLayoutInitial.width / resolvedLayoutInitial.height.coerceAtLeast(1f)) !in 0.85f..1.18f
+        val isCaptionBox = detected != null && overlayColor != null && !detected.curvedOuterCorners &&
+            (resolvedLayoutInitial.width / resolvedLayoutInitial.height.coerceAtLeast(1f)) !in 0.85f..1.18f
 
         val contour2d = if (detectedLayout != null && overlayColor != null) {
             analyzeContour2D(
@@ -623,7 +619,8 @@ class SpeechBubbleAnalyzer(
         // between glyphs is bright white. Reject dark outer samples contradicted by
         // bright nearby/interior evidence without affecting real dark balloons.
         if (outer != null && hasColorSupport(horizontal, outer.color) && hasColorSupport(vertical, outer.color)) {
-            if (luminance(outer.color) < DARK_OUTER_LUMINANCE_THRESHOLD) {
+            val outerLum = luminance(outer.color)
+            if (outerLum < DARK_OUTER_LUMINANCE_THRESHOLD) {
                 if (dominantNearby != null &&
                     dominantNearby.confidence >= MIN_BACKGROUND_RATIO &&
                     luminance(dominantNearby.color) >= BRIGHT_INTERIOR_MIN_LUMINANCE &&
@@ -633,6 +630,13 @@ class SpeechBubbleAnalyzer(
                 }
                 val brightInterior = sampleBrightInterior(block, nearby, outer.color)
                 if (brightInterior != null) return brightInterior
+            } else if (outerLum < BRIGHT_PANEL_CHECK_THRESHOLD) {
+                // Light-grey/pastel outer panels (e.g. #c9d0dc) around tight white bubbles can catch
+                // sampleRing() outside a narrow border. Prefer interior white when clearly brighter.
+                val brightInterior = sampleBrightInterior(block, nearby, outer.color, minRatio = 0.44f)
+                if (brightInterior != null && luminance(brightInterior.color) >= outerLum + 20) {
+                    return brightInterior
+                }
             }
             return outer
         }
@@ -642,9 +646,15 @@ class SpeechBubbleAnalyzer(
         // source; the enclosing paragraph corners can also cross the contour.
         val sampledNearby = dominantNearby?.takeIf { it.confidence >= MIN_BACKGROUND_RATIO } ?: outer
         if (sampledNearby != null) {
-            if (luminance(sampledNearby.color) < DARK_OUTER_LUMINANCE_THRESHOLD) {
+            val nearbyLum = luminance(sampledNearby.color)
+            if (nearbyLum < DARK_OUTER_LUMINANCE_THRESHOLD) {
                 val brightInterior = sampleBrightInterior(block, nearby, sampledNearby.color)
                 if (brightInterior != null) return brightInterior
+            } else if (nearbyLum < BRIGHT_PANEL_CHECK_THRESHOLD) {
+                val brightInterior = sampleBrightInterior(block, nearby, sampledNearby.color, minRatio = 0.44f)
+                if (brightInterior != null && luminance(brightInterior.color) >= nearbyLum + 20) {
+                    return brightInterior
+                }
             }
             return sampledNearby
         }
@@ -674,7 +684,7 @@ class SpeechBubbleAnalyzer(
                 for (x in left..right step stepX) {
                     if (x in 0 until bitmap.width && y in 0 until bitmap.height) {
                         val pixel = pixels[y * bitmap.width + x]
-                        if (Color.alpha(pixel) < MIN_ALPHA) continue
+                        if ((pixel ushr 24 and 0xff) < MIN_ALPHA) continue
                         totalSamples++
                         if (luminance(pixel) >= BRIGHT_INTERIOR_MIN_LUMINANCE) {
                             bright.add(pixel)
@@ -692,7 +702,12 @@ class SpeechBubbleAnalyzer(
         }
         if (brightRatio < minRatio) return null
         val dominantBright = dominantBackground(bright) ?: return null
-        if (darkCandidate != null && colorsMatch(dominantBright.color, darkCandidate)) return null
+        if (darkCandidate != null &&
+            colorsMatch(dominantBright.color, darkCandidate) &&
+            luminance(dominantBright.color) - luminance(darkCandidate) < 20
+        ) {
+            return null
+        }
         return dominantBright.copy(confidence = maxOf(dominantBright.confidence, brightRatio))
     }
 
@@ -721,14 +736,16 @@ class SpeechBubbleAnalyzer(
         if (samples.size < MIN_COLOR_SAMPLES) return null
         val dominantBucket = samples.groupBy(::colorBucket).maxByOrNull { it.value.size }?.value.orEmpty()
         if (dominantBucket.size < MIN_DOMINANT_SAMPLES) return null
-        val seed = Color.rgb(dominantBucket.map { Color.red(it) }.median(), dominantBucket.map { Color.green(it) }.median(), dominantBucket.map { Color.blue(it) }.median())
+        val seed = packRgb(dominantBucket.map(::argbRed).median(), dominantBucket.map(::argbGreen).median(), dominantBucket.map(::argbBlue).median())
         val backgroundSamples = samples.filter { colorDistanceSquared(it, seed) <= MAX_CLUSTER_DISTANCE_SQUARED }
         if (backgroundSamples.size < MIN_DOMINANT_SAMPLES) return null
-        val color = Color.rgb(backgroundSamples.map { Color.red(it) }.median(), backgroundSamples.map { Color.green(it) }.median(), backgroundSamples.map { Color.blue(it) }.median())
+        val color = packRgb(backgroundSamples.map(::argbRed).median(), backgroundSamples.map(::argbGreen).median(), backgroundSamples.map(::argbBlue).median())
         return BackgroundSample(color, backgroundSamples.size / samples.size.toFloat())
     }
 
-    private fun detectBalloonInterior(block: TranslationBlock, backgroundColor: Int): TranslationRegion? {
+    private data class BalloonDetection(val region: TranslationRegion, val curvedOuterCorners: Boolean)
+
+    private fun detectBalloonInterior(block: TranslationBlock, backgroundColor: Int): BalloonDetection? {
         val source = block.sourceRegion()
         val sourceLeft = toBitmapX(source.x); val sourceRight = toBitmapX(source.x + source.width); val sourceTop = toBitmapY(source.y); val sourceBottom = toBitmapY(source.y + source.height)
         val horizontalReach = maxOf(block.width * 1.6f, block.symWidth * 14f, pageWidth * 0.32f)
@@ -758,14 +775,14 @@ class SpeechBubbleAnalyzer(
         // the established conservative inset so existing paragraph fit is not
         // globally reduced.
         val aspect = detected.width / detected.height.coerceAtLeast(1f)
-        val rounded = aspect in ROUNDED_SAFE_LAYOUT_MIN_ASPECT..ROUNDED_SAFE_LAYOUT_MAX_ASPECT ||
-            hasCurvedOuterCorners(
-                left = detectedLeft,
-                right = detectedRight,
-                top = detectedTop,
-                bottom = detectedBottom,
-                backgroundColor = backgroundColor,
-            )
+        val curvedCorners = hasCurvedOuterCorners(
+            left = detectedLeft,
+            right = detectedRight,
+            top = detectedTop,
+            bottom = detectedBottom,
+            backgroundColor = backgroundColor,
+        )
+        val rounded = aspect in ROUNDED_SAFE_LAYOUT_MIN_ASPECT..ROUNDED_SAFE_LAYOUT_MAX_ASPECT || curvedCorners
         val horizontalRatio = if (rounded) ROUNDED_SAFE_LAYOUT_INSET_RATIO else BALLOON_HORIZONTAL_INSET_RATIO
         val verticalRatio = if (rounded) ROUNDED_SAFE_LAYOUT_INSET_RATIO else BALLOON_VERTICAL_INSET_RATIO
         val safeLayout = detected.inset(
@@ -780,7 +797,7 @@ class SpeechBubbleAnalyzer(
         // it fractionally smaller. Falling back would expand outside this balloon.
         val constrainedLayout = constrainToVisibleBoundary(safeLayout, source, backgroundColor, originalSources)
         if (!isUniformBalloonInterior(constrainedLayout, originalSources, backgroundColor)) return null
-        return constrainedLayout
+        return BalloonDetection(constrainedLayout, curvedCorners)
     }
 
     private fun hasCurvedOuterCorners(
@@ -902,6 +919,9 @@ class SpeechBubbleAnalyzer(
         val green = color ushr 8 and 0xff
         val blue = color and 0xff
         val referenceLuminance = (red * 0.299f + green * 0.587f + blue * 0.114f).roundToInt()
+        val nearWhiteRef = referenceLuminance >= NEAR_WHITE_REFERENCE_LUMINANCE
+        val maxDistSq = if (nearWhiteRef) NEAR_WHITE_MAX_COLOR_DISTANCE_SQUARED else MAX_COLOR_DISTANCE_SQUARED
+        val maxLumDelta = if (nearWhiteRef) NEAR_WHITE_MAX_LUMINANCE_DELTA else MAX_LUMINANCE_DELTA
         fun isBackground(x: Int, y: Int): Boolean {
             if (originalBounds.any { x in it[0]..it[2] && y in it[1]..it[3] }) return true
             if (!containSource && isTextPixel(x, y, color)) return true
@@ -911,8 +931,8 @@ class SpeechBubbleAnalyzer(
             val g = pixel ushr 8 and 0xff
             val b = pixel and 0xff
             val distance = (r - red) * (r - red) + (g - green) * (g - green) + (b - blue) * (b - blue)
-            return (pixel ushr 24 and 0xff) >= MIN_ALPHA && distance <= MAX_COLOR_DISTANCE_SQUARED &&
-                abs((r * 0.299f + g * 0.587f + b * 0.114f).roundToInt() - referenceLuminance) <= MAX_LUMINANCE_DELTA
+            return (pixel ushr 24 and 0xff) >= MIN_ALPHA && distance <= maxDistSq &&
+                abs((r * 0.299f + g * 0.587f + b * 0.114f).roundToInt() - referenceLuminance) <= maxLumDelta
         }
 
         // Keep the existing Y17 layout exactly when its perimeter is already safe.
@@ -1088,20 +1108,38 @@ class SpeechBubbleAnalyzer(
         }
         return true
     }
-    private fun colorsMatch(pixel: Int, reference: Int): Boolean { if (Color.alpha(pixel) < MIN_ALPHA) return false; val r=Color.red(pixel)-Color.red(reference); val g=Color.green(pixel)-Color.green(reference); val b=Color.blue(pixel)-Color.blue(reference); return r*r+g*g+b*b <= MAX_COLOR_DISTANCE_SQUARED && abs(luminance(pixel)-luminance(reference)) <= MAX_LUMINANCE_DELTA }
-    private fun colorBucket(color: Int) = ((Color.red(color)/COLOR_BUCKET_SIZE) shl 8) or ((Color.green(color)/COLOR_BUCKET_SIZE) shl 4) or (Color.blue(color)/COLOR_BUCKET_SIZE)
-    private fun colorDistanceSquared(first:Int, second:Int):Int { val r=Color.red(first)-Color.red(second); val g=Color.green(first)-Color.green(second); val b=Color.blue(first)-Color.blue(second); return r*r+g*g+b*b }
+    private fun argbAlpha(color: Int) = color ushr 24 and 0xff
+    private fun argbRed(color: Int) = color ushr 16 and 0xff
+    private fun argbGreen(color: Int) = color ushr 8 and 0xff
+    private fun argbBlue(color: Int) = color and 0xff
+    private fun packRgb(r: Int, g: Int, b: Int) = (0xff shl 24) or ((r and 0xff) shl 16) or ((g and 0xff) shl 8) or (b and 0xff)
+
+    private fun colorsMatch(pixel: Int, reference: Int): Boolean {
+        if (argbAlpha(pixel) < MIN_ALPHA) return false
+        val r = argbRed(pixel) - argbRed(reference)
+        val g = argbGreen(pixel) - argbGreen(reference)
+        val b = argbBlue(pixel) - argbBlue(reference)
+        val distSq = r * r + g * g + b * b
+        if (distSq > MAX_COLOR_DISTANCE_SQUARED) return false
+        val refLum = luminance(reference)
+        if (refLum >= NEAR_WHITE_REFERENCE_LUMINANCE) {
+            return distSq <= NEAR_WHITE_MAX_COLOR_DISTANCE_SQUARED && abs(luminance(pixel) - refLum) <= NEAR_WHITE_MAX_LUMINANCE_DELTA
+        }
+        return abs(luminance(pixel) - refLum) <= MAX_LUMINANCE_DELTA
+    }
+    private fun colorBucket(color: Int) = ((argbRed(color)/COLOR_BUCKET_SIZE) shl 8) or ((argbGreen(color)/COLOR_BUCKET_SIZE) shl 4) or (argbBlue(color)/COLOR_BUCKET_SIZE)
+    private fun colorDistanceSquared(first:Int, second:Int):Int { val r=argbRed(first)-argbRed(second); val g=argbGreen(first)-argbGreen(second); val b=argbBlue(first)-argbBlue(second); return r*r+g*g+b*b }
     private fun addPixel(target: MutableList<Int>, x: Int, y: Int): Int? {
         if (x !in 0 until bitmap.width || y !in 0 until bitmap.height || isTextPixel(x, y)) return null
         val pixel = pixels[y * bitmap.width + x]
-        if (Color.alpha(pixel) < MIN_ALPHA) return null
+        if (argbAlpha(pixel) < MIN_ALPHA) return null
         target += pixel
         return pixel
     }
     private fun getPixel(x:Int,y:Int)=pixels[y.coerceIn(0,bitmap.height-1) * bitmap.width + x.coerceIn(0,bitmap.width-1)]
     private fun toBitmapX(value:Float)=(value*scaleX).roundToInt().coerceIn(0,bitmap.width-1); private fun toBitmapY(value:Float)=(value*scaleY).roundToInt().coerceIn(0,bitmap.height-1)
     private fun fromBitmapX(value:Int)=value/scaleX.coerceAtLeast(0.0001f); private fun fromBitmapY(value:Int)=value/scaleY.coerceAtLeast(0.0001f)
-    private fun luminance(color:Int)=(Color.red(color)*0.299f+Color.green(color)*0.587f+Color.blue(color)*0.114f).roundToInt()
+    private fun luminance(color:Int)=(argbRed(color)*0.299f+argbGreen(color)*0.587f+argbBlue(color)*0.114f).roundToInt()
     private fun List<Int>.median()=sorted()[size/2]; private fun lerp(start:Int,end:Int,fraction:Float)=(start+(end-start)*fraction).roundToInt()
     private data class ScanResult(val lastMatch:Int,val foundBoundary:Boolean); private data class BackgroundSample(val color:Int,val confidence:Float)
     private companion object {
@@ -1110,8 +1148,9 @@ class SpeechBubbleAnalyzer(
         const val BALLOON_HORIZONTAL_INSET_RATIO=0.08f; const val BALLOON_VERTICAL_INSET_RATIO=0.08f
         const val ROUNDED_SAFE_LAYOUT_INSET_RATIO=0.1465f; const val ROUNDED_SAFE_LAYOUT_MIN_ASPECT=0.75f; const val ROUNDED_SAFE_LAYOUT_MAX_ASPECT=1.8f
         const val BALLOON_VERTICAL_REACH_IN_GLYPHS=18f; const val MIN_SOURCE_DIMENSION_RATIO=0.55f; const val MAX_COLOR_DISTANCE_SQUARED=6400; const val MAX_CLUSTER_DISTANCE_SQUARED=4900; const val MAX_LUMINANCE_DELTA=58; const val COLOR_BUCKET_SIZE=32
+        const val NEAR_WHITE_REFERENCE_LUMINANCE=245; const val NEAR_WHITE_MAX_COLOR_DISTANCE_SQUARED=2800; const val NEAR_WHITE_MAX_LUMINANCE_DELTA=32
         const val INTERIOR_GRID_SAMPLES=12; const val MIN_INTERIOR_UNIFORM_SAMPLES=12; const val MAX_INTERIOR_LUMINANCE_STD=6.5; const val MAX_INTERIOR_GRADIENT_DELTA=11.0
-        const val DARK_OUTER_LUMINANCE_THRESHOLD=100; const val BRIGHT_INTERIOR_MIN_LUMINANCE=150; const val MIN_INTERIOR_BRIGHT_RATIO=0.56f; const val STRONG_INTERIOR_BRIGHT_RATIO=0.65f; const val DARK_NEARBY_CONFIRM_RATIO=0.78f
+        const val DARK_OUTER_LUMINANCE_THRESHOLD=100; const val BRIGHT_PANEL_CHECK_THRESHOLD=236; const val BRIGHT_INTERIOR_MIN_LUMINANCE=150; const val MIN_INTERIOR_BRIGHT_RATIO=0.56f; const val STRONG_INTERIOR_BRIGHT_RATIO=0.65f; const val DARK_NEARBY_CONFIRM_RATIO=0.78f
         const val CONTOUR_SLICE_COUNT=24; const val CONTOUR_INSET_MARGIN=0.012f
     }
 }

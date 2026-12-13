@@ -122,7 +122,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         Injekt.importModule(AppModule(this, isPrimaryProcess = !isErrorHandlerProcess))
         Injekt.importModule(DomainModule())
         runCatching {
-            Injekt.get<tachiyomi.domain.translation.TranslationPreferences>().ensureRodada034DefaultsMigrated()
+            val translationPrefs = Injekt.get<tachiyomi.domain.translation.TranslationPreferences>()
+            translationPrefs.ensureRodada034DefaultsMigrated()
+            translationPrefs.ensureRodada050DefaultsMigrated()
         }
 
         setAppCompatDelegateThemeMode(Injekt.get<UiPreferences>().themeMode.get())

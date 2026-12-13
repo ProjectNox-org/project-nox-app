@@ -91,6 +91,7 @@ object SettingsOcrModelsScreen : Screen {
                     MlKitLangPackInfo(TranslateLanguage.KOREAN, labelPairKo),
                     MlKitLangPackInfo(TranslateLanguage.CHINESE, labelPairZh),
                     MlKitLangPackInfo(TranslateLanguage.SPANISH, labelPairEs),
+                    MlKitLangPackInfo(TranslateLanguage.ARABIC, "العربية / Arabic (Offline)"),
                 ),
             )
         }
@@ -129,6 +130,28 @@ object SettingsOcrModelsScreen : Screen {
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(ATMR.strings.ocr_mega_local),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Orquestra automaticamente o PaddleOCR PP-OCRv6 embutido + ML Kit e ativa pacotes especialistas (Coreano, Manga-OCR Japonês, DBNet v3) quando baixados abaixo.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 item {
                     Text(
                         text = stringResource(ATMR.strings.ocr_models_storage_info, optionalUsedFormatted),

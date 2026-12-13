@@ -164,7 +164,7 @@ class BackupPreferenceSanitizerTest {
         assertEquals(TranslationFont.BUBBLE_SANS.preferenceValue, targetTrans.translationFont().get())
         assertEquals(AppTheme.TOKYONIGHT.name, targetStore.getString("pref_app_theme", "").get())
         assertEquals(AppLayoutStyle.KOMIKKU.name, targetStore.getString("pref_app_layout_style", "").get())
-        assertEquals(TextTranslators.GOOGLE.ordinal, targetTrans.translationEngine().get())
+        assertEquals(TextTranslators.MEGA.ordinal, targetTrans.translationEngine().get())
         assertTrue(FeedPreferences(targetStore).sections().isEmpty())
     }
 

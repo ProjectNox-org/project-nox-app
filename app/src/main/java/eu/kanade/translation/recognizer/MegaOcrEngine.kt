@@ -1,0 +1,535 @@
+package eu.kanade.translation.recognizer
+
+import android.app.ActivityManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.os.Build
+import android.os.Process
+import eu.kanade.translation.detection.DbnetModelStore
+import eu.kanade.translation.detection.createExperimentalDbnetOcrEngine
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.translation.TranslationPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Pure, deterministic OCR ensemble consensus and deduplication engine used by [MegaOcrEngine].
+ * Normalizes confidence scores across engines and scripts, merges complementary detections
+ * without duplicating overlapping regions, and never merges adjacent distinct speech bubbles.
+ */
+internal object MegaOcrConsensus {
+
+    internal const val IOU_DUPLICATE_THRESHOLD = 0.42f
+    internal const val CONTAINMENT_DUPLICATE_THRESHOLD = 0.68f
+    internal const val SECONDARY_RESCUE_THRESHOLD = 0.72f
+    internal const val HIGH_CONFIDENCE_KEEP = 0.78f
+
+    fun calibrateConfidence(block: OcrTextBlock, engineTag: String?, language: TextRecognizerLanguage): Float {
+        val clean = block.text.trim()
+        val raw = block.confidence
+        val base = when {
+            raw != null && raw.isFinite() -> raw.coerceIn(0.05f, 1.0f)
+            engineTag?.startsWith("manga_ocr") == true -> 0.90f
+            engineTag?.startsWith("mlkit") == true -> when (language) {
+                TextRecognizerLanguage.JAPANESE -> if (block.height > block.width * 1.4f) 0.68f else 0.76f
+                TextRecognizerLanguage.KOREAN -> 0.77f
+                TextRecognizerLanguage.CHINESE -> 0.74f
+                TextRecognizerLanguage.ENGLISH -> 0.82f
+            }
+            else -> 0.75f
+        }
+        val scriptFactor = scriptValidityFactor(clean, language)
+        val noisePenalty = when {
+            clean.none(Char::isLetterOrDigit) -> 0.35f
+            clean.length <= 2 && base < 0.75f && !isCjkLanguage(language) -> 0.72f
+            else -> 1.0f
+        }
+        return (base * scriptFactor * noisePenalty).coerceIn(0.05f, 1.0f)
+    }
+
+    fun candidateQualityScore(block: OcrTextBlock, engineTag: String?, language: TextRecognizerLanguage): Float {
+        val conf = calibrateConfidence(block, engineTag, language)
+        val clean = block.text.trim()
+        val nonWs = clean.count { !it.isWhitespace() }.coerceAtLeast(1)
+        val lexCount = clean.count { it.isLetterOrDigit() }
+        val lexRatio = (lexCount.toFloat() / nonWs).coerceIn(0.2f, 1.0f)
+        val lengthBonus = when {
+            lexCount >= 4 -> 1.08f
+            lexCount in 2..3 -> 1.0f
+            else -> 0.80f
+        }
+        return conf * (0.65f + 0.35f * lexRatio) * lengthBonus
+    }
+
+    fun needsSecondaryCrossCheck(blocks: List<OcrTextBlock>, language: TextRecognizerLanguage): Boolean {
+        if (blocks.isEmpty()) return true
+        val calibrated = blocks.map { calibrateConfidence(it, it.sourceEngine, language) }
+        val lowCount = calibrated.count { it < SECONDARY_RESCUE_THRESHOLD }
+        val mean = calibrated.average()
+        return lowCount >= 2 && (lowCount * 100 / blocks.size.coerceAtLeast(1) >= 28 || mean < 0.78)
+    }
+
+    fun mergeConsensusBlocks(
+        primary: List<OcrTextBlock>,
+        secondary: List<OcrTextBlock>,
+        language: TextRecognizerLanguage,
+    ): List<OcrTextBlock> {
+        if (primary.isEmpty()) return deduplicateRegionBlocks(secondary, language)
+        if (secondary.isEmpty()) return deduplicateRegionBlocks(primary, language)
+
+        val out = ArrayList<OcrTextBlock>(primary.size + secondary.size)
+        val consumedSecondary = BooleanArray(secondary.size)
+
+        for (p in primary) {
+            val pTag = p.sourceEngine ?: "paddle_v6"
+            val pCal = calibrateConfidence(p, pTag, language)
+            val pScore = candidateQualityScore(p, pTag, language)
+            val pArea = (p.width * p.height).coerceAtLeast(1f)
+
+            val overlapping = secondary.indices.filter { sIdx ->
+                if (consumedSecondary[sIdx]) return@filter false
+                isSameLineRegion(p, secondary[sIdx])
+            }
+            if (overlapping.isEmpty()) {
+                out += p.copy(confidence = pCal, sourceEngine = pTag)
+                continue
+            }
+
+            if (pCal >= HIGH_CONFIDENCE_KEEP) {
+                overlapping.forEach { consumedSecondary[it] = true }
+                out += p.copy(confidence = pCal, sourceEngine = pTag)
+                continue
+            }
+
+            val compatible = overlapping.filter { sIdx ->
+                val s = secondary[sIdx]
+                val sArea = (s.width * s.height).coerceAtLeast(1f)
+                (sArea / pArea) in 0.30f..3.2f
+            }
+            val bestIdx = compatible.maxByOrNull { sIdx ->
+                val s = secondary[sIdx]
+                candidateQualityScore(s, s.sourceEngine ?: "mlkit", language)
+            }
+            overlapping.forEach { consumedSecondary[it] = true }
+
+            if (bestIdx != null) {
+                val best = secondary[bestIdx]
+                val sTag = best.sourceEngine ?: "mlkit"
+                val sScore = candidateQualityScore(best, sTag, language)
+                val sCal = calibrateConfidence(best, sTag, language)
+                val sameText = normalizeComparableText(p.text) == normalizeComparableText(best.text)
+                if (sameText) {
+                    val boosted = min(0.98f, max(pCal, sCal) + 0.06f)
+                    out += p.copy(confidence = boosted, sourceEngine = "$pTag+consensus")
+                } else if (sScore > pScore * 1.06f) {
+                    out += best.copy(
+                        confidence = sCal,
+                        sourceEngine = "${sTag}_rescue",
+                        dbnetCleanupMask = best.dbnetCleanupMask ?: p.dbnetCleanupMask,
+                    )
+                } else {
+                    out += p.copy(confidence = pCal, sourceEngine = pTag)
+                }
+            } else {
+                out += p.copy(confidence = pCal, sourceEngine = pTag)
+            }
+        }
+
+        for (sIdx in secondary.indices) {
+            if (consumedSecondary[sIdx]) continue
+            val candidate = secondary[sIdx]
+            if (!isLexicalCandidate(candidate.text, language)) continue
+            val overlapsAnyPrimary = primary.any { p -> isSameLineRegion(p, candidate) }
+            if (!overlapsAnyPrimary) {
+                val sTag = candidate.sourceEngine ?: "mlkit_recovery"
+                val sCal = calibrateConfidence(candidate, sTag, language)
+                out += candidate.copy(confidence = sCal, sourceEngine = sTag)
+            }
+        }
+
+        return deduplicateRegionBlocks(out, language)
+    }
+
+    fun deduplicateRegionBlocks(
+        blocks: List<OcrTextBlock>,
+        language: TextRecognizerLanguage,
+    ): List<OcrTextBlock> {
+        if (blocks.size <= 1) return blocks
+        val ranked = blocks.sortedByDescending {
+            candidateQualityScore(it, it.sourceEngine, language)
+        }
+        val kept = ArrayList<OcrTextBlock>(blocks.size)
+        for (candidate in ranked) {
+            val dup = kept.any { existing ->
+                if (!isSameLineRegion(existing, candidate)) {
+                    false
+                } else {
+                    val sameText = normalizeComparableText(existing.text) == normalizeComparableText(candidate.text)
+                    sameText || intersectionOverUnion(existing, candidate) >= IOU_DUPLICATE_THRESHOLD
+                }
+            }
+            if (!dup) kept += candidate
+        }
+        return kept.sortedWith(compareBy<OcrTextBlock> { it.y }.thenBy { it.x })
+    }
+
+    internal fun isSameLineRegion(a: OcrTextBlock, b: OcrTextBlock): Boolean {
+        val overlapW = (min(a.x + a.width, b.x + b.width) - max(a.x, b.x)).coerceAtLeast(0f)
+        val overlapH = (min(a.y + a.height, b.y + b.height) - max(a.y, b.y)).coerceAtLeast(0f)
+        if (overlapW <= 0f || overlapH <= 0f) return false
+        val interArea = overlapW * overlapH
+        val minArea = min(a.width * a.height, b.width * b.height).coerceAtLeast(1f)
+        val containment = interArea / minArea
+        val iou = intersectionOverUnion(a, b)
+        return iou >= IOU_DUPLICATE_THRESHOLD || containment >= CONTAINMENT_DUPLICATE_THRESHOLD
+    }
+
+    internal fun intersectionOverUnion(a: OcrTextBlock, b: OcrTextBlock): Float {
+        val overlapW = (min(a.x + a.width, b.x + b.width) - max(a.x, b.x)).coerceAtLeast(0f)
+        val overlapH = (min(a.y + a.height, b.y + b.height) - max(a.y, b.y)).coerceAtLeast(0f)
+        if (overlapW <= 0f || overlapH <= 0f) return 0f
+        val inter = overlapW * overlapH
+        val union = (a.width * a.height) + (b.width * b.height) - inter
+        return if (union > 0f) inter / union else 0f
+    }
+
+    internal fun normalizeComparableText(text: String): String =
+        text.trim().lowercase().replace(Regex("[\\s\\p{Punct}]+"), "")
+
+    internal fun containsJapaneseScript(text: String): Boolean = text.any { ch ->
+        ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF' || ch in '\u4E00'..'\u9FFF'
+    }
+
+    private fun isCjkLanguage(language: TextRecognizerLanguage): Boolean =
+        language != TextRecognizerLanguage.ENGLISH
+
+    private fun isLexicalCandidate(text: String, language: TextRecognizerLanguage): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        return if (isCjkLanguage(language)) {
+            clean.any { it.isLetterOrDigit() }
+        } else {
+            clean.count { it.isLetterOrDigit() } >= 2
+        }
+    }
+
+    private fun scriptValidityFactor(text: String, language: TextRecognizerLanguage): Float {
+        if (text.isEmpty()) return 0.1f
+        return when (language) {
+            TextRecognizerLanguage.JAPANESE -> {
+                val jaChars = text.count {
+                    it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FFF' || it in '\uFF00'..'\uFFEF'
+                }
+                if (jaChars > 0) 1.0f else 0.78f
+            }
+            TextRecognizerLanguage.KOREAN -> {
+                val koChars = text.count { it in '\uAC00'..'\uD7AF' || it in '\u1100'..'\u11FF' }
+                if (koChars > 0) 1.0f else 0.75f
+            }
+            TextRecognizerLanguage.CHINESE -> {
+                val zhChars = text.count { it in '\u4E00'..'\u9FFF' || it in '\u3400'..'\u4DBF' }
+                if (zhChars > 0) 1.0f else 0.75f
+            }
+            TextRecognizerLanguage.ENGLISH -> {
+                val latinOrDigit = text.count { it.code < 0x0250 && it.isLetterOrDigit() }
+                if (latinOrDigit > 0) 1.0f else 0.72f
+            }
+        }
+    }
+}
+
+/**
+ * Mega OCR: unified, 100% local and free OCR orchestrator combining the best local detectors
+ * and recognizers without keeping all weights loaded simultaneously:
+ * - Adaptive RAM tiers (low / standard / high) scaling detection resolution and rescue passes.
+ * - Gutter-snapped webtoon tiling (`BlankRowCuts` + `PaddleWebtoonTiler`) with overlap dedup.
+ * - Primary PP-OCRv6 (or PP-OCRv5 Korean when installed / ML Kit fallback) optionally augmented
+ *   by already-installed native DBNet detection when device & profile support it.
+ * - Targeted secondary consensus cross-check via ML Kit + Japanese vertical/stylized crop rescue
+ *   via Apache-2.0 `MangaOcrMobileEngine` (never merging distinct balloons).
+ */
+class MegaOcrEngine(
+    context: Context,
+    override val language: TextRecognizerLanguage,
+    private val preferences: TranslationPreferences = Injekt.get(),
+) : OcrEngine {
+    override val type = OcrEngineType.MEGA_OCR
+
+    private val appContext = context.applicationContext
+
+    private enum class MemoryTier {
+        LOW,
+        STANDARD,
+        HIGH,
+    }
+
+    private var primaryDelegate: OcrEngine? = null
+    private var mlKitRescue: MlKitOcrEngine? = null
+    private var mangaOcrRescue: MangaOcrMobileEngine? = null
+    private var pagesSinceMlRescue = 0
+    private var pagesSinceMangaRescue = 0
+
+    private fun memoryTier(): MemoryTier {
+        val profile = runCatching { preferences.ocrPerformanceProfile().get() }.getOrDefault(0)
+        if (profile == 1) return MemoryTier.LOW
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return MemoryTier.STANDARD
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val totalMb = info.totalMem / (1024L * 1024L)
+        if (am.isLowRamDevice || totalMb in 1..1536) return MemoryTier.LOW
+        if (profile == 2 || totalMb >= 6144L) return MemoryTier.HIGH
+        return MemoryTier.STANDARD
+    }
+
+    private fun isMemoryTightNow(): Boolean {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val availMb = info.availMem / (1024L * 1024L)
+        val totalMb = info.totalMem / (1024L * 1024L)
+        return info.lowMemory || availMb < 850L || (totalMb in 1..6144L && availMb < 1300L)
+    }
+
+    private fun isLocalDbnetReady(): Boolean {
+        if (!Process.is64Bit() || "arm64-v8a" !in Build.SUPPORTED_ABIS) return false
+        val modelDir = File(appContext.filesDir, "models/dbnet-v3")
+        return DbnetModelStore.ASSETS.all { asset ->
+            val f = File(modelDir, asset.name)
+            f.isFile && f.length() == asset.size
+        }
+    }
+
+    private fun createPrimaryEngine(tier: MemoryTier): Pair<OcrEngine, String> {
+        if (tier == MemoryTier.LOW) {
+            return MlKitOcrEngine(appContext, language) to "mlkit"
+        }
+        val canUsePaddle = when (language) {
+            TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
+            else -> true
+        }
+        if (!canUsePaddle) {
+            return MlKitOcrEngine(appContext, language) to "mlkit"
+        }
+        val detLimit = if (tier == MemoryTier.HIGH) 1280 else 960
+        val paddle = PaddleOcrEngine(appContext, language, detLimitSideLen = detLimit)
+        val tag = if (language == TextRecognizerLanguage.KOREAN) "paddle_ko_v5" else "paddle_v6"
+        val useDbnet = language == TextRecognizerLanguage.ENGLISH &&
+            !isMemoryTightNow() &&
+            runCatching { isLocalDbnetReady() }.getOrDefault(false)
+        if (useDbnet) {
+            val wrapped = createExperimentalDbnetOcrEngine(
+                context = appContext,
+                existing = paddle,
+                enabled = { true },
+            )
+            return wrapped to "dbnet_hybrid+$tag"
+        }
+        return paddle to tag
+    }
+
+    override suspend fun recognize(image: OcrImage): OcrPage {
+        val tier = memoryTier()
+        val (desiredEngine, primaryTag) = if (primaryDelegate != null) {
+            val current = primaryDelegate!!
+            val tag = if (current.type == OcrEngineType.ML_KIT) "mlkit" else if (language == TextRecognizerLanguage.KOREAN) "paddle_ko_v5" else "paddle_v6"
+            current to tag
+        } else {
+            createPrimaryEngine(tier).also { primaryDelegate = it.first }
+        }
+
+        val primaryRaw = try {
+            desiredEngine.recognize(image)
+        } catch (error: Throwable) {
+            if (desiredEngine.type == OcrEngineType.ML_KIT) throw error
+            logcat(LogPriority.WARN, error) {
+                "[MegaOCR] Primary ${desiredEngine.type} failed (${error::class.simpleName}); switching to ML Kit"
+            }
+            desiredEngine.release()
+            primaryDelegate = null
+            val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+            val fallbackPage = mlKit.recognize(image)
+            return fallbackPage.copy(
+                blocks = fallbackPage.blocks.map {
+                    it.copy(
+                        confidence = MegaOcrConsensus.calibrateConfidence(it, "mlkit", language),
+                        sourceEngine = "mlkit_fallback",
+                    )
+                },
+            )
+        }
+
+        var workingPage = primaryRaw.copy(
+            blocks = primaryRaw.blocks.map { b ->
+                val tag = b.sourceEngine ?: primaryTag
+                b.copy(
+                    confidence = MegaOcrConsensus.calibrateConfidence(b, tag, language),
+                    sourceEngine = tag,
+                )
+            },
+        )
+
+        val canRunSecondary = tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            desiredEngine.type != OcrEngineType.ML_KIT &&
+            MegaOcrConsensus.needsSecondaryCrossCheck(workingPage.blocks, language)
+
+        if (canRunSecondary) {
+            pagesSinceMlRescue = 0
+            val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+            val mlPage = runCatching { mlKit.recognize(image) }.getOrNull()
+            if (mlPage != null) {
+                val mlBlocks = mlPage.blocks.map { it.copy(sourceEngine = "mlkit") }
+                val merged = MegaOcrConsensus.mergeConsensusBlocks(
+                    primary = workingPage.blocks,
+                    secondary = mlBlocks,
+                    language = language,
+                )
+                workingPage = workingPage.copy(
+                    blocks = merged,
+                    metrics = workingPage.metrics?.let { m ->
+                        m.copy(
+                            ocrTimeMs = m.ocrTimeMs + (mlPage.metrics?.ocrTimeMs ?: 0L),
+                            totalTimeMs = m.totalTimeMs + (mlPage.metrics?.totalTimeMs ?: 0L),
+                        )
+                    } ?: mlPage.metrics,
+                )
+            }
+            if (isMemoryTightNow()) {
+                mlKitRescue?.release()
+                mlKitRescue = null
+            }
+        } else if (mlKitRescue != null) {
+            pagesSinceMlRescue++
+            if (pagesSinceMlRescue >= RESCUE_IDLE_PAGES || isMemoryTightNow()) {
+                mlKitRescue?.release()
+                mlKitRescue = null
+                pagesSinceMlRescue = 0
+            }
+        }
+
+        val canRunMangaOcr = language == TextRecognizerLanguage.JAPANESE &&
+            tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            OcrModelManager.isMangaOcrPackInstalled(appContext) &&
+            workingPage.blocks.any { block ->
+                (block.confidence ?: 1f) < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP ||
+                    block.height > block.width * 1.45f
+            }
+
+        if (canRunMangaOcr) {
+            pagesSinceMangaRescue = 0
+            workingPage = rescueJapaneseWithMangaOcr(image, workingPage)
+            if (isMemoryTightNow()) {
+                mangaOcrRescue?.release()
+                mangaOcrRescue = null
+            }
+        } else if (mangaOcrRescue != null) {
+            pagesSinceMangaRescue++
+            if (pagesSinceMangaRescue >= RESCUE_IDLE_PAGES || isMemoryTightNow()) {
+                mangaOcrRescue?.release()
+                mangaOcrRescue = null
+                pagesSinceMangaRescue = 0
+            }
+        }
+
+        return workingPage
+    }
+
+    private suspend fun rescueJapaneseWithMangaOcr(image: OcrImage, page: OcrPage): OcrPage {
+        val candidateIndices = page.blocks.withIndex()
+            .filter { (_, b) ->
+                (b.confidence ?: 1f) < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP ||
+                    b.height > b.width * 1.45f
+            }
+            .sortedBy { it.value.confidence ?: 1f }
+            .take(MAX_MANGA_OCR_CROPS_PER_PAGE)
+            .map { it.index }
+            .toSet()
+        if (candidateIndices.isEmpty()) return page
+
+        val regionDecoder = runCatching {
+            image.openInputStream().use { input ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    BitmapRegionDecoder.newInstance(input)
+                } else {
+                    @Suppress("DEPRECATION")
+                    BitmapRegionDecoder.newInstance(input, false)
+                }
+            }
+        }.getOrNull()
+        val fullBitmap = if (regionDecoder == null) {
+            runCatching { image.openInputStream().use { BitmapFactory.decodeStream(it) } }.getOrNull() ?: return page
+        } else {
+            null
+        }
+        val imgWidth = regionDecoder?.width ?: fullBitmap!!.width
+        val imgHeight = regionDecoder?.height ?: fullBitmap!!.height
+
+        return try {
+            val specialist = mangaOcrRescue ?: MangaOcrMobileEngine(appContext).also { mangaOcrRescue = it }
+            val nextBlocks = page.blocks.toMutableList()
+            var changed = false
+            for (idx in candidateIndices) {
+                val b = nextBlocks[idx]
+                val pad = maxOf(6, (maxOf(b.symbolWidth, b.symbolHeight) * 0.45f).toInt())
+                val left = (b.x.toInt() - pad).coerceIn(0, (imgWidth - 2).coerceAtLeast(0))
+                val top = (b.y.toInt() - pad).coerceIn(0, (imgHeight - 2).coerceAtLeast(0))
+                val right = ((b.x + b.width).toInt() + pad).coerceIn(left + 1, imgWidth)
+                val bottom = ((b.y + b.height).toInt() + pad).coerceIn(top + 1, imgHeight)
+                if (right - left < 8 || bottom - top < 8) continue
+                val crop = if (regionDecoder != null) {
+                    runCatching { regionDecoder.decodeRegion(Rect(left, top, right, bottom), null) }.getOrNull() ?: continue
+                } else {
+                    Bitmap.createBitmap(fullBitmap!!, left, top, right - left, bottom - top)
+                }
+                try {
+                    val rescued = specialist.recognizeCrop(crop)?.trim().orEmpty()
+                    if (rescued.isNotEmpty() && MegaOcrConsensus.containsJapaneseScript(rescued)) {
+                        val currentScore = MegaOcrConsensus.candidateQualityScore(b, b.sourceEngine, language)
+                        val candidateBlock = b.copy(text = rescued, confidence = 0.90f, sourceEngine = "manga_ocr_mobile")
+                        val rescuedScore = MegaOcrConsensus.candidateQualityScore(candidateBlock, "manga_ocr_mobile", language)
+                        if (rescuedScore >= currentScore) {
+                            nextBlocks[idx] = candidateBlock
+                            changed = true
+                        }
+                    }
+                } finally {
+                    if (crop !== fullBitmap) crop.recycle()
+                }
+            }
+            if (changed) page.copy(blocks = nextBlocks) else page
+        } finally {
+            regionDecoder?.recycle()
+            fullBitmap?.recycle()
+        }
+    }
+
+    override suspend fun releaseRescueCaches() {
+        mangaOcrRescue?.release()
+        mangaOcrRescue = null
+        mlKitRescue?.release()
+        mlKitRescue = null
+        pagesSinceMangaRescue = 0
+        pagesSinceMlRescue = 0
+        primaryDelegate?.releaseRescueCaches()
+    }
+
+    override suspend fun release() {
+        releaseRescueCaches()
+        primaryDelegate?.release()
+        primaryDelegate = null
+    }
+
+    companion object {
+        private const val MAX_MANGA_OCR_CROPS_PER_PAGE = 6
+        private const val RESCUE_IDLE_PAGES = 4
+    }
+}

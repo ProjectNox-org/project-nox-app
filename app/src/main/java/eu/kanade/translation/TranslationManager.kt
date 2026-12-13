@@ -5,6 +5,8 @@ import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.source.INovelSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.translation.data.RenderedPageState
+import eu.kanade.translation.data.TranslatedChapterStore
 import eu.kanade.translation.data.TranslationProvider
 import eu.kanade.translation.memory.TranslationCache
 import eu.kanade.translation.memory.TranslationMemory
@@ -61,6 +63,7 @@ class TranslationManager(
     private val translationPreferences: TranslationPreferences = Injekt.get(),
 ) {
     private val translationFileMutex = Mutex()
+    private val renderedStore = TranslatedChapterStore(context)
     private val translator = ChapterTranslator(context, provider, fileMutex = translationFileMutex)
     private val editorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -110,6 +113,32 @@ class TranslationManager(
     fun getQueuedTranslationOrNull(chapterId: Long): Translation? {
         return queueState.value.find { it.chapter.id == chapterId }
     }
+
+    suspend fun translateLivePage(
+        imageFile: java.io.File,
+        fromLang: eu.kanade.translation.recognizer.TextRecognizerLanguage,
+        toLang: eu.kanade.translation.translator.TextTranslatorLanguage,
+        mangaTitle: String,
+        chapterName: String,
+        pcServerEngine: eu.kanade.translation.recognizer.online.PcServerOcrEngine?,
+        ownTop: Int = 0,
+        ownHeight: Int? = null,
+        previousLines: List<Pair<String, String>> = emptyList(),
+        ocrOverride: eu.kanade.translation.recognizer.OcrPage? = null,
+        reuse: Map<String, String> = emptyMap(),
+    ): eu.kanade.translation.live.LivePageResult = translator.translateLivePage(
+        imageFile = imageFile,
+        fromLang = fromLang,
+        toLang = toLang,
+        mangaTitle = mangaTitle,
+        chapterName = chapterName,
+        pcServerEngine = pcServerEngine,
+        ownTop = ownTop,
+        ownHeight = ownHeight,
+        previousLines = previousLines,
+        ocrOverride = ocrOverride,
+        reuse = reuse,
+    )
 
     fun translateChapter(
         manga: Manga,
@@ -418,6 +447,7 @@ class TranslationManager(
                     val blockIndex = page.blocks.indexOfFirst { it === block }
                     check(blockIndex >= 0) { "Não foi possível adicionar o balão manual." }
                     writeStoredPages(file, pages)
+                    markRenderedPageEditedLocked(chapterName, scanlator, mangaTitle, source, pageKey)
                     AddedManualTranslation(
                         blockIndex = blockIndex,
                         block = block,
@@ -615,6 +645,7 @@ class TranslationManager(
                         }
                     }
                     writeStoredPages(file, pages)
+                    markRenderedPageEditedLocked(chapterName, scanlator, mangaTitle, source, pageKey)
                 }
             }
             withContext(Dispatchers.Main.immediate) { onResult(result) }
@@ -728,7 +759,59 @@ class TranslationManager(
         val block = page.blocks.getOrNull(blockIndex) ?: error("O balão traduzido não foi encontrado.")
         val result = update(block)
         writeStoredPages(file, pages)
+        markRenderedPageEditedLocked(chapterName, scanlator, mangaTitle, source, pageKey)
         return result
+    }
+
+    fun findRenderedPageStream(
+        chapterName: String,
+        chapterScanlator: String?,
+        mangaTitle: String,
+        source: Source,
+        pageKey: String,
+        pageIndex: Int,
+    ): (() -> java.io.InputStream)? {
+        val mangaDir = provider.findMangaDir(mangaTitle, source) ?: return null
+        val file = renderedStore.findRenderedPageFile(
+            mangaTranslationDir = mangaDir,
+            chapterName = chapterName,
+            chapterScanlator = chapterScanlator,
+            pageKey = pageKey,
+            pageIndex = pageIndex,
+        ) ?: return null
+        return renderedStore.openRenderedStream(file)
+    }
+
+    fun getRenderedChapterFiles(
+        chapterName: String,
+        chapterScanlator: String?,
+        mangaTitle: String,
+        source: Source,
+    ): List<UniFile> {
+        val mangaDir = provider.findMangaDir(mangaTitle, source) ?: return emptyList()
+        return renderedStore.getRenderedChapterFiles(mangaDir, chapterName, chapterScanlator)
+    }
+
+    private fun markRenderedPageEditedLocked(
+        chapterName: String,
+        chapterScanlator: String?,
+        mangaTitle: String,
+        source: Source,
+        pageKey: String,
+    ) {
+        runCatching {
+            val mangaDir = provider.findMangaDir(mangaTitle, source) ?: return
+            val dir = renderedStore.findChapterDir(mangaDir, chapterName, chapterScanlator) ?: return
+            val manifest = renderedStore.readManifest(dir) ?: return
+            val entry = manifest.pages[pageKey] ?: return
+            entry.renderedFileName?.let { dir.findFile(it)?.delete() }
+            val nextPages = manifest.pages.toMutableMap()
+            nextPages[pageKey] = entry.copy(
+                state = RenderedPageState.PENDING,
+                renderedFileName = null,
+            )
+            renderedStore.writeManifest(dir, manifest.copy(pages = nextPages, updatedAtMs = System.currentTimeMillis()))
+        }
     }
 
     /**
@@ -801,8 +884,10 @@ class TranslationManager(
     fun deleteTranslation(chapter: Chapter, manga: Manga, source: Source) {
         launchIO {
             removeFromTranslationQueue(chapter)
+            val mangaDir = provider.findMangaDir(manga.title, source)
             val file = provider.findTranslationFile(chapter.name, chapter.scanlator, manga.title, source)
             file?.delete()
+            renderedStore.deleteRenderedChapter(mangaDir, chapter.name, chapter.scanlator)
         }
     }
 

@@ -4,6 +4,7 @@ import tachiyomi.core.common.preference.Preference
 
 enum class OcrEngineCategory {
     LOCAL_OFFLINE,
+    LAN_SERVER,
     ONLINE_API,
 }
 
@@ -21,6 +22,8 @@ enum class OcrEngineType(
     GOOGLE_CLOUD_VISION(6, OcrEngineCategory.ONLINE_API, requiresApiKey = true),
     AZURE_AI_VISION(7, OcrEngineCategory.ONLINE_API, requiresApiKey = true),
     CUSTOM_VISION_API(8, OcrEngineCategory.ONLINE_API, requiresApiKey = true),
+    MEGA_OCR(9, OcrEngineCategory.LOCAL_OFFLINE),
+    PC_SERVER(10, OcrEngineCategory.LAN_SERVER, requiresApiKey = false),
     ;
 
     fun supports(language: TextRecognizerLanguage): Boolean = true
@@ -32,7 +35,7 @@ enum class OcrEngineType(
         get() = category == OcrEngineCategory.ONLINE_API
 
     companion object {
-        val DEFAULT_RECOMMENDED: OcrEngineType = AUTO_SMART
+        val DEFAULT_RECOMMENDED: OcrEngineType = MEGA_OCR
 
         val localEntries: List<OcrEngineType>
             get() = entries.filter { it.isLocalOffline }

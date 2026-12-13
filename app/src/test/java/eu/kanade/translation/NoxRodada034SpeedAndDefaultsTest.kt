@@ -184,8 +184,8 @@ class NoxRodada034SpeedAndDefaultsTest {
             val prefs = TranslationPreferences(store)
             prefs.ensureRodada034DefaultsMigrated()
 
-            assertEquals(OcrEngineType.AUTO_SMART.preferenceValue, prefs.ocrEngine().get())
-            assertEquals(TextTranslators.GOOGLE.ordinal, prefs.translationEngine().get())
+            assertEquals(OcrEngineType.MEGA_OCR.preferenceValue, prefs.ocrEngine().get())
+            assertEquals(TextTranslators.MEGA.ordinal, prefs.translationEngine().get())
             assertEquals(TextTranslators.GOOGLE.ordinal, prefs.novelTranslationEngine().get())
             assertEquals(TranslationFallbackEngine.ML_KIT.preferenceValue, prefs.translationFallbackEngine().get())
             assertEquals(TranslationFallbackEngine.ML_KIT.preferenceValue, prefs.novelTranslationFallbackEngine().get())

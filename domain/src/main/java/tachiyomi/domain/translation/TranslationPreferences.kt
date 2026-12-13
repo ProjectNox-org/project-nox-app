@@ -26,6 +26,11 @@ class TranslationPreferences(
     }
 
     fun autoTranslateAfterDownload() = preferenceStore.getBoolean("auto_translate_after_download", true)
+    fun liveTranslateOnline() = preferenceStore.getBoolean("nox_live_translate_online", false)
+    fun liveTranslateWholeChapter() = preferenceStore.getBoolean("nox_live_translate_whole_chapter", false)
+    fun keepStylizedOriginal() = preferenceStore.getBoolean("nox_keep_stylized_original", true)
+    fun fontPerBalloonType() = preferenceStore.getBoolean("nox_font_per_balloon_type", true)
+    fun blendLetteringIntoArt() = preferenceStore.getBoolean("nox_blend_lettering_into_art", false)
     fun autoTranslateNovels() = preferenceStore.getBoolean("auto_translate_novels", true)
     fun novelTranslationEngine() = preferenceStore.getInt("novel_translation_engine", 1)
     fun novelTranslateFromLanguage() = preferenceStore.getString("novel_translate_language_from", AUTO_SOURCE_LANGUAGE)
@@ -43,6 +48,7 @@ class TranslationPreferences(
     fun myMemoryEmail() = preferenceStore.getString("mymemory_contact_email", "")
     private fun novelPrefsMigrated() = preferenceStore.getBoolean("novel_translation_prefs_migrated_v1", false)
     private fun rodada034DefaultsMigrated() = preferenceStore.getBoolean("translation_defaults_migrated_034", false)
+    private fun rodada050DefaultsMigrated() = preferenceStore.getBoolean("translation_defaults_migrated_050", false)
 
     fun ensureNovelPreferencesMigrated() {
         if (novelPrefsMigrated().get()) return
@@ -71,6 +77,21 @@ class TranslationPreferences(
         rodada034DefaultsMigrated().set(true)
     }
 
+    /**
+     * Promotes Mega OCR (9) and Mega Tradutor (10) as defaults ONLY when the user has not
+     * explicitly chosen another engine (`!isSet()`), keeping every explicit preference untouched.
+     */
+    fun ensureRodada050DefaultsMigrated() {
+        if (rodada050DefaultsMigrated().get()) return
+        if (!ocrEngine().isSet()) {
+            ocrEngine().set(9)
+        }
+        if (!translationEngine().isSet()) {
+            translationEngine().set(10)
+        }
+        rodada050DefaultsMigrated().set(true)
+    }
+
     fun autoTranslateManga(mangaId: Long) =
         preferenceStore.getBoolean("auto_translate_manga_$mangaId", false)
     fun translateSoundEffects() = preferenceStore.getBoolean("translate_sound_effects", false)
@@ -86,9 +107,9 @@ class TranslationPreferences(
 
     fun inpainterAot() = preferenceStore.getBoolean("inpainter_aot", true)
 
-    fun ocrEngine() = preferenceStore.getInt("ocr_engine", 2)
+    fun ocrEngine() = preferenceStore.getInt("ocr_engine", 9)
 
-    fun translationEngine() = preferenceStore.getInt("translation_engine", 1)
+    fun translationEngine() = preferenceStore.getInt("translation_engine", 10)
     fun translationFallbackEngine() = preferenceStore.getInt("translation_fallback_engine", 1)
     fun translationEngineModel() = preferenceStore.getString("translation_engine_model", "gemini-3.8-flash")
     fun translationEngineApiKey() = preferenceStore.getString("translation_engine_api_key", "")
@@ -109,6 +130,10 @@ class TranslationPreferences(
     fun ocrCustomApiKey() = preferenceStore.getString("ocr_custom_api_key", "")
     fun ocrCustomEndpoint() = preferenceStore.getString("ocr_custom_endpoint", "https://api.openai.com/v1/chat/completions")
     fun ocrCustomModel() = preferenceStore.getString("ocr_custom_model", "gpt-4o-mini")
+    fun ocrPcServerUrl() = preferenceStore.getString("ocr_pc_server_url", "")
+    fun ocrPcServerPassword() = preferenceStore.getString("ocr_pc_server_password", "")
+    fun ocrPcServerKey() = preferenceStore.getString("ocr_pc_server_key", "")
+    fun preRenderDownloadedTranslations() = preferenceStore.getBoolean("nox_prerender_downloaded_translations_v1", true)
 
     // Extended Translator API preferences
     fun azureTranslatorApiKey() = preferenceStore.getString("azure_translator_api_key", "")

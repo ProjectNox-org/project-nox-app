@@ -73,6 +73,16 @@ internal class DownloadPageLoader(
             reader = file.archiveReader(context),
             translations = translations,
             editorFactory = if (canEditTranslations) ::createPageEditor else { _ -> null },
+            renderedStreamFactory = { entryName, idx ->
+                translationManager.findRenderedPageStream(
+                    chapterName = chapter.chapter.name,
+                    chapterScanlator = chapter.chapter.scanlator,
+                    mangaTitle = manga.title,
+                    source = source,
+                    pageKey = entryName,
+                    pageIndex = idx,
+                )
+            },
         ).also { archivePageLoader = it }
         return loader.getPages()
     }
@@ -83,14 +93,25 @@ internal class DownloadPageLoader(
     ): List<ReaderPage> {
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!)
         return pages.map { (fileName, page) ->
+            val rendered = translationManager.findRenderedPageStream(
+                chapterName = chapter.chapter.name,
+                chapterScanlator = chapter.chapter.scanlator,
+                mangaTitle = manga.title,
+                source = source,
+                pageKey = fileName,
+                pageIndex = page.index,
+            )
             ReaderPage(
                 index = page.index,
                 url = page.url,
                 imageUrl = page.imageUrl,
                 stream = { context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!! },
             ).apply {
+                pageKey = fileName
                 translation = translations[fileName]
                 translationEditor = if (canEditTranslations) createPageEditor(fileName) else null
+                translatedStream = rendered
+                renderedTranslationReady = rendered != null
                 status = Page.State.Ready
             }
         }

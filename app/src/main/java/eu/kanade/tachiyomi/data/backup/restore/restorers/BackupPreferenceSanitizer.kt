@@ -54,6 +54,8 @@ object BackupPreferenceSanitizer {
         "ocr_google_vision_api_key",
         "ocr_azure_vision_api_key",
         "ocr_custom_api_key",
+        "ocr_pc_server_password",
+        "ocr_pc_server_key",
         "azure_translator_api_key",
         "deepseek_api_key",
         "libretranslate_api_key",
@@ -324,6 +326,7 @@ object BackupPreferenceSanitizer {
         }
         prefs.ensureNovelPreferencesMigrated()
         prefs.ensureRodada034DefaultsMigrated()
+        prefs.ensureRodada050DefaultsMigrated()
     }
 
     private fun TranslationPreferences.noxOcrPerformanceProfileSafe(): Int = ocrPerformanceProfile().get()

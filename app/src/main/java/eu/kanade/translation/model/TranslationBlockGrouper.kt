@@ -9,6 +9,7 @@ object TranslationBlockGrouper {
         strict: Boolean = false,
         readingOrderMode: Int = 0,
         panelBarrier: ((TranslationBlock, TranslationBlock) -> Boolean)? = null,
+        sameBalloon: ((TranslationBlock, TranslationBlock) -> Boolean?)? = null,
     ): MutableList<TranslationBlock> {
         if (blocks.isEmpty()) return mutableListOf()
         val effectiveComparator = resolveOrderComparator(blocks, readingOrderMode)
@@ -23,7 +24,7 @@ object TranslationBlockGrouper {
                 val iterator = pending.listIterator()
                 while (iterator.hasNext()) {
                     val candidate = iterator.next()
-                    if (shouldMerge(group, candidate, strict, effectiveComparator, panelBarrier)) {
+                    if (shouldMerge(group, candidate, strict, effectiveComparator, panelBarrier, sameBalloon)) {
                         currentGroupBlocks.add(candidate)
                         group = merge(group, candidate, effectiveComparator)
                         iterator.remove()
@@ -45,6 +46,7 @@ object TranslationBlockGrouper {
         strict: Boolean,
         orderComparator: Comparator<TranslationBlock>,
         panelBarrier: ((TranslationBlock, TranslationBlock) -> Boolean)?,
+        sameBalloon: ((TranslationBlock, TranslationBlock) -> Boolean?)? = null,
     ): Boolean {
         // Each experimental block owns a separately permission-clipped cleanup mask.
         // Merging would make ownership ambiguous and could authorize unrelated glyph removal.
@@ -52,9 +54,12 @@ object TranslationBlockGrouper {
         // After a partial provider response, do not erase an untranslated source
         // by attaching its cleanup to a paragraph which has a translation.
         if (a.translation.isBlank() != b.translation.isBlank()) return false
+        if (differentLetteringCase(a.text, b.text)) return false
+        sameBalloon?.invoke(a, b)?.let { return it }
         if (abs(a.angle - b.angle) > MAX_ANGLE_DIFFERENCE) return false
         // Never merge across detected panel frames, gutters, or separate speech-balloon walls.
         if (panelBarrier?.invoke(a, b) == true) return false
+        if (stackedWithoutSharedColumn(a, b)) return false
 
         val visualSizeCompatible = visualTextSizeSimilar(a, b)
         val bothVerticalCjk = isVerticalCjkBlock(a) && isVerticalCjkBlock(b)
@@ -334,13 +339,46 @@ object TranslationBlockGrouper {
             cleanupRegion = enclosing(a.cleanupRegion ?: a.defaultCleanupRegion(), b.cleanupRegion ?: b.defaultCleanupRegion()), layoutRegion = mergedLayout,
             backgroundColor = mergedBackground, foregroundColor = mergedForeground, balloonDetected = anyDetectedBalloon,
             regionType = mergedRegionType,
+            outlineColor = a.outlineColor ?: b.outlineColor,
+            outlineWidthPx = a.outlineWidthPx ?: b.outlineWidthPx,
             contourLeftFractions = mergedLeftFractions,
             contourRightFractions = mergedRightFractions,
             geometryVersion = maxOf(a.geometryVersion, b.geometryVersion),
             sourceRegions = a.sourceRegions.ifEmpty { listOf(a.sourceRegion()) } + b.sourceRegions.ifEmpty { listOf(b.sourceRegion()) },
             sourceCleanupRegions = (a.resolvedCleanupPatches(Float.MAX_VALUE, Float.MAX_VALUE) +
                 b.resolvedCleanupPatches(Float.MAX_VALUE, Float.MAX_VALUE)).map { it.region },
+            serverBalloon = a.serverBalloon.takeIf { it == b.serverBalloon },
+            serverPanel = a.serverPanel.takeIf { it == b.serverPanel },
+            readingOrder = minOfNullable(a.readingOrder, b.readingOrder),
+            fontStyle = ordered.first().fontStyle ?: ordered.last().fontStyle,
+            gradientTopColor = ordered.first().gradientTopColor ?: ordered.last().gradientTopColor,
+            gradientBottomColor = ordered.first().gradientBottomColor ?: ordered.last().gradientBottomColor,
         )
+    }
+
+    internal fun differentLetteringCase(a: String, b: String): Boolean {
+        fun shares(t: String): Pair<Float, Float>? {
+            val letters = t.filter { it.isLetter() && (it.isUpperCase() || it.isLowerCase()) }
+            if (letters.length < 6) return null
+            val upper = letters.count { it.isUpperCase() }.toFloat() / letters.length
+            return upper to (1f - upper)
+        }
+        val (upA, lowA) = shares(a) ?: return false
+        val (upB, lowB) = shares(b) ?: return false
+        return (upA >= 0.9f && lowB >= 0.4f) || (upB >= 0.9f && lowA >= 0.4f)
+    }
+
+    private fun stackedWithoutSharedColumn(a: TranslationBlock, b: TranslationBlock): Boolean {
+        val overlapY = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
+        if (overlapY >= 0.3f * minOf(a.height, b.height)) return false
+        val overlapX = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
+        return overlapX < 0.25f * minOf(a.width, b.width)
+    }
+
+    private fun minOfNullable(a: Int?, b: Int?): Int? = when {
+        a == null -> b
+        b == null -> a
+        else -> minOf(a, b)
     }
 
     private fun mergeWithDetectedLayout(

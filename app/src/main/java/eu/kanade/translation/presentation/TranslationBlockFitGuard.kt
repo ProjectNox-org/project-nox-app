@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
@@ -62,9 +63,18 @@ object TranslationBlockFitGuard {
         textMeasurer: TextMeasurer,
         contourFittingEnabled: Boolean = true,
     ): Boolean {
-        if (block.layoutCustomized) return true
+        if (block.layoutCustomized || block.eraseOnly || block.captionOnly) return true
         val cleanText = normalizeTranslationText(block.translation)
         if (cleanText.isEmpty()) return true
+        val isRtl = TranslationScriptHelper.containsArabicOrRtl(cleanText)
+        val effectiveFontFamily = TranslationTypeFonts.familyFor(
+            regionType = block.regionType,
+            dialogue = fontFamily,
+            fontStyle = block.fontStyle,
+            text = cleanText,
+        )
+        val hyphens = if (isRtl) Hyphens.None else Hyphens.Auto
+        val heightSample = TranslationScriptHelper.lineHeightSampleFor(cleanText)
         val region = block.resolvedLayoutRegion(pageWidth, pageHeight)
         val scalePx = (densityPx * fontScale).coerceAtLeast(0.0001f)
         val outerWidthPx = region.width.roundToInt()
@@ -104,8 +114,8 @@ object TranslationBlockFitGuard {
                 measureLineHeight = { fontPx, nominalLh ->
                     val candidateSp = (fontPx / scalePx).coerceAtLeast(2f)
                     val sampleMeasured = textMeasurer.measure(
-                        text = "ÁÉÃÇgpqy",
-                        style = translationTextStyle(baseTextStyle, candidateSp.roundToInt().coerceAtLeast(2), fontFamily)
+                        text = heightSample,
+                        style = translationTextStyle(baseTextStyle, candidateSp.roundToInt().coerceAtLeast(2), effectiveFontFamily, hyphens)
                             .copy(
                                 fontSize = candidateSp.sp,
                                 lineHeight = (nominalLh / scalePx).sp,
@@ -121,7 +131,7 @@ object TranslationBlockFitGuard {
                 val candidateSp = (fontPx / scalePx).coerceAtLeast(2f)
                 textMeasurer.measure(
                     text = sample,
-                    style = translationTextStyle(baseTextStyle, candidateSp.roundToInt().coerceAtLeast(2), fontFamily)
+                    style = translationTextStyle(baseTextStyle, candidateSp.roundToInt().coerceAtLeast(2), effectiveFontFamily, hyphens)
                         .copy(fontSize = candidateSp.sp, fontWeight = typeWeight, fontStyle = typeStyle),
                     softWrap = false,
                     maxLines = 1,
@@ -144,7 +154,7 @@ object TranslationBlockFitGuard {
         val innerH = (envelopeH * rotScale).toInt().coerceAtLeast(1)
         val para = textMeasurer.measure(
             text = cleanText,
-            style = translationTextStyle(baseTextStyle, minSp, fontFamily),
+            style = translationTextStyle(baseTextStyle, minSp, effectiveFontFamily, hyphens),
             constraints = Constraints(maxWidth = innerW),
             softWrap = true,
             overflow = TextOverflow.Clip,

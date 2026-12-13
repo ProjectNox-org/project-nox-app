@@ -123,11 +123,33 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     val mangaId = savedState.get<Long>("manga") ?: -1L
     private val initialChapterId = savedState.get<Long>("chapter") ?: -1L
+    private val liveTranslate = savedState.get<Boolean>("live_translate") ?: false
 
     val hasValidArgs = mangaId != -1L && initialChapterId != -1L
 
     private val eventChannel = Channel<Event>()
     val eventFlow = eventChannel.receiveAsFlow()
+
+    private val liveTranslator = eu.kanade.translation.live.LiveReaderTranslator(
+        context = Injekt.get<Application>(),
+        scope = viewModelScope,
+        onPageTranslated = { page -> eventChannel.trySend(Event.RefreshTranslations(page)) },
+    )
+
+    val liveTranslateWaitingPage = liveTranslator.waitingPage
+    val liveTranslateActive = liveTranslator.isActive
+
+    fun skipLiveTranslateWait() = liveTranslator.skipWaiting()
+
+    fun pauseLiveTranslation() = liveTranslator.pause()
+
+    fun resumeLiveTranslation() = liveTranslator.resume()
+
+    fun toggleLiveTranslation(): Boolean? {
+        val curr = state.value.viewerChapters?.currChapter ?: return null
+        val activeManga = mergedGroup.mangaById[curr.chapter.manga_id] ?: manga ?: return null
+        return liveTranslator.toggle(curr, activeManga)
+    }
 
     /**
      * The manga loaded in the reader. It can be null when instantiated for a short time.
@@ -303,6 +325,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        liveTranslator.stop()
         val currentChapters = state.value.viewerChapters
         if (currentChapters != null) {
             currentChapters.unref()
@@ -383,6 +406,10 @@ class ReaderViewModel @JvmOverloads constructor(
                     viewerChapters = newChapters,
                     bookmarked = newChapters.currChapter.chapter.bookmark,
                 )
+            }
+            val activeManga = mergedGroup.mangaById[chapter.chapter.manga_id] ?: manga
+            if (activeManga != null) {
+                liveTranslator.attach(newChapters.currChapter, activeManga, forced = liveTranslate)
             }
         }
         runCatching {
@@ -538,6 +565,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val selectedChapter = page.chapter
         val pages = selectedChapter.pages ?: return
+        liveTranslator.onPageSelected(page)
 
         // Save last page read and mark as read if needed
         viewModelScope.launchNonCancellable {

@@ -47,12 +47,18 @@ class MlKitOcrEngine(
             }
             val probedW = boundsOptions.outWidth
             val probedH = boundsOptions.outHeight
+            val blankRows = if (probedW > 0 && probedH > probedW * 2) {
+                BlankRowSampler.measure({ image.openInputStream() }, probedW, probedH)
+            } else {
+                null
+            }
             val tiles = if (probedW > 0 && probedH > 0) {
                 PaddleWebtoonTiler.planTiles(
                     imageWidth = probedW,
                     imageHeight = probedH,
                     detLimitSideLen = MLKIT_TILE_MAX_SIDE,
                     targetMinDetWidth = MLKIT_MIN_TILE_WIDTH,
+                    blankRows = blankRows,
                 )
             } else {
                 emptyList()

@@ -33,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,7 +73,11 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import eu.kanade.tachiyomi.ui.manga.MangaViewModel
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import eu.kanade.translation.live.LiveProgress
+import eu.kanade.translation.live.LiveTranslateAvailability
+import eu.kanade.translation.live.WholeChapterTranslations
 import eu.kanade.translation.model.Translation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -547,6 +552,7 @@ private fun MangaScreenSmallImpl(
             indicatorPadding = PaddingValues(top = topPadding),
         ) {
             val layoutDirection = LocalLayoutDirection.current
+            val wholeLiveProgress by WholeChapterTranslations.progress.collectAsState()
             VerticalFastScroller(
                 listState = chapterListState,
                 topContentPadding = topPadding,
@@ -672,6 +678,7 @@ private fun MangaScreenSmallImpl(
                         isMerged = state.isMerged,
                         selectedMergeSource = state.selectedMergeSource,
                         sourceMap = sourceMap,
+                        wholeLiveProgress = wholeLiveProgress,
                     )
                 }
             }
@@ -905,6 +912,7 @@ fun MangaScreenLargeImpl(
                     }
                 },
                 endContent = {
+                    val wholeLiveProgress by WholeChapterTranslations.progress.collectAsState()
                     VerticalFastScroller(
                         listState = chapterListState,
                         topContentPadding = contentPadding.calculateTopPadding(),
@@ -981,6 +989,7 @@ fun MangaScreenLargeImpl(
                                 isMerged = state.isMerged,
                                 selectedMergeSource = state.selectedMergeSource,
                                 sourceMap = sourceMap,
+                                wholeLiveProgress = wholeLiveProgress,
                             )
                         }
                     }
@@ -1063,6 +1072,7 @@ private fun LazyListScope.sharedChapterItems(
     isMerged: Boolean = false,
     selectedMergeSource: Long? = null,
     sourceMap: Map<Long, String> = emptyMap(),
+    wholeLiveProgress: Map<Long, LiveProgress> = emptyMap(),
 ) {
     items(
         items = chapters,
@@ -1081,6 +1091,10 @@ private fun LazyListScope.sharedChapterItems(
                 MissingChapterCountListItem(count = item.count)
             }
             is ChapterList.Item -> {
+                val context = LocalContext.current
+                val canLiveTranslate = remember(manga.id, manga.source, isAnime, isNovel) {
+                    !isAnime && !isNovel && LiveTranslateAvailability.canLiveTranslate(manga)
+                }
                 val sourceLabel = if (isMerged && selectedMergeSource == null) {
                     sourceMap[item.chapter.mangaId]
                 } else {
@@ -1180,6 +1194,31 @@ private fun LazyListScope.sharedChapterItems(
                     fillermark = isAnime && item.chapter.fillermark,
                     previewUrl = item.chapter.previewUrl.takeIf { isAnime },
                     summary = item.chapter.summary.takeIf { isAnime },
+                    onLiveTranslateClick = if (canLiveTranslate && !isAnyChapterSelected) {
+                        {
+                            context.startActivity(
+                                ReaderActivity.newIntent(
+                                    context = context,
+                                    mangaId = manga.id,
+                                    chapterId = item.chapter.id,
+                                    liveTranslate = true,
+                                ),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onLiveTranslateWhole = if (canLiveTranslate && !isAnyChapterSelected) {
+                        { WholeChapterTranslations.start(manga, item.chapter) }
+                    } else {
+                        null
+                    },
+                    onLiveTranslateStop = if (canLiveTranslate && !isAnyChapterSelected) {
+                        { WholeChapterTranslations.stop(item.chapter.id) }
+                    } else {
+                        null
+                    },
+                    liveTranslateProgress = wholeLiveProgress[item.chapter.id],
                 )
             }
         }

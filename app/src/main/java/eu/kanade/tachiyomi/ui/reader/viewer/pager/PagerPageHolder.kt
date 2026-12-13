@@ -85,9 +85,17 @@ class PagerPageHolder(
         // TachiyomiAT
         showTranslations = readerPreferences.showTranslations.get()
         readerPreferences.showTranslations.changes().onEach {
+            val changed = showTranslations != it
             showTranslations = it
-            if (it) {
-                translationsView?.show()
+            if (changed && page.translatedStream != null) {
+                translationsView?.let { v -> removeView(v); translationsView = null }
+                setImage()
+            } else if (it) {
+                if (translationsView == null && page.translation != null && page.translatedStream == null) {
+                    addTranslationsView(force = true)
+                } else {
+                    translationsView?.show()
+                }
             } else {
                 translationsView?.hide()
             }
@@ -180,7 +188,8 @@ class PagerPageHolder(
     private suspend fun setImage() {
         progressIndicator?.setProgress(0)
 
-        val streamFn = page.stream ?: return
+        val usePreRendered = showTranslations && page.translatedStream != null
+        val streamFn = (if (usePreRendered) page.translatedStream else page.stream) ?: return
 
         try {
             val (source, isAnimated, background) = withIOContext {
@@ -323,6 +332,9 @@ class PagerPageHolder(
     fun openTranslationBlockEditorAt(viewX: Float, viewY: Float): Boolean {
         if (!showTranslations || page.translationEditor == null) return false
         val pos = manualTranslationPosition(viewX, viewY) ?: return false
+        if (translationsView == null && page.translation != null) {
+            addTranslationsView(force = true)
+        }
         return translationsView?.openBlockEditorAt(pos.x, pos.y) == true
     }
 
@@ -339,8 +351,13 @@ class PagerPageHolder(
     }
 
     // TachiyomiAT
-    private fun addTranslationsView() {
+    private fun addTranslationsView(force: Boolean = false) {
         if (page.translation == null) return
+        if (!force && showTranslations && page.translatedStream != null) {
+            removeView(translationsView)
+            translationsView = null
+            return
+        }
         removeView(translationsView)
         translationsView = PagerTranslationsView(
             context = context,
@@ -353,10 +370,15 @@ class PagerPageHolder(
     }
 
     fun refreshTranslationOverlay() {
+        if (page.renderedTranslationReady) {
+            page.translatedStream = null
+            page.renderedTranslationReady = false
+            scope.launch { setImage() }
+        }
         if (translationsView == null) {
-            addTranslationsView()
+            addTranslationsView(force = true)
         } else {
-            translationsView?.refreshContent()
+            translationsView?.refreshContent(page.translation)
         }
         (pageView as? SubsamplingScaleImageView)?.let(::updateTranslationCoords)
         if (showTranslations) translationsView?.show()

@@ -22,7 +22,11 @@ fun TranslationBlock.resolveCleanup(
     val patchBase64 = aotPatchBase64
     val patchRegion = aotPatchRegion
     if (!patchBase64.isNullOrBlank() && patchRegion != null && patchRegion.width > 0f && patchRegion.height > 0f) {
-        if (translation.isBlank()) return NoCleanup
+        if (translation.isBlank() && !eraseOnly) return NoCleanup
+        val crossesEdge = patchRegion.y < 0f || patchRegion.y + patchRegion.height > pageHeight
+        if (crossesEdge && patchRegion.y < pageHeight && patchRegion.y + patchRegion.height > 0f) {
+            return AotPatchCleanup(patchRegion, patchBase64)
+        }
         val clamped = patchRegion.clamped(pageWidth, pageHeight)
         if (clamped.width > 0f && clamped.height > 0f) {
             return AotPatchCleanup(clamped, patchBase64)

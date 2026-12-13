@@ -23,7 +23,7 @@ class NoxRodada030OcrAndLayoutTest {
 
     @Test
     fun `ocr engine catalog separates local offline from online api and reports honest unvalidated states`() {
-        assertTrue(OcrEngineType.DEFAULT_RECOMMENDED == OcrEngineType.AUTO_SMART)
+        assertTrue(OcrEngineType.DEFAULT_RECOMMENDED == OcrEngineType.MEGA_OCR)
         assertEquals(OcrEngineCategory.LOCAL_OFFLINE, OcrEngineType.AUTO_SMART.category)
         assertEquals(OcrEngineCategory.LOCAL_OFFLINE, OcrEngineType.PADDLE_OCR.category)
         assertEquals(OcrEngineCategory.LOCAL_OFFLINE, OcrEngineType.ML_KIT.category)
@@ -61,7 +61,8 @@ class NoxRodada030OcrAndLayoutTest {
         assertEquals(7, TextTranslators.LIBRE_TRANSLATE.ordinal)
         assertEquals(8, TextTranslators.CUSTOM_OPENAI.ordinal)
         assertEquals(9, TextTranslators.MYMEMORY.ordinal)
-        assertEquals(10, TranslatorEngineCatalog.all.size)
+        assertEquals(10, TextTranslators.MEGA.ordinal)
+        assertEquals(11, TranslatorEngineCatalog.all.size)
         TranslatorEngineCatalog.all.forEach { entry ->
             assertTrue(entry.supportsNovels)
             assertTrue(entry.supportsManga)

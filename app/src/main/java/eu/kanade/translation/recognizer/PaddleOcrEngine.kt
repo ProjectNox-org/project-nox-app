@@ -63,7 +63,12 @@ class PaddleOcrEngine(
             image.openInputStream().use { BitmapFactory.decodeStream(it, null, boundsOptions) }
             val probedW = boundsOptions.outWidth
             val probedH = boundsOptions.outHeight
-            val tiles = PaddleWebtoonTiler.planTiles(probedW, probedH)
+            val blankRows = if (probedW > 0 && probedH > probedW * 2) {
+                BlankRowSampler.measure({ image.openInputStream() }, probedW, probedH)
+            } else {
+                null
+            }
+            val tiles = PaddleWebtoonTiler.planTiles(probedW, probedH, blankRows = blankRows)
 
             if (tiles.size <= 1) {
                 val bitmap = image.openInputStream().use { BitmapFactory.decodeStream(it) }

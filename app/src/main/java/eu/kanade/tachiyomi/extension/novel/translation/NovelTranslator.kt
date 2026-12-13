@@ -715,6 +715,8 @@ object NovelTranslator {
         previousContext: String?,
     ): String {
         return when (engine) {
+            TextTranslators.MEGA -> runCatching { translateWithGoogle(text, sl, tl) }
+                .getOrElse { translateWithMyMemory(text, sl, tl, defaultClient) }
             TextTranslators.GOOGLE -> translateWithGoogle(text, sl, tl)
             TextTranslators.MYMEMORY -> translateWithMyMemory(text, sl, tl, defaultClient)
             TextTranslators.GEMINI -> translateWithGemini(text, tl, defaultClient)

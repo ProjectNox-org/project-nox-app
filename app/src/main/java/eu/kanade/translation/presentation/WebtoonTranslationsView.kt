@@ -5,6 +5,7 @@ import android.util.AttributeSet
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -13,11 +14,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.toFontFamily
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.isVisible
 import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.detection.DbnetCleanupMask
@@ -28,14 +31,17 @@ import eu.kanade.translation.model.TranslationRegion
 
 class WebtoonTranslationsView : AbstractComposeView {
 
-    private val translation: PageTranslation
+    private var translation by mutableStateOf(PageTranslation.EMPTY)
     private val font: TranslationFont
     private val fontFamily: FontFamily
     private val editor: TranslationPageEditor?
     private var refreshRevision by mutableStateOf(0)
     private var editingBlockIndexState by mutableStateOf<Int?>(null)
 
-    fun refreshContent() {
+    fun refreshContent(updated: PageTranslation? = null) {
+        if (updated != null) {
+            translation = updated
+        }
         refreshRevision++
     }
 
@@ -87,26 +93,28 @@ class WebtoonTranslationsView : AbstractComposeView {
     override fun Content() {
         var size by remember { mutableStateOf(IntSize.Zero) }
         var contentRevision by remember { mutableStateOf(0) }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged {
-                    size = it
-                    if (size == IntSize.Zero) hide() else show()
-                },
-        ) {
-            if (size == IntSize.Zero || translation.imgWidth <= 0f) return@Box
-            val scaleFactor = size.width / translation.imgWidth
-            val visibleRevision = contentRevision + refreshRevision
-            key(visibleRevision) {
-                TextBlockBackground(scaleFactor)
-                TextBlockContent(
-                    scaleFactor = scaleFactor,
-                    contentRevision = visibleRevision,
-                    onEdit = editor?.let {
-                        { index -> editingBlockIndexState = index }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged {
+                        size = it
+                        if (size == IntSize.Zero) hide() else show()
                     },
-                )
+            ) {
+                if (size == IntSize.Zero || translation.imgWidth <= 0f) return@Box
+                val scaleFactor = size.width / translation.imgWidth
+                val visibleRevision = contentRevision + refreshRevision
+                key(visibleRevision) {
+                    TextBlockBackground(scaleFactor)
+                    TextBlockContent(
+                        scaleFactor = scaleFactor,
+                        contentRevision = visibleRevision,
+                        onEdit = editor?.let {
+                            { index -> editingBlockIndexState = index }
+                        },
+                    )
+                }
             }
         }
         val blockIndex = editingBlockIndexState

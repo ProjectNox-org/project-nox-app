@@ -1,0 +1,721 @@
+package eu.kanade.translation.live
+
+import android.app.ActivityManager
+import android.content.Context
+import androidx.core.content.getSystemService
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.ui.reader.loader.ArchivePageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.translation.TranslationManager
+import eu.kanade.translation.model.PageTranslation
+import eu.kanade.translation.model.TranslationBlock
+import eu.kanade.translation.model.movedBy
+import eu.kanade.translation.recognizer.OcrEngineType
+import eu.kanade.translation.recognizer.TextRecognizerLanguage
+import eu.kanade.translation.recognizer.online.PcServerConnection
+import eu.kanade.translation.recognizer.online.PcServerOcrEngine
+import eu.kanade.translation.translator.TextTranslatorLanguage
+import eu.kanade.tachiyomi.source.model.Page
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.translation.TranslationPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Ported from Cronos (Copyright (C) 2026 Thierry, AGPL-3.0-only) and hardened for Project Nox:
+ * - No CloudPacks / Vercel / Supabase uploads.
+ * - Adaptive prefetch window tuned by device RAM class.
+ * - Cooperative cancellation on chapter change, large page jump, or reader close.
+ */
+class LiveReaderTranslator(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val onPageTranslated: (ReaderPage) -> Unit,
+    private val background: Boolean = false,
+) {
+    private val translationManager by lazy { Injekt.get<TranslationManager>() }
+    private val preferences by lazy { Injekt.get<TranslationPreferences>() }
+    private val sourceManager by lazy { Injekt.get<SourceManager>() }
+    private val downloadManager by lazy { Injekt.get<DownloadManager>() }
+
+    private val _waitingPage = MutableStateFlow<Int?>(null)
+    val waitingPage: StateFlow<Int?> = _waitingPage.asStateFlow()
+
+    private val _progress = MutableStateFlow<LiveProgress?>(null)
+    val progress: StateFlow<LiveProgress?> = _progress.asStateFlow()
+
+    private val _isActive = MutableStateFlow(false)
+    val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
+
+    private var session: Session? = null
+    private val paused = AtomicBoolean(false)
+
+    fun attach(
+        readerChapter: ReaderChapter,
+        manga: Manga,
+        forced: Boolean = false,
+        whole: Boolean = false,
+    ) {
+        val currentSession = session
+        if (currentSession != null && currentSession.chapterId == (readerChapter.chapter.id ?: -1L)) {
+            if (!forced || currentSession.isRunning) return
+        }
+        stop()
+
+        val pages = readerChapter.pages ?: return
+        if (pages.isEmpty()) return
+
+        // Downloaded or local archive chapters already carry disk translations or pre-rendered pages.
+        val loader = readerChapter.pageLoader
+        if (loader is DownloadPageLoader || loader is ArchivePageLoader) return
+        if (!forced && !preferences.liveTranslateOnline().get()) return
+
+        val chapterId = readerChapter.chapter.id ?: return
+        val downloaded = runCatching {
+            downloadManager.isChapterDownloaded(
+                chapterName = readerChapter.chapter.name,
+                chapterScanlator = readerChapter.chapter.scanlator,
+                chapterUrl = readerChapter.chapter.url,
+                mangaTitle = manga.title,
+                sourceId = manga.source,
+                skipCache = true,
+            )
+        }.getOrDefault(false)
+        if (downloaded && !forced) return
+
+        val sourceLang = TextRecognizerLanguage.fromPref(
+            preferences.translateFromLanguage(),
+            sourceLangCode = sourceManager.get(manga.source)?.lang,
+        )
+        val targetLang = TextTranslatorLanguage.fromPref(preferences.translateToLanguage())
+        val (aheadWindow, behindWindow) = detectPrefetchWindow(context)
+        val wholeChapter = whole || (!background && preferences.liveTranslateWholeChapter().get())
+
+        val newSession = Session(
+            readerChapter = readerChapter,
+            manga = manga,
+            chapterId = chapterId,
+            pages = pages,
+            fromLang = sourceLang,
+            toLang = targetLang,
+            aheadWindow = aheadWindow,
+            behindWindow = behindWindow,
+            wholeChapter = wholeChapter,
+        )
+        session = newSession
+        newSession.start()
+    }
+
+    fun onPageSelected(page: ReaderPage) {
+        val current = session ?: return
+        if (current.chapterId != (page.chapter.chapter.id ?: -1L)) return
+        current.onFocusChanged(page.index)
+    }
+
+    fun skipWaiting() {
+        session?.skipWaiting()
+        _waitingPage.value = null
+    }
+
+    fun pause() {
+        paused.set(true)
+    }
+
+    fun resume() {
+        if (paused.getAndSet(false)) {
+            session?.wake()
+        }
+    }
+
+    fun stop() {
+        session?.cancel()
+        session = null
+        _waitingPage.value = null
+        _isActive.value = false
+    }
+
+    fun toggle(readerChapter: ReaderChapter, manga: Manga): Boolean {
+        return if (_isActive.value) {
+            stop()
+            false
+        } else {
+            attach(readerChapter, manga, forced = true)
+            true
+        }
+    }
+
+    private inner class Session(
+        private val readerChapter: ReaderChapter,
+        private val manga: Manga,
+        val chapterId: Long,
+        private val pages: List<ReaderPage>,
+        private val fromLang: TextRecognizerLanguage,
+        private val toLang: TextTranslatorLanguage,
+        private val aheadWindow: Int,
+        private val behindWindow: Int,
+        private var wholeChapter: Boolean,
+    ) {
+        private val focus = MutableStateFlow(readerChapter.requestedPage.coerceIn(0, pages.lastIndex))
+        private val lock = Any()
+        private val fileLock = Any()
+        private val claimed = HashSet<Int>()
+        private val failed = HashSet<Int>()
+        private val results = ConcurrentHashMap<Int, PageTranslation>()
+        private val own = ConcurrentHashMap<Int, PageTranslation>()
+        private val incoming = ConcurrentHashMap<Int, List<Spill>>()
+        private val sentBefore = HashMap<Int, MutableSet<Int>>()
+        private var job: Job? = null
+        private var waitSkipped = false
+
+        val isRunning: Boolean
+            get() = job?.isActive == true
+
+        fun start() {
+            val cacheFile = LiveTranslationCache.file(context, chapterId, fromLang, toLang)
+            val wholeMarker = LiveTranslationCache.wholeChapterFile(cacheFile)
+            val takenOver = !background && WholeChapterTranslations.takeOver(chapterId)
+            if (takenOver || wholeMarker.exists()) {
+                wholeChapter = true
+                wholeMarker.delete()
+            }
+
+            // Hydrate previously cached live pages right away so revisited pages appear immediately.
+            LiveTranslationCache.read(cacheFile)?.forEach { (k, cached) ->
+                val idx = k.toIntOrNull() ?: return@forEach
+                if (idx in pages.indices) {
+                    results[idx] = cached
+                    own[idx] = cached
+                    pages[idx].translation = cached
+                }
+            }
+
+            val initialFocus = focus.value
+            if (!background && !waitSkipped && !results.containsKey(initialFocus)) {
+                _waitingPage.value = initialFocus + 1
+            }
+            _isActive.value = true
+
+            job = scope.launch(Dispatchers.IO) {
+                try {
+                    runSession(cacheFile, initialFocus)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logcat(LogPriority.WARN, e) { "Live translation session crashed for chapter=$chapterId" }
+                } finally {
+                    _waitingPage.value = null
+                    _isActive.value = false
+                    cleanupTempPageFiles(chapterId)
+                    val doneCount = results.size
+                    val failCount = failed.size
+                    _progress.value = LiveProgress(
+                        done = doneCount,
+                        failed = failCount,
+                        total = pages.size,
+                        finished = true,
+                    )
+                }
+            }
+        }
+
+        fun onFocusChanged(newIndex: Int) {
+            val prev = focus.value
+            focus.value = newIndex.coerceIn(0, pages.lastIndex)
+            if (kotlin.math.abs(newIndex - prev) > aheadWindow + 2) {
+                // On large manual page jumps, drop stale waiting overlay immediately.
+                _waitingPage.value = null
+            } else if (!waitSkipped && _waitingPage.value != null && newIndex != prev) {
+                _waitingPage.value = null
+            }
+        }
+
+        fun skipWaiting() {
+            waitSkipped = true
+            _waitingPage.value = null
+        }
+
+        fun wake() {
+            if (job?.isActive != true && !allSettled()) {
+                start()
+            }
+        }
+
+        fun cancel() {
+            job?.cancel()
+            job = null
+        }
+
+        private suspend fun runSession(cacheFile: File, initialFocus: Int) = coroutineScope {
+            val ocrType = OcrEngineType.fromPref(preferences.ocrEngine())
+            val configuredPcUrl = preferences.ocrPcServerUrl().get().trim()
+            val strictOffline = preferences.translationStrictOfflineMode().get()
+            val pcServer: PcServerOcrEngine? = if (
+                ocrType == OcrEngineType.PC_SERVER &&
+                !strictOffline &&
+                configuredPcUrl.isNotEmpty()
+            ) {
+                PcServerOcrEngine(context, fromLang, preferences)
+            } else {
+                null
+            }
+            if (pcServer != null) {
+                PcServerConnection.readingDirection = when (preferences.ocrReadingOrderMode().get()) {
+                    1 -> "rtl"
+                    2 -> "ltr"
+                    else -> null
+                }
+            }
+
+            // Emit cached pages already attached before starting new workers.
+            for (idx in results.keys) {
+                show(pages[idx], results[idx]!!)
+            }
+
+            if (!background && !waitSkipped && _waitingPage.value != null) {
+                launch {
+                    delay(FIRST_PAGE_HEAD_START_MS)
+                    if (_waitingPage.value != null) {
+                        _waitingPage.value = null
+                    }
+                }
+            }
+
+            val workerCount = if (pcServer != null) PC_SERVER_WORKERS else 1
+            val refineLimiter = Semaphore(LiveRefinement.MAX_CONCURRENT)
+            val refineJobs = ArrayList<Job>()
+
+            val workers = List(workerCount) {
+                launch {
+                    while (!allSettled()) {
+                        if (paused.get()) {
+                            delay(IDLE_RETRY_MS)
+                            continue
+                        }
+                        val page = claimNext()
+                        if (page == null) {
+                            // Clear wait overlay if current focus already resolved or window empty.
+                            if (_waitingPage.value != null &&
+                                (results.containsKey(focus.value) || focus.value in failed)
+                            ) {
+                                _waitingPage.value = null
+                            }
+                            delay(IDLE_RETRY_MS)
+                            continue
+                        }
+                        var isFailure = false
+                        var keepRefineFile: File? = null
+                        try {
+                            if (page.status !in setOf(Page.State.Ready, Page.State.DownloadImage)) {
+                                withTimeoutOrNull(WAIT_FOR_IMAGE_MS) {
+                                    page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                                }
+                            }
+                            if (page.status !is Page.State.Ready || page.stream == null) {
+                                isFailure = true
+                                continue
+                            }
+                            val translated = translate(page, fromLang, toLang, pcServer)
+                            keepRefineFile = translated.keptFile
+                            val basePage = translated.result.page
+                            if (basePage != null) {
+                                own[page.index] = basePage
+                                val stitched = translated.stitch
+                                val spills = if (stitched != null) spillsOf(page.index, basePage, stitched) else emptyMap()
+                                val updatedIndices = HashSet<Int>()
+                                spills.forEach { (neighbourIdx, spill) ->
+                                    if (neighbourIdx in pages.indices) {
+                                        val sent = synchronized(lock) {
+                                            sentBefore.getOrPut(page.index) { HashSet() }.add(neighbourIdx)
+                                            incoming.merge(neighbourIdx, listOf(spill)) { a, b -> a + b }
+                                        }
+                                        if (sent != null) {
+                                            val neighbourBase = own[neighbourIdx] ?: results[neighbourIdx]
+                                            if (neighbourBase != null) {
+                                                val merged = incoming[neighbourIdx].orEmpty()
+                                                    .fold(neighbourBase) { acc, sp -> withSpill(acc, sp) }
+                                                results[neighbourIdx] = merged
+                                                updatedIndices += neighbourIdx
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val mergedOwn = incoming[page.index].orEmpty()
+                                    .fold(basePage) { acc, sp -> withSpill(acc, sp) }
+                                results[page.index] = mergedOwn
+                                updatedIndices += page.index
+
+                                for (idx in updatedIndices) {
+                                    results[idx]?.let { show(pages[idx], it) }
+                                }
+                                save(cacheFile)
+
+                                val refineId = translated.result.refineId
+                                val kept = keepRefineFile
+                                if (refineId != null && pcServer != null && kept != null && kept.exists()) {
+                                    refineJobs += launch {
+                                        refineLimiter.withPermit {
+                                            try {
+                                                refine(page, refineId, translated, kept, fromLang, toLang, pcServer, cacheFile)
+                                            } finally {
+                                                kept.delete()
+                                            }
+                                        }
+                                    }
+                                    keepRefineFile = null
+                                }
+                            }
+                            if (_waitingPage.value == page.index + 1 || _waitingPage.value == initialFocus + 1 && results.containsKey(initialFocus)) {
+                                _waitingPage.value = null
+                            }
+                        } catch (e: CancellationException) {
+                            keepRefineFile?.delete()
+                            throw e
+                        } catch (e: Throwable) {
+                            keepRefineFile?.delete()
+                            isFailure = true
+                            logcat(LogPriority.WARN, e) { "Live translation failed for page ${page.index}" }
+                        } finally {
+                            release(page.index, isFailure)
+                            _progress.value = LiveProgress(
+                                done = results.size,
+                                failed = failed.size,
+                                total = pages.size,
+                                finished = false,
+                            )
+                        }
+                    }
+                }
+            }
+
+            workers.forEach { it.join() }
+            refineJobs.forEach { it.join() }
+        }
+
+        private suspend fun refine(
+            page: ReaderPage,
+            refineId: String,
+            firstPass: Translated,
+            imageFile: File,
+            fromLang: TextRecognizerLanguage,
+            toLang: TextTranslatorLanguage,
+            pcServer: PcServerOcrEngine,
+            cacheFile: File,
+        ) {
+            try {
+                var refinedOcr: eu.kanade.translation.recognizer.OcrPage? = null
+                for (waitMs in LiveRefinement.POLL_DELAYS_MS) {
+                    delay(waitMs)
+                    if (!stillWanted(page.index) || paused.get()) return
+                    refinedOcr = pcServer.refine(refineId, firstPass.result.textCorrections)
+                    if (refinedOcr != null) break
+                }
+                if (refinedOcr == null || !stillWanted(page.index)) return
+
+                val stitch = firstPass.stitch
+                val secondPass = translationManager.translateLivePage(
+                    imageFile = imageFile,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    mangaTitle = manga.title,
+                    chapterName = readerChapter.chapter.name,
+                    pcServerEngine = pcServer,
+                    ownTop = stitch?.top ?: 0,
+                    ownHeight = stitch?.height,
+                    previousLines = previousLines(page.index),
+                    ocrOverride = refinedOcr,
+                    reuse = firstPass.result.translations,
+                )
+                val baseNew = secondPass.page ?: return
+                val previousShown = results[page.index]
+                val incomingForOwn = incoming[page.index].orEmpty()
+                val mergedOwn = incomingForOwn.fold(baseNew) { acc, sp -> withSpill(acc, sp) }
+                if (!LiveRefinement.meaningfullyChanged(previousShown, mergedOwn)) return
+
+                own[page.index] = baseNew
+                results[page.index] = mergedOwn
+                val updated = ArrayList<Pair<Int, PageTranslation>>()
+                updated += page.index to mergedOwn
+
+                val newSpills = if (stitch != null) spillsOf(page.index, baseNew, stitch) else emptyMap()
+                newSpills.forEach { (neighbourIdx, spill) ->
+                    if (neighbourIdx in pages.indices) {
+                        val list = incoming.compute(neighbourIdx) { _, existing -> (existing.orEmpty()) + spill }.orEmpty()
+                        val neighbourBase = own[neighbourIdx] ?: results[neighbourIdx]
+                        if (neighbourBase != null) {
+                            val rebuilt = list.fold(neighbourBase) { acc, sp -> withSpill(acc, sp) }
+                            results[neighbourIdx] = rebuilt
+                            updated += neighbourIdx to rebuilt
+                        }
+                    }
+                }
+                for ((idx, tr) in updated) show(pages[idx], tr)
+                save(cacheFile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "Live refinement failed for page ${page.index}" }
+            }
+        }
+
+        private fun stillWanted(index: Int): Boolean {
+            if (wholeChapter) return true
+            val at = focus.value
+            return index in (at - REFINE_KEEP_BEHIND)..(at + aheadWindow)
+        }
+
+        private suspend fun translate(
+            page: ReaderPage,
+            fromLang: TextRecognizerLanguage,
+            toLang: TextTranslatorLanguage,
+            pcServer: PcServerOcrEngine?,
+        ): Translated {
+            val stream = page.stream ?: return Translated(LivePageResult(null), null, null)
+            val file = File(context.cacheDir, "$PAGES_DIR/$chapterId-${page.index}.img")
+            file.parentFile?.mkdirs()
+            var keep: File? = null
+            try {
+                val previous = pages.getOrNull(page.index - 1)?.takeIf { it.status == Page.State.Ready }
+                val next = pages.getOrNull(page.index + 1)?.let { awaitNeighbour(it) }
+                val stitch = runCatching { LivePageStitcher.write(page, previous, next, file) }.getOrElse {
+                    stream().use { input -> file.outputStream().use { input.copyTo(it) } }
+                    null
+                }
+                val translation = translationManager.translateLivePage(
+                    imageFile = file,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    mangaTitle = manga.title,
+                    chapterName = readerChapter.chapter.name,
+                    pcServerEngine = pcServer,
+                    ownTop = stitch?.top ?: 0,
+                    ownHeight = stitch?.height,
+                    previousLines = previousLines(page.index),
+                )
+                if (translation.refineId != null && pcServer != null) {
+                    val refineFile = File(file.parentFile, "$chapterId-${page.index}-refine.img")
+                    refineFile.delete()
+                    if (file.renameTo(refineFile)) keep = refineFile
+                }
+                return Translated(translation, stitch, keep)
+            } finally {
+                if (keep == null) file.delete()
+            }
+        }
+
+        private fun spillsOf(
+            index: Int,
+            page: PageTranslation,
+            stitch: LivePageStitcher.Stitch,
+        ): Map<Int, Spill> {
+            val height = stitch.height.toFloat()
+            val drawn = page.blocks.filter { !it.eraseOnly && !it.captionOnly && it.translation.isNotBlank() }
+            val up = drawn.filter { it.y < 0f && it.y + it.height > 0f }
+            val down = drawn.filter { it.y < height && it.y + it.height > height }
+            return buildMap {
+                if (up.isNotEmpty() && stitch.previousHeight != null) {
+                    val h = stitch.previousHeight.toFloat()
+                    put(index - 1, Spill(up.map { it.movedBy(h) }, stitch.width.toFloat(), h))
+                }
+                if (down.isNotEmpty() && stitch.nextHeight != null) {
+                    put(index + 1, Spill(down.map { it.movedBy(-height) }, stitch.width.toFloat(), stitch.nextHeight.toFloat()))
+                }
+            }
+        }
+
+        private fun previousLines(index: Int): List<Pair<String, String>> {
+            val lines = ArrayList<Pair<String, String>>()
+            for (i in maxOf(0, index - CONTEXT_PAGES) until index) {
+                val done = results[i] ?: continue
+                done.blocks
+                    .filter { !it.eraseOnly && it.translation.isNotBlank() && it.text.any(Char::isLetter) }
+                    .sortedWith(compareBy({ it.y }, { it.x }))
+                    .forEach { lines += oneLine(it.text) to oneLine(it.translation) }
+            }
+            return lines.takeLast(CONTEXT_LINES)
+        }
+
+        private fun oneLine(text: String): String = text.split('\n', '\r').joinToString(" ").trim().take(140)
+
+        private suspend fun awaitNeighbour(page: ReaderPage): ReaderPage? {
+            when (page.status) {
+                Page.State.Ready -> return page
+                is Page.State.Error, Page.State.Queue -> return null
+                else -> Unit
+            }
+            val state = withTimeoutOrNull(NEIGHBOUR_WAIT_MS) {
+                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+            }
+            return page.takeIf { state == Page.State.Ready }
+        }
+
+        private fun claimNext(): ReaderPage? = synchronized(lock) {
+            if (pages.isEmpty()) return null
+            val order = computeClaimOrder(
+                focusIndex = focus.value,
+                pageCount = pages.size,
+                ahead = aheadWindow,
+                behind = behindWindow,
+                wholeChapter = wholeChapter,
+                alreadySettled = results.keys + failed + claimed,
+            )
+            if (order.isEmpty()) return null
+            val pick = order.firstOrNull { pages[it].status == Page.State.Ready } ?: order.first()
+            claimed.add(pick)
+            pages[pick]
+        }
+
+        private fun allSettled(): Boolean = synchronized(lock) {
+            pages.indices.all { it in failed || results.containsKey(it) }
+        }
+
+        private fun release(index: Int, failed: Boolean) {
+            synchronized(lock) {
+                claimed.remove(index)
+                if (failed) this.failed.add(index)
+            }
+        }
+
+        private suspend fun show(page: ReaderPage, translation: PageTranslation) {
+            withContext(Dispatchers.Main) {
+                page.translation = translation
+                onPageTranslated(page)
+            }
+        }
+
+        private fun save(cacheFile: File) {
+            synchronized(fileLock) {
+                val snapshot: Map<String, PageTranslation> = results.mapKeys { it.key.toString() }
+                LiveTranslationCache.writeAtomic(cacheFile, snapshot, pages.size)
+            }
+        }
+    }
+
+    private class Translated(
+        val result: LivePageResult,
+        val stitch: LivePageStitcher.Stitch?,
+        val keptFile: File?,
+    )
+
+    internal class Spill(
+        val blocks: List<TranslationBlock>,
+        val width: Float,
+        val height: Float,
+    )
+
+    internal companion object {
+        private const val FIRST_PAGE_HEAD_START_MS = 4_000L
+        const val PAGES_DIR = "nox_live_pages"
+        const val PC_SERVER_WORKERS = 3
+        const val WAIT_FOR_IMAGE_MS = 5_000L
+        const val IDLE_RETRY_MS = 500L
+        const val PAGES_AHEAD_DEFAULT = 8
+        const val PAGES_BEHIND_DEFAULT = 3
+        const val PAGES_AHEAD_LOW_RAM = 4
+        const val PAGES_BEHIND_LOW_RAM = 2
+        const val NEIGHBOUR_WAIT_MS = 4_000L
+        const val REFINE_KEEP_BEHIND = 5
+        const val CONTEXT_PAGES = 3
+        const val CONTEXT_LINES = 24
+
+        internal fun detectPrefetchWindow(context: Context): Pair<Int, Int> {
+            val am = context.getSystemService<ActivityManager>()
+            return computePrefetchWindow(
+                isLowRamDevice = am?.isLowRamDevice == true,
+                memoryClassMb = am?.memoryClass ?: 512,
+            )
+        }
+
+        internal fun computePrefetchWindow(isLowRamDevice: Boolean, memoryClassMb: Int): Pair<Int, Int> {
+            return if (isLowRamDevice || memoryClassMb <= 256) {
+                PAGES_AHEAD_LOW_RAM to PAGES_BEHIND_LOW_RAM
+            } else {
+                PAGES_AHEAD_DEFAULT to PAGES_BEHIND_DEFAULT
+            }
+        }
+
+        internal fun computeClaimOrder(
+            focusIndex: Int,
+            pageCount: Int,
+            ahead: Int,
+            behind: Int,
+            wholeChapter: Boolean,
+            alreadySettled: Set<Int> = emptySet(),
+        ): List<Int> {
+            if (pageCount <= 0) return emptyList()
+            val start = focusIndex.coerceIn(0, pageCount - 1)
+            val rawOrder = if (wholeChapter) {
+                (start until pageCount).toList() + (start - 1 downTo 0).toList()
+            } else {
+                (start..minOf(pageCount - 1, start + ahead)).toList() +
+                    (start - 1 downTo maxOf(0, start - behind)).toList()
+            }
+            return rawOrder.filterNot { it in alreadySettled }
+        }
+
+        internal fun withSpill(target: PageTranslation, spill: Spill): PageTranslation {
+            fun overlaps(a: TranslationBlock, b: TranslationBlock): Boolean {
+                val w = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
+                val h = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
+                if (w <= 0f || h <= 0f) return false
+                val smaller = minOf(a.width * a.height, b.width * b.height).coerceAtLeast(1f)
+                return w * h >= smaller * 0.5f
+            }
+            val kept = target.blocks.filterNot { old ->
+                spill.blocks.any { new ->
+                    (old.eraseOnly && overlaps(old, new)) ||
+                        (old.text == new.text && kotlin.math.abs(old.x - new.x) < 1f && kotlin.math.abs(old.y - new.y) < 1f) ||
+                        (!old.eraseOnly && LiveRefinement.key(old.text) == LiveRefinement.key(new.text) && overlaps(old, new))
+                }
+            }
+            return target.copy(
+                blocks = (kept + spill.blocks).toMutableList(),
+                imgWidth = target.imgWidth.takeIf { it > 0f } ?: spill.width,
+                imgHeight = target.imgHeight.takeIf { it > 0f } ?: spill.height,
+            )
+        }
+    }
+
+    private fun cleanupTempPageFiles(chapterId: Long) {
+        runCatching {
+            val dir = File(context.cacheDir, PAGES_DIR)
+            if (!dir.exists()) return
+            val prefix = "$chapterId-"
+            dir.listFiles()?.forEach { f ->
+                if (f.name.startsWith(prefix)) f.delete()
+            }
+        }
+    }
+}
+
+data class LiveProgress(
+    val done: Int,
+    val failed: Int,
+    val total: Int,
+    val finished: Boolean = false,
+)

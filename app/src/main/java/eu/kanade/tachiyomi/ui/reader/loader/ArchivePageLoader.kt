@@ -7,6 +7,7 @@ import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TranslationPageEditor
 import mihon.core.archive.ArchiveReader
 import tachiyomi.core.common.util.system.ImageUtil
+import java.io.InputStream
 
 /**
  * Loader used to load a chapter from an archive file.
@@ -15,6 +16,7 @@ internal class ArchivePageLoader(
     private val reader: ArchiveReader,
     private val translations: Map<String, PageTranslation>,
     private val editorFactory: (String) -> TranslationPageEditor? = { null },
+    private val renderedStreamFactory: (String, Int) -> (() -> InputStream)? = { _, _ -> null },
 ) : PageLoader() {
     override var isLocal: Boolean = true
 
@@ -23,9 +25,13 @@ internal class ArchivePageLoader(
             .filter { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
             .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
             .mapIndexed { i, entry ->
+                val rendered = renderedStreamFactory(entry.name, i)
                 ReaderPage(i).apply {
+                    pageKey = entry.name
                     translation = translations[entry.name]
                     translationEditor = editorFactory(entry.name)
+                    translatedStream = rendered
+                    renderedTranslationReady = rendered != null
                     stream = { reader.getInputStream(entry.name)!! }
                     status = Page.State.Ready
                 }
