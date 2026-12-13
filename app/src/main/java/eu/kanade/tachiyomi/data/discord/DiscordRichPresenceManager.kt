@@ -139,6 +139,9 @@ class DiscordRichPresenceManager(
                 try {
                     val getCategories = uy.kohesive.injekt.Injekt.get<tachiyomi.domain.category.interactor.GetCategories>()
                     val names = getCategories.await(workId).map { it.name }.filter { it.isNotBlank() }
+                    if (cachedCategoriesByWorkId.size >= MAX_CACHED_WORK_CATEGORIES) {
+                        cachedCategoriesByWorkId.keys.firstOrNull()?.let { cachedCategoriesByWorkId.remove(it) }
+                    }
                     cachedCategoriesByWorkId[workId] = names
                 } catch (_: Throwable) {
                 } finally {
@@ -523,6 +526,11 @@ class DiscordRichPresenceManager(
         publishSuppressed("cleared")
     }
 
+    fun clearTransientCaches() {
+        cachedCategoriesByWorkId.clear()
+        categoryFetchInFlight.clear()
+    }
+
     private fun checkCommonGates(
         type: DiscordMediaType,
         isNsfw: Boolean,
@@ -644,6 +652,7 @@ class DiscordRichPresenceManager(
     companion object {
         const val MANGA_DEBOUNCE_MS = 15_000L
         const val NAV_DEBOUNCE_MS = 2_500L
+        internal const val MAX_CACHED_WORK_CATEGORIES = 256
 
         @Volatile
         var hasActiveInstance: Boolean = false

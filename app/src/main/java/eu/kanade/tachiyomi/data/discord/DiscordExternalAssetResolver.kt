@@ -134,20 +134,35 @@ class DiscordExternalAssetResolver(
 
     private fun cacheResolved(url: String, resolvedUri: String, expiresAtMs: Long) {
         if (cache.size >= MAX_CACHE_ENTRIES) {
-            val expired = cache.entries.firstOrNull()?.key
-            if (expired != null) cache.remove(expired)
+            val now = System.currentTimeMillis()
+            val iterator = cache.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.value.expiresAtMs <= now) {
+                    iterator.remove()
+                }
+            }
+            if (cache.size >= MAX_CACHE_ENTRIES) {
+                cache.entries.firstOrNull()?.key?.let { cache.remove(it) }
+            }
         }
         cache[url] = CachedEntry(resolvedUri = resolvedUri, expiresAtMs = expiresAtMs)
     }
 
     companion object {
         private const val CACHE_TTL_MS = 30L * 60L * 1000L
-        private const val MAX_CACHE_ENTRIES = 256
+        internal const val MAX_CACHE_ENTRIES = 256
         private val cache = ConcurrentHashMap<String, CachedEntry>()
         private val rateLimitCooldownUntilMs = AtomicLong(0L)
 
-        internal fun clearCacheForTests() {
+        fun clearCache() {
             cache.clear()
+        }
+
+        internal fun currentCacheSizeForTests(): Int = cache.size
+
+        internal fun clearCacheForTests() {
+            clearCache()
             rateLimitCooldownUntilMs.set(0L)
         }
     }

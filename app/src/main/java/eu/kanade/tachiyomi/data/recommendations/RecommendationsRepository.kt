@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.data.recommendations
 
-import android.util.LruCache
+import androidx.collection.LruCache
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.async
@@ -29,8 +29,6 @@ class RecommendationsRepository(
     private val myAnimeList = MyAnimeListRecommendationProvider(networkHelper.client)
     private val mangaUpdates = MangaUpdatesRecommendationProvider(networkHelper.client)
 
-    private val cache = object : LruCache<String, List<RecommendationProviderResult>>(48) {}
-
     suspend fun fetchAll(
         manga: Manga,
         mediaKind: RecommendationMediaKind,
@@ -38,7 +36,7 @@ class RecommendationsRepository(
     ): List<RecommendationProviderResult> {
         val key = "${mediaKind.name}:${manga.id}:${TitleNormalizer.normalizeForDuplicate(manga.ogTitle)}"
         if (!forceRefresh) {
-            cache.get(key)?.let { return it }
+            sharedCache.get(key)?.let { return it }
         }
 
         val tracks = runCatching { getTracks.await(manga.id) }.getOrDefault(emptyList())
@@ -163,12 +161,17 @@ class RecommendationsRepository(
         }
 
         if (results.any { it.items.isNotEmpty() }) {
-            cache.put(key, results)
+            sharedCache.put(key, results)
         }
         return results
     }
 
     companion object {
         private const val PROVIDER_TIMEOUT_MS = 8_000L
+        private val sharedCache = object : LruCache<String, List<RecommendationProviderResult>>(48) {}
+
+        fun clearCache() {
+            sharedCache.evictAll()
+        }
     }
 }

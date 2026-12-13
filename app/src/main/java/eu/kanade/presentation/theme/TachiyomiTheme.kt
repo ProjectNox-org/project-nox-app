@@ -76,7 +76,7 @@ fun TachiyomiTheme(
     applyCustomAccent: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val uiPreferences = Injekt.get<UiPreferences>()
+    val uiPreferences = remember { Injekt.get<UiPreferences>() }
     BaseTachiyomiTheme(
         appTheme = appTheme ?: uiPreferences.appTheme.get(),
         isAmoled = amoled ?: uiPreferences.themeDarkAmoled.get(),
@@ -93,7 +93,7 @@ fun TachiyomiTheme(
     amoled: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
-    val uiPreferences = Injekt.get<UiPreferences>()
+    val uiPreferences = remember { Injekt.get<UiPreferences>() }
     val themeCoverBased = uiPreferences.themeCoverBased.get()
     val customAccentHex by uiPreferences.customAccentHex.collectAsState()
     val isDark = isSystemInDarkTheme()
@@ -139,7 +139,8 @@ private fun BaseTachiyomiTheme(
 ) {
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
-    val customAccentHex by Injekt.get<UiPreferences>().customAccentHex.collectAsState()
+    val uiPreferences = remember { Injekt.get<UiPreferences>() }
+    val customAccentHex by uiPreferences.customAccentHex.collectAsState()
     val accentOverride = if (applyCustomAccent) parseAccentHex(customAccentHex) else null
 
     MaterialExpressiveTheme(

@@ -213,7 +213,7 @@ internal fun LazyListScope.updatesUiItems(
                 }
                 val sourceName = remember(updatesItem.update.sourceId) {
                     runCatching {
-                        Injekt.get<SourceManager>().getOrStub(updatesItem.update.sourceId).name
+                        sourceManager.getOrStub(updatesItem.update.sourceId).name
                     }.getOrDefault("")
                 }
                 UpdatesUiItem(

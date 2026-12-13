@@ -1,7 +1,7 @@
 package eu.kanade.presentation.browse.components
 
 import android.util.DisplayMetrics
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -43,6 +43,14 @@ import uy.kohesive.injekt.api.get
 private val iconPlaceholderPainter = ColorPainter(Color(0x1F888888))
 private val installedExtensionIconCache = LruCache<String, ImageBitmap>(128)
 
+internal fun trimInstalledExtensionIconCache() {
+    installedExtensionIconCache.trimToSize(64)
+}
+
+internal fun clearInstalledExtensionIconCache() {
+    installedExtensionIconCache.evictAll()
+}
+
 private val defaultModifier = Modifier
     .height(40.dp)
     .aspectRatio(1f)
@@ -53,10 +61,13 @@ fun SourceIcon(
     modifier: Modifier = Modifier,
 ) {
     val icon = source.icon
+    val novelExtensionManager = remember {
+        runCatching { Injekt.get<eu.kanade.tachiyomi.extension.novel.NovelExtensionManager>() }.getOrNull()
+    }
 
-    val novelIconUrl = remember(source.id, source.name) {
+    val novelIconUrl = remember(source.id, source.name, novelExtensionManager) {
         try {
-            Injekt.get<eu.kanade.tachiyomi.extension.novel.NovelExtensionManager>().getSourceIconUrl(
+            novelExtensionManager?.getSourceIconUrl(
                 source.id,
                 source.name,
             )

@@ -49,10 +49,16 @@ fun HistoryItem(
     onClickFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val sourceManager = remember { Injekt.get<SourceManager>() }
     val isAnime = remember(history.coverData.sourceId) {
         try {
-            val source = Injekt.get<SourceManager>().get(history.coverData.sourceId)
-            source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
+            val fastBucket = sourceManager.getFastSourceBucket(history.coverData.sourceId)
+            if (fastBucket != null) {
+                fastBucket == "Anime"
+            } else {
+                val source = sourceManager.get(history.coverData.sourceId)
+                source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
+            }
         } catch (e: Throwable) {
             false
         }
@@ -82,7 +88,7 @@ fun HistoryItem(
                 overflow = TextOverflow.Ellipsis,
                 style = textStyle,
             )
-            val readAt = remember { history.readAt?.toTimestampString() ?: "" }
+            val readAt = remember(history.readAt) { history.readAt?.toTimestampString() ?: "" }
             Text(
                 text = if (history.chapterNumber > -1) {
                     val stringRes = if (isAnime) {

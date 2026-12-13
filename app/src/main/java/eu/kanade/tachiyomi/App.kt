@@ -150,12 +150,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         warmupScope.launch { runCatching { Injekt.get<tachiyomi.data.Database>() }.onFailure { logcat(LogPriority.WARN, it) { "Warmup Database failed" } } }
         warmupScope.launch { runCatching { Injekt.get<NetworkHelper>() }.onFailure { logcat(LogPriority.WARN, it) { "Warmup NetworkHelper failed" } } }
         warmupScope.launch {
+            runCatching { setupNotificationChannels() }
+                .onFailure { logcat(LogPriority.WARN, it) { "Notification channels init failed" } }
             kotlinx.coroutines.delay(450L)
             runCatching { Injekt.get<tachiyomi.domain.source.service.SourceManager>() }.onFailure { logcat(LogPriority.WARN, it) { "Warmup SourceManager failed" } }
             runCatching { Injekt.get<eu.kanade.tachiyomi.data.download.DownloadManager>() }.onFailure { logcat(LogPriority.WARN, it) { "Warmup DownloadManager failed" } }
         }
-
-        setupNotificationChannels()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
 
@@ -383,11 +383,18 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         if (level >= TRIM_MEMORY_BACKGROUND) {
             runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
             runCatching { Injekt.get<eu.kanade.tachiyomi.extension.ExtensionManager>().clearTransientCaches() }
+            runCatching { eu.kanade.presentation.browse.components.clearInstalledExtensionIconCache() }
+            runCatching { eu.kanade.tachiyomi.data.discord.DiscordExternalAssetResolver.clearCache() }
+            runCatching { eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository.clearCache() }
+            if (eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager.hasActiveInstance) {
+                runCatching { Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>().clearTransientCaches() }
+            }
         } else if (level >= TRIM_MEMORY_UI_HIDDEN) {
             runCatching {
                 val memCache = coil3.SingletonImageLoader.get(this).memoryCache ?: return@runCatching
                 memCache.trimToSize(memCache.size / 2)
             }
+            runCatching { eu.kanade.presentation.browse.components.trimInstalledExtensionIconCache() }
         }
     }
 
