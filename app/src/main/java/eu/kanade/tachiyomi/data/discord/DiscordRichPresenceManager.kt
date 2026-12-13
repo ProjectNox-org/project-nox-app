@@ -16,7 +16,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.domain.discord.DiscordPreferences
+import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Locale
@@ -567,7 +569,11 @@ class DiscordRichPresenceManager(
             active = false,
             suppressedReason = reason,
             applicationId = preferences.applicationId().get().trim(),
-            dispatchStatus = if (reason == "nsfw_hidden") "Protegido pelo Escudo NSFW" else "Inativo",
+            dispatchStatus = if (reason == "nsfw_hidden") {
+                appContext?.ctxStringResource(MR.strings.discord_status_nsfw_shield) ?: "Protected by NSFW Shield"
+            } else {
+                appContext?.ctxStringResource(MR.strings.discord_status_inactive) ?: "Inactive"
+            },
             nsfwVerdict = verdict,
             nsfwProtectionMode = nsfwMode,
         )
@@ -579,9 +585,11 @@ class DiscordRichPresenceManager(
     private fun enrichDispatchStatus(snapshot: DiscordActivitySnapshot): DiscordActivitySnapshot {
         val activeAccount = DiscordAccountStore.getActiveAccount(preferences)
         val status = when {
-            !snapshot.active -> "Inativo"
-            activeAccount != null -> "Ativo como ${activeAccount.displayLabel}"
-            else -> "Prévia local — conecte sua conta para exibir no Discord"
+            !snapshot.active -> appContext?.ctxStringResource(MR.strings.discord_status_inactive) ?: "Inactive"
+            activeAccount != null -> appContext?.ctxStringResource(MR.strings.discord_status_active_as, activeAccount.displayLabel)
+                ?: "Active as ${activeAccount.displayLabel}"
+            else -> appContext?.ctxStringResource(MR.strings.discord_status_local_preview)
+                ?: "Local preview — connect your account to display on Discord"
         }
         return snapshot.copy(dispatchStatus = status)
     }

@@ -19,10 +19,12 @@ import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 import eu.kanade.tachiyomi.util.storage.DiskUtil
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -2292,8 +2294,9 @@ class TelegramCloudManager(
                 existing?.delete()
 
                 val targetFile = localSourceMangaDir.createFile(targetFileName)
+                val notifTitle = context.ctxStringResource(MR.strings.pref_telegram_cloud)
                 if (targetFile == null) {
-                    showNotification("Nuvem Telegram", "Erro ao criar arquivo: $chapterName", autoDismiss = true)
+                    showNotification(notifTitle, context.ctxStringResource(MR.strings.tg_cloud_notif_file_error, chapterName), autoDismiss = true)
                     return@withContext false
                 }
 
@@ -2307,12 +2310,12 @@ class TelegramCloudManager(
 
                 extractCoverFromChapter(targetFile, localSourceMangaDir)
                 DiskUtil.createNoMediaFile(localSourceMangaDir, context)
-                showNotification("Nuvem Telegram", "Capitulo $chapterName restaurado!", autoDismiss = true)
+                showNotification(notifTitle, context.ctxStringResource(MR.strings.tg_cloud_notif_chapter_restored, chapterName), autoDismiss = true)
                 success = true
                 true
             } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e) { "Erro ao restaurar capitulo $chapterName" }
-                showNotification("Nuvem Telegram", "Erro fatal ao restaurar: $chapterName", autoDismiss = true)
+                logcat(LogPriority.ERROR, e) { "Error restoring chapter $chapterName" }
+                showNotification(context.ctxStringResource(MR.strings.pref_telegram_cloud), context.ctxStringResource(MR.strings.tg_cloud_notif_restore_error, chapterName), autoDismiss = true)
                 false
             } finally {
                 if (!success) {
@@ -2897,7 +2900,7 @@ class TelegramCloudManager(
             if (clean.isBlank() || !clean.contains(':')) {
                 return@withContext BotValidationResult(
                     ok = false,
-                    error = "Formato de token inválido. Cole o token fornecido pelo @BotFather.",
+                    error = context.ctxStringResource(MR.strings.tg_cloud_invalid_token_format),
                 )
             }
             return@withContext try {

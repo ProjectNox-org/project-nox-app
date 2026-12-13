@@ -202,7 +202,7 @@ private fun LibraryRegularToolbar(
                             if (onClickOpenDuplicates != null) {
                                 add(
                                     AppBar.OverflowAction(
-                                        title = "Gerenciar duplicatas",
+                                        title = stringResource(MR.strings.action_manage_duplicates),
                                         onClick = onClickOpenDuplicates,
                                     ),
                                 )
@@ -330,7 +330,7 @@ private fun YokaiPillLibraryHeader(
                         )
                         if (onClickOpenDuplicates != null) {
                             DropdownMenuItem(
-                                text = { Text("Gerenciar duplicatas") },
+                                text = { Text(stringResource(MR.strings.action_manage_duplicates)) },
                                 onClick = {
                                     showExtraMenu = false
                                     onClickOpenDuplicates()

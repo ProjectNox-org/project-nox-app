@@ -1583,7 +1583,7 @@
     <string name="tg_cloud_diag_ok_toast">Telegram Cloud verified (SHA-256 OK)</string>
     <string name="tg_cloud_diag_fail_toast">Verification failed</string>
     <string name="tg_cloud_step_5_local_note">Local Source integration supports CBZ, ZIP, PDF, EPUB and image folders (temporary CBZ packaging without altering originals), deduplicates by SHA-256, and preserves local originals unless verified &lt;= 20 MB.</string>
-    <string name="action_search_for_source">Search for sources</string>
+    <string name="action_search_for_source">Buscar fuentes</string>
     <string name="pref_seekbar_position">Seekbar position</string>
     <string name="pref_seekbar_vertical_right">Vertical — right</string>
     <string name="pref_seekbar_horizontal_bottom">Horizontal — bottom</string>
@@ -1846,7 +1846,7 @@
     <string name="pref_sync_never">nunca</string>
     <string name="sync_complete">Sincronización completada</string>
     <string name="sync_failed">Error de sincronización</string>
-    <string name="feed">Feed</string>
+    <string name="feed">Novedades</string>
     <string name="feed_empty">No hay entradas recientes</string>
     <string name="feed_entries">%1$d recientes</string>
     <string name="pref_layout_style">Estilo de diseño</string>
@@ -2185,7 +2185,7 @@
     <string name="nox_tut_tgc_header">Guía de Nube Telegram</string>
     <string name="nox_tut_tgc_hero_title">Respaldo y Biblioteca en la Nube en 2 Pasos</string>
     <string name="nox_tut_tgc_hero_subtitle">Guarda capítulos originales, traducidos o ambos de forma segura en tu grupo o foro privado de Telegram.</string>
-    <string name="nox_tut_tgc_tip_title">Protección contra pérdida local (Issue #47)</string>
+    <string name="nox_tut_tgc_tip_title">Protección contra pérdida local</string>
     <string name="nox_tut_tgc_tip_body">Cuando la traducción automática y Nube Telegram están activas juntas, Nox espera a que termine la traducción antes de subir y nunca borra tus archivos locales sin confirmar su recuperación en Telegram.</string>
     <string name="nox_tut_tgc_step1_title">1. Crea tu Bot en segundos</string>
     <string name="nox_tut_tgc_step1_body">En el asistente de 2 pasos, toca Abrir @BotFather, genera tu bot con /newbot y pega el token. Nox valida el @usuario automáticamente.</string>
@@ -2257,4 +2257,30 @@
     <string name="api_mgr_region_label">Región (ej.: global, brazilsouth)</string>
     <string name="api_mgr_model_label">Modelo / Versión</string>
     <string name="api_mgr_key_default_label">Clave</string>
+    <string name="tg_wizard_step1_title">Paso 1 — Crea y verifica tu Bot</string>
+    <string name="tg_cloud_sample_filename">Capitulo_012_Version_Final.cbz</string>
+    <string name="action_manage_duplicates">Gestionar duplicados</string>
+    <string name="action_test">Probar</string>
+    <string name="action_testing">Probando…</string>
+    <string name="glossary_work_terms_title">Términos de la obra</string>
+    <string name="glossary_genre_picker_hint">Selecciona el formato y desmarca los géneros que no pertenezcan a esta obra:</string>
+    <string name="glossary_genre_auto_filtered">Categorías filtradas automáticamente por título, géneros y sinopsis:</string>
+    <string name="showcase_level_xp_line">Nivel %1$d</string>
+    <string name="showcase_ranking_active">Clasificación activa</string>
+    <string name="api_mgr_provider_prefix">Proveedor: %1$s</string>
+    <string name="api_mgr_primary_badge">★ %1$s (Principal)</string>
+    <string name="api_mgr_make_primary">Hacer principal</string>
+    <string name="api_mgr_remove_profile_cd">Eliminar perfil</string>
+    <string name="api_mgr_add_profile_title">Añadir nuevo perfil (principal o respaldo)</string>
+    <string name="api_mgr_profile_name_label">Nombre del perfil (ej.: Cuenta Free 1)</string>
+    <string name="api_mgr_api_key_required">Clave API</string>
+    <string name="api_mgr_api_key_optional">Clave API (opcional)</string>
+    <string name="discord_status_inactive">Inactivo</string>
+    <string name="discord_status_nsfw_shield">Protegido por el Escudo NSFW</string>
+    <string name="discord_status_active_as">Activo como %1$s</string>
+    <string name="discord_status_local_preview">Vista previa local — conecta tu cuenta para mostrar en Discord</string>
+    <string name="tg_cloud_notif_file_error">Error al crear archivo: %1$s</string>
+    <string name="tg_cloud_notif_chapter_restored">¡Capítulo %1$s restaurado!</string>
+    <string name="tg_cloud_notif_restore_error">Error al restaurar: %1$s</string>
+    <string name="tg_cloud_invalid_token_format">Formato de token no válido. Pega el token generado por @BotFather.</string>
 </resources>

@@ -648,7 +648,7 @@ private fun SmartWorkGlossaryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("🎯 Termos da Obra") },
+        title = { Text(stringResource(MR.strings.glossary_work_terms_title)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -656,9 +656,9 @@ private fun SmartWorkGlossaryDialog(
             ) {
                 Text(
                     text = if (initialRec.usedFallbackAll) {
-                        "Selecione o formato e desmarque os gêneros que não fazem parte desta obra:"
+                        stringResource(MR.strings.glossary_genre_picker_hint)
                     } else {
-                        "Categorias filtradas automaticamente pelo título, gêneros e sinopse desta obra:"
+                        stringResource(MR.strings.glossary_genre_auto_filtered)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

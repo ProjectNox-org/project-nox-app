@@ -177,14 +177,14 @@ fun NoxShowcaseCloudSection(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Nível ${s.level} · ${numberFmt.format(s.xp)} XP",
+                            text = "${stringResource(MR.strings.showcase_level_xp_line, s.level)} · ${numberFmt.format(s.xp)} XP",
                             color = goldColor,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val rankTxt = if (s.rankPosition > 0) "Ranking #${s.rankPosition}" else "Ranking Ativo"
+                        val rankTxt = if (s.rankPosition > 0) "Ranking #${s.rankPosition}" else stringResource(MR.strings.showcase_ranking_active)
                         Surface(
                             color = goldColor.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(8.dp),

@@ -1475,7 +1475,7 @@
     <string name="tg_cloud_diag_ok_toast">Telegram Cloud verified (SHA-256 OK)</string>
     <string name="tg_cloud_diag_fail_toast">Verification failed</string>
     <string name="tg_cloud_step_5_local_note">Local Source integration supports CBZ, ZIP, PDF, EPUB and image folders (temporary CBZ packaging without altering originals), deduplicates by SHA-256, and preserves local originals unless verified &lt;= 20 MB.</string>
-    <string name="action_search_for_source">Search for sources</string>
+    <string name="action_search_for_source">البحث عن مصادر</string>
     <string name="pref_seekbar_position">Seekbar position</string>
     <string name="pref_seekbar_vertical_right">Vertical — right</string>
     <string name="pref_seekbar_horizontal_bottom">Horizontal — bottom</string>
@@ -2177,7 +2177,7 @@
     <string name="nox_tut_tgc_header">دليل سحابة تيليجرام</string>
     <string name="nox_tut_tgc_hero_title">نسخ احتياطي ومكتبة سحابية في خطوتين</string>
     <string name="nox_tut_tgc_hero_subtitle">احفظ الفصول الأصلية أو المترجمة أو كليهما بأمان في مجموعتك أو منتداك الخاص على تيليجرام.</string>
-    <string name="nox_tut_tgc_tip_title">الحماية من الفقدان المحلي (Issue #47)</string>
+    <string name="nox_tut_tgc_tip_title">حماية البيانات المحلية</string>
     <string name="nox_tut_tgc_tip_body">عند تفعيل الترجمة التلقائية وسحابة تيليجرام معًا، ينتظر Nox انتهاء الترجمة قبل الرفع ولا يحذف الملفات المحلية أبدًا قبل تأكيد إمكانية استردادها في تيليجرام.</string>
     <string name="nox_tut_tgc_step1_title">1. أنشئ البوت في ثوانٍ</string>
     <string name="nox_tut_tgc_step1_body">في معالج الخطوتين، اضغط على فتح @BotFather وأنشئ البوت عبر /newbot ثم الصق الرمز. يتحقق Nox من المعرّف تلقائيًا.</string>
@@ -2249,4 +2249,30 @@
     <string name="api_mgr_region_label">المنطقة (مثال: global، brazilsouth)</string>
     <string name="api_mgr_model_label">النموذج / الإصدار</string>
     <string name="api_mgr_key_default_label">مفتاح</string>
+    <string name="tg_wizard_step1_title">الخطوة 1 — إنشاء البوت والتحقق منه</string>
+    <string name="tg_cloud_sample_filename">Chapter_012_Final.cbz</string>
+    <string name="action_manage_duplicates">إدارة التكرارات</string>
+    <string name="action_test">اختبار</string>
+    <string name="action_testing">جارٍ الاختبار…</string>
+    <string name="glossary_work_terms_title">مصطلحات العمل</string>
+    <string name="glossary_genre_picker_hint">اختر التنسيق وألغِ تحديد الأنواع التي لا تنطبق على هذا العمل:</string>
+    <string name="glossary_genre_auto_filtered">تمت تصفية الفئات تلقائيًا حسب العنوان والأنواع والملخص:</string>
+    <string name="showcase_level_xp_line">المستوى %1$d</string>
+    <string name="showcase_ranking_active">التصنيف نشط</string>
+    <string name="api_mgr_provider_prefix">المزود: %1$s</string>
+    <string name="api_mgr_primary_badge">★ %1$s (أساسي)</string>
+    <string name="api_mgr_make_primary">تعيين كأساسي</string>
+    <string name="api_mgr_remove_profile_cd">إزالة الملف الشخصي</string>
+    <string name="api_mgr_add_profile_title">إضافة ملف شخصي جديد (أساسي أو احتياطي)</string>
+    <string name="api_mgr_profile_name_label">اسم الملف الشخصي (مثال: حساب مجاني 1)</string>
+    <string name="api_mgr_api_key_required">مفتاح API</string>
+    <string name="api_mgr_api_key_optional">مفتاح API (اختياري)</string>
+    <string name="discord_status_inactive">غير نشط</string>
+    <string name="discord_status_nsfw_shield">محمي بدرع NSFW</string>
+    <string name="discord_status_active_as">نشط باسم %1$s</string>
+    <string name="discord_status_local_preview">معاينة محلية — اربط حسابك للعرض على Discord</string>
+    <string name="tg_cloud_notif_file_error">خطأ في إنشاء الملف: %1$s</string>
+    <string name="tg_cloud_notif_chapter_restored">تمت استعادة الفصل %1$s!</string>
+    <string name="tg_cloud_notif_restore_error">فشلت استعادة: %1$s</string>
+    <string name="tg_cloud_invalid_token_format">تنسيق الرمز غير صالح. الصق الرمز الذي أنشأه @BotFather.</string>
 </resources>

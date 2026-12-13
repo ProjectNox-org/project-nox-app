@@ -151,7 +151,7 @@ fun YokaiOverflowDialog(
                 if (onClickDuplicates != null) {
                     OverflowActionRow(
                         icon = Icons.Outlined.ContentCopy,
-                        title = "Gerenciar duplicatas",
+                        title = stringResource(MR.strings.action_manage_duplicates),
                         onClick = {
                             onDismissRequest()
                             onClickDuplicates()

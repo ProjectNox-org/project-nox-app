@@ -971,7 +971,7 @@
     <string name="pref_custom_gif_selected">Custom GIF active</string>
     <string name="pref_custom_gif_clear">Remove custom GIF</string>
     <string name="pref_custom_gif_invalid">Invalid or oversized GIF (max 16 MB)</string>
-    <string name="showcase_summary">Personalize profile, XP, achievements and export PNG</string>
+    <string name="showcase_summary">自訂個人主頁、經驗值、成就並匯出 PNG</string>
     <string name="showcase_default_name">Nox Reader</string>
     <string name="showcase_default_bio">Exploring mangas, animes and novels on Project Nox.</string>
     <string name="showcase_edit_profile">Edit profile</string>
@@ -1484,7 +1484,7 @@
     <string name="tg_cloud_diag_ok_toast">Telegram Cloud verified (SHA-256 OK)</string>
     <string name="tg_cloud_diag_fail_toast">Verification failed</string>
     <string name="tg_cloud_step_5_local_note">Local Source integration supports CBZ, ZIP, PDF, EPUB and image folders (temporary CBZ packaging without altering originals), deduplicates by SHA-256, and preserves local originals unless verified &lt;= 20 MB.</string>
-    <string name="action_search_for_source">Search for sources</string>
+    <string name="action_search_for_source">搜尋圖源</string>
     <string name="pref_seekbar_position">Seekbar position</string>
     <string name="pref_seekbar_vertical_right">Vertical — right</string>
     <string name="pref_seekbar_horizontal_bottom">Horizontal — bottom</string>
@@ -2175,7 +2175,7 @@
     <string name="nox_tut_tgc_header">Telegram 雲端指南</string>
     <string name="nox_tut_tgc_hero_title">兩步開啟雲端備份與藏書庫</string>
     <string name="nox_tut_tgc_hero_subtitle">將原始章節、譯文章節或兩者安全儲存在您的私人 Telegram 群組或論壇中。</string>
-    <string name="nox_tut_tgc_tip_title">防止本機檔案誤刪保護（Issue #47）</string>
+    <string name="nox_tut_tgc_tip_title">防止本機檔案誤刪保護</string>
     <string name="nox_tut_tgc_tip_body">同時啟用自動翻譯與 Telegram 雲端時，Nox 會等待翻譯完成後再上傳，並在確認 Telegram 可還原之前絕不刪除本機檔案。</string>
     <string name="nox_tut_tgc_step1_title">1. 幾秒內建立您的 Bot</string>
     <string name="nox_tut_tgc_step1_body">在 2 步精靈中點擊開啟 @BotFather，使用 /newbot 建立機器人並貼上權杖，Nox 會自動驗證 @使用者名稱。</string>
@@ -2247,4 +2247,30 @@
     <string name="api_mgr_region_label">區域（例如：global、brazilsouth）</string>
     <string name="api_mgr_model_label">模型 / 版本</string>
     <string name="api_mgr_key_default_label">金鑰</string>
+    <string name="tg_wizard_step1_title">第 1 步 — 建立並驗證你的機器人</string>
+    <string name="tg_cloud_sample_filename">Chapter_012_Final.cbz</string>
+    <string name="action_manage_duplicates">管理重複項目</string>
+    <string name="action_test">測試</string>
+    <string name="action_testing">測試中…</string>
+    <string name="glossary_work_terms_title">作品術語表</string>
+    <string name="glossary_genre_picker_hint">選擇作品類型並取消勾選不適用於本作品的題材：</string>
+    <string name="glossary_genre_auto_filtered">已根據標題、題材與簡介自動篩選類別：</string>
+    <string name="showcase_level_xp_line">等級 %1$d</string>
+    <string name="showcase_ranking_active">排行已啟用</string>
+    <string name="api_mgr_provider_prefix">服務商：%1$s</string>
+    <string name="api_mgr_primary_badge">★ %1$s (主力)</string>
+    <string name="api_mgr_make_primary">設為主要</string>
+    <string name="api_mgr_remove_profile_cd">移除設定</string>
+    <string name="api_mgr_add_profile_title">新增設定（主要或備用）</string>
+    <string name="api_mgr_profile_name_label">設定名稱（例如：免費帳號 1）</string>
+    <string name="api_mgr_api_key_required">API 金鑰</string>
+    <string name="api_mgr_api_key_optional">API 金鑰（選填）</string>
+    <string name="discord_status_inactive">未啟用</string>
+    <string name="discord_status_nsfw_shield">受 NSFW 隱私護盾保護</string>
+    <string name="discord_status_active_as">已以 %1$s 身分啟用</string>
+    <string name="discord_status_local_preview">本機預覽 — 連結帳號即可在 Discord 上顯示</string>
+    <string name="tg_cloud_notif_file_error">建立檔案發生錯誤：%1$s</string>
+    <string name="tg_cloud_notif_chapter_restored">章節 %1$s 已還原！</string>
+    <string name="tg_cloud_notif_restore_error">還原失敗：%1$s</string>
+    <string name="tg_cloud_invalid_token_format">Token 格式無效，請貼上由 @BotFather 產生的 Token。</string>
 </resources>

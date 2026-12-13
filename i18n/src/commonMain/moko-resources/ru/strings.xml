@@ -985,7 +985,7 @@
     <string name="pref_custom_gif_selected">Custom GIF active</string>
     <string name="pref_custom_gif_clear">Remove custom GIF</string>
     <string name="pref_custom_gif_invalid">Invalid or oversized GIF (max 16 MB)</string>
-    <string name="showcase_summary">Personalize profile, XP, achievements and export PNG</string>
+    <string name="showcase_summary">Настройка профиля, опыта, достижений и экспорт PNG</string>
     <string name="showcase_default_name">Nox Reader</string>
     <string name="showcase_default_bio">Exploring mangas, animes and novels on Project Nox.</string>
     <string name="showcase_edit_profile">Edit profile</string>
@@ -1145,7 +1145,7 @@
     <string name="pref_animations_paused_system">Animations paused by Battery Saver or system settings</string>
     <string name="pref_animations_paused_profile">Animations disabled by active Performance Profile</string>
     <string name="pref_telegram">Telegram</string>
-    <string name="pref_telegram_summary">Cloud storage and channel integration</string>
+    <string name="pref_telegram_summary">Облачное хранилище и интеграция с каналами</string>
     <string name="pref_telegram_cloud_summary">Back up and restore your library chapters using your own Telegram Bot</string>
     <string name="tg_view_tutorial">View tutorial</string>
     <string name="tg_cloud_tutorial_banner_title">New to Telegram Cloud?</string>
@@ -1498,7 +1498,7 @@
     <string name="tg_cloud_diag_ok_toast">Telegram Cloud verified (SHA-256 OK)</string>
     <string name="tg_cloud_diag_fail_toast">Verification failed</string>
     <string name="tg_cloud_step_5_local_note">Local Source integration supports CBZ, ZIP, PDF, EPUB and image folders (temporary CBZ packaging without altering originals), deduplicates by SHA-256, and preserves local originals unless verified &lt;= 20 MB.</string>
-    <string name="action_search_for_source">Search for sources</string>
+    <string name="action_search_for_source">Поиск источников</string>
     <string name="pref_seekbar_position">Seekbar position</string>
     <string name="pref_seekbar_vertical_right">Vertical — right</string>
     <string name="pref_seekbar_horizontal_bottom">Horizontal — bottom</string>
@@ -2183,7 +2183,7 @@
     <string name="nox_tut_tgc_header">Руководство по Telegram-облаку</string>
     <string name="nox_tut_tgc_hero_title">Облачный бэкап и архив за 2 шага</string>
     <string name="nox_tut_tgc_hero_subtitle">Надёжно храните оригинальные, переведённые или оба варианта глав в вашей приватной группе или форуме Telegram.</string>
-    <string name="nox_tut_tgc_tip_title">Защита от локальной потери (Issue #47)</string>
+    <string name="nox_tut_tgc_tip_title">Защита от локальной потери</string>
     <string name="nox_tut_tgc_tip_body">При одновременной работе автоперевода и Telegram-облака Nox дожидается завершения перевода перед отправкой и не удаляет локальные файлы до подтверждения их доступности в Telegram.</string>
     <string name="nox_tut_tgc_step1_title">1. Создайте бота за секунды</string>
     <string name="nox_tut_tgc_step1_body">В двухшаговом мастере нажмите Открыть @BotFather, создайте бота командой /newbot и вставьте токен. Nox автоматически проверит @username.</string>
@@ -2255,4 +2255,30 @@
     <string name="api_mgr_region_label">Регион (напр.: global, europe)</string>
     <string name="api_mgr_model_label">Модель / Версия</string>
     <string name="api_mgr_key_default_label">Ключ</string>
+    <string name="tg_wizard_step1_title">Шаг 1 — Создайте и проверьте бота</string>
+    <string name="tg_cloud_sample_filename">Glava_012_Final.cbz</string>
+    <string name="action_manage_duplicates">Управление дубликатами</string>
+    <string name="action_test">Тест</string>
+    <string name="action_testing">Проверка…</string>
+    <string name="glossary_work_terms_title">Термины произведения</string>
+    <string name="glossary_genre_picker_hint">Выберите формат и снимите отметки с жанров, не относящихся к этому произведению:</string>
+    <string name="glossary_genre_auto_filtered">Категории автоматически отфильтрованы по названию, жанрам и описанию:</string>
+    <string name="showcase_level_xp_line">Уровень %1$d</string>
+    <string name="showcase_ranking_active">Рейтинг активен</string>
+    <string name="api_mgr_provider_prefix">Провайдер: %1$s</string>
+    <string name="api_mgr_primary_badge">★ %1$s (Основной)</string>
+    <string name="api_mgr_make_primary">Сделать основным</string>
+    <string name="api_mgr_remove_profile_cd">Удалить профиль</string>
+    <string name="api_mgr_add_profile_title">Добавить новый профиль (основной или резервный)</string>
+    <string name="api_mgr_profile_name_label">Имя профиля (напр.: Бесплатный 1)</string>
+    <string name="api_mgr_api_key_required">API-ключ</string>
+    <string name="api_mgr_api_key_optional">API-ключ (необязательно)</string>
+    <string name="discord_status_inactive">Неактивно</string>
+    <string name="discord_status_nsfw_shield">Защищено фильтром NSFW</string>
+    <string name="discord_status_active_as">Активно как %1$s</string>
+    <string name="discord_status_local_preview">Локальный предпросмотр — подключите аккаунт для показа в Discord</string>
+    <string name="tg_cloud_notif_file_error">Ошибка создания файла: %1$s</string>
+    <string name="tg_cloud_notif_chapter_restored">Глава %1$s восстановлена!</string>
+    <string name="tg_cloud_notif_restore_error">Ошибка восстановления: %1$s</string>
+    <string name="tg_cloud_invalid_token_format">Неверный формат токена. Вставьте токен от @BotFather.</string>
 </resources>

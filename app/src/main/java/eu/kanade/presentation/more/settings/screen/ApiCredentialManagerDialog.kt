@@ -117,7 +117,7 @@ fun ApiCredentialManagerDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Provedor: ${selectedGuide.title}",
+                    text = stringResource(MR.strings.api_mgr_provider_prefix, selectedGuide.title),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -172,7 +172,11 @@ fun ApiCredentialManagerDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = if (profile.isPrimary) "★ ${profile.label} (Principal)" else profile.label,
+                                        text = if (profile.isPrimary) {
+                                            stringResource(MR.strings.api_mgr_primary_badge, profile.label)
+                                        } else {
+                                            profile.label
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                     Text(
@@ -185,7 +189,7 @@ fun ApiCredentialManagerDialog(
                                     if (!profile.isPrimary) {
                                         TextButton(
                                             onClick = { profiles = ApiCredentialsStore.setPrimary(preferences, profile.id) },
-                                        ) { Text("Tornar principal") }
+                                        ) { Text(stringResource(MR.strings.api_mgr_make_primary)) }
                                     }
                                     TextButton(
                                         enabled = testingId == null,
@@ -197,12 +201,19 @@ fun ApiCredentialManagerDialog(
                                             }
                                         },
                                     ) {
-                                        Text(if (testingId == profile.id) "Testando..." else "Testar")
+                                        Text(
+                                            stringResource(
+                                                if (testingId == profile.id) MR.strings.action_testing else MR.strings.action_test,
+                                            ),
+                                        )
                                     }
                                     IconButton(
                                         onClick = { profiles = ApiCredentialsStore.delete(preferences, profile.id) },
                                     ) {
-                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remover perfil")
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = stringResource(MR.strings.api_mgr_remove_profile_cd),
+                                        )
                                     }
                                 }
                             }
@@ -236,21 +247,27 @@ fun ApiCredentialManagerDialog(
 
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Adicionar novo perfil (principal ou fallback)",
+                    text = stringResource(MR.strings.api_mgr_add_profile_title),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
-                    label = { Text("Nome do perfil (ex: Conta Free 1)") },
+                    label = { Text(stringResource(MR.strings.api_mgr_profile_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text(if (selectedGuide.requiresApiKey) "API Key" else "API Key (opcional)") },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (selectedGuide.requiresApiKey) MR.strings.api_mgr_api_key_required else MR.strings.api_mgr_api_key_optional,
+                            ),
+                        )
+                    },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),

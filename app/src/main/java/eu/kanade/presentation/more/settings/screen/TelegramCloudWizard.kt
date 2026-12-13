@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.telegram.BotValidationResult
@@ -206,24 +208,29 @@ internal fun TelegramCloudAssistantCard(
             }
 
             // Adaptive 2-column action grid with single highlighted CTA based on setup state (N03).
+            val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             val renderSetupButton: @Composable (Modifier) -> Unit = { mod ->
                 if (!isVerified) {
-                    Button(onClick = { showWizard = true }, modifier = mod) {
+                    Button(onClick = { showWizard = true }, modifier = mod, contentPadding = actionPadding) {
                         Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             stringResource(MR.strings.tg_cloud_assistant_configure_2steps),
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 } else {
-                    OutlinedButton(onClick = { showWizard = true }, modifier = mod) {
+                    OutlinedButton(onClick = { showWizard = true }, modifier = mod, contentPadding = actionPadding) {
                         Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             stringResource(MR.strings.tg_cloud_assistant_configure_2steps),
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -248,7 +255,7 @@ internal fun TelegramCloudAssistantCard(
                     }
                 }
                 if (isVerified && isForum) {
-                    Button(enabled = !discoveringTopics, onClick = onDiscover, modifier = mod) {
+                    Button(enabled = !discoveringTopics, onClick = onDiscover, modifier = mod, contentPadding = actionPadding) {
                         if (discoveringTopics) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
@@ -257,12 +264,14 @@ internal fun TelegramCloudAssistantCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             stringResource(MR.strings.tg_cloud_discover_topics),
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 } else {
-                    OutlinedButton(enabled = !discoveringTopics, onClick = onDiscover, modifier = mod) {
+                    OutlinedButton(enabled = !discoveringTopics, onClick = onDiscover, modifier = mod, contentPadding = actionPadding) {
                         if (discoveringTopics) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
@@ -271,7 +280,9 @@ internal fun TelegramCloudAssistantCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             stringResource(MR.strings.tg_cloud_discover_topics),
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -290,7 +301,7 @@ internal fun TelegramCloudAssistantCard(
                     }
                 }
                 if (isVerified && !isForum) {
-                    Button(enabled = !runningQuickCheck, onClick = onTest, modifier = mod) {
+                    Button(enabled = !runningQuickCheck, onClick = onTest, modifier = mod, contentPadding = actionPadding) {
                         if (runningQuickCheck) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
@@ -299,12 +310,14 @@ internal fun TelegramCloudAssistantCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             stringResource(MR.strings.tg_cloud_test_readonly),
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 } else {
-                    OutlinedButton(enabled = !runningQuickCheck, onClick = onTest, modifier = mod) {
+                    OutlinedButton(enabled = !runningQuickCheck, onClick = onTest, modifier = mod, contentPadding = actionPadding) {
                         if (runningQuickCheck) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
@@ -313,19 +326,23 @@ internal fun TelegramCloudAssistantCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             stringResource(MR.strings.tg_cloud_test_readonly),
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
             val renderHistoryButton: @Composable (Modifier) -> Unit = { mod ->
-                OutlinedButton(onClick = { showHistory = true }, modifier = mod) {
+                OutlinedButton(onClick = { showHistory = true }, modifier = mod, contentPadding = actionPadding) {
                     Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         "${stringResource(MR.strings.tg_cloud_history_button)} (${history.size})",
-                        maxLines = 1,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -433,7 +450,7 @@ private fun TelegramCloudGuidedWizardDialog(
                 when (step) {
                     0 -> {
                         Text(
-                            text = "Passo 1 — Crie e valide seu Bot",
+                            text = stringResource(MR.strings.tg_wizard_step1_title),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )

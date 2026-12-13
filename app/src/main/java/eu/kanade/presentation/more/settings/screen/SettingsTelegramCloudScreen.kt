@@ -58,15 +58,16 @@ object SettingsTelegramCloudScreen : SearchableSettings {
         val topicCount = remember(topicsRaw) {
             TelegramCloudDestination.loadKnownTopics(preferences).size
         }
-        val previewFilename = remember(namingModeRaw, namingTemplate) {
+        val sampleChapterName = stringResource(MR.strings.tg_cloud_sample_filename)
+        val previewFilename = remember(namingModeRaw, namingTemplate, sampleChapterName) {
             TelegramUploadNaming.buildCleanFilename(
                 mode = TelegramUploadNamingMode.fromPref(namingModeRaw),
                 customTemplate = namingTemplate,
-                originalName = "Capitulo_012_Versao_Final.cbz",
+                originalName = sampleChapterName,
                 mangaTitle = "Solo Leveling: Arise",
-                chapterName = "Capítulo 12",
+                chapterName = "12",
                 volume = "Vol. 02",
-                lang = "pt-BR",
+                lang = "en",
                 fallbackExtension = "cbz",
             )
         }

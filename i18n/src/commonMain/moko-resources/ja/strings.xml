@@ -1491,7 +1491,7 @@
     <string name="tg_cloud_diag_ok_toast">Telegram Cloud verified (SHA-256 OK)</string>
     <string name="tg_cloud_diag_fail_toast">Verification failed</string>
     <string name="tg_cloud_step_5_local_note">Local Source integration supports CBZ, ZIP, PDF, EPUB and image folders (temporary CBZ packaging without altering originals), deduplicates by SHA-256, and preserves local originals unless verified &lt;= 20 MB.</string>
-    <string name="action_search_for_source">Search for sources</string>
+    <string name="action_search_for_source">ソースを検索</string>
     <string name="pref_seekbar_position">Seekbar position</string>
     <string name="pref_seekbar_vertical_right">Vertical — right</string>
     <string name="pref_seekbar_horizontal_bottom">Horizontal — bottom</string>
@@ -2176,7 +2176,7 @@
     <string name="nox_tut_tgc_header">Telegram クラウドガイド</string>
     <string name="nox_tut_tgc_hero_title">2ステップでクラウドバックアップ＆蔵書管理</string>
     <string name="nox_tut_tgc_hero_subtitle">原作・翻訳済み・両方のチャプターを専用のプライベートTelegramグループやフォーラムに安全に保管できます。</string>
-    <string name="nox_tut_tgc_tip_title">ローカルデータ保護（Issue #47）</string>
+    <string name="nox_tut_tgc_tip_title">ローカルデータ保護</string>
     <string name="nox_tut_tgc_tip_body">自動翻訳とTelegramクラウドを併用時、Noxは翻訳完了を待ってからアップロードし、Telegram上での復元可能性を確認するまでローカルファイルを削除しません。</string>
     <string name="nox_tut_tgc_step1_title">1. 数秒で Bot を作成</string>
     <string name="nox_tut_tgc_step1_body">2ステップウィザードで「@BotFather を開く」をタップし、/newbot で作成したトークンを貼り付けると Nox が @ユーザー名を自動検証します。</string>
@@ -2248,4 +2248,30 @@
     <string name="api_mgr_region_label">リージョン (例: global, japaneast)</string>
     <string name="api_mgr_model_label">モデル / バージョン</string>
     <string name="api_mgr_key_default_label">キー</string>
+    <string name="tg_wizard_step1_title">ステップ1 — Bot の作成と検証</string>
+    <string name="tg_cloud_sample_filename">Chapter_012_Final.cbz</string>
+    <string name="action_manage_duplicates">重複を管理</string>
+    <string name="action_test">テスト</string>
+    <string name="action_testing">テスト中…</string>
+    <string name="glossary_work_terms_title">作品用語集</string>
+    <string name="glossary_genre_picker_hint">形式を選択し、この作品に該当しないジャンルのチェックを外してください：</string>
+    <string name="glossary_genre_auto_filtered">タイトル・ジャンル・あらすじから自動的に絞り込まれたカテゴリ：</string>
+    <string name="showcase_level_xp_line">レベル %1$d</string>
+    <string name="showcase_ranking_active">ランキング有効</string>
+    <string name="api_mgr_provider_prefix">プロバイダー: %1$s</string>
+    <string name="api_mgr_primary_badge">★ %1$s (メイン)</string>
+    <string name="api_mgr_make_primary">メインに設定</string>
+    <string name="api_mgr_remove_profile_cd">プロファイルを削除</string>
+    <string name="api_mgr_add_profile_title">新しいプロファイルを追加（メインまたは予備）</string>
+    <string name="api_mgr_profile_name_label">プロファイル名（例：無料アカウント 1）</string>
+    <string name="api_mgr_api_key_required">API キー</string>
+    <string name="api_mgr_api_key_optional">API キー（任意）</string>
+    <string name="discord_status_inactive">無効</string>
+    <string name="discord_status_nsfw_shield">NSFWシールドで保護中</string>
+    <string name="discord_status_active_as">%1$s として有効</string>
+    <string name="discord_status_local_preview">ローカルプレビュー — アカウントを接続すると Discord に表示されます</string>
+    <string name="tg_cloud_notif_file_error">ファイル作成エラー: %1$s</string>
+    <string name="tg_cloud_notif_chapter_restored">第 %1$s 話を復元しました！</string>
+    <string name="tg_cloud_notif_restore_error">復元エラー: %1$s</string>
+    <string name="tg_cloud_invalid_token_format">トークンの形式が無効です。@BotFather が発行したトークンを貼り付けてください。</string>
 </resources>

@@ -65,13 +65,14 @@ internal fun AppLayoutStylePreferenceWidget(
                         Column(
                             modifier = Modifier
                                 .width(114.dp)
-                                .padding(top = 8.dp),
+                                .padding(top = 8.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = { onItemClick(layoutStyle) }),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             LayoutStylePreviewCard(
                                 style = layoutStyle,
                                 selected = selected,
-                                onClick = { onItemClick(layoutStyle) },
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
@@ -122,7 +123,6 @@ internal fun AppLayoutStylePreferenceWidget(
 private fun LayoutStylePreviewCard(
     style: AppLayoutStyle,
     selected: Boolean,
-    onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -136,7 +136,6 @@ private fun LayoutStylePreviewCard(
             .padding(4.dp)
             .clip(RoundedCornerShape(13.dp))
             .background(MaterialTheme.colorScheme.background)
-            .clickable(onClick = onClick)
             .padding(6.dp),
     ) {
         // Top header preview differs per layout
