@@ -201,7 +201,19 @@ class SyncChapterProgressWithTrack(
             val recognizedSorted = chapters
                 .filter { it.isRecognizedNumber }
                 .sortedBy { it.chapterNumber }
-            return recognizedSorted.takeWhile { it.read }.lastOrNull()?.chapterNumber ?: 0.0
+            if (recognizedSorted.isEmpty()) return 0.0
+            val firstReadIdx = recognizedSorted.indexOfFirst { it.read }
+            if (firstReadIdx < 0) return 0.0
+            val continuousBlock = recognizedSorted.drop(firstReadIdx).takeWhile { it.read }
+            if (firstReadIdx > 0) {
+                val firstReadNumber = recognizedSorted[firstReadIdx].chapterNumber
+                // Allow leading unread prologue / Ch. 0 / Ch. 0.5 / Ch. 1 before a real multi-chapter
+                // reading run, while rejecting isolated late-chapter marks (e.g. Ch. 500 only).
+                if (firstReadNumber > 2.0 || continuousBlock.size < 2) {
+                    return 0.0
+                }
+            }
+            return continuousBlock.lastOrNull()?.chapterNumber ?: 0.0
         }
     }
 }

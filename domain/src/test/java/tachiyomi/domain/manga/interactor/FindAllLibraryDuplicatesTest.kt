@@ -82,6 +82,26 @@ class FindAllLibraryDuplicatesTest {
         groups.flatMap { it.entries }.none { it.manga.id == 5L || it.manga.id == 8L } shouldBe true
     }
 
+    @Test
+    fun `isolates duplicate clusters strictly within MANGA ANIME and NOVEL when titles match`() = runTest {
+        val lib = listOf(
+            libManga(10L, 100L, "O Mestre Espadachim Criado Pelas Estrelas", 80L),
+            libManga(11L, 101L, "O Mestre Espadachim Criado Pelas Estrelas [PT-BR]", 75L),
+            libManga(12L, 300L, "O Mestre Espadachim Criado Pelas Estrelas", 120L),
+        )
+        val getLib = mockk<GetLibraryManga> { coEvery { await() } returns lib }
+        val getTracks = mockk<GetTracksPerManga> { every { subscribe() } returns flowOf(emptyMap()) }
+        val mediaResolver = mockk<MediaTypeResolver> {
+            coEvery { contentTypeOf(100L, 10L) } returns ContentType.MANGA
+            coEvery { contentTypeOf(101L, 11L) } returns ContentType.MANGA
+            coEvery { contentTypeOf(300L, 12L) } returns ContentType.NOVEL
+        }
+        val groups = FindAllLibraryDuplicates(getLib, getTracks, mediaResolver).await()
+        groups shouldHaveSize 1
+        groups.single().mediaType shouldBe ContentType.MANGA
+        groups.single().entries.map { it.manga.id }.toSet() shouldBe setOf(10L, 11L)
+    }
+
     private fun libManga(id: Long, source: Long, title: String, totalChapters: Long): LibraryManga {
         val m = Manga.create().copy(id = id, source = source, title = title, favorite = true)
         return LibraryManga(

@@ -223,6 +223,28 @@ class DiscordNsfwAndIdentityTest {
         assertEquals("Project Nox • Mangá", minGw.details)
         assertEquals("No universo Nox", minGw.state)
     }
+
+    @Test
+    fun `explicit HIDE_COMPLETELY overrides legacy hideNsfw=false and accented categories match`() {
+        val prefs = mutablePrefs().apply {
+            hideNsfw().set(false)
+            nsfwProtectionMode().set(DiscordNsfwProtectionMode.HIDE_COMPLETELY.name)
+        }
+        assertEquals(
+            DiscordNsfwProtectionMode.HIDE_COMPLETELY,
+            DiscordNsfwClassifier.resolveProtectionMode(prefs),
+        )
+        assertTrue(
+            DiscordNsfwClassifier.classify(
+                DiscordContentMetadata(title = "Obra", genres = listOf("Erótico")),
+            ).isNsfw,
+        )
+        assertTrue(
+            DiscordNsfwClassifier.classify(
+                DiscordContentMetadata(title = "Obra", categoryNames = listOf("Conteúdo +18")),
+            ).isNsfw,
+        )
+    }
 }
 
 private class InMemoryDiscordTestStore : PreferenceStore {

@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.discord
 
 import org.json.JSONObject
 import tachiyomi.domain.discord.DiscordPreferences
+import java.text.Normalizer
 import java.util.Locale
 
 data class DiscordContentMetadata(
@@ -64,21 +65,26 @@ object DiscordNsfwClassifier {
         "hentai",
         "smut",
         "erotica",
+        "erotico",
         "erotic",
         "pornographic",
         "pornography",
         "porn",
+        "porno",
         "adult",
         "adulto",
         "conteúdo adulto",
         "conteudo adulto",
         "conteúdo sexual",
         "conteudo sexual",
+        "conteúdo +18",
+        "conteudo +18",
         "18+",
         "+18",
         "r18",
         "r-18",
         "explicit",
+        "explicito",
         "ecchi",
         "mature",
         "borderline h",
@@ -110,6 +116,8 @@ object DiscordNsfwClassifier {
         "ecchi",
         "smut",
         "erotica",
+        "erotico",
+        "porno",
     )
 
     private val ADULT_SOURCE_EXACT_TOKENS = setOf(
@@ -143,13 +151,19 @@ object DiscordNsfwClassifier {
     )
 
     private val WORD_SPLIT = Regex("""[^a-z0-9+]+""")
+    private val COMBINING_MARKS = Regex("""\p{Mn}+""")
+
+    private fun stripAccents(value: String): String =
+        Normalizer.normalize(value, Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
 
     fun resolveProtectionMode(preferences: DiscordPreferences): DiscordNsfwProtectionMode {
         val legacyHide = preferences.hideNsfw().get()
-        val rawMode = preferences.nsfwProtectionMode().get()
+        val modePref = preferences.nsfwProtectionMode()
+        val rawMode = modePref.get()
         val parsed = DiscordNsfwProtectionMode.fromPref(rawMode, legacyHide)
-        // If legacy `hideNsfw` toggle was explicitly disabled while mode still held default, honor OFF.
-        return if (!legacyHide && rawMode == DiscordNsfwProtectionMode.HIDE_COMPLETELY.name) {
+        // Only fall back to legacy `hideNsfw` when `nsfwProtectionMode` was never explicitly chosen;
+        // an explicit `HIDE_COMPLETELY` selection must never be silently downgraded to `OFF`.
+        return if (!modePref.isSet() && !legacyHide) {
             DiscordNsfwProtectionMode.OFF
         } else {
             parsed
@@ -218,27 +232,36 @@ object DiscordNsfwClassifier {
         }
 
         metadata.genres.forEach { genre ->
-            val norm = genre.trim().lowercase(Locale.ROOT)
-            if (norm.isNotEmpty() && (norm in ADULT_GENRE_TOKENS || ADULT_GENRE_TOKENS.any { tok ->
-                    tok.length >= 4 && Regex("""\b${Regex.escape(tok)}\b""").containsMatchIn(norm)
-                })
+            val normRaw = genre.trim().lowercase(Locale.ROOT)
+            val normAscii = stripAccents(normRaw)
+            if (normRaw.isNotEmpty() && (
+                    normRaw in ADULT_GENRE_TOKENS ||
+                        normAscii in ADULT_GENRE_TOKENS ||
+                        ADULT_GENRE_TOKENS.any { tok ->
+                            tok.length >= 4 && Regex("""\b${Regex.escape(tok)}\b""").containsMatchIn(normAscii)
+                        }
+                    )
             ) {
-                reasons += "genre:$norm"
-                score = maxOf(score, if (norm == "ecchi" || norm == "mature") 0.85f else 0.96f)
+                reasons += "genre:$normRaw"
+                score = maxOf(score, if (normAscii == "ecchi" || normAscii == "mature") 0.85f else 0.96f)
             }
         }
 
         metadata.categoryNames.forEach { cat ->
-            val norm = cat.trim().lowercase(Locale.ROOT)
-            if (norm.isNotEmpty() && (norm in ADULT_CATEGORY_TOKENS ||
-                    norm.split(WORD_SPLIT).any { it in ADULT_CATEGORY_TOKENS })
+            val normRaw = cat.trim().lowercase(Locale.ROOT)
+            val normAscii = stripAccents(normRaw)
+            if (normRaw.isNotEmpty() && (
+                    normRaw in ADULT_CATEGORY_TOKENS ||
+                        normAscii in ADULT_CATEGORY_TOKENS ||
+                        normAscii.split(WORD_SPLIT).any { it in ADULT_CATEGORY_TOKENS }
+                    )
             ) {
-                reasons += "category:$norm"
+                reasons += "category:$normRaw"
                 score = maxOf(score, 0.92f)
             }
         }
 
-        val cleanSource = metadata.sourceName.orEmpty().trim().lowercase(Locale.ROOT)
+        val cleanSource = stripAccents(metadata.sourceName.orEmpty().trim().lowercase(Locale.ROOT))
         if (cleanSource.isNotEmpty()) {
             val sourceTokens = cleanSource.split(WORD_SPLIT).filter { it.isNotEmpty() }
             val matchedToken = sourceTokens.firstOrNull { it in ADULT_SOURCE_EXACT_TOKENS }

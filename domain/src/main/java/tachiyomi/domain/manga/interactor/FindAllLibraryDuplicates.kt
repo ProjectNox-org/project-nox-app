@@ -82,10 +82,14 @@ class FindAllLibraryDuplicates(
         val byTracker = LinkedHashMap<Pair<Long, Long>, MutableList<Int>>()
 
         items.forEachIndexed { idx, entry ->
-            val norm = TitleNormalizer.normalizeForDuplicate(entry.manga.title)
-            if (norm.length >= 2) {
-                byNormTitle.getOrPut(norm) { mutableListOf() }.add(idx)
-            }
+            val candidateTitles = linkedSetOf(entry.manga.title, entry.manga.ogTitle)
+            candidateTitles
+                .map { TitleNormalizer.normalizeForDuplicate(it) }
+                .filter { it.length >= 2 }
+                .distinct()
+                .forEach { norm ->
+                    byNormTitle.getOrPut(norm) { mutableListOf() }.add(idx)
+                }
             tracksByManga[entry.manga.id].orEmpty().forEach { track ->
                 if (track.remoteId > 0L) {
                     byTracker.getOrPut(track.trackerId to track.remoteId) { mutableListOf() }.add(idx)

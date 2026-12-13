@@ -116,6 +116,16 @@ class PreferenceRestorer(
                             return@forEach
                         }
                     }
+                } else if (
+                    key.startsWith("__APP_STATE_") ||
+                    (
+                        (key.startsWith("__PRIVATE_") || key in setOf("api_key", "token", "password")) &&
+                            (unpacked as? String)?.isBlank() == true &&
+                            !(prefs[key] as? String).isNullOrBlank()
+                        )
+                ) {
+                    logcat(LogPriority.INFO) { "Skipped unsafe source preference <$key>" }
+                    return@forEach
                 }
                 applyValidatedPreference(
                     key = key,

@@ -32,7 +32,7 @@ class TranslationPreferences(
     fun fontPerBalloonType() = preferenceStore.getBoolean("nox_font_per_balloon_type", true)
     fun blendLetteringIntoArt() = preferenceStore.getBoolean("nox_blend_lettering_into_art", false)
     fun autoTranslateNovels() = preferenceStore.getBoolean("auto_translate_novels", true)
-    fun novelTranslationEngine() = preferenceStore.getInt("novel_translation_engine", 1)
+    fun novelTranslationEngine() = preferenceStore.getInt("novel_translation_engine", 10)
     fun novelTranslateFromLanguage() = preferenceStore.getString("novel_translate_language_from", AUTO_SOURCE_LANGUAGE)
     fun novelTranslateToLanguage() = preferenceStore.getString(
         "novel_translate_language_to",
@@ -88,6 +88,9 @@ class TranslationPreferences(
         }
         if (!translationEngine().isSet()) {
             translationEngine().set(10)
+        }
+        if (!novelTranslationEngine().isSet()) {
+            novelTranslationEngine().set(10)
         }
         rodada050DefaultsMigrated().set(true)
     }

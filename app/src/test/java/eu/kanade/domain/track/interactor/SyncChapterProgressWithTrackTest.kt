@@ -208,4 +208,25 @@ class SyncChapterProgressWithTrackTest {
         syncer.await(42L, domainTrack(lastRead = 2.0), tracker)
         assertEquals(4.0, pushedTrack.captured.last_chapter_read)
     }
+
+    @Test
+    fun `leading unread prologue does not block continuous local progress while isolated late chapter still does not jump`() {
+        val withPrologueSkipped = listOf(
+            ch(1L, 0.0, read = false),
+            ch(2L, 0.5, read = false),
+            ch(3L, 1.0, read = false),
+            ch(4L, 2.0, read = true),
+            ch(5L, 3.0, read = true),
+            ch(6L, 4.0, read = true),
+            ch(7L, 5.0, read = false),
+        )
+        assertEquals(4.0, SyncChapterProgressWithTrack.computeContinuousLocalLastRead(withPrologueSkipped))
+
+        val isolatedJump = listOf(
+            ch(1L, 1.0, read = false),
+            ch(2L, 2.0, read = false),
+            ch(3L, 500.0, read = true),
+        )
+        assertEquals(0.0, SyncChapterProgressWithTrack.computeContinuousLocalLastRead(isolatedJump))
+    }
 }

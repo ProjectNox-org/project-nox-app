@@ -246,6 +246,10 @@ class FeedViewModel(
 
                 fun publish(isRefreshing: Boolean) {
                     val orderedRows = rowsByIndex.filterNotNull().distinctBy { it.rowKey }
+                    // Avoid flashing FeedEmptyState while other configured sections are still loading.
+                    if (isRefreshing && orderedRows.isEmpty()) {
+                        return
+                    }
                     val snapshot = CachedFeed(
                         allSources = emptyList(),
                         rows = orderedRows,
@@ -341,6 +345,7 @@ class FeedViewModel(
             val progressiveRows = mutableListOf<Row>()
             var partialFailed = 0
             fun publishPartial() {
+                if (progressiveRows.isEmpty()) return
                 val snapshot = CachedFeed(
                     allSources = allCandidates,
                     rows = progressiveRows.distinctBy { it.rowKey },
@@ -349,7 +354,7 @@ class FeedViewModel(
                     isConfigured = false,
                 )
                 cache[key] = snapshot
-                emitSuccess(snapshot, isRefreshing = false, isLoadingMore = false)
+                emitSuccess(snapshot, isRefreshing = true, isLoadingMore = false)
             }
 
             val (firstRows, failed) = fetchBatch(firstSlice, popular) { row ->

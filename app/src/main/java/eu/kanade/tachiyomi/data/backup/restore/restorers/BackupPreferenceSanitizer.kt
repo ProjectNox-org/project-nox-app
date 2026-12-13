@@ -98,6 +98,25 @@ object BackupPreferenceSanitizer {
         "novel_translation_concurrency",
         "novel_translation_preserve_html",
         "novel_translation_auto_glossary",
+        "deepl_api_key",
+        "azure_translator_api_key",
+        "azure_translator_region",
+        "deepseek_api_key",
+        "deepseek_model",
+        "libretranslate_api_key",
+        "libretranslate_url",
+        "custom_openai_api_key",
+        "custom_openai_endpoint",
+        "custom_openai_model",
+        "mymemory_contact_email",
+        "cronos_live_translate_whole_chapter",
+        "tracker_chapter_sync_watermarks",
+        "__APP_STATE_tracker_chapter_sync_watermarks",
+        "pref_image_scale_type_key",
+        "pref_zoom_start_key",
+        "pref_reading_mode_type_key",
+        "pref_default_reading_mode_key",
+        "pref_default_home_tab",
         "pref_app_layout_style",
         "pref_app_background_style",
         "pref_background_animation_mode",
@@ -115,8 +134,11 @@ object BackupPreferenceSanitizer {
         "auto_translate_",
         "ocr_",
         "nox_",
+        "cronos_",
+        "discord_",
         "telegram_",
         "pref_telegram_",
+        "__APP_STATE_",
     )
 
     fun detectOrigin(rawPreferences: Map<String, Any?>): Origin {
@@ -135,12 +157,15 @@ object BackupPreferenceSanitizer {
         origin: Origin,
         existingLocalValue: Any?,
     ): Decision {
-        if (key == SCHEMA_ORIGIN_KEY || key == SCHEMA_VERSION_KEY) {
-            return Decision.Reject("internal schema marker")
+        if (key == SCHEMA_ORIGIN_KEY || key == SCHEMA_VERSION_KEY || key.startsWith("__APP_STATE_")) {
+            return Decision.Reject("internal schema or app-state marker")
         }
 
         // Never overwrite non-blank local credentials/secrets with empty values from a backup.
         if (key in apiSecretKeys || key.startsWith("__PRIVATE_")) {
+            if (origin == Origin.FOREIGN_OR_LEGACY && key != "source_languages") {
+                return Decision.Reject("quarantined credential/secret key from foreign backup")
+            }
             val incomingStr = value as? String
             val localStr = existingLocalValue as? String
             if (incomingStr != null && incomingStr.isBlank() && !localStr.isNullOrBlank()) {
@@ -277,6 +302,21 @@ object BackupPreferenceSanitizer {
                     Decision.Accept(incoming)
                 }
             }
+            "pref_image_scale_type_key" -> {
+                val intVal = (value as? Number)?.toInt()
+                    ?: return Decision.Reject("non-numeric image scale type")
+                if (intVal in 1..6) Decision.Accept(intVal) else Decision.Reject("out-of-range image scale=$intVal")
+            }
+            "pref_zoom_start_key" -> {
+                val intVal = (value as? Number)?.toInt()
+                    ?: return Decision.Reject("non-numeric zoom start")
+                if (intVal in 1..4) Decision.Accept(intVal) else Decision.Reject("out-of-range zoom start=$intVal")
+            }
+            "pref_reader_theme_key" -> {
+                val intVal = (value as? Number)?.toInt()
+                    ?: return Decision.Reject("non-numeric reader theme")
+                if (intVal in 0..3) Decision.Accept(intVal) else Decision.Reject("out-of-range reader theme=$intVal")
+            }
             else -> Decision.Accept()
         }
     }
@@ -290,11 +330,11 @@ object BackupPreferenceSanitizer {
         TranslationFont.fromPref(prefs.translationFont())
         val engIdx = prefs.translationEngine().get()
         if (engIdx !in TextTranslators.entries.indices) {
-            prefs.translationEngine().set(TextTranslators.GOOGLE.ordinal)
+            prefs.translationEngine().set(TextTranslators.MEGA.ordinal)
         }
         val novelEngIdx = prefs.novelTranslationEngine().get()
         if (novelEngIdx !in TextTranslators.entries.indices) {
-            prefs.novelTranslationEngine().set(TextTranslators.GOOGLE.ordinal)
+            prefs.novelTranslationEngine().set(TextTranslators.MEGA.ordinal)
         }
         val fbVal = prefs.translationFallbackEngine().get()
         if (TranslationFallbackEngine.entries.none { it.preferenceValue == fbVal }) {

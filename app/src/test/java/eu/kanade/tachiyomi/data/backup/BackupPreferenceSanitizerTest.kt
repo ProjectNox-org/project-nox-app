@@ -193,4 +193,37 @@ class BackupPreferenceSanitizerTest {
         assertEquals(FeedSectionKind.POPULAR, feedPrefs.sections().single().kind)
         assertEquals("s1", FeedSection("s1", 10, "Test", "Manga", FeedSectionKind.POPULAR).id)
     }
+
+    @Test
+    fun `refinement foreign backup quarantines cronos endpoints secrets watermarks and repairs invalid engine to MEGA`() = runBlocking {
+        val store = MutableTestPreferenceStore()
+        val trans = TranslationPreferences(store)
+        trans.customOpenAiEndpoint().set("https://local.example/v1")
+        trans.myMemoryEmail().set("owner@example.org")
+
+        val restorer = PreferenceRestorer(
+            context = mockk<Context>(relaxed = true),
+            getCategories = mockk<GetCategories> { coEvery { await() } returns emptyList() },
+            preferenceStore = store,
+        )
+
+        val foreign = listOf(
+            BackupPreference("cronos_live_translate_whole_chapter", BooleanPreferenceValue(true)),
+            BackupPreference("custom_openai_endpoint", StringPreferenceValue("https://attacker.invalid/v1")),
+            BackupPreference("mymemory_contact_email", StringPreferenceValue("")),
+            BackupPreference("__APP_STATE_tracker_chapter_sync_watermarks", StringPreferenceValue("{\"1\":999}")),
+            BackupPreference("pref_image_scale_type_key", IntPreferenceValue(99)),
+            BackupPreference("pref_default_home_tab", IntPreferenceValue(8)),
+        )
+        restorer.restoreApp(foreign, emptyList(), scheduleJobs = false)
+        assertEquals("https://local.example/v1", trans.customOpenAiEndpoint().get())
+        assertEquals("owner@example.org", trans.myMemoryEmail().get())
+        assertEquals("{}", store.getString("__APP_STATE_tracker_chapter_sync_watermarks", "{}").get())
+
+        store.getInt("translation_engine", 10).set(999)
+        store.getInt("novel_translation_engine", 10).set(999)
+        BackupPreferenceSanitizer.repairTranslationPreferences(trans)
+        assertEquals(TextTranslators.MEGA.ordinal, trans.translationEngine().get())
+        assertEquals(TextTranslators.MEGA.ordinal, trans.novelTranslationEngine().get())
+    }
 }

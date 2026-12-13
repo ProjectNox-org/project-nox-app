@@ -82,10 +82,10 @@ class GlobalDuplicatesViewModel(
     }
 
     fun mergeGroup(group: DuplicateLibraryGroup) {
-        if (group.mediaType != ContentType.MANGA || group.entries.size < 2) return
+        if (group.entries.size < 2) return
         screenModelScope.launchIO {
             runCatching {
-                mangaMergeManager.merge(ContentType.MANGA, group.entries.map { it.manga.id })
+                mangaMergeManager.merge(group.mediaType, group.entries.map { it.manga.id })
             }.onSuccess {
                 mutableState.update { it.copy(statusMessage = "Grupo \"${group.displayTitle}\" mesclado.") }
                 refresh()
