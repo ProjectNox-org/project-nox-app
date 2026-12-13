@@ -56,4 +56,12 @@ class TelegramPreferences(
     val cloudUploadNamingMode: Preference<String> = preferenceStore.getString("pref_telegram_cloud_naming_mode", "PRESERVE_ORIGINAL")
 
     val cloudUploadNamingTemplate: Preference<String> = preferenceStore.getString("pref_telegram_cloud_naming_template", "{title} - {chapter}.{ext}")
+
+    val cloudTopicOrganizeMode: Preference<String> = preferenceStore.getString("pref_telegram_cloud_topic_mode", "MANUAL")
+
+    val cloudTranslationUploadMode: Preference<String> = preferenceStore.getString("pref_telegram_cloud_translation_upload_mode", "TRANSLATED_WHEN_AUTO")
+
+    val cloudChatIsForum: Preference<Boolean> = preferenceStore.getBoolean("pref_telegram_cloud_chat_is_forum", false)
+
+    val cloudChatTitle: Preference<String> = preferenceStore.getString("pref_telegram_cloud_chat_title", "")
 }

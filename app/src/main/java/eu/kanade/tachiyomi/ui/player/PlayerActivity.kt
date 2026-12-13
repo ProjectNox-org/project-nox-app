@@ -1631,14 +1631,25 @@ class PlayerActivity : BaseActivity() {
         }
         val anime = viewModel.currentAnime.value ?: return
         val episode = viewModel.currentEpisode.value ?: return
-        val isNsfw = anime.genre.orEmpty().any {
-            it.contains("nsfw", ignoreCase = true) ||
-                it.contains("hentai", ignoreCase = true) ||
-                it.contains("ecchi", ignoreCase = true) ||
-                it.contains("+18", ignoreCase = true)
-        }
         val posMs = (viewModel.pos ?: 0).toLong() * 1000L
         val durMs = (viewModel.duration ?: 0).toLong() * 1000L
+        val sourceName = runCatching {
+            Injekt.get<tachiyomi.domain.source.service.SourceManager>().get(anime.source)?.name
+        }.getOrNull()
+        val sourceIsNsfw = runCatching {
+            Injekt.get<eu.kanade.tachiyomi.extension.ExtensionManager>()
+                .installedExtensionsFlow.value
+                .firstOrNull { ext -> ext.sources.any { it.id == anime.source } }
+                ?.isNsfw == true
+        }.getOrDefault(false)
+        val meta = manager.buildSafeMetadata(
+            workId = anime.id,
+            title = anime.title,
+            genres = anime.genre.orEmpty(),
+            description = anime.description,
+            sourceName = sourceName,
+            sourceIsNsfw = sourceIsNsfw,
+        )
         manager.updateAnimePresence(
             title = anime.title,
             episodeLabel = episode.name,
@@ -1647,8 +1658,9 @@ class PlayerActivity : BaseActivity() {
             isPaused = viewModel.paused ?: false,
             coverUrl = anime.thumbnailUrl,
             isLocalOrPrivate = anime.source == 0L,
-            isNsfw = isNsfw,
+            isNsfw = sourceIsNsfw,
             isIncognito = viewModel.incognitoMode,
+            metadata = meta,
         )
     }
 }

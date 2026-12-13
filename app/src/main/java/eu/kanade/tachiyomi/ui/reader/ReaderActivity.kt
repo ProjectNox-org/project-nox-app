@@ -791,23 +791,33 @@ class ReaderActivity : BaseActivity() {
             val st = viewModel.state.value
             val manga = st.manga ?: return@runCatching
             val chapter = st.currentChapter?.chapter ?: return@runCatching
-            val isNsfw = manga.genre.orEmpty().any {
-                it.contains("nsfw", ignoreCase = true) ||
-                    it.contains("hentai", ignoreCase = true) ||
-                    it.contains("ecchi", ignoreCase = true) ||
-                    it.contains("+18", ignoreCase = true)
-            }
-            uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
-                .updateMangaPresence(
-                    title = manga.title,
-                    chapterName = chapter.name,
-                    currentPage = page.number,
-                    totalPages = st.totalPages.coerceAtLeast(1),
-                    coverUrl = manga.thumbnailUrl,
-                    isLocalOrPrivate = manga.source == 0L,
-                    isNsfw = isNsfw,
-                    isIncognito = preferences.incognitoMode.get(),
-                )
+            val manager = uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+            val source = uy.kohesive.injekt.Injekt.get<tachiyomi.domain.source.service.SourceManager>().get(manga.source)
+            val sourceIsNsfw = runCatching {
+                uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.extension.ExtensionManager>()
+                    .installedExtensionsFlow.value
+                    .firstOrNull { ext -> ext.sources.any { it.id == manga.source } }
+                    ?.isNsfw == true
+            }.getOrDefault(false)
+            val meta = manager.buildSafeMetadata(
+                workId = manga.id,
+                title = manga.title,
+                genres = manga.genre.orEmpty(),
+                description = manga.description,
+                sourceName = source?.name,
+                sourceIsNsfw = sourceIsNsfw,
+            )
+            manager.updateMangaPresence(
+                title = manga.title,
+                chapterName = chapter.name,
+                currentPage = page.number,
+                totalPages = st.totalPages.coerceAtLeast(1),
+                coverUrl = manga.thumbnailUrl,
+                isLocalOrPrivate = manga.source == 0L,
+                isNsfw = sourceIsNsfw,
+                isIncognito = preferences.incognitoMode.get(),
+                metadata = meta,
+            )
         }
     }
 

@@ -92,11 +92,18 @@ internal fun TelegramCloudAssistantCard(
 
     val isVerified by preferences.cloudSetupVerified.changes().collectAsState(initial = preferences.cloudSetupVerified.get())
     val verifiedBot by preferences.cloudVerifiedBotUsername.changes().collectAsState(initial = preferences.cloudVerifiedBotUsername.get())
+    val chatTitle by preferences.cloudChatTitle.changes().collectAsState(initial = preferences.cloudChatTitle.get())
+    val isForum by preferences.cloudChatIsForum.changes().collectAsState(initial = preferences.cloudChatIsForum.get())
+    val topicsJson by preferences.cloudKnownTopicsJson.changes().collectAsState(initial = preferences.cloudKnownTopicsJson.get())
+    val knownTopicCount = remember(topicsJson) {
+        eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopics(preferences).size
+    }
     val history by cloudManager.transferHistory.collectAsState()
 
     var showWizard by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var runningQuickCheck by remember { mutableStateOf(false) }
+    var discoveringTopics by remember { mutableStateOf(false) }
     var quickDiag by remember { mutableStateOf<CloudConfigDiagnostic?>(null) }
 
     Surface(
@@ -134,12 +141,19 @@ internal fun TelegramCloudAssistantCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
+                    val subtitleLine = buildString {
+                        append(
+                            if (isVerified) {
+                                stringResource(MR.strings.tg_cloud_status_verified, verifiedBot.ifBlank { "bot" })
+                            } else {
+                                stringResource(MR.strings.tg_cloud_status_pending)
+                            },
+                        )
+                        if (chatTitle.isNotBlank()) append(" • $chatTitle")
+                        if (isForum) append(" (Fórum · $knownTopicCount tópicos)")
+                    }
                     Text(
-                        text = if (isVerified) {
-                            stringResource(MR.strings.tg_cloud_status_verified, verifiedBot.ifBlank { "bot" })
-                        } else {
-                            stringResource(MR.strings.tg_cloud_status_pending)
-                        },
+                        text = subtitleLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isVerified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -180,7 +194,26 @@ internal fun TelegramCloudAssistantCard(
                 Button(onClick = { showWizard = true }) {
                     Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(MR.strings.tg_cloud_wizard_button))
+                    Text("Configurar em 2 passos")
+                }
+                OutlinedButton(
+                    enabled = !discoveringTopics,
+                    onClick = {
+                        scope.launch {
+                            discoveringTopics = true
+                            val found = cloudManager.discoverForumTopics()
+                            discoveringTopics = false
+                            context.toast("Tópicos encontrados: ${found.size}")
+                        }
+                    },
+                ) {
+                    if (discoveringTopics) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Descobrir tópicos")
                 }
                 OutlinedButton(
                     enabled = !runningQuickCheck,
@@ -271,11 +304,11 @@ private fun TelegramCloudGuidedWizardDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 6.dp),
                 ) {
-                    (0..4).forEach { idx ->
+                    listOf("1. Bot", "2. Grupo e Fórum").forEachIndexed { idx, label ->
                         FilterChip(
                             selected = step == idx,
                             onClick = { step = idx },
-                            label = { Text("${idx + 1}") },
+                            label = { Text(label) },
                         )
                     }
                 }
@@ -285,7 +318,7 @@ private fun TelegramCloudGuidedWizardDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -293,7 +326,7 @@ private fun TelegramCloudGuidedWizardDialog(
                 when (step) {
                     0 -> {
                         Text(
-                            text = stringResource(MR.strings.tg_cloud_step_1_title),
+                            text = "Passo 1 — Crie e valide seu Bot",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -341,18 +374,6 @@ private fun TelegramCloudGuidedWizardDialog(
                                     )
                                 }
                             },
-                        )
-                    }
-
-                    1 -> {
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_2_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_2_desc),
-                            style = MaterialTheme.typography.bodySmall,
                         )
                         OutlinedTextField(
                             value = tokenInput,
@@ -421,24 +442,15 @@ private fun TelegramCloudGuidedWizardDialog(
                         }
                     }
 
-                    2 -> {
+                    else -> {
                         Text(
-                            text = stringResource(MR.strings.tg_cloud_step_3_title),
+                            text = "Passo 2 — Grupo/Fórum, Tópicos e Verificação",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
                             text = stringResource(MR.strings.tg_cloud_step_3_desc),
                             style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = chatIdInput,
-                            onValueChange = { chatIdInput = it },
-                            label = { Text(stringResource(MR.strings.pref_telegram_chat_id)) },
-                            placeholder = { Text("-1001234567890 / @canal") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedButton(
                             enabled = !detectingChats && tokenInput.isNotBlank(),
@@ -481,10 +493,19 @@ private fun TelegramCloudGuidedWizardDialog(
                                     .clickable {
                                         chatIdInput = chat.chatId.toString()
                                         preferences.chatId.set(chatIdInput)
+                                        preferences.cloudChatIsForum.set(chat.isForum)
+                                        preferences.cloudChatTitle.set(chat.title)
+                                        scope.launch {
+                                            cloudManager.discoverForumTopics(chatIdInput, tokenInput.trim())
+                                        }
                                     },
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(chat.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = if (chat.isForum) "${chat.title} [Fórum]" else chat.title,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
                                     Text(
                                         text = "${chat.type} • ID: ${chat.chatId}${if (chat.username.isNotBlank()) " (@${chat.username})" else ""}",
                                         style = MaterialTheme.typography.labelSmall,
@@ -493,20 +514,17 @@ private fun TelegramCloudGuidedWizardDialog(
                                 }
                             }
                         }
-                    }
-
-                    3 -> {
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_4_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_4_desc),
-                            style = MaterialTheme.typography.bodySmall,
+                        OutlinedTextField(
+                            value = chatIdInput,
+                            onValueChange = { chatIdInput = it },
+                            label = { Text(stringResource(MR.strings.pref_telegram_chat_id)) },
+                            placeholder = { Text("-1001234567890 / @canal") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Button(
-                            enabled = !runningDiag,
+                            enabled = !runningDiag && tokenInput.isNotBlank(),
                             onClick = {
                                 scope.launch {
                                     runningDiag = true
@@ -520,6 +538,7 @@ private fun TelegramCloudGuidedWizardDialog(
                                     if (result.resolvedChatId.isNotBlank()) {
                                         chatIdInput = result.resolvedChatId
                                         preferences.chatId.set(result.resolvedChatId)
+                                        cloudManager.discoverForumTopics(result.resolvedChatId, tokenInput.trim())
                                     }
                                     diagnosticResult = result
                                     runningDiag = false
@@ -552,35 +571,12 @@ private fun TelegramCloudGuidedWizardDialog(
                             }
                         }
                     }
-
-                    else -> {
-                        Icon(
-                            imageVector = Icons.Outlined.Security,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_5_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_5_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            text = stringResource(MR.strings.tg_cloud_step_5_local_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (step < 4) {
+                if (step < 1) {
                     TextButton(
                         onClick = {
                             if (tokenInput.isNotBlank()) preferences.botToken.set(tokenInput.trim())

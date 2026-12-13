@@ -50,65 +50,11 @@ class TelegramHelpScreen(
 
     @Composable
     override fun Content() {
-        val navigator = LocalNavigator.currentOrThrow
-        val cloudItems = listOf(
-            MR.strings.tg_help_cloud_q to MR.strings.tg_help_cloud_a,
-            MR.strings.tg_help_cloud_setup_q to MR.strings.tg_help_cloud_setup_a,
-        )
-        val extItems = listOf(
-            MR.strings.tg_help_ext_q to MR.strings.tg_help_ext_a,
-            MR.strings.tg_help_ext_steps_q to MR.strings.tg_help_ext_steps_a,
-            MR.strings.tg_help_privacy_q to MR.strings.tg_help_privacy_a,
-        )
-        val faqItems = listOf(
-            MR.strings.tg_faq_1_q to MR.strings.tg_faq_1_a,
-            MR.strings.tg_faq_2_q to MR.strings.tg_faq_2_a,
-            MR.strings.tg_faq_3_q to MR.strings.tg_faq_3_a,
-            MR.strings.tg_faq_4_q to MR.strings.tg_faq_4_a,
-            MR.strings.tg_faq_5_q to MR.strings.tg_faq_5_a,
-            MR.strings.tg_faq_6_q to MR.strings.tg_faq_6_a,
-        )
-        val sections = remember(initialTopic) {
-            when (initialTopic) {
-                TelegramHelpTopic.CLOUD -> cloudItems + faqItems + extItems
-                TelegramHelpTopic.EXTENSION -> extItems + faqItems + cloudItems
-                null -> cloudItems + extItems + faqItems
-            }
+        val mapped = when (initialTopic) {
+            TelegramHelpTopic.EXTENSION -> NoxExclusiveTutorialTopic.TELEGRAM_EXTENSION
+            TelegramHelpTopic.CLOUD, null -> NoxExclusiveTutorialTopic.TELEGRAM_CLOUD
         }
-        val expandCount = when (initialTopic) {
-            TelegramHelpTopic.CLOUD -> 2
-            TelegramHelpTopic.EXTENSION -> 3
-            null -> 5
-        }
-
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(stringResource(MR.strings.tg_help_title)) },
-                    navigationIcon = {
-                        IconButton(onClick = { navigator.pop() }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
-                        }
-                    },
-                )
-            },
-        ) { contentPadding ->
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(contentPadding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                itemsIndexed(sections, key = { idx, pair -> "${idx}_${pair.first}" }) { index, (qRes, aRes) ->
-                    HelpExpandableCard(
-                        titleRes = qRes,
-                        bodyRes = aRes,
-                        initiallyExpanded = index < expandCount,
-                    )
-                }
-            }
-        }
+        NoxExclusiveTutorialScreen(mapped).Content()
     }
 }
 

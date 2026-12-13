@@ -17,6 +17,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import tachiyomi.domain.discord.DiscordPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -25,6 +27,18 @@ enum class DiscordMediaType {
     ANIME,
     NOVEL,
     NAVIGATION,
+}
+
+enum class DiscordPresenceStyle {
+    NOX_SIGNATURE,
+    COMPACT,
+    MINIMAL,
+    ;
+
+    companion object {
+        fun fromPref(raw: String): DiscordPresenceStyle =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: NOX_SIGNATURE
+    }
 }
 
 enum class DiscordAppScreen(
@@ -67,6 +81,9 @@ data class DiscordActivitySnapshot(
     val progressPercent: Float? = null,
     val coverMode: DiscordCoverMode = DiscordCoverMode.NOX_LOGO_FALLBACK,
     val dispatchStatus: String = "Inativo",
+    val presenceStyle: DiscordPresenceStyle = DiscordPresenceStyle.NOX_SIGNATURE,
+    val nsfwVerdict: DiscordNsfwVerdict? = null,
+    val nsfwProtectionMode: DiscordNsfwProtectionMode? = null,
 )
 
 /**
@@ -103,6 +120,8 @@ class DiscordRichPresenceManager(
     private var pendingNavDispatchJob: Job? = null
     @Volatile
     private var pendingNavSnapshot: DiscordActivitySnapshot? = null
+    private val cachedCategoriesByWorkId = java.util.concurrent.ConcurrentHashMap<Long, List<String>>()
+    private val categoryFetchInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     init {
         hasActiveInstance = true
@@ -111,6 +130,60 @@ class DiscordRichPresenceManager(
     @Volatile
     var dispatchExecutionCount: Int = 0
         private set
+
+    fun resolveWorkCategoriesAsync(workId: Long): List<String> {
+        if (workId <= 0L) return emptyList()
+        cachedCategoriesByWorkId[workId]?.let { return it }
+        if (appContext != null && categoryFetchInFlight.add(workId)) {
+            scope.launch {
+                try {
+                    val getCategories = uy.kohesive.injekt.Injekt.get<tachiyomi.domain.category.interactor.GetCategories>()
+                    val names = getCategories.await(workId).map { it.name }.filter { it.isNotBlank() }
+                    cachedCategoriesByWorkId[workId] = names
+                } catch (_: Throwable) {
+                } finally {
+                    categoryFetchInFlight.remove(workId)
+                }
+            }
+        }
+        return emptyList()
+    }
+
+    fun buildSafeMetadata(
+        workId: Long? = null,
+        title: String,
+        genres: List<String> = emptyList(),
+        description: String? = null,
+        sourceName: String? = null,
+        sourceIsNsfw: Boolean = false,
+        categoryNames: List<String>? = null,
+        explicitFlag: Boolean = false,
+    ): DiscordContentMetadata {
+        val cats = categoryNames ?: workId?.let(::resolveWorkCategoriesAsync).orEmpty()
+        return DiscordContentMetadata(
+            workId = workId,
+            title = title,
+            genres = genres,
+            description = description,
+            sourceName = sourceName,
+            sourceIsNsfw = sourceIsNsfw,
+            categoryNames = cats,
+            explicitFlag = explicitFlag,
+        )
+    }
+
+    private fun evaluateNsfwGate(
+        title: String,
+        isNsfw: Boolean,
+        metadata: DiscordContentMetadata?,
+    ): Pair<DiscordNsfwVerdict, DiscordNsfwProtectionMode> {
+        val effectiveMeta = (metadata ?: DiscordContentMetadata(title = title, explicitFlag = isNsfw))
+            .let { if (isNsfw && !it.explicitFlag) it.copy(explicitFlag = true) else it }
+        val overrides = DiscordNsfwClassifier.loadOverrides(preferences)
+        val verdict = DiscordNsfwClassifier.classify(effectiveMeta, overrides)
+        val mode = DiscordNsfwClassifier.resolveProtectionMode(preferences)
+        return verdict to mode
+    }
 
     fun updateMangaPresence(
         title: String,
@@ -121,9 +194,11 @@ class DiscordRichPresenceManager(
         isLocalOrPrivate: Boolean = false,
         isNsfw: Boolean = false,
         isIncognito: Boolean = false,
+        metadata: DiscordContentMetadata? = null,
     ): DiscordActivitySnapshot {
-        val decision = checkCommonGates(DiscordMediaType.MANGA, isNsfw, isIncognito)
-        if (decision != null) return publishSuppressed(decision)
+        val (verdict, nsfwMode) = evaluateNsfwGate(title, isNsfw, metadata)
+        val decision = checkCommonGates(DiscordMediaType.MANGA, verdict.isNsfw, isIncognito, nsfwMode)
+        if (decision != null) return publishSuppressed(decision, verdict, nsfwMode)
 
         val now = ensureSessionTimer("manga:$title")
         val currentMs = clockMs()
@@ -132,31 +207,38 @@ class DiscordRichPresenceManager(
         val elapsedSinceDispatch = currentMs - lastMangaDispatchMs
         val shouldDispatchNow = !sameChapter || lastMangaDispatchMs == 0L || elapsedSinceDispatch >= MANGA_DEBOUNCE_MS
 
+        val genericSafeNsfw = verdict.isNsfw && nsfwMode == DiscordNsfwProtectionMode.GENERIC_SAFE
+        val hideCoverForNsfw = verdict.isNsfw && nsfwMode != DiscordNsfwProtectionMode.OFF
+        val style = DiscordPresenceStyle.fromPref(preferences.presenceStyle().get())
+
         val showTitle = preferences.showTitle().get()
         val showProgress = preferences.showProgress().get()
         val customMessage = preferences.discordCustomMessage().get().trim()
         val blockedPrivate = isLocalOrPrivate || DiscordCoverFraming.isTelegramPrivateUrl(coverUrl)
         val cover = DiscordCoverFraming.resolveCoverAsset(
             coverUrl = coverUrl,
-            showCover = preferences.showCover().get(),
+            showCover = preferences.showCover().get() && !genericSafeNsfw,
             isLocalOrPrivate = blockedPrivate,
-            isNsfw = isNsfw,
-            hideNsfw = preferences.hideNsfw().get(),
+            isNsfw = verdict.isNsfw,
+            hideNsfw = hideCoverForNsfw,
         )
         val safeTitle = when {
+            genericSafeNsfw -> "Project Nox"
             customMessage.isNotBlank() -> customMessage
             showTitle && title.isNotBlank() -> title
             else -> "Leitura em andamento"
         }
-        val safeState = if (showProgress) {
-            val cleanChapter = normalizeChapterLabel(chapterName, "Capítulo")
-            val pageStr = if (totalPages > 0) "Pág. ${currentPage.coerceAtLeast(1)}/$totalPages" else "Pág. ${currentPage.coerceAtLeast(1)}"
-            "$cleanChapter · $pageStr"
-        } else {
-            "Lendo mangá"
+        val safeState = when {
+            genericSafeNsfw -> "Sessão privada"
+            !showProgress -> "Lendo mangá"
+            else -> {
+                val cleanChapter = normalizeChapterLabel(chapterName, "Capítulo")
+                val pageStr = if (totalPages > 0) "Pág. ${currentPage.coerceAtLeast(1)}/$totalPages" else "Pág. ${currentPage.coerceAtLeast(1)}"
+                "$cleanChapter · $pageStr"
+            }
         }
 
-        val showTimestamp = preferences.showTimestamp().get()
+        val showTimestamp = preferences.showTimestamp().get() && !genericSafeNsfw
         val rawSnapshot = DiscordActivitySnapshot(
             active = true,
             mediaType = DiscordMediaType.MANGA,
@@ -164,12 +246,15 @@ class DiscordRichPresenceManager(
             details = safeTitle,
             state = safeState,
             largeImageKeyOrUrl = cover.assetKeyOrUrl,
-            largeImageText = if (showTitle && title.isNotBlank()) title else "Project Nox",
+            largeImageText = if (!genericSafeNsfw && showTitle && title.isNotBlank()) title else "Project Nox",
             smallImageKey = DiscordCoverFraming.NOX_LOGO_ASSET_KEY,
             startTimestampMs = if (showTimestamp) now else null,
             endTimestampMs = null,
             isPaused = false,
             coverMode = cover.mode,
+            presenceStyle = style,
+            nsfwVerdict = verdict,
+            nsfwProtectionMode = nsfwMode,
         )
 
         lastMangaChapterKey = chapterKey
@@ -207,11 +292,17 @@ class DiscordRichPresenceManager(
         isLocalOrPrivate: Boolean = false,
         isNsfw: Boolean = false,
         isIncognito: Boolean = false,
+        metadata: DiscordContentMetadata? = null,
     ): DiscordActivitySnapshot {
-        val decision = checkCommonGates(DiscordMediaType.ANIME, isNsfw, isIncognito)
-        if (decision != null) return publishSuppressed(decision)
+        val (verdict, nsfwMode) = evaluateNsfwGate(title, isNsfw, metadata)
+        val decision = checkCommonGates(DiscordMediaType.ANIME, verdict.isNsfw, isIncognito, nsfwMode)
+        if (decision != null) return publishSuppressed(decision, verdict, nsfwMode)
 
         val now = clockMs()
+        val genericSafeNsfw = verdict.isNsfw && nsfwMode == DiscordNsfwProtectionMode.GENERIC_SAFE
+        val hideCoverForNsfw = verdict.isNsfw && nsfwMode != DiscordNsfwProtectionMode.OFF
+        val style = DiscordPresenceStyle.fromPref(preferences.presenceStyle().get())
+
         val showTitle = preferences.showTitle().get()
         val showProgress = preferences.showProgress().get()
         val freezeOnPause = preferences.freezeTimerOnPause().get()
@@ -219,12 +310,13 @@ class DiscordRichPresenceManager(
         val blockedPrivate = isLocalOrPrivate || DiscordCoverFraming.isTelegramPrivateUrl(coverUrl)
         val cover = DiscordCoverFraming.resolveCoverAsset(
             coverUrl = coverUrl,
-            showCover = preferences.showCover().get(),
+            showCover = preferences.showCover().get() && !genericSafeNsfw,
             isLocalOrPrivate = blockedPrivate,
-            isNsfw = isNsfw,
-            hideNsfw = preferences.hideNsfw().get(),
+            isNsfw = verdict.isNsfw,
+            hideNsfw = hideCoverForNsfw,
         )
         val safeTitle = when {
+            genericSafeNsfw -> "Project Nox"
             customMessage.isNotBlank() -> customMessage
             showTitle && title.isNotBlank() -> title
             else -> "Assistindo anime"
@@ -232,7 +324,7 @@ class DiscordRichPresenceManager(
         val posText = formatDuration(positionMs)
         val durText = if (durationMs > 0L) formatDuration(durationMs) else "--:--"
 
-        val showTimestamp = preferences.showTimestamp().get()
+        val showTimestamp = preferences.showTimestamp().get() && !genericSafeNsfw
         val pauseFrozen = (isPaused && freezeOnPause) || !showTimestamp
         val startTs: Long?
         val endTs: Long?
@@ -249,6 +341,7 @@ class DiscordRichPresenceManager(
 
         val cleanEpisode = normalizeEpisodeLabel(episodeLabel, "Episódio")
         val stateText = when {
+            genericSafeNsfw -> "Sessão privada"
             !showProgress -> if (isPaused) "Pausado" else "Reproduzindo"
             isPaused -> "Pausado · $cleanEpisode · $posText/$durText"
             else -> "$cleanEpisode · $posText/$durText"
@@ -262,13 +355,16 @@ class DiscordRichPresenceManager(
                 details = safeTitle,
                 state = stateText,
                 largeImageKeyOrUrl = cover.assetKeyOrUrl,
-                largeImageText = if (showTitle && title.isNotBlank()) title else "Project Nox",
+                largeImageText = if (!genericSafeNsfw && showTitle && title.isNotBlank()) title else "Project Nox",
                 smallImageKey = DiscordCoverFraming.NOX_LOGO_ASSET_KEY,
                 startTimestampMs = startTs,
                 endTimestampMs = endTs,
                 isPaused = isPaused,
-                progressPercent = if (durationMs > 0L) ((positionMs.toFloat() / durationMs) * 100f).coerceIn(0f, 100f) else null,
+                progressPercent = if (!genericSafeNsfw && durationMs > 0L) ((positionMs.toFloat() / durationMs) * 100f).coerceIn(0f, 100f) else null,
                 coverMode = cover.mode,
+                presenceStyle = style,
+                nsfwVerdict = verdict,
+                nsfwProtectionMode = nsfwMode,
             ),
         )
     }
@@ -281,11 +377,17 @@ class DiscordRichPresenceManager(
         isLocalOrPrivate: Boolean = false,
         isNsfw: Boolean = false,
         isIncognito: Boolean = false,
+        metadata: DiscordContentMetadata? = null,
     ): DiscordActivitySnapshot {
-        val decision = checkCommonGates(DiscordMediaType.NOVEL, isNsfw, isIncognito)
-        if (decision != null) return publishSuppressed(decision)
+        val (verdict, nsfwMode) = evaluateNsfwGate(title, isNsfw, metadata)
+        val decision = checkCommonGates(DiscordMediaType.NOVEL, verdict.isNsfw, isIncognito, nsfwMode)
+        if (decision != null) return publishSuppressed(decision, verdict, nsfwMode)
 
         val now = ensureSessionTimer("novel:$title")
+        val genericSafeNsfw = verdict.isNsfw && nsfwMode == DiscordNsfwProtectionMode.GENERIC_SAFE
+        val hideCoverForNsfw = verdict.isNsfw && nsfwMode != DiscordNsfwProtectionMode.OFF
+        val style = DiscordPresenceStyle.fromPref(preferences.presenceStyle().get())
+
         val hasRealProgress = progressPercent.isFinite() && progressPercent >= 0f
         val clampedPct = if (hasRealProgress) progressPercent.coerceIn(0f, 100f) else null
         val showTitle = preferences.showTitle().get()
@@ -294,18 +396,20 @@ class DiscordRichPresenceManager(
         val blockedPrivate = isLocalOrPrivate || DiscordCoverFraming.isTelegramPrivateUrl(coverUrl)
         val cover = DiscordCoverFraming.resolveCoverAsset(
             coverUrl = coverUrl,
-            showCover = preferences.showCover().get(),
+            showCover = preferences.showCover().get() && !genericSafeNsfw,
             isLocalOrPrivate = blockedPrivate,
-            isNsfw = isNsfw,
-            hideNsfw = preferences.hideNsfw().get(),
+            isNsfw = verdict.isNsfw,
+            hideNsfw = hideCoverForNsfw,
         )
         val safeTitle = when {
+            genericSafeNsfw -> "Project Nox"
             customMessage.isNotBlank() -> customMessage
             showTitle && title.isNotBlank() -> title
             else -> "Leitura em andamento"
         }
         val cleanChapter = normalizeChapterLabel(chapterName, "Capítulo")
         val safeState = when {
+            genericSafeNsfw -> "Sessão privada"
             !showProgress -> "Lendo novel"
             clampedPct != null -> {
                 val rounded = kotlin.math.round(clampedPct).toInt().coerceIn(0, 100)
@@ -319,7 +423,7 @@ class DiscordRichPresenceManager(
             else -> cleanChapter
         }
 
-        val showTimestamp = preferences.showTimestamp().get()
+        val showTimestamp = preferences.showTimestamp().get() && !genericSafeNsfw
         return publishSnapshot(
             DiscordActivitySnapshot(
                 active = true,
@@ -328,13 +432,16 @@ class DiscordRichPresenceManager(
                 details = safeTitle,
                 state = safeState,
                 largeImageKeyOrUrl = cover.assetKeyOrUrl,
-                largeImageText = if (showTitle && title.isNotBlank()) title else "Project Nox",
+                largeImageText = if (!genericSafeNsfw && showTitle && title.isNotBlank()) title else "Project Nox",
                 smallImageKey = DiscordCoverFraming.NOX_LOGO_ASSET_KEY,
                 startTimestampMs = if (showTimestamp) now else null,
                 endTimestampMs = null,
                 isPaused = false,
-                progressPercent = clampedPct,
+                progressPercent = if (genericSafeNsfw) null else clampedPct,
                 coverMode = cover.mode,
+                presenceStyle = style,
+                nsfwVerdict = verdict,
+                nsfwProtectionMode = nsfwMode,
             ),
         )
     }
@@ -353,6 +460,7 @@ class DiscordRichPresenceManager(
         val sameScreen = lastNavScreen == screen
         val elapsed = currentMs - lastNavDispatchMs
         val shouldDispatchNow = lastNavDispatchMs == 0L || elapsed >= NAV_DEBOUNCE_MS || sameScreen
+        val style = DiscordPresenceStyle.fromPref(preferences.presenceStyle().get())
 
         val rawSnapshot = DiscordActivitySnapshot(
             active = true,
@@ -367,6 +475,7 @@ class DiscordRichPresenceManager(
             endTimestampMs = null,
             isPaused = false,
             coverMode = DiscordCoverMode.NOX_LOGO_FALLBACK,
+            presenceStyle = style,
         )
 
         lastNavScreen = screen
@@ -418,6 +527,7 @@ class DiscordRichPresenceManager(
         type: DiscordMediaType,
         isNsfw: Boolean,
         isIncognito: Boolean,
+        nsfwMode: DiscordNsfwProtectionMode = DiscordNsfwClassifier.resolveProtectionMode(preferences),
     ): String? {
         if (!preferences.enabled().get()) return "disabled"
         val mediaAllowed = when (type) {
@@ -428,7 +538,7 @@ class DiscordRichPresenceManager(
         }
         if (!mediaAllowed) return "media_type_disabled"
         if (isIncognito && preferences.hideInIncognito().get()) return "incognito_hidden"
-        if (isNsfw && preferences.hideNsfw().get()) return "nsfw_hidden"
+        if (isNsfw && nsfwMode == DiscordNsfwProtectionMode.HIDE_COMPLETELY) return "nsfw_hidden"
         return null
     }
 
@@ -440,12 +550,18 @@ class DiscordRichPresenceManager(
         return activeSessionStartMs!!
     }
 
-    private fun publishSuppressed(reason: String): DiscordActivitySnapshot {
+    private fun publishSuppressed(
+        reason: String,
+        verdict: DiscordNsfwVerdict? = null,
+        nsfwMode: DiscordNsfwProtectionMode? = null,
+    ): DiscordActivitySnapshot {
         val cleared = DiscordActivitySnapshot(
             active = false,
             suppressedReason = reason,
             applicationId = preferences.applicationId().get().trim(),
-            dispatchStatus = "Inativo",
+            dispatchStatus = if (reason == "nsfw_hidden") "Protegido pelo Escudo NSFW" else "Inativo",
+            nsfwVerdict = verdict,
+            nsfwProtectionMode = nsfwMode,
         )
         _state.value = cleared
         dispatchActivity(cleared)
@@ -564,21 +680,57 @@ class DiscordRichPresenceManager(
             val activityName: String
             val activityDetails: String?
             val activityState: String?
-            when (snapshot.mediaType) {
-                DiscordMediaType.MANGA, DiscordMediaType.NOVEL -> {
-                    activityName = snapshot.details.ifBlank { "Project Nox" }
-                    activityDetails = snapshot.state.takeIf { it.isNotBlank() }
-                    activityState = "Lendo no Project Nox"
-                }
-                DiscordMediaType.ANIME -> {
-                    activityName = snapshot.details.ifBlank { "Project Nox" }
-                    activityDetails = snapshot.state.takeIf { it.isNotBlank() }
-                    activityState = "Assistindo no Project Nox"
-                }
-                DiscordMediaType.NAVIGATION, null -> {
+            val isGenericPrivate = snapshot.nsfwVerdict?.isNsfw == true &&
+                snapshot.nsfwProtectionMode == DiscordNsfwProtectionMode.GENERIC_SAFE
+
+            when (snapshot.presenceStyle) {
+                DiscordPresenceStyle.MINIMAL -> {
                     activityName = "Project Nox"
-                    activityDetails = snapshot.details.ifBlank { "Navegando" }
-                    activityState = snapshot.state.takeIf { it.isNotBlank() }
+                    activityDetails = when (snapshot.mediaType) {
+                        DiscordMediaType.MANGA -> if (isGenericPrivate) "Sessão privada" else "Project Nox • Mangá"
+                        DiscordMediaType.ANIME -> if (isGenericPrivate) "Sessão privada" else "Project Nox • Anime"
+                        DiscordMediaType.NOVEL -> if (isGenericPrivate) "Sessão privada" else "Project Nox • Novel"
+                        DiscordMediaType.NAVIGATION, null -> "Project Nox"
+                    }
+                    activityState = if (isGenericPrivate) "Leitura protegida" else "No universo Nox"
+                }
+                DiscordPresenceStyle.COMPACT -> {
+                    when (snapshot.mediaType) {
+                        DiscordMediaType.MANGA, DiscordMediaType.NOVEL, DiscordMediaType.ANIME -> {
+                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
+                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
+                            activityState = "Project Nox"
+                        }
+                        DiscordMediaType.NAVIGATION, null -> {
+                            activityName = "Project Nox"
+                            activityDetails = snapshot.details.ifBlank { "Navegando" }
+                            activityState = snapshot.state.takeIf { it.isNotBlank() }
+                        }
+                    }
+                }
+                DiscordPresenceStyle.NOX_SIGNATURE -> {
+                    when (snapshot.mediaType) {
+                        DiscordMediaType.MANGA -> {
+                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
+                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
+                            activityState = if (isGenericPrivate) "Project Nox · Modo Privado" else "Project Nox • Mangá"
+                        }
+                        DiscordMediaType.NOVEL -> {
+                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
+                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
+                            activityState = if (isGenericPrivate) "Project Nox · Modo Privado" else "Project Nox • Novel"
+                        }
+                        DiscordMediaType.ANIME -> {
+                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
+                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
+                            activityState = if (isGenericPrivate) "Project Nox · Modo Privado" else "Project Nox • Anime"
+                        }
+                        DiscordMediaType.NAVIGATION, null -> {
+                            activityName = "Project Nox"
+                            activityDetails = snapshot.details.ifBlank { "Navegando" }
+                            activityState = snapshot.state.takeIf { it.isNotBlank() }
+                        }
+                    }
                 }
             }
 

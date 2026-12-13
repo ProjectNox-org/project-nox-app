@@ -102,6 +102,7 @@ class Downloader(
     private val storageManager: StorageManager by lazy { Injekt.get() }
     private val translationManager by lazy { Injekt.get<TranslationManager>() }
     private val telegramCloudManager: eu.kanade.tachiyomi.data.telegram.TelegramCloudManager by lazy { Injekt.get() }
+    private val telegramPreferences: tachiyomi.domain.telegram.TelegramPreferences by lazy { Injekt.get() }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloaderJob: Job? = null
@@ -504,7 +505,13 @@ class Downloader(
             download.status = Download.State.DOWNLOADED
 
             val chapterFile = mangaDir.findFile("$chapterDirname.cbz") ?: mangaDir.findFile(chapterDirname)
-            if (chapterFile != null) {
+            val deferCloudUntilTranslated = chapterFile != null &&
+                telegramPreferences.enableTelegramCloud.get() &&
+                translationManager.willAutoTranslateOnDownload(download.manga)
+
+            if (deferCloudUntilTranslated && chapterFile != null) {
+                telegramCloudManager.enqueueDeferredPostTranslationUpload(download.manga, download.chapter, chapterFile)
+            } else if (chapterFile != null) {
                 scope.launch {
                     telegramCloudManager.uploadChapter(download.manga, download.chapter, chapterFile)
                 }
@@ -517,6 +524,11 @@ class Downloader(
                     origin = TranslationRequestOrigin.DOWNLOAD_COMPLETION,
                 )
             }.onFailure { error ->
+                if (deferCloudUntilTranslated) {
+                    scope.launch {
+                        telegramCloudManager.releaseDeferredOriginalUpload(download.manga, download.chapter)
+                    }
+                }
                 logcat(LogPriority.ERROR, error) {
                     "Download concluído, mas não foi possível enfileirar a tradução automática."
                 }

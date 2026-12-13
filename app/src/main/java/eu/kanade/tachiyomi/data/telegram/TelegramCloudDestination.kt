@@ -37,10 +37,36 @@ data class ResolvedTelegramDestination(
     val isWorkOverride: Boolean,
 )
 
+@kotlinx.serialization.Serializable
 data class ParsedTelegramTopicLink(
     val chatIdHint: String?,
     val topicId: Long,
 )
+
+enum class TelegramTopicOrganizeMode {
+    MANUAL,
+    AUTO_BY_WORK,
+    AUTO_BY_MEDIA,
+    ;
+
+    companion object {
+        fun fromPref(raw: String): TelegramTopicOrganizeMode =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: MANUAL
+    }
+}
+
+enum class TelegramTranslationUploadMode {
+    TRANSLATED_WHEN_AUTO,
+    ORIGINAL,
+    TRANSLATED,
+    BOTH,
+    ;
+
+    companion object {
+        fun fromPref(raw: String): TelegramTranslationUploadMode =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: TRANSLATED_WHEN_AUTO
+    }
+}
 
 /**
  * Stores and resolves per-work Telegram Cloud destinations (`chatId` + optional `topicId` / forum thread),
@@ -57,8 +83,15 @@ object TelegramCloudDestination {
         encodeDefaults = true
     }
 
-    private fun normTitle(title: String): String =
-        title.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+    private fun normTitle(title: String): String {
+        val decomposed = java.text.Normalizer.normalize(title.trim(), java.text.Normalizer.Form.NFD)
+        val noDiacritics = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return noDiacritics
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{Alnum}\\s]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
 
     fun loadWorkDestinations(preferences: TelegramPreferences): List<TelegramWorkDestination> {
         val raw = preferences.cloudWorkDestinationsJson.get().trim()
@@ -203,6 +236,103 @@ object TelegramCloudDestination {
             ),
         )
         preferences.cloudKnownTopicsJson.set(json.encodeToString(existing.take(64)))
+    }
+
+    fun mediaTopicName(
+        isNovel: Boolean,
+        isAnime: Boolean = false,
+        isTranslated: Boolean = false,
+    ): String = when {
+        isNovel -> if (isTranslated) "Novels Traduzidas" else "Novels"
+        isAnime -> "Animes"
+        isTranslated -> "Mangás Traduzidos"
+        else -> "Mangás"
+    }
+
+    fun findTopicByNormalizedTitle(
+        preferences: TelegramPreferences,
+        chatId: String,
+        title: String,
+    ): TelegramKnownTopic? {
+        val normTarget = normTitle(title)
+        if (normTarget.isEmpty()) return null
+        val cleanChat = chatId.trim()
+        return loadKnownTopics(preferences).firstOrNull { topic ->
+            (cleanChat.isEmpty() || topic.chatId == cleanChat) &&
+                normTitle(topic.title) == normTarget
+        }
+    }
+
+    /**
+     * Extracts forum topics visible in a Bot API `getUpdates` JSON response (`message`,
+     * `edited_message`, `channel_post` bearing `message_thread_id`, `forum_topic_created`,
+     * or `forum_topic_edited`), deduplicating by `(chatId, topicId)` and persisting when
+     * [preferences] is supplied.
+     */
+    fun discoverTopicsFromUpdatesJson(
+        chatIdFilter: Long?,
+        updatesJson: String,
+        preferences: TelegramPreferences? = null,
+    ): List<TelegramKnownTopic> {
+        val root = runCatching { JSONObject(updatesJson) }.getOrNull() ?: return emptyList()
+        if (!root.optBoolean("ok", true)) return emptyList()
+        val results = root.optJSONArray("result") ?: return emptyList()
+        val discovered = LinkedHashMap<Pair<String, Long>, TelegramKnownTopic>()
+
+        fun inspectMessage(msgObj: JSONObject?) {
+            if (msgObj == null) return
+            val chatObj = msgObj.optJSONObject("chat") ?: return
+            val msgChatId = chatObj.optLong("id", 0L)
+            if (msgChatId == 0L) return
+            if (chatIdFilter != null && msgChatId != chatIdFilter) return
+            val threadId = msgObj.optLong("message_thread_id", 0L)
+            if (threadId <= 0L) return
+
+            val createdTitle = msgObj.optJSONObject("forum_topic_created")?.optString("name").orEmpty().trim()
+            val replyCreatedTitle = msgObj.optJSONObject("reply_to_message")
+                ?.optJSONObject("forum_topic_created")
+                ?.optString("name")
+                .orEmpty()
+                .trim()
+            val editedTitle = msgObj.optJSONObject("forum_topic_edited")?.optString("name").orEmpty().trim()
+            val rawTitle = listOf(editedTitle, createdTitle, replyCreatedTitle).firstOrNull { it.isNotBlank() }.orEmpty()
+            val chatStr = msgChatId.toString()
+            val key = chatStr to threadId
+            val existing = discovered[key]
+            val resolvedTitle = when {
+                rawTitle.isNotBlank() -> rawTitle
+                existing != null && !existing.title.startsWith("Tópico #") -> existing.title
+                else -> "Tópico #$threadId"
+            }
+            discovered[key] = TelegramKnownTopic(
+                chatId = chatStr,
+                topicId = threadId,
+                title = resolvedTitle,
+            )
+        }
+
+        for (i in 0 until results.length()) {
+            val upd = results.optJSONObject(i) ?: continue
+            inspectMessage(upd.optJSONObject("message"))
+            inspectMessage(upd.optJSONObject("edited_message"))
+            inspectMessage(upd.optJSONObject("channel_post"))
+        }
+
+        val list = discovered.values.toList()
+        if (preferences != null) {
+            list.forEach { topic ->
+                val existing = loadKnownTopics(preferences).firstOrNull {
+                    it.chatId == topic.chatId && it.topicId == topic.topicId
+                }
+                val titleToSave = if (topic.title.startsWith("Tópico #") && existing != null && !existing.title.startsWith("Tópico #")) {
+                    existing.title
+                } else {
+                    topic.title
+                }
+                recordKnownTopic(preferences, topic.chatId, topic.topicId, titleToSave)
+            }
+        }
+        return list
     }
 
     /**

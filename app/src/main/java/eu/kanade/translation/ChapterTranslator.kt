@@ -185,6 +185,7 @@ class ChapterTranslator(
     private val sourceManager: SourceManager = Injekt.get(),
     private val translationPreferences: TranslationPreferences = Injekt.get(),
     private val fileMutex: Mutex = Mutex(),
+    private val onChapterCompleted: ((Manga, Chapter, Boolean) -> Unit)? = null,
 ) {
 
     private val _queueState = MutableStateFlow<List<Translation>>(emptyList())
@@ -1301,6 +1302,7 @@ class ChapterTranslator(
                 resumeAtMs = null,
                 errorMessage = null,
             )
+            onChapterCompleted?.invoke(translation.manga, translation.chapter, true)
             logcat(LogPriority.INFO) {
                 "OCR chapter engine=$selectedOcrType pages=$processedPages ocrMs=$accumulatedOcrTimeMs " +
                     "inpaintBlocks=$inpaintedBlocksTotal inpaintMs=$accumulatedInpaintTimeMs " +
@@ -1400,6 +1402,7 @@ class ChapterTranslator(
             errorMessage = error.message,
         )
         notifier.onError(translation.manga, translation.chapter.name, error)
+        onChapterCompleted?.invoke(translation.manga, translation.chapter, false)
     }
 
     private fun scheduleAutoResume(

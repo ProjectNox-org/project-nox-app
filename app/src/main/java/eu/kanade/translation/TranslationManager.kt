@@ -30,7 +30,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
@@ -64,7 +66,14 @@ class TranslationManager(
 ) {
     private val translationFileMutex = Mutex()
     private val renderedStore = TranslatedChapterStore(context)
-    private val translator = ChapterTranslator(context, provider, fileMutex = translationFileMutex)
+    private val translator = ChapterTranslator(
+        context = context,
+        provider = provider,
+        fileMutex = translationFileMutex,
+        onChapterCompleted = { manga, chapter, succeeded ->
+            _chapterCompletionEvents.tryEmit(ChapterTranslationCompletionEvent(manga, chapter, succeeded))
+        },
+    )
     private val editorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -139,6 +148,42 @@ class TranslationManager(
         ocrOverride = ocrOverride,
         reuse = reuse,
     )
+
+    fun willAutoTranslateOnDownload(manga: Manga): Boolean {
+        val source = sourceManager.get(manga.source)
+        if (source is AnimeSource || source is INovelSource) return false
+        return AutoTranslateDownloadPolicy.evaluateForDevice(
+            context = context,
+            preferences = translationPreferences,
+            origin = TranslationRequestOrigin.DOWNLOAD_COMPLETION,
+            sourceLangRaw = source?.lang,
+            sourceId = manga.source,
+            mangaId = manga.id,
+        ).shouldTranslate
+    }
+
+    /**
+     * Returns `(sourceName, orderedPreRenderedPageFiles)` when [TranslatedChapterStore] holds
+     * committed rendered page bitmaps for [chapter] (zero failures / not incomplete).
+     */
+    fun getRenderedChapterArchiveSource(
+        manga: Manga,
+        chapter: Chapter,
+    ): Pair<String, List<UniFile>>? {
+        val source = sourceManager.get(manga.source) ?: return null
+        val mangaDir = provider.findMangaDir(manga.title, source) ?: return null
+        val chapterDir = renderedStore.findChapterDir(mangaDir, chapter.name, chapter.scanlator) ?: return null
+        val manifest = renderedStore.readManifest(chapterDir)
+        if (manifest != null && manifest.pages.isNotEmpty()) {
+            val allFinished = manifest.pages.values.all {
+                it.state == RenderedPageState.COMPLETED || it.state == RenderedPageState.PARTIAL
+            }
+            if (!allFinished) return null
+        }
+        val files = renderedStore.getRenderedChapterFiles(mangaDir, chapter.name, chapter.scanlator)
+        if (files.isEmpty()) return null
+        return source.name to files
+    }
 
     fun translateChapter(
         manga: Manga,
@@ -948,6 +993,17 @@ class TranslationManager(
     companion object {
         @Volatile
         private var activeInstance: TranslationManager? = null
+
+        data class ChapterTranslationCompletionEvent(
+            val manga: Manga,
+            val chapter: Chapter,
+            val succeeded: Boolean,
+        )
+
+        private val _chapterCompletionEvents = MutableSharedFlow<ChapterTranslationCompletionEvent>(
+            extraBufferCapacity = 64,
+        )
+        val chapterCompletionEvents = _chapterCompletionEvents.asSharedFlow()
 
         fun trimMemoryIfInitialized(level: Int) {
             activeInstance?.trimMemory(level)

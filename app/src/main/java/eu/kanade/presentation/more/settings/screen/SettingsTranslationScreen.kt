@@ -1,5 +1,7 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
@@ -50,7 +52,28 @@ object SettingsTranslationScreen : SearchableSettings {
             )
         }
 
+        val activeOcr = runCatching { translationPreferences.ocrEngine().get() }.getOrDefault(9)
+        val activeTrans = runCatching { translationPreferences.translationEngine().get() }.getOrDefault(10)
+
         return listOf(
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(ATMR.strings.pref_category_translations),
+            ) {
+                NoxExclusiveHeroCard(
+                    icon = Icons.Outlined.Translate,
+                    title = "Tradução Automática Nox",
+                    subtitle = "Mega Tradutor + Mega OCR locais e gratuitos sem exigir API ou PC.",
+                    badgeText = if (activeOcr == 9 && activeTrans == 10) "Mega Ativo" else "Personalizado",
+                    badgeActive = true,
+                    primaryActionLabel = "Mangás",
+                    onPrimaryAction = { navigator.push(SettingsMangaTranslationScreen) },
+                    secondaryActionLabel = "Modelos locais",
+                    onSecondaryAction = { navigator.push(SettingsOcrModelsScreen) },
+                    onOpenTutorial = {
+                        navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TRANSLATION))
+                    },
+                )
+            },
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(ATMR.strings.pref_translation_hub_manga_title),
                 subtitle = stringResource(ATMR.strings.pref_translation_hub_manga_summary),

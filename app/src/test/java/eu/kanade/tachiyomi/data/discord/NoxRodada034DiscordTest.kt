@@ -219,7 +219,7 @@ class NoxRodada034DiscordTest {
         assertEquals(ActivityType.PLAYING.value, mangaActivity.type)
         assertEquals("Solo Leveling", mangaActivity.name)
         assertEquals("Capítulo 202 · Pág. 1/43", mangaActivity.details)
-        assertEquals("Lendo no Project Nox", mangaActivity.state)
+        assertEquals("Project Nox • Mangá", mangaActivity.state)
         assertEquals("https://cdn.example.org/sl-cover.jpg", mangaActivity.assets?.largeImage)
         assertEquals(DiscordCoverFraming.NOX_OFFICIAL_LOGO_URL, mangaActivity.assets?.smallImage)
         assertEquals("Project Nox", mangaActivity.assets?.smallText)
@@ -234,7 +234,7 @@ class NoxRodada034DiscordTest {
         assertEquals(ActivityType.PLAYING.value, novelActivity.type)
         assertEquals("Lord of the Mysteries", novelActivity.name)
         assertEquals("Capítulo 120 · 45%", novelActivity.details)
-        assertEquals("Lendo no Project Nox", novelActivity.state)
+        assertEquals("Project Nox • Novel", novelActivity.state)
         assertEquals(DiscordCoverFraming.NOX_OFFICIAL_LOGO_URL, novelActivity.assets?.smallImage)
 
         val animeSnap = mgr.updateAnimePresence(
@@ -249,7 +249,7 @@ class NoxRodada034DiscordTest {
         assertEquals(ActivityType.PLAYING.value, animeActivity.type)
         assertEquals("Solo Leveling", animeActivity.name)
         assertEquals("Episódio 08 · 12:35/24:00", animeActivity.details)
-        assertEquals("Assistindo no Project Nox", animeActivity.state)
+        assertEquals("Project Nox • Anime", animeActivity.state)
         assertEquals(DiscordCoverFraming.NOX_OFFICIAL_LOGO_URL, animeActivity.assets?.smallImage)
 
         val restored = mgr.restoreLastNavigationPresence()

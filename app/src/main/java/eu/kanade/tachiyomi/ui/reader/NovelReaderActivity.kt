@@ -1397,23 +1397,35 @@ class NovelReaderActivity : ComponentActivity() {
                             totalBlocks = (firstEntry as? NovelRenderEntry.Block)?.totalBlocks ?: 0,
                             scrollOffset = scrollOffset,
                         )
-                        val isNsfw = activeManga.genre.orEmpty().any {
-                            it.contains("nsfw", ignoreCase = true) ||
-                                it.contains("hentai", ignoreCase = true) ||
-                                it.contains("ecchi", ignoreCase = true) ||
-                                it.contains("+18", ignoreCase = true)
-                        }
                         val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
-                        Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
-                            .updateNovelPresence(
-                                title = activeManga.title,
-                                chapterName = currentItem.chapter.name,
-                                progressPercent = pct,
-                                coverUrl = activeManga.thumbnailUrl,
-                                isLocalOrPrivate = activeManga.source == 0L,
-                                isNsfw = isNsfw,
-                                isIncognito = isIncognito,
-                            )
+                        val manager = Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+                        val novelExt = runCatching {
+                            Injekt.get<eu.kanade.tachiyomi.extension.novel.NovelExtensionManager>()
+                                .installedExtensions.value
+                                .firstOrNull { ext -> ext.sources.any { it.id == activeManga.source } }
+                        }.getOrNull()
+                        val sourceName = novelExt?.plugin?.name ?: runCatching {
+                            Injekt.get<tachiyomi.domain.source.service.SourceManager>().get(activeManga.source)?.name
+                        }.getOrNull()
+                        val sourceIsNsfw = false
+                        val meta = manager.buildSafeMetadata(
+                            workId = activeManga.id,
+                            title = activeManga.title,
+                            genres = activeManga.genre.orEmpty(),
+                            description = activeManga.description,
+                            sourceName = sourceName,
+                            sourceIsNsfw = sourceIsNsfw,
+                        )
+                        manager.updateNovelPresence(
+                            title = activeManga.title,
+                            chapterName = currentItem.chapter.name,
+                            progressPercent = pct,
+                            coverUrl = activeManga.thumbnailUrl,
+                            isLocalOrPrivate = activeManga.source == 0L,
+                            isNsfw = sourceIsNsfw,
+                            isIncognito = isIncognito,
+                            metadata = meta,
+                        )
                     }
 
                     val (currentRatio, progressPercent) = when {

@@ -1,10 +1,13 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,13 +18,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,8 +53,11 @@ import coil3.compose.AsyncImage
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.discord.DiscordAccountStore
+import eu.kanade.tachiyomi.data.discord.DiscordContentMetadata
 import eu.kanade.tachiyomi.data.discord.DiscordCoverBackdropStyle
 import eu.kanade.tachiyomi.data.discord.DiscordMediaType
+import eu.kanade.tachiyomi.data.discord.DiscordNsfwProtectionMode
+import eu.kanade.tachiyomi.data.discord.DiscordPresenceStyle
 import eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager
 import eu.kanade.tachiyomi.data.discord.DiscordRpcService
 import eu.kanade.tachiyomi.ui.setting.discord.DiscordLoginScreen
@@ -188,7 +197,35 @@ object SettingsDiscordScreen : SearchableSettings {
             }
         }
 
+        val nsfwModeRaw by preferences.nsfwProtectionMode().prefCollectAsState()
+
         return listOf(
+            Preference.PreferenceItem.CustomPreference(
+                title = "Identidade e Privacidade Discord Nox",
+            ) {
+                NoxExclusiveHeroCard(
+                    icon = Icons.Outlined.Shield,
+                    title = "Discord Rich Presence",
+                    subtitle = if (activeAccount != null) {
+                        "Conectado como @${activeAccount.username} • Escudo NSFW ativo."
+                    } else {
+                        "Identidade visual Project Nox + proteção automática contra conteúdo sensível."
+                    },
+                    badgeText = if (enabled && activeAccount != null) "Ativo" else if (enabled) "Prévia" else "Desativado",
+                    badgeActive = enabled,
+                    primaryActionLabel = if (activeAccount == null) "Conectar conta" else "Gerenciar contas",
+                    onPrimaryAction = {
+                        if (activeAccount == null) {
+                            navigator.push(DiscordLoginScreen())
+                        } else {
+                            navigator.push(DiscordAccountsScreen)
+                        }
+                    },
+                    onOpenTutorial = {
+                        navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.DISCORD))
+                    },
+                )
+            },
             Preference.PreferenceItem.SwitchPreference(
                 preference = preferences.enabled(),
                 title = stringResource(MR.strings.pref_discord_enabled),
@@ -228,6 +265,15 @@ object SettingsDiscordScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.pref_discord_media_group),
                 preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.presenceStyle(),
+                        title = "Estilo visual no Discord",
+                        entries = persistentMapOf(
+                            DiscordPresenceStyle.NOX_SIGNATURE.name to "Assinatura Project Nox (título, mídia e progresso)",
+                            DiscordPresenceStyle.COMPACT.name to "Compacto (título + estado conciso)",
+                            DiscordPresenceStyle.MINIMAL.name to "Minimalista (apenas atividade Project Nox)",
+                        ),
+                    ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showAppNavigation(),
                         title = stringResource(ATMR.strings.pref_discord_show_navigation),
@@ -274,14 +320,23 @@ object SettingsDiscordScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.pref_discord_privacy_group),
                 preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.ListPreference(
+                        preference = preferences.nsfwProtectionMode(),
+                        title = "Escudo de privacidade NSFW",
+                        entries = persistentMapOf(
+                            DiscordNsfwProtectionMode.HIDE_COMPLETELY.name to "Ocultar completamente (suspende o status em obras +18)",
+                            DiscordNsfwProtectionMode.GENERIC_SAFE.name to "Status genérico seguro (oculta título, capítulo e capa)",
+                            DiscordNsfwProtectionMode.SAFE_COVER_ONLY.name to "Ocultar apenas capa (mantém logo Nox)",
+                            DiscordNsfwProtectionMode.OFF.name to "Desativado (não recomendar)",
+                        ),
+                        onValueChanged = { newMode ->
+                            preferences.hideNsfw().set(newMode != DiscordNsfwProtectionMode.OFF.name)
+                            true
+                        },
+                    ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.showTitle(),
                         title = stringResource(MR.strings.pref_discord_show_title),
-                    ),
-                    Preference.PreferenceItem.SwitchPreference(
-                        preference = preferences.hideNsfw(),
-                        title = stringResource(MR.strings.pref_discord_hide_nsfw),
-                        subtitle = stringResource(MR.strings.pref_discord_hide_nsfw_summary),
                     ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = preferences.hideInIncognito(),
@@ -312,6 +367,9 @@ object SettingsDiscordScreen : SearchableSettings {
                         details = snapshot.details,
                         state = snapshot.state,
                         isPaused = snapshot.isPaused,
+                        progressPercent = snapshot.progressPercent,
+                        suppressedReason = snapshot.suppressedReason,
+                        nsfwModeLabel = nsfwModeRaw,
                         statusLine = snapshot.dispatchStatus,
                         enabled = enabled,
                         onSimulateManga = {
@@ -339,6 +397,21 @@ object SettingsDiscordScreen : SearchableSettings {
                                 chapterName = "Cap. 214",
                                 progressPercent = 64.2f,
                                 coverUrl = null,
+                            )
+                        },
+                        onSimulateNsfw = {
+                            manager.updateMangaPresence(
+                                title = "Obra Adulta Exemplo [18+]",
+                                chapterName = "Cap. 5",
+                                currentPage = 3,
+                                totalPages = 20,
+                                coverUrl = "https://example.com/private.jpg",
+                                isNsfw = true,
+                                metadata = DiscordContentMetadata(
+                                    title = "Obra Adulta Exemplo [18+]",
+                                    genres = listOf("Hentai", "Adult"),
+                                    explicitFlag = true,
+                                ),
                             )
                         },
                     )
@@ -420,6 +493,7 @@ private fun DiscordConnectedAccountCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiscordPresencePreviewCard(
     snapshotActive: Boolean,
@@ -428,32 +502,56 @@ private fun DiscordPresencePreviewCard(
     details: String,
     state: String,
     isPaused: Boolean,
+    progressPercent: Float?,
+    suppressedReason: String?,
+    nsfwModeLabel: String,
     statusLine: String,
     enabled: Boolean,
     onSimulateManga: () -> Unit,
     onSimulateAnimePaused: () -> Unit,
     onSimulateNovel: () -> Unit,
+    onSimulateNsfw: () -> Unit,
 ) {
+    val isShielded = suppressedReason == "nsfw_hidden"
     Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF14111E)),
+        border = BorderStroke(1.dp, Color(0xFF6B4EFF).copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = if (connected && enabled) {
-                    "Atividade no Discord"
-                } else {
-                    "Prévia local (conta não conectada)"
-                },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (connected && enabled) {
+                        "Project Nox • Discord"
+                    } else {
+                        "Prévia Nox (local)"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isShielded) Color(0xFF2E7D32).copy(alpha = 0.25f) else Color(0xFF6B4EFF).copy(alpha = 0.25f),
+                ) {
+                    Text(
+                        text = if (isShielded) "Escudo NSFW ativo" else "NSFW: $nsfwModeLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isShielded) Color(0xFF81C784) else Color(0xFFB39DDB),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -461,8 +559,8 @@ private fun DiscordPresencePreviewCard(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF141320)),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF211C33)),
                     contentAlignment = Alignment.Center,
                 ) {
                     when (mediaType) {
@@ -485,46 +583,67 @@ private fun DiscordPresencePreviewCard(
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = if (snapshotActive && details.isNotBlank()) details else "Project Nox",
+                        text = when {
+                            isShielded -> "Presença ocultada pelo Escudo NSFW"
+                            snapshotActive && details.isNotBlank() -> details
+                            else -> "Project Nox"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = when {
                             !enabled -> "Ative o Discord Rich Presence para exibir sua atividade."
+                            isShielded -> "Nenhum título, capítulo ou capa foi enviado ao Discord."
                             !snapshotActive || state.isBlank() -> "Nenhuma atividade ativa no momento."
                             isPaused -> "$state (pausado)"
                             else -> state
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color(0xFFC4BFE0),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+            if (snapshotActive && progressPercent != null) {
+                LinearProgressIndicator(
+                    progress = { (progressPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF8C73FF),
+                    trackColor = Color(0xFF2B2444),
+                )
+            }
             Text(
                 text = statusLine,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color(0xFF9F98BF),
             )
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val chipPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                OutlinedButton(onClick = onSimulateManga, modifier = Modifier.weight(1f), contentPadding = chipPadding) {
-                    Text("Mangá", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                val chipPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                OutlinedButton(onClick = onSimulateManga, contentPadding = chipPadding) {
+                    Text("Mangá", style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
-                OutlinedButton(onClick = onSimulateAnimePaused, modifier = Modifier.weight(1f), contentPadding = chipPadding) {
-                    Text("Anime", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(onClick = onSimulateAnimePaused, contentPadding = chipPadding) {
+                    Text("Anime", style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
-                OutlinedButton(onClick = onSimulateNovel, modifier = Modifier.weight(1f), contentPadding = chipPadding) {
-                    Text("Novel %", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(onClick = onSimulateNovel, contentPadding = chipPadding) {
+                    Text("Novel %", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
+                OutlinedButton(onClick = onSimulateNsfw, contentPadding = chipPadding) {
+                    Text("Teste NSFW", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB74D))
                 }
             }
         }

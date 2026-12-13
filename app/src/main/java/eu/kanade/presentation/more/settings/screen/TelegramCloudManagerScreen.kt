@@ -725,9 +725,10 @@ class TelegramCloudManagerScreen : Screen() {
             }
             var topicError by remember(targetWork) { mutableStateOf<String?>(null) }
             var creatingTopic by remember(targetWork) { mutableStateOf(false) }
+            var discoveringTopics by remember(targetWork) { mutableStateOf(false) }
 
             AlertDialog(
-                onDismissRequest = { if (!creatingTopic) topicTargetWork = null },
+                onDismissRequest = { if (!creatingTopic && !discoveringTopics) topicTargetWork = null },
                 title = { Text("Destino no Telegram: $targetMangaTitle") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -736,6 +737,27 @@ class TelegramCloudManagerScreen : Screen() {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        OutlinedButton(
+                            enabled = !discoveringTopics && !creatingTopic,
+                            onClick = {
+                                discoveringTopics = true
+                                topicError = null
+                                scope.launch {
+                                    val effectiveChat = chatInput.trim().ifBlank { telegramPrefs.chatId.get().trim() }
+                                    val found = cloudManager.discoverForumTopics(rawChatId = effectiveChat)
+                                    discoveringTopics = false
+                                    workDestinationsVersion++
+                                    if (found.isEmpty()) {
+                                        topicError = "Nenhum tópico encontrado nas atualizações recentes do grupo."
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (discoveringTopics) "Descobrindo tópicos..." else "Descobrir tópicos do fórum")
+                        }
                         OutlinedTextField(
                             value = chatInput,
                             onValueChange = { chatInput = it },

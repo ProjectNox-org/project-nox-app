@@ -1,7 +1,10 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -11,6 +14,7 @@ import kotlinx.collections.immutable.persistentMapOf
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -24,16 +28,23 @@ object SettingsTelegramExtensionScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val preferences = remember { Injekt.get<TelegramPreferences>() }
         val navigator = LocalNavigator.currentOrThrow
+        val channelsRaw by preferences.extensionChannelsJson.collectAsState()
+        val hasChannels = remember(channelsRaw) { channelsRaw.trim().let { it.isNotEmpty() && it != "[]" } }
 
         return listOf(
             Preference.PreferenceItem.CustomPreference(
                 title = stringResource(MR.strings.tg_view_tutorial),
             ) {
-                TelegramTutorialBanner(
+                NoxExclusiveHeroCard(
+                    icon = Icons.Outlined.Forum,
                     title = stringResource(MR.strings.tg_ext_tutorial_banner_title),
                     subtitle = stringResource(MR.strings.tg_ext_tutorial_banner_subtitle),
-                    onViewTutorial = {
-                        navigator.push(TelegramHelpScreen(TelegramHelpTopic.EXTENSION))
+                    badgeText = if (hasChannels) "Canais ativos" else "Pronto para uso",
+                    badgeActive = hasChannels,
+                    primaryActionLabel = "Abrir Gerenciador",
+                    onPrimaryAction = { navigator.push(TelegramExtensionScreen()) },
+                    onOpenTutorial = {
+                        navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TELEGRAM_EXTENSION))
                     },
                 )
             },
