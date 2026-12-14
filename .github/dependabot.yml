@@ -2,22 +2,62 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
       day: "monday"
       time: "04:00"
       timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
     labels:
       - "dependencies"
       - "github-actions"
 
   - package-ecosystem: "gradle"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
       day: "monday"
       time: "04:00"
       timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 5
+    groups:
+      androidx-minor-patch:
+        patterns:
+          - "androidx.*"
+        update-types:
+          - "minor"
+          - "patch"
+      libraries-minor-patch:
+        patterns:
+          - "io.coil-kt*"
+          - "com.google.*"
+          - "com.squareup.*"
+          - "org.jetbrains.kotlinx*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # CodeQL java-kotlin analysis currently fails on Kotlin >= 2.5.0
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions:
+          - ">= 2.5.0"
+      # Avoid noisy alpha updates for androidx.biometric
+      - dependency-name: "androidx.biometric:*"
+        versions:
+          - "*-alpha*"
+          - "*-beta*"
+          - "*-rc*"
     labels:
       - "dependencies"
       - "gradle"
