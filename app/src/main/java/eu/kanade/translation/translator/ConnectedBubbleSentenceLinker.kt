@@ -176,13 +176,46 @@ internal object ConnectedBubbleSentenceLinker {
         var accumWeight = 0f
         for (i in 0 until k - 1) {
             accumWeight += weights[i]
-            val targetIdx = ((accumWeight / totalWeight) * clean.length).roundToInt()
-                .coerceIn(startIdx + 1, (clean.length - (k - 1 - i)).coerceAtLeast(startIdx + 1))
-            val splitAt = findBestSplitIndex(clean, targetIdx, startIdx + 1, clean.length - (k - 1 - i), isCjkTarget)
-            out += clean.substring(startIdx, splitAt).trim()
-            startIdx = splitAt
+            val remainingWeight = weights.subList(i + 1, k).sum().coerceAtLeast(1f)
+            val minSegLen = if (clean.length >= k * 8) max(5, ((weights[i] / totalWeight) * clean.length * 0.45f).roundToInt()) else 1
+            val minRemainingLen = if (clean.length >= k * 8) max(5, ((remainingWeight / totalWeight) * clean.length * 0.45f).roundToInt()) else (k - 1 - i)
+            val minBound = (startIdx + minSegLen).coerceAtMost(clean.length - (k - 1 - i)).coerceAtLeast(startIdx + 1)
+            val maxBound = (clean.length - minRemainingLen).coerceAtLeast(minBound)
+            val targetIdx = ((accumWeight / totalWeight) * clean.length).roundToInt().coerceIn(minBound, maxBound)
+            val splitAt = findBestSplitIndex(clean, targetIdx, minBound, maxBound, isCjkTarget)
+            var segment = clean.substring(startIdx, splitAt).trim()
+            if (segment.isEmpty() && targetIdx > startIdx) {
+                segment = clean.substring(startIdx, targetIdx).trim()
+                startIdx = targetIdx
+            } else {
+                startIdx = splitAt
+            }
+            out += segment
         }
-        out += clean.substring(startIdx).trim()
+        val tail = clean.substring(startIdx).trim()
+        if (tail.isNotEmpty()) {
+            out += tail
+        } else {
+            // Rebalance last non-empty slice if boundary aligned flush with end
+            val prevIdx = out.lastIndex
+            if (prevIdx >= 0) {
+                val prev = out[prevIdx]
+                val words = prev.split(' ').filter { it.isNotEmpty() }
+                if (words.size >= 2) {
+                    val splitWord = (words.size + 1) / 2
+                    out[prevIdx] = words.subList(0, splitWord).joinToString(" ")
+                    out += words.subList(splitWord, words.size).joinToString(" ")
+                } else if (prev.length >= 2) {
+                    val mid = prev.length / 2
+                    out[prevIdx] = prev.substring(0, mid)
+                    out += prev.substring(mid)
+                } else {
+                    out += prev
+                }
+            } else {
+                out += clean
+            }
+        }
         return out
     }
 
@@ -194,7 +227,7 @@ internal object ConnectedBubbleSentenceLinker {
         isCjkTarget: Boolean,
     ): Int {
         if (minIdx >= maxIdx) return minIdx
-        val window = max(6, text.length / 4)
+        val window = max(8, text.length / 3)
         val lo = max(minIdx, targetIdx - window)
         val hi = min(maxIdx, targetIdx + window)
 
@@ -203,16 +236,38 @@ internal object ConnectedBubbleSentenceLinker {
         for (idx in lo..hi) {
             val prevChar = text.getOrNull(idx - 1) ?: continue
             val curChar = text.getOrNull(idx) ?: continue
-            val bonus = when {
-                prevChar in setOf(',', '،', '、', ';', '；', '—') && curChar.isWhitespace() -> 40f
-                prevChar in setOf(',', '،', '、') && isCjkTarget -> 35f
-                prevChar.isWhitespace() && !curChar.isWhitespace() -> 18f
-                !prevChar.isWhitespace() && curChar.isWhitespace() -> 15f
+            var bonus = when {
+                prevChar in setOf(',', '،', '、', ';', '；', '—') && curChar.isWhitespace() -> 55f
+                prevChar in setOf(',', '،', '、') && isCjkTarget -> 45f
+                prevChar.isWhitespace() && !curChar.isWhitespace() -> 20f
+                !prevChar.isWhitespace() && curChar.isWhitespace() -> 12f
                 isCjkTarget -> 4f
                 else -> -100f
             }
             if (bonus <= -50f) continue
-            val distPenalty = abs(idx - targetIdx) * 0.8f
+
+            // Clause-aware boundary analysis for spaced languages
+            if (!isCjkTarget && (prevChar.isWhitespace() || curChar.isWhitespace())) {
+                val wordBefore = text.substring(0, idx).trimEnd()
+                    .substringAfterLast(' ')
+                    .trim { !it.isLetter() }
+                    .lowercase()
+                val wordAfter = text.substring(idx).trimStart()
+                    .substringBefore(' ')
+                    .trim { !it.isLetter() }
+                    .lowercase()
+                if (wordBefore in danglingWords) {
+                    bonus -= 42f
+                }
+                if (wordAfter in clauseStarters) {
+                    bonus += 28f
+                }
+                if (prevChar in setOf('.', '!', '?', '…')) {
+                    bonus += 34f
+                }
+            }
+
+            val distPenalty = abs(idx - targetIdx) * 0.65f
             val score = bonus - distPenalty
             if (score > bestScore) {
                 bestScore = score
@@ -221,6 +276,21 @@ internal object ConnectedBubbleSentenceLinker {
         }
         return if (bestIdx in minIdx..maxIdx) bestIdx else targetIdx
     }
+
+    private val danglingWords = setOf(
+        "o", "a", "os", "as", "um", "uma", "uns", "umas",
+        "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas",
+        "ao", "à", "aos", "às", "com", "para", "por", "pelo", "pela", "sem", "sob", "até",
+        "que", "não", "nem", "e", "ou",
+        "the", "a", "an", "to", "of", "in", "on", "at", "by", "with", "for", "from", "not", "and", "or",
+        "ال", "في", "من", "على", "إلى", "عن", "مع", "لا", "لن", "لم", "و",
+    )
+
+    private val clauseStarters = setOf(
+        "mas", "porém", "contudo", "entretanto", "porque", "pois", "então", "enquanto", "quando", "se", "embora",
+        "but", "however", "because", "so", "while", "when", "if", "although", "yet",
+        "لكن", "لأن", "بينما", "عندما", "إذا",
+    )
 
     private fun joinSegmentsNaturally(segments: List<String>): String {
         if (segments.isEmpty()) return ""

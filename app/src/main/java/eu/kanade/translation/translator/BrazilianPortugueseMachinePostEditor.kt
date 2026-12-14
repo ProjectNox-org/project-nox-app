@@ -18,7 +18,13 @@ internal fun postEditMachineTranslation(
         val gerund = infinitiveToGerund(verb)
         if (gerund != null) "$aux $gerund" else match.value
     }
+    if (standaloneISeeSourceRegex.matches(source)) {
+        edited = ptStandaloneEuVejoRegex.replace(edited) { m -> preserveLeadingCase(m.value, "Entendi") }
+    }
     edited = ptEuVocabReplacements.fold(edited) { acc, (regex, ptBrFn) ->
+        regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
+    }
+    edited = ptBrDialogueCalques.fold(edited) { acc, (regex, ptBrFn) ->
         regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
     }
     edited = fullwidthPunctReplacements.fold(edited) { acc, (regex, target) ->
@@ -75,6 +81,24 @@ private val ptEuVocabReplacements: List<Pair<Regex, (MatchResult) -> String>> = 
     Regex("""(?<!\p{L})rapazote(s)?(?!\p{L})""", RegexOption.IGNORE_CASE) to { m -> "garoto${m.groupValues[1]}" },
     Regex("""(?<!\p{L})porreiro(s)?(?!\p{L})""", RegexOption.IGNORE_CASE) to { m -> "legal" + if (m.groupValues[1].isNotEmpty()) "s" else "" },
     Regex("""(?<!\p{L})fixe\s+demais(?!\p{L})""", RegexOption.IGNORE_CASE) to { "muito legal" },
+)
+
+private val standaloneISeeSourceRegex = Regex("""(?iu)^\s*(?:i\s+see|see\?*|なるほど)[.!…]*\s*$""")
+private val ptStandaloneEuVejoRegex = Regex("""(?iu)(?<!\p{L})eu\s+vejo(?!\p{L})""")
+
+private val ptBrDialogueCalques: List<Pair<Regex, (MatchResult) -> String>> = listOf(
+    Regex("""(?<!\p{L})(?:n[aã]o\s+h[aá]\s+maneira|de\s+jeito\s+nenhum\s+que)(?!\p{L})""", RegexOption.IGNORE_CASE) to {
+        "não pode ser"
+    },
+    Regex("""(?<!\p{L})nenhuma\s+maneira(?!\p{L})""", RegexOption.IGNORE_CASE) to { "sem chance" },
+    Regex("""(?<!\p{L})o\s+que\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "o que diabos" },
+    Regex("""(?<!\p{L})quem\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "quem diabos" },
+    Regex("""(?<!\p{L})como\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "como diabos" },
+    Regex("""(?<!\p{L})por\s+que\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "por que diabos" },
+    Regex("""(?<!\p{L})onde\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "onde diabos" },
+    Regex("""(?<!\p{L})leve\s+com\s+calma(?!\p{L})""", RegexOption.IGNORE_CASE) to { "vai com calma" },
+    Regex("""(?<!\p{L})fazer\s+um\s+sentido(?!\p{L})""", RegexOption.IGNORE_CASE) to { "fazer sentido" },
+    Regex("""(?<!\p{L})me\s+escute\s+aqui(?!\p{L})""", RegexOption.IGNORE_CASE) to { "olha só" },
 )
 
 private val fullwidthPunctReplacements = listOf(

@@ -197,12 +197,51 @@ internal object MegaOcrConsensus {
         }
         val useVerticalRtl = language == TextRecognizerLanguage.JAPANESE ||
             kept.count { it.height > it.width * 1.45f } * 2 >= kept.size
-        return if (useVerticalRtl) {
-            val band = 120f
-            kept.sortedWith(compareBy<OcrTextBlock>({ (it.y / band).toInt() }, { -(it.x + it.width) }, { it.y }))
-        } else {
-            kept.sortedWith(compareBy<OcrTextBlock> { it.y }.thenBy { it.x })
+        return sortInReadingOrder(kept, useVerticalRtl)
+    }
+
+    /**
+     * Groups blocks into overlap-connected horizontal/row reading bands (>= 30% vertical overlap of
+     * the shorter block height) so staggered panels or adjacent bubbles straddling a fixed pixel grid
+     * are never sorted out of reading order.
+     */
+    internal fun sortInReadingOrder(
+        blocks: List<OcrTextBlock>,
+        verticalRtl: Boolean,
+    ): List<OcrTextBlock> {
+        if (blocks.size <= 1) return blocks
+        val orderedByTop = blocks.sortedWith(compareBy<OcrTextBlock> { it.y }.thenBy { it.x })
+        val bands = ArrayList<MutableList<OcrTextBlock>>()
+        var bandTop = orderedByTop.first().y
+        var bandBottom = orderedByTop.first().y + orderedByTop.first().height
+        var currentBand = mutableListOf(orderedByTop.first())
+        for (idx in 1 until orderedByTop.size) {
+            val b = orderedByTop[idx]
+            val bTop = b.y
+            val bBottom = b.y + b.height
+            val overlap = (min(bandBottom, bBottom) - max(bandTop, bTop)).coerceAtLeast(0f)
+            val minH = min(bandBottom - bandTop, b.height).coerceAtLeast(1f)
+            if (overlap >= minH * 0.30f) {
+                currentBand += b
+                bandBottom = max(bandBottom, bBottom)
+            } else {
+                bands += currentBand
+                currentBand = mutableListOf(b)
+                bandTop = bTop
+                bandBottom = bBottom
+            }
         }
+        bands += currentBand
+        val result = ArrayList<OcrTextBlock>(blocks.size)
+        for (band in bands) {
+            val sortedBand = if (verticalRtl) {
+                band.sortedWith(compareBy<OcrTextBlock> { -(it.x + it.width) }.thenBy { it.y })
+            } else {
+                band.sortedWith(compareBy<OcrTextBlock> { it.x }.thenBy { it.y })
+            }
+            result += sortedBand
+        }
+        return result
     }
 
     internal fun isSameLineRegion(a: OcrTextBlock, b: OcrTextBlock): Boolean {
@@ -480,7 +519,136 @@ class MegaOcrEngine(
             }
         }
 
+        val needsContrastRescue = tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            (workingPage.blocks.any { (it.confidence ?: 1f) < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD } ||
+                (workingPage.blocks.isEmpty() && workingPage.width >= 300 && workingPage.height >= 300))
+        if (needsContrastRescue) {
+            workingPage = rescueDarkOrLowContrastCrops(image, workingPage, desiredEngine)
+        }
+
         return workingPage
+    }
+
+    private suspend fun rescueDarkOrLowContrastCrops(
+        image: OcrImage,
+        page: OcrPage,
+        primary: OcrEngine,
+    ): OcrPage {
+        val pageW = page.width
+        val pageH = page.height
+        if (pageW < 32 || pageH < 32) return page
+
+        // Case 1: Empty page — probe vertical bands lightly; only run OCR if dark/low-contrast band is detected
+        if (page.blocks.isEmpty()) {
+            val bandCount = if (pageH > pageW * 2) 3 else 2
+            val recovered = ArrayList<OcrTextBlock>()
+            for (bandIdx in 0 until bandCount) {
+                val top = (pageH * bandIdx) / bandCount
+                val bottom = ((pageH * (bandIdx + 1)) / bandCount).coerceAtLeast(top + 16)
+                val crop = OcrContrastRescuer.decodeBoundedCrop(image, 0, top, pageW, bottom) ?: continue
+                try {
+                    val enhanced = OcrContrastRescuer.enhanceBitmapCropIfNeeded(crop) ?: continue
+                    try {
+                        val candidates = recognizeEnhancedCrop(enhanced, primary)
+                            .map { it.copy(y = it.y + top, sourceEngine = "mega_contrast_rescue") }
+                            .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
+                        recovered += candidates
+                    } finally {
+                        enhanced.recycle()
+                    }
+                } finally {
+                    crop.recycle()
+                }
+            }
+            if (recovered.isEmpty()) return page
+            val calibrated = recovered.map {
+                it.copy(confidence = MegaOcrConsensus.calibrateConfidence(it, it.sourceEngine, language))
+            }
+            return page.copy(blocks = MegaOcrConsensus.deduplicateRegionBlocks(calibrated, language))
+        }
+
+        // Case 2: Low-confidence blocks — decode bounded crop only for weakest blocks
+        val weakIndices = page.blocks.withIndex()
+            .filter { (_, b) -> (b.confidence ?: 1f) < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD }
+            .sortedBy { it.value.confidence ?: 1f }
+            .take(MAX_CONTRAST_RESCUE_CROPS)
+            .map { it.index }
+        if (weakIndices.isEmpty()) return page
+
+        val nextBlocks = page.blocks.toMutableList()
+        var changed = false
+        for (idx in weakIndices) {
+            val b = nextBlocks[idx]
+            val pad = maxOf(8, (maxOf(b.symbolWidth, b.symbolHeight) * 0.65f).toInt())
+            val left = (b.x.toInt() - pad).coerceIn(0, (pageW - 2).coerceAtLeast(0))
+            val top = (b.y.toInt() - pad).coerceIn(0, (pageH - 2).coerceAtLeast(0))
+            val right = ((b.x + b.width).toInt() + pad).coerceIn(left + 1, pageW)
+            val bottom = ((b.y + b.height).toInt() + pad).coerceIn(top + 1, pageH)
+            val crop = OcrContrastRescuer.decodeBoundedCrop(image, left, top, right, bottom) ?: continue
+            try {
+                val enhanced = OcrContrastRescuer.enhanceBitmapCropIfNeeded(crop) ?: continue
+                try {
+                    val cropRes = recognizeEnhancedCrop(enhanced, primary)
+                        .map {
+                            it.copy(
+                                x = it.x + left,
+                                y = it.y + top,
+                                sourceEngine = "mega_contrast_rescue",
+                            )
+                        }
+                        .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
+                    if (cropRes.isEmpty()) continue
+                    val mergedText = cropRes.joinToString(" ") { it.text.trim() }.trim()
+                    if (mergedText.isEmpty()) continue
+                    val bestSubConf = cropRes.map { it.confidence ?: 0.80f }.average().toFloat()
+                    val candidateBlock = b.copy(
+                        text = mergedText,
+                        confidence = bestSubConf,
+                        sourceEngine = "mega_contrast_rescue",
+                    )
+                    val oldScore = MegaOcrConsensus.candidateQualityScore(b, b.sourceEngine, language)
+                    val newScore = MegaOcrConsensus.candidateQualityScore(candidateBlock, "mega_contrast_rescue", language)
+                    if (newScore > oldScore * 1.03f) {
+                        nextBlocks[idx] = candidateBlock.copy(
+                            confidence = MegaOcrConsensus.calibrateConfidence(candidateBlock, "mega_contrast_rescue", language),
+                        )
+                        changed = true
+                    }
+                } finally {
+                    enhanced.recycle()
+                }
+            } finally {
+                crop.recycle()
+            }
+        }
+        return if (changed) {
+            page.copy(blocks = MegaOcrConsensus.deduplicateRegionBlocks(nextBlocks, language))
+        } else {
+            page
+        }
+    }
+
+    private suspend fun recognizeEnhancedCrop(enhanced: Bitmap, primary: OcrEngine): List<OcrTextBlock> {
+        val primaryBlocks = when (primary) {
+            is PaddleOcrEngine -> runCatching { primary.recognizeCropBitmap(enhanced) }.getOrNull().orEmpty()
+            is MlKitOcrEngine -> runCatching { primary.recognizeCropBitmap(enhanced) }.getOrNull().orEmpty()
+            else -> emptyList()
+        }
+        if (primaryBlocks.isNotEmpty() &&
+            primaryBlocks.all { (it.confidence ?: 0.78f) >= MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD }
+        ) {
+            return primaryBlocks
+        }
+        val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+        val mlBlocks = runCatching { mlKit.recognizeCropBitmap(enhanced) }.getOrNull().orEmpty()
+        return if (primaryBlocks.isEmpty()) {
+            mlBlocks
+        } else if (mlBlocks.isEmpty()) {
+            primaryBlocks
+        } else {
+            MegaOcrConsensus.mergeConsensusBlocks(primaryBlocks, mlBlocks, language)
+        }
     }
 
     private suspend fun rescueJapaneseWithMangaOcr(image: OcrImage, page: OcrPage): OcrPage {
@@ -571,6 +739,7 @@ class MegaOcrEngine(
 
     companion object {
         private const val MAX_MANGA_OCR_CROPS_PER_PAGE = 6
+        private const val MAX_CONTRAST_RESCUE_CROPS = 4
         private const val RESCUE_IDLE_PAGES = 4
     }
 }

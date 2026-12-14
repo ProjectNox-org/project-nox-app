@@ -337,6 +337,8 @@ object BalloonTextShaper {
         measureWidth: (String, Float) -> Float,
     ): WrapAttempt? {
         val rowLimit = maxRows.coerceAtMost(words.size.coerceAtLeast(1))
+        var firstSuccess: WrapAttempt? = null
+        var firstTargetLines = 0
         for (targetLines in 1..rowLimit) {
             val occupiedH = targetLines * lineHeightPx
             if (occupiedH > boxHeightPx + 0.5f) break
@@ -352,10 +354,27 @@ object BalloonTextShaper {
             val wrapped = wrapExactlyOrAtMost(words, rowWidths, fontSizePx, measureWidth)
             if (wrapped != null) {
                 val maxUsed = wrapped.maxOfOrNull { measureWidth(it, fontSizePx) } ?: 0f
-                return WrapAttempt(wrapped, maxUsed, yOffset)
+                val attempt = WrapAttempt(wrapped, maxUsed, yOffset)
+                if (firstSuccess == null) {
+                    firstSuccess = attempt
+                    firstTargetLines = targetLines
+                    // If the last line is NOT an awkward tiny orphan (< 0.28 fill of row width), keep minimal rows for larger margins
+                    val lastW = measureWidth(wrapped.last(), fontSizePx)
+                    val lastFill = lastW / rowWidths.last().coerceAtLeast(1f)
+                    val lastSingleWord = !wrapped.last().contains(' ')
+                    if (!(targetLines >= 2 && lastSingleWord && lastFill < 0.28f && targetLines < rowLimit)) {
+                        return attempt
+                    }
+                } else if (targetLines == firstTargetLines + 1) {
+                    val altLastFill = measureWidth(wrapped.last(), fontSizePx) / rowWidths.last().coerceAtLeast(1f)
+                    if (altLastFill >= 0.42f && wrapped.last().contains(' ')) {
+                        return attempt
+                    }
+                    return firstSuccess
+                }
             }
         }
-        return null
+        return firstSuccess
     }
 
     private fun wrapExactlyOrAtMost(

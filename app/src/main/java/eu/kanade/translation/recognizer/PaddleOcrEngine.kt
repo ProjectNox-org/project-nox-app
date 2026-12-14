@@ -310,6 +310,39 @@ class PaddleOcrEngine(
         }
     }
 
+    internal suspend fun recognizeCropBitmap(crop: Bitmap): List<OcrTextBlock> = mutex.withLock {
+        val engine = paddleOcr ?: run {
+            PaddleOcrRuntime.requireOpenCv { OpenCVUtils.init(appContext) }
+            val langDir = java.io.File(appContext.filesDir, "models/paddle/${language.name.lowercase()}")
+            val customRecModel = java.io.File(langDir, "inference.onnx")
+            val customRecConfig = java.io.File(langDir, "inference.yml").takeIf { it.exists() }
+                ?: java.io.File(langDir, "dict.txt")
+            val ocrConfig = com.paddle.ocr.PaddleOCRConfig(detLimitSideLen = detLimitSideLen)
+            if (customRecModel.exists() && customRecConfig.exists()) {
+                PaddleOCR.create(
+                    appContext,
+                    ocrConfig,
+                    com.paddle.ocr.EngineConfig(),
+                    detModelAssetPath = "models/det/inference.onnx",
+                    recModelAssetPath = customRecModel.absolutePath,
+                    recConfigAssetPath = customRecConfig.absolutePath,
+                )
+            } else {
+                PaddleOCR.create(appContext, ocrConfig)
+            }.also { paddleOcr = it }
+        }
+        val result = engine.recognize(crop)
+        result.results.mapNotNull { block ->
+            PaddleTextBlockMapper.map(
+                text = block.text,
+                confidence = block.confidence,
+                points = block.box.points.map { point -> OcrPoint(point.x, point.y) },
+                pageWidth = result.imageWidth.coerceAtLeast(crop.width),
+                sourceLanguage = language,
+            )
+        }
+    }
+
     override suspend fun release() {
         mutex.withLock {
             try {

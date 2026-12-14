@@ -203,28 +203,6 @@ class LiveReaderTranslator(
 
         fun start() {
             val cacheFile = LiveTranslationCache.file(context, chapterId, fromLang, toLang)
-            val wholeMarker = LiveTranslationCache.wholeChapterFile(cacheFile)
-            val takenOver = !background && WholeChapterTranslations.takeOver(chapterId)
-            if (takenOver || wholeMarker.exists()) {
-                wholeChapter = true
-                wholeMarker.delete()
-            }
-
-            // Hydrate previously cached live pages right away so revisited pages appear immediately.
-            LiveTranslationCache.read(cacheFile)?.forEach { (k, cached) ->
-                val idx = k.toIntOrNull() ?: return@forEach
-                if (idx in pages.indices) {
-                    results[idx] = cached
-                    own[idx] = cached
-                    pages[idx].translation = cached
-                    val renderedFile = LiveTranslationCache.renderedPageFile(context, chapterId, idx)
-                    if (renderedFile.isFile && renderedFile.length() > 0L) {
-                        pages[idx].translatedStream = { renderedFile.inputStream() }
-                        pages[idx].renderedTranslationReady = true
-                    }
-                }
-            }
-
             val initialFocus = focus.value
             if (!background && !waitSkipped && !results.containsKey(initialFocus)) {
                 _waitingPage.value = initialFocus + 1
@@ -233,6 +211,30 @@ class LiveReaderTranslator(
 
             job = scope.launch(Dispatchers.IO) {
                 try {
+                    val wholeMarker = LiveTranslationCache.wholeChapterFile(cacheFile)
+                    val takenOver = !background && WholeChapterTranslations.takeOver(chapterId)
+                    if (takenOver || wholeMarker.exists()) {
+                        wholeChapter = true
+                        wholeMarker.delete()
+                    }
+
+                    // Hydrate previously cached live pages off Main Thread so opening/scrolling never stalls UI.
+                    LiveTranslationCache.read(cacheFile)?.forEach { (k, cached) ->
+                        val idx = k.toIntOrNull() ?: return@forEach
+                        if (idx in pages.indices) {
+                            results[idx] = cached
+                            own[idx] = cached
+                            pages[idx].translation = cached
+                            val renderedFile = LiveTranslationCache.renderedPageFile(context, chapterId, idx)
+                            if (renderedFile.isFile && renderedFile.length() > 0L) {
+                                pages[idx].translatedStream = { renderedFile.inputStream() }
+                                pages[idx].renderedTranslationReady = true
+                            }
+                        }
+                    }
+                    if (results.containsKey(initialFocus)) {
+                        _waitingPage.value = null
+                    }
                     runSession(cacheFile, initialFocus)
                 } catch (e: CancellationException) {
                     throw e

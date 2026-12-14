@@ -817,17 +817,21 @@ object TranslatedPageRenderer {
         val bgB = bg and 0xff
         val bgLum = (bgR * 0.299f + bgG * 0.587f + bgB * 0.114f).roundToInt()
         val nearWhite = bgLum >= 245
-        val maxDistSq = if (nearWhite) 2800 else 6400
-        val maxLumDelta = if (nearWhite) 32 else 58
+        val maxDistSq = if (nearWhite) 2000 else 4400
+        val maxLumDelta = if (nearWhite) 24 else 42
 
         fun matchesBg(px: Int): Boolean {
             if ((px ushr 24 and 0xff) < 180) return false
-            val dr = (px ushr 16 and 0xff) - bgR
-            val dg = (px ushr 8 and 0xff) - bgG
-            val db = (px and 0xff) - bgB
+            val pr = px ushr 16 and 0xff
+            val pg = px ushr 8 and 0xff
+            val pb = px and 0xff
+            val dr = pr - bgR
+            val dg = pg - bgG
+            val db = pb - bgB
             val distSq = dr * dr + dg * dg + db * db
             if (distSq > maxDistSq) return false
-            val lum = ((px ushr 16 and 0xff) * 0.299f + (px ushr 8 and 0xff) * 0.587f + (px and 0xff) * 0.114f).roundToInt()
+            val lum = (pr * 0.299f + pg * 0.587f + pb * 0.114f).roundToInt()
+            if (bgLum >= 165 && lum < 135) return false
             return abs(lum - bgLum) <= maxLumDelta
         }
 

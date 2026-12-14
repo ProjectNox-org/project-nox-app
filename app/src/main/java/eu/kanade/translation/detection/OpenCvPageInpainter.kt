@@ -132,11 +132,15 @@ object OpenCvPageInpainter {
             subBmp.getPixels(rawPixels, 0, pw, 0, 0, pw, ph)
             val maskBytes = ByteArray(pw * ph)
             val borderMargin = 2
+            val bgBorderLuma = block.backgroundColor?.let { c ->
+                (((c ushr 16) and 0xFF) * 299 + ((c ushr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+            } ?: 255
+            val clipGuardMargin = if (block.balloonDetected && bgBorderLuma >= 150) 3 else borderMargin
             val balloonGuard = if (block.balloonDetected) block.cleanupRegion else null
-            val minRelX = balloonGuard?.let { ((it.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin) } ?: borderMargin
-            val minRelY = balloonGuard?.let { ((it.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin) } ?: borderMargin
-            val maxRelX = balloonGuard?.let { (((it.x + it.width) * scaleX).roundToInt() - left).coerceIn(minRelX, pw - borderMargin) } ?: (pw - borderMargin)
-            val maxRelY = balloonGuard?.let { (((it.y + it.height) * scaleY).roundToInt() - top).coerceIn(minRelY, ph - borderMargin) } ?: (ph - borderMargin)
+            val minRelX = balloonGuard?.let { ((it.x * scaleX).roundToInt() - left + 1).coerceIn(clipGuardMargin, pw - clipGuardMargin) } ?: clipGuardMargin
+            val minRelY = balloonGuard?.let { ((it.y * scaleY).roundToInt() - top + 1).coerceIn(clipGuardMargin, ph - clipGuardMargin) } ?: clipGuardMargin
+            val maxRelX = balloonGuard?.let { (((it.x + it.width) * scaleX).roundToInt() - left - 1).coerceIn(minRelX, pw - clipGuardMargin) } ?: (pw - clipGuardMargin)
+            val maxRelY = balloonGuard?.let { (((it.y + it.height) * scaleY).roundToInt() - top - 1).coerceIn(minRelY, ph - clipGuardMargin) } ?: (ph - clipGuardMargin)
 
             for (r in allRegions) {
                 val rl = ((r.x * scaleX).roundToInt() - left - glyphGuard).coerceIn(minRelX, maxRelX)
@@ -145,6 +149,7 @@ object OpenCvPageInpainter {
                 val rb = (((r.y + r.height) * scaleY).roundToInt() - top + glyphGuard).coerceIn(rt, maxRelY)
                 // Estimate local exterior background color along a 2px ring around this source box
                 val bg = estimateRingMedianColor(rawPixels, pw, ph, rl, rt, rr, rb)
+                val haloDiffThreshold = if (block.balloonDetected) 22 else 28
                 for (y in rt until rb) {
                     val rowOff = y * pw
                     for (x in rl until rr) {
@@ -156,7 +161,7 @@ object OpenCvPageInpainter {
                         val px = rawPixels[rowOff + x]
                         val dist = colorDiff(px, bg)
                         // Inpaint foreground glyph ink + anti-aliasing halo, falling back to full box if solid textured
-                        if (dist > 28) {
+                        if (dist > haloDiffThreshold) {
                             maskBytes[rowOff + x] = 255.toByte()
                         }
                     }
@@ -289,9 +294,20 @@ object OpenCvPageInpainter {
             } finally {
                 kernel.release()
             }
-            // Enforce zero modification in the 2px outer border so compositing has zero seam
+            // Clip dilated cleanup strictly inside detected balloon bounds so borders & curved dividers stay crisp
             val clearedMask = ByteArray(pw * ph)
             maskMat.get(0, 0, clearedMask)
+            if (balloonGuard != null) {
+                for (y in 0 until ph) {
+                    val rowOff = y * pw
+                    if (y < minRelY || y >= maxRelY) {
+                        java.util.Arrays.fill(clearedMask, rowOff, rowOff + pw, 0.toByte())
+                    } else {
+                        for (x in 0 until minRelX) clearedMask[rowOff + x] = 0
+                        for (x in maxRelX until pw) clearedMask[rowOff + x] = 0
+                    }
+                }
+            }
             for (x in 0 until pw) {
                 for (b in 0 until minOf(borderMargin, ph)) {
                     clearedMask[b * pw + x] = 0

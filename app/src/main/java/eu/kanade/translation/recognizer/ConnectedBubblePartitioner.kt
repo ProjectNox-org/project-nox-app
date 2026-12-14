@@ -329,7 +329,10 @@ internal object ConnectedBubblePartitioner {
                 val vGap = max(0, max(a[1], b[1]) - min(a[3], b[3])).toFloat()
                 val hOverlap = max(0, min(a[2], b[2]) - max(a[0], b[0])).toFloat()
                 val minW = max(1, min(a[2] - a[0], b[2] - b[0])).toFloat()
-                if (vGap <= maxSameParagraphGap && (hOverlap / minW >= 0.25f || hGap <= maxSameParagraphGap)) {
+                if (vGap <= maxSameParagraphGap &&
+                    (hOverlap / minW >= 0.25f || hGap <= maxSameParagraphGap) &&
+                    !hasInteriorDividerOrPinch(connected, w, h, left, top, a, b)
+                ) {
                     union(i, j)
                 }
             }
@@ -352,14 +355,16 @@ internal object ConnectedBubblePartitioner {
         pageWidth: Int,
         pageHeight: Int,
     ): List<OcrTextBlock> {
-        if (blocks.size < 2 || bitmap.width <= 4 || bitmap.height <= 4) return blocks
+        if (blocks.isEmpty() || bitmap.width <= 4 || bitmap.height <= 4) return blocks
         val scaleX = bitmap.width.toFloat() / pageWidth.coerceAtLeast(1)
         val scaleY = bitmap.height.toFloat() / pageHeight.coerceAtLeast(1)
         val out = ArrayList<OcrTextBlock>(blocks.size + 2)
 
         for (blk in blocks) {
-            val words = blk.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (words.size < 2 || blk.width < blk.height * 1.4f || kotlin.math.abs(blk.angle) >= 20f) {
+            val clean = blk.text.trim()
+            val words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val cjkUnspaced = words.size == 1 && clean.length >= 4 && clean.any(::isCjkOrHangul)
+            if ((words.size < 2 && !cjkUnspaced) || blk.width < blk.height * 1.4f || kotlin.math.abs(blk.angle) >= 20f) {
                 out += blk
                 continue
             }
@@ -375,18 +380,56 @@ internal object ConnectedBubblePartitioner {
             }
 
             // Look for an interior column band [0.18..0.82] containing a contiguous dark ink divider
-            // (spanning >= 70% of row height, typical of two adjacent bubble outlines) flanked by clean fill.
-            val rowPixels = IntArray(bw * bh)
-            bitmap.getPixels(rowPixels, 0, bw, bx0, by0, bw, bh)
+            // that ALSO continues outside the OCR box vertically (above by0 and below by1) and
+            // contrasts with background fill — preventing vertical letter stems ('l', 'I', '!', Hangul 'ㅣ')
+            // or word spaces in dark bubbles from ever triggering a false split.
+            val extPadY = max(6, (bh * 0.25f).roundToInt())
+            val extTop = (by0 - extPadY).coerceAtLeast(0)
+            val extBot = (by1 + extPadY).coerceAtMost(bitmap.height)
+            val extH = extBot - extTop
+            val rowPixels = IntArray(bw * extH)
+            bitmap.getPixels(rowPixels, 0, bw, bx0, extTop, bw, extH)
+            val relTop = by0 - extTop
+            val relBot = relTop + bh
+            // Estimate dominant bright/dark interior background from box corners
+            val cornerBg = estimateCornerBackgroundLum(rowPixels, bw, extH, relTop, relBot - 1)
+            if (cornerBg < 110) {
+                // Dark-filled bubbles use white/bright lettering: never split on dark word-gap columns.
+                out += blk
+                continue
+            }
             val colDarkRatio = FloatArray(bw)
+            val colTopExtDark = FloatArray(bw)
+            val colBotExtDark = FloatArray(bw)
+            val topExtLen = (relTop - 1).coerceAtLeast(0)
+            val botExtLen = (extH - (relBot + 1)).coerceAtLeast(0)
             for (x in 0 until bw) {
                 var dark = 0
-                for (y in 0 until bh) {
+                for (y in relTop until relBot) {
                     val px = rowPixels[y * bw + x]
                     val lum = ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
-                    if (lum < 110) dark++
+                    if (lum < 105) dark++
                 }
                 colDarkRatio[x] = dark.toFloat() / bh
+
+                if (topExtLen >= 3) {
+                    var tDark = 0
+                    for (y in 0 until topExtLen) {
+                        val px = rowPixels[y * bw + x]
+                        val lum = ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
+                        if (lum < 115) tDark++
+                    }
+                    colTopExtDark[x] = tDark.toFloat() / topExtLen
+                }
+                if (botExtLen >= 3) {
+                    var bDark = 0
+                    for (y in (relBot + 1) until extH) {
+                        val px = rowPixels[y * bw + x]
+                        val lum = ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
+                        if (lum < 115) bDark++
+                    }
+                    colBotExtDark[x] = bDark.toFloat() / botExtLen
+                }
             }
 
             val searchL = (bw * 0.18f).roundToInt().coerceAtLeast(3)
@@ -394,11 +437,14 @@ internal object ConnectedBubblePartitioner {
             var bestCutX = -1
             var bestScore = 0f
             for (x in searchL..searchR) {
-                if (colDarkRatio[x] < 0.72f) continue
-                val leftClear = (max(0, x - 3) until x).all { colDarkRatio[it] < 0.25f }
-                val rightClear = ((x + 1)..min(bw - 1, x + 3)).all { colDarkRatio[it] < 0.25f }
-                if (leftClear || rightClear) {
-                    val score = colDarkRatio[x] + if (leftClear && rightClear) 0.5f else 0.1f
+                if (colDarkRatio[x] < 0.78f) continue
+                val continuesOutside = (topExtLen < 3 || colTopExtDark[x] >= 0.55f) &&
+                    (botExtLen < 3 || colBotExtDark[x] >= 0.55f)
+                if (!continuesOutside) continue
+                val leftClear = (max(0, x - 4) until x).any { colDarkRatio[it] < 0.22f }
+                val rightClear = ((x + 1)..min(bw - 1, x + 4)).any { colDarkRatio[it] < 0.22f }
+                if (leftClear && rightClear) {
+                    val score = colDarkRatio[x] + 0.5f
                     if (score > bestScore) {
                         bestScore = score
                         bestCutX = x
@@ -411,8 +457,183 @@ internal object ConnectedBubblePartitioner {
                 continue
             }
 
-            // Split words proportionally at the word boundary closest to cutFrac
+            // Split words or unspaced CJK characters proportionally at cutFrac
             val cutFrac = (bestCutX.toFloat() / bw).coerceIn(0.20f, 0.80f)
+            val (leftText, rightText) = splitTextAtFraction(words, clean, cutFrac)
+            if (leftText.isBlank() || rightText.isBlank()) {
+                out += blk
+                continue
+            }
+            val splitPageX = blk.x + blk.width * cutFrac
+            val gapPad = max(2f, blk.symbolWidth * 0.35f)
+            val leftW = (splitPageX - blk.x - gapPad).coerceAtLeast(8f)
+            val rightX = (splitPageX + gapPad).coerceAtMost(blk.x + blk.width - 8f)
+            val rightW = (blk.x + blk.width - rightX).coerceAtLeast(8f)
+            out += blk.copy(text = leftText, width = leftW)
+            out += blk.copy(text = rightText, x = rightX, width = rightW)
+        }
+        return out
+    }
+
+    /**
+     * Splits an OCR block that accidentally spans a dark horizontal divider between two vertically
+     * stacked speech balloons so top and bottom balloons receive separate regions and translations.
+     */
+    fun splitVerticallyBridgedOcrBlocks(
+        blocks: List<OcrTextBlock>,
+        bitmap: android.graphics.Bitmap,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): List<OcrTextBlock> {
+        if (blocks.isEmpty() || bitmap.width <= 4 || bitmap.height <= 4) return blocks
+        val scaleX = bitmap.width.toFloat() / pageWidth.coerceAtLeast(1)
+        val scaleY = bitmap.height.toFloat() / pageHeight.coerceAtLeast(1)
+        val out = ArrayList<OcrTextBlock>(blocks.size + 2)
+
+        for (blk in blocks) {
+            val clean = blk.text.trim()
+            val lines = clean.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val cjkUnspaced = words.size == 1 && clean.length >= 4 && clean.any(::isCjkOrHangul)
+            if ((lines.size < 2 && words.size < 2 && !cjkUnspaced) || kotlin.math.abs(blk.angle) >= 20f) {
+                out += blk
+                continue
+            }
+            val bx0 = (blk.x * scaleX).roundToInt().coerceIn(0, bitmap.width - 1)
+            val by0 = (blk.y * scaleY).roundToInt().coerceIn(0, bitmap.height - 1)
+            val bx1 = ((blk.x + blk.width) * scaleX).roundToInt().coerceIn(bx0 + 1, bitmap.width)
+            val by1 = ((blk.y + blk.height) * scaleY).roundToInt().coerceIn(by0 + 1, bitmap.height)
+            val bw = bx1 - bx0
+            val bh = by1 - by0
+            val minBridgeHeightPx = max(24, (blk.symbolHeight * scaleY * 1.9f).roundToInt())
+            if (bw < 16 || bh < minBridgeHeightPx) {
+                out += blk
+                continue
+            }
+
+            val extPadX = max(6, (bw * 0.15f).roundToInt())
+            val extLeft = (bx0 - extPadX).coerceAtLeast(0)
+            val extRight = (bx1 + extPadX).coerceAtMost(bitmap.width)
+            val extW = extRight - extLeft
+            val boxPixels = IntArray(extW * bh)
+            bitmap.getPixels(boxPixels, 0, extW, extLeft, by0, extW, bh)
+            val relLeft = bx0 - extLeft
+            val relRight = relLeft + bw
+            if (estimateCornerBackgroundLum(boxPixels, extW, bh, 0, bh - 1) < 110) {
+                out += blk
+                continue
+            }
+            val rowDarkRatio = FloatArray(bh)
+            val rowLeftExtDark = FloatArray(bh)
+            val rowRightExtDark = FloatArray(bh)
+            val leftExtLen = (relLeft - 1).coerceAtLeast(0)
+            val rightExtLen = (extW - (relRight + 1)).coerceAtLeast(0)
+            for (y in 0 until bh) {
+                val off = y * extW
+                var dark = 0
+                for (x in relLeft until relRight) {
+                    val px = boxPixels[off + x]
+                    val lum = ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
+                    if (lum < 105) dark++
+                }
+                rowDarkRatio[y] = dark.toFloat() / bw
+                if (leftExtLen >= 3) {
+                    var lDark = 0
+                    for (x in 0 until leftExtLen) {
+                        val px = boxPixels[off + x]
+                        val lum = ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
+                        if (lum < 115) lDark++
+                    }
+                    rowLeftExtDark[y] = lDark.toFloat() / leftExtLen
+                }
+                if (rightExtLen >= 3) {
+                    var rDark = 0
+                    for (x in (relRight + 1) until extW) {
+                        val px = boxPixels[off + x]
+                        val lum = ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
+                        if (lum < 115) rDark++
+                    }
+                    rowRightExtDark[y] = rDark.toFloat() / rightExtLen
+                }
+            }
+
+            val searchTop = (bh * 0.18f).roundToInt().coerceAtLeast(3)
+            val searchBot = (bh * 0.82f).roundToInt().coerceAtMost(bh - 4)
+            var bestCutY = -1
+            var bestScore = 0f
+            for (y in searchTop..searchBot) {
+                if (rowDarkRatio[y] < 0.78f) continue
+                val continuesOutside = (leftExtLen < 3 || rowLeftExtDark[y] >= 0.50f) &&
+                    (rightExtLen < 3 || rowRightExtDark[y] >= 0.50f)
+                if (!continuesOutside) continue
+                val topClear = (max(0, y - 4) until y).any { rowDarkRatio[it] < 0.25f }
+                val botClear = ((y + 1)..min(bh - 1, y + 4)).any { rowDarkRatio[it] < 0.25f }
+                if (topClear && botClear) {
+                    val score = rowDarkRatio[y] + 0.5f
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestCutY = y
+                    }
+                }
+            }
+
+            if (bestCutY < 0) {
+                out += blk
+                continue
+            }
+
+            val cutFrac = (bestCutY.toFloat() / bh).coerceIn(0.20f, 0.80f)
+            val (topText, botText) = if (lines.size >= 2) {
+                val splitLine = (lines.size * cutFrac).roundToInt().coerceIn(1, lines.size - 1)
+                lines.subList(0, splitLine).joinToString(" ") to lines.subList(splitLine, lines.size).joinToString(" ")
+            } else {
+                splitTextAtFraction(words, clean, cutFrac)
+            }
+            if (topText.isBlank() || botText.isBlank()) {
+                out += blk
+                continue
+            }
+
+            val splitPageY = blk.y + blk.height * cutFrac
+            val gapPad = max(2f, blk.symbolHeight * 0.28f)
+            val topH = (splitPageY - blk.y - gapPad).coerceAtLeast(8f)
+            val botY = (splitPageY + gapPad).coerceAtMost(blk.y + blk.height - 8f)
+            val botH = (blk.y + blk.height - botY).coerceAtLeast(8f)
+            out += blk.copy(text = topText, height = topH)
+            out += blk.copy(text = botText, y = botY, height = botH)
+        }
+        return out
+    }
+
+    private fun hasInteriorDividerOrPinch(
+        connected: BooleanArray,
+        w: Int,
+        h: Int,
+        left: Int,
+        top: Int,
+        a: IntArray,
+        b: IntArray,
+    ): Boolean {
+        val ax = ((a[0] + a[2]) * 0.5f - left).coerceIn(0f, (w - 1).toFloat())
+        val ay = ((a[1] + a[3]) * 0.5f - top).coerceIn(0f, (h - 1).toFloat())
+        val bx = ((b[0] + b[2]) * 0.5f - left).coerceIn(0f, (w - 1).toFloat())
+        val by = ((b[1] + b[3]) * 0.5f - top).coerceIn(0f, (h - 1).toFloat())
+        val steps = max(16, kotlin.math.hypot(bx - ax, by - ay).roundToInt())
+        var wallHits = 0
+        for (i in 1 until steps) {
+            val t = i.toFloat() / steps
+            val px = (ax + (bx - ax) * t).roundToInt().coerceIn(0, w - 1)
+            val py = (ay + (by - ay) * t).roundToInt().coerceIn(0, h - 1)
+            if (!connected[py * w + px]) {
+                wallHits++
+                if (wallHits >= 2) return true
+            }
+        }
+        return false
+    }
+
+    private fun splitTextAtFraction(words: List<String>, clean: String, cutFrac: Float): Pair<String, String> {
+        if (words.size >= 2) {
             val totalChars = words.sumOf { it.length }.coerceAtLeast(1)
             var accumChars = 0
             var splitWordIdx = 1
@@ -426,18 +647,37 @@ internal object ConnectedBubblePartitioner {
                     splitWordIdx = wi + 1
                 }
             }
-            val leftText = words.subList(0, splitWordIdx).joinToString(" ")
-            val rightText = words.subList(splitWordIdx, words.size).joinToString(" ")
-            val splitPageX = blk.x + blk.width * cutFrac
-            val gapPad = max(2f, blk.symbolWidth * 0.35f)
-            val leftW = (splitPageX - blk.x - gapPad).coerceAtLeast(8f)
-            val rightX = (splitPageX + gapPad).coerceAtMost(blk.x + blk.width - 8f)
-            val rightW = (blk.x + blk.width - rightX).coerceAtLeast(8f)
-            out += blk.copy(text = leftText, width = leftW)
-            out += blk.copy(text = rightText, x = rightX, width = rightW)
+            return words.subList(0, splitWordIdx).joinToString(" ") to words.subList(splitWordIdx, words.size).joinToString(" ")
         }
-        return out
+        val splitChar = (clean.length * cutFrac).roundToInt().coerceIn(1, (clean.length - 1).coerceAtLeast(1))
+        return clean.substring(0, splitChar) to clean.substring(splitChar)
     }
+
+    private fun estimateCornerBackgroundLum(
+        pixels: IntArray,
+        stride: Int,
+        totalH: Int,
+        rowTop: Int,
+        rowBot: Int,
+    ): Int {
+        if (pixels.isEmpty() || stride <= 0 || totalH <= 0) return 255
+        val r0 = rowTop.coerceIn(0, totalH - 1)
+        val r1 = rowBot.coerceIn(0, totalH - 1)
+        val coords = listOf(
+            0 to r0,
+            (stride - 1).coerceAtLeast(0) to r0,
+            0 to r1,
+            (stride - 1).coerceAtLeast(0) to r1,
+        )
+        val lums = coords.map { (x, y) ->
+            val px = pixels[y * stride + x]
+            ((px ushr 16 and 0xff) * 299 + (px ushr 8 and 0xff) * 587 + (px and 0xff) * 114) / 1000
+        }.sorted()
+        return lums[lums.size / 2]
+    }
+
+    private fun isCjkOrHangul(ch: Char): Boolean =
+        ch in '\u4E00'..'\u9FFF' || ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7AF'
 
     private fun isInsideAnySeedBox(rx: Int, ry: Int, boxes: List<IntArray>, left: Int, top: Int): Boolean =
         boxes.any { b -> rx in (b[0] - left)..(b[2] - left) && ry in (b[1] - top)..(b[3] - top) }

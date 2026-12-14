@@ -494,10 +494,16 @@ class SpeechBubbleAnalyzer(
                     if (rowRight[ry] > segR) segR = rowRight[ry]
                 }
             }
-            if (segR - segL >= max(8, (srcX1 - srcX0))) {
-                trimLeft = segL.coerceIn(0, w - 2)
-                trimRight = segR.coerceIn(trimLeft + 1, w - 1)
+            // Anchor guard: keep own OCR source bounds covered and never allow watershed trim
+            // to collapse away from the bubble's own OCR footprint.
+            val clampedL = minOf(segL, srcX0).coerceIn(0, w - 2)
+            val clampedR = maxOf(segR, srcX1).coerceIn(clampedL + 1, w - 1)
+            if (clampedR - clampedL >= max(8, (srcX1 - srcX0))) {
+                trimLeft = clampedL
+                trimRight = clampedR
             }
+            trimTop = minOf(trimTop, minSrcYRel).coerceIn(0, h - 2)
+            trimBottom = maxOf(trimBottom, maxSrcYRel).coerceIn(trimTop + 1, h - 1)
         } else {
             // Trim narrow horizontal balloon tails outside the core speech-bubble body.
             val colBodySpan = IntArray(w)

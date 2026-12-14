@@ -325,6 +325,11 @@ class MlKitOcrEngine(
         return reported
     }
 
+    internal suspend fun recognizeCropBitmap(crop: Bitmap): List<OcrTextBlock> = withContext(Dispatchers.IO) {
+        val result = recognizer.process(InputImage.fromBitmap(crop, 0)).await()
+        extractBlocks(result, offsetY = 0f)
+    }
+
     override suspend fun release() {
         recognizer.close()
     }

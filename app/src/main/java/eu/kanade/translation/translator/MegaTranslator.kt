@@ -37,6 +37,9 @@ internal object MegaTranslatorConsensus {
     private val ptEuLeakRegex = Regex(
         """(?iu)(?<!\p{L})(est[aá]s?|estou|estamos|est[aã]o|estava)\s+a\s+\p{L}{2,}(ar|er|ir)(?!\p{L})""",
     )
+    private val ptLiteralCalqueRegex = Regex(
+        """(?iu)(?:^\s*eu\s+vejo[.!…]*\s*$|(?<!\p{L})(?:n[aã]o\s+h[aá]\s+maneira|nenhuma\s+maneira|o\s+que\s+no\s+mundo|quem\s+no\s+mundo|leve\s+com\s+calma)(?!\p{L}))""",
+    )
     private val enNegationRegex = Regex(
         """(?iu)(?<!\p{L})(not|n't|never|no|nothing|nobody|nowhere|neither|cannot|can't|won't|don't|didn't|doesn't|isn't|aren't|wasn't|weren't)(?!\p{L})""",
     )
@@ -84,6 +87,14 @@ internal object MegaTranslatorConsensus {
         if (sourceDigits.isNotEmpty() && sourceDigits != normalizedDigitTokens(cleanCand)) return true
 
         if (hasClearNegation(cleanSource, fromLang.code) && !hasClearNegation(cleanCand, toLang.code)) {
+            return true
+        }
+        if ((cleanSource.contains('?') || cleanSource.contains('？')) &&
+            !cleanCand.contains('?') && !cleanCand.contains('؟')
+        ) {
+            return true
+        }
+        if (toLang == TextTranslatorLanguage.PORTUGUESE && ptLiteralCalqueRegex.containsMatchIn(cleanCand)) {
             return true
         }
 
@@ -164,6 +175,7 @@ internal object MegaTranslatorConsensus {
             TextTranslatorLanguage.PORTUGUESE -> {
                 if (TranslationScriptHelper.containsCjk(cleanCand)) score -= 55.0
                 if (ptEuLeakRegex.containsMatchIn(cleanCand)) score -= 28.0
+                if (ptLiteralCalqueRegex.containsMatchIn(cleanCand)) score -= 22.0
                 if (fromLang == TextRecognizerLanguage.ENGLISH &&
                     TranslationQualityGuard.shouldRetry(cleanSource, cleanCand, fromLang, toLang)
                 ) {
@@ -178,6 +190,16 @@ internal object MegaTranslatorConsensus {
         if (srcDigits.isNotEmpty()) {
             val candDigits = normalizedDigitTokens(cleanCand)
             score += if (srcDigits == candDigits) 18.0 else -24.0
+        }
+
+        // Punctuation & intent fidelity (?, !, ...)
+        val srcHasQuestion = cleanSource.contains('?') || cleanSource.contains('？')
+        if (srcHasQuestion) {
+            score += if (cleanCand.contains('?') || cleanCand.contains('؟')) 10.0 else -14.0
+        }
+        val srcHasBang = cleanSource.contains('!') || cleanSource.contains('！')
+        if (srcHasBang && (cleanCand.contains('!') || cleanCand.contains('؟'))) {
+            score += 6.0
         }
 
         // Negation preservation
@@ -320,6 +342,12 @@ class MegaTranslator(
             targetLanguage = context.targetLanguage.ifBlank { toLang.code },
         )
         val normalizedSources = sequentialBlocks.map { normalizeOcrText(it.text) }
+        SeriesProperNounProtector.seedChapterProperNouns(
+            context = scopedContext,
+            fromLang = fromLang,
+            toLang = toLang,
+            sourceTexts = normalizedSources,
+        )
         val toTranslateBlocks = mutableListOf<Pair<Int, TranslationBlock>>()
 
         for (i in sequentialBlocks.indices) {

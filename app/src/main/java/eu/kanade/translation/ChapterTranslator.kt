@@ -257,7 +257,7 @@ class ChapterTranslator(
     ): Job? = runCatching {
         if (!AniListGlossarySeeder.isNetworkAllowed(translationPreferences)) return@runCatching null
         val engine = TextTranslators.fromPref(translationPreferences.translationEngine())
-        if (engine !in GLOSSARY_LLM_ENGINES) return@runCatching null
+        if (engine !in GLOSSARY_LLM_ENGINES && engine != TextTranslators.MEGA) return@runCatching null
         AniListGlossarySeeder.seedInBackground(mangaTitle, fromLang, toLang, translationPreferences)
     }.getOrNull()
 
@@ -1979,8 +1979,14 @@ class ChapterTranslator(
         val analysisBitmap = decodeAnalysisBitmap(tmpFile, width, height)
         return try {
             val effectiveBlocks = if (analysisBitmap != null) {
-                eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+                val hSplit = eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
                     blocks = blocks,
+                    bitmap = analysisBitmap,
+                    pageWidth = width,
+                    pageHeight = height,
+                )
+                eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitVerticallyBridgedOcrBlocks(
+                    blocks = hSplit,
                     bitmap = analysisBitmap,
                     pageWidth = width,
                     pageHeight = height,
