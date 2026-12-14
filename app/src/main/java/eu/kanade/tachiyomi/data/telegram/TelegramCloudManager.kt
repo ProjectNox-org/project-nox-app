@@ -937,10 +937,10 @@ class TelegramCloudManager(
                     .addFormDataPart("media", mediaJson)
                     .addFormDataPart("index_doc", INDEX_FILENAME, indexFile.asRequestBody(mediaType))
                     .build()
-                val editReq = Request.Builder()
-                    .url("https://api.telegram.org/bot$botToken/editMessageMedia")
-                    .post(editBody)
-                    .build()
+                    val editReq = Request.Builder()
+                        .url("$botBaseUrl/bot$botToken/editMessageMedia")
+                        .post(editBody)
+                        .build()
                 client.newCall(editReq).execute().use { res ->
                     if (res.isSuccessful) {
                         val resJson = runCatching { JSONObject(res.body.string()) }.getOrNull()
@@ -958,7 +958,7 @@ class TelegramCloudManager(
                 .addFormDataPart("document", INDEX_FILENAME, indexFile.asRequestBody(mediaType))
                 .build()
             val sendReq = Request.Builder()
-                .url("https://api.telegram.org/bot$botToken/sendDocument")
+                .url("$botBaseUrl/bot$botToken/sendDocument")
                 .post(sendBody)
                 .build()
             client.newCall(sendReq).execute().use { res ->
@@ -969,7 +969,7 @@ class TelegramCloudManager(
                 if (newMsgId > 0L) {
                     preferences.lastIndexMessageId.set(newMsgId)
                     val pinReq = Request.Builder()
-                        .url("https://api.telegram.org/bot$botToken/pinChatMessage?chat_id=$chatId&message_id=$newMsgId&disable_notification=true")
+                        .url("$botBaseUrl/bot$botToken/pinChatMessage?chat_id=$chatId&message_id=$newMsgId&disable_notification=true")
                         .get()
                         .build()
                     runCatching { client.newCall(pinReq).execute().close() }
@@ -986,7 +986,7 @@ class TelegramCloudManager(
         try {
             val client = Injekt.get<NetworkHelper>().client
             val req = Request.Builder()
-                .url("https://api.telegram.org/bot$botToken/getChat?chat_id=$targetChatId")
+                .url("$botBaseUrl/bot$botToken/getChat?chat_id=$targetChatId")
                 .get()
                 .build()
             val bodyString = client.newCall(req).execute().use { res ->
@@ -1397,7 +1397,16 @@ class TelegramCloudManager(
         isTranslated: Boolean,
     ): ResolvedTelegramDestination? {
         val base = TelegramCloudDestination.resolveDestination(preferences, manga.id, manga.title) ?: return null
-        if (base.topicId != null || base.isWorkOverride) return base
+        val chatStr = base.chatId.toString()
+        if (base.topicId != null || base.isWorkOverride) {
+            if (TelegramCloudDestination.isTopicClosed(preferences, chatStr, base.topicId)) {
+                logcat(LogPriority.WARN) {
+                    "Tópico #${base.topicId} de '${manga.title}' está fechado; upload suspenso sem fallback para Geral."
+                }
+                return null
+            }
+            return base
+        }
 
         val mode = TelegramTopicOrganizeMode.fromPref(preferences.cloudTopicOrganizeMode.get())
         if (mode == TelegramTopicOrganizeMode.MANUAL || !preferences.cloudChatIsForum.get()) {
@@ -1413,9 +1422,14 @@ class TelegramCloudManager(
             TelegramTopicOrganizeMode.MANUAL -> return base
         }
 
-        val chatStr = base.chatId.toString()
         when (val match = TelegramCloudDestination.findUniqueTopicByNormalizedTitle(preferences, chatStr, desiredTitle)) {
             is TelegramCloudDestination.TopicTitleMatchResult.Matched -> {
+                if (match.topic.isClosed) {
+                    logcat(LogPriority.WARN) {
+                        "Tópico '${match.topic.title}' (#${match.topic.topicId}) está fechado; envio suspenso sem fallback."
+                    }
+                    return null
+                }
                 return base.copy(topicId = match.topic.topicId, topicTitle = match.topic.title)
             }
             is TelegramCloudDestination.TopicTitleMatchResult.Ambiguous -> {
@@ -1438,10 +1452,17 @@ class TelegramCloudManager(
                     chatId = chatStr,
                     topicId = ft.forumTopicId.toLong(),
                     title = ft.title.ifBlank { if (ft.isGeneral) "Geral" else "Tópico #${ft.forumTopicId}" },
+                    isClosed = ft.isClosed,
                 )
             }
             when (val match = TelegramCloudDestination.findUniqueTopicByNormalizedTitle(preferences, chatStr, desiredTitle)) {
                 is TelegramCloudDestination.TopicTitleMatchResult.Matched -> {
+                    if (match.topic.isClosed) {
+                        logcat(LogPriority.WARN) {
+                            "Tópico '${match.topic.title}' (#${match.topic.topicId}) está fechado; envio suspenso sem fallback."
+                        }
+                        return null
+                    }
                     return base.copy(topicId = match.topic.topicId, topicTitle = match.topic.title)
                 }
                 is TelegramCloudDestination.TopicTitleMatchResult.Ambiguous -> {
@@ -1471,7 +1492,11 @@ class TelegramCloudManager(
                 }
             }
         }
-        return base
+        // Auto-organization on a forum MUST NOT silently dump chapters into General if no valid topic resolved.
+        logcat(LogPriority.WARN) {
+            "Organização automática em fórum não resolveu tópico para '${manga.title}'; envio suspenso sem fallback para Geral."
+        }
+        return null
     }
 
     suspend fun uploadChapter(
@@ -3077,7 +3102,13 @@ class TelegramCloudManager(
             summaries.forEach { ft ->
                 val topicId = ft.forumTopicId.toLong()
                 val title = ft.title.ifBlank { if (ft.isGeneral) "Geral" else "Tópico #$topicId" }
-                TelegramCloudDestination.recordKnownTopic(preferences, numericChat.toString(), topicId, title)
+                TelegramCloudDestination.recordKnownTopic(
+                    preferences = preferences,
+                    chatId = numericChat.toString(),
+                    topicId = topicId,
+                    title = title,
+                    isClosed = ft.isClosed,
+                )
             }
             val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
             return@withContext TopicDiscoveryResult(
@@ -3310,6 +3341,17 @@ class TelegramCloudManager(
             )
         }
         if (isForum && effectiveTopicId != null) {
+            if (TelegramCloudDestination.isTopicClosed(preferences, numericChatId, effectiveTopicId)) {
+                val err = "Tópico #$effectiveTopicId está fechado; escolha outro tópico (envio suspenso sem fallback para Geral)."
+                steps += "topicGuard" to "Falha: $err"
+                return@withContext CloudConfigDiagnostic(
+                    overallOk = false,
+                    steps = steps,
+                    botValidation = botRes,
+                    resolvedChatId = numericChatId,
+                    errorSummary = err,
+                )
+            }
             steps += "topicGuard" to "OK (tópico alvo #$effectiveTopicId)"
         }
 
@@ -3356,6 +3398,15 @@ class TelegramCloudManager(
                     }
                 } else {
                     val err = redactSecrets(json.optString("description", "HTTP ${res.code}"))
+                    if (isForum && effectiveTopicId != null && err.contains("TOPIC_CLOSED", ignoreCase = true)) {
+                        TelegramCloudDestination.recordKnownTopic(
+                            preferences = preferences,
+                            chatId = numericChatId,
+                            topicId = effectiveTopicId,
+                            title = "",
+                            isClosed = true,
+                        )
+                    }
                     steps += "sendDocument" to "Falha: $err"
                     false
                 }

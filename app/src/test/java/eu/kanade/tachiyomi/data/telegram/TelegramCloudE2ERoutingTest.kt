@@ -242,6 +242,79 @@ class TelegramCloudE2ERoutingTest {
         assertFalse(redirectedDiag.overallOk)
         assertTrue(redirectedDiag.steps.any { it.first == "sendDocument" && it.second.contains("esperado tópico #2, recebido #1") })
     }
+
+    @Test
+    fun `closed renamed deleted topics and destination changes never silently fall back to General`() = runBlocking {
+        val prefs = TelegramPreferences(LocalInMemoryPrefStore())
+        prefs.chatId.set("-1006064564688")
+        prefs.cloudChatIsForum.set(true)
+
+        val work = Manga.create().copy(id = 42L, title = "A Vilã Reverte a Ampulheta")
+        TelegramCloudDestination.upsertWorkDestination(
+            prefs,
+            TelegramWorkDestination(
+                mangaId = work.id,
+                mangaTitle = work.title,
+                chatId = "-1006064564688",
+                topicId = 2L,
+                topicTitle = "A Vilã Reverte a Ampulheta",
+            ),
+        )
+
+        // 1) Topic renamed in Telegram -> keeps topicId=2 and syncs new label
+        TelegramCloudDestination.discoverTopicsFromUpdatesJson(
+            chatIdFilter = -1006064564688L,
+            updatesJson = """{"ok":true,"result":[{"message":{"chat":{"id":-1006064564688},"message_thread_id":2,"forum_topic_edited":{"name":"The Villainess Turns the Hourglass"}}}]}""",
+            preferences = prefs,
+        )
+        val afterRename = TelegramCloudDestination.resolveDestination(prefs, work.id, work.title)
+        assertEquals(2L, afterRename?.topicId)
+        assertEquals("The Villainess Turns the Hourglass", afterRename?.topicTitle)
+
+        // 2) Topic closed -> upload destination AND diagnostic suspend cleanly without General fallback
+        TelegramCloudDestination.discoverTopicsFromUpdatesJson(
+            chatIdFilter = -1006064564688L,
+            updatesJson = """{"ok":true,"result":[{"message":{"chat":{"id":-1006064564688},"message_thread_id":2,"forum_topic_closed":{}}}]}""",
+            preferences = prefs,
+        )
+        assertTrue(TelegramCloudDestination.isTopicClosed(prefs, "-1006064564688", 2L))
+        val mgr = TelegramCloudManager(mockk(relaxed = true), prefs)
+        assertNull(mgr.resolveOrEnsureDestinationForUpload(work, isNovel = false, isTranslated = false))
+
+        // 3) Topic reopened -> routing resumes to topic #2
+        TelegramCloudDestination.discoverTopicsFromUpdatesJson(
+            chatIdFilter = -1006064564688L,
+            updatesJson = """{"ok":true,"result":[{"message":{"chat":{"id":-1006064564688},"message_thread_id":2,"forum_topic_reopened":{}}}]}""",
+            preferences = prefs,
+        )
+        assertFalse(TelegramCloudDestination.isTopicClosed(prefs, "-1006064564688", 2L))
+        assertEquals(2L, mgr.resolveOrEnsureDestinationForUpload(work, isNovel = false, isTranslated = false)?.topicId)
+
+        // 4) Destination change -> switches cleanly to topic #77
+        TelegramCloudDestination.upsertWorkDestination(
+            prefs,
+            TelegramWorkDestination(
+                mangaId = work.id,
+                mangaTitle = work.title,
+                chatId = "-1006064564688",
+                topicId = 77L,
+                topicTitle = "Novo Tópico",
+            ),
+        )
+        assertEquals(77L, mgr.resolveOrEnsureDestinationForUpload(work, isNovel = false, isTranslated = false)?.topicId)
+
+        // 5) Forum in AUTO_BY_WORK with no token and unmatched topic suspends rather than dumping into General
+        prefs.cloudTopicOrganizeMode.set(TelegramTopicOrganizeMode.AUTO_BY_WORK.name)
+        val unmatched = Manga.create().copy(id = 99L, title = "Unmapped Work Without Bot Token")
+        assertNull(mgr.resolveOrEnsureDestinationForUpload(unmatched, isNovel = false, isTranslated = false))
+
+        // 6) Partial private link while typing (`t.me/c/6`) MUST NOT match `@c/#6`, whereas full link extracts -100... and topic
+        assertNull(TelegramCloudDestination.parseTopicInput("t.me/c/6"))
+        assertNull(TelegramCloudDestination.parseTopicInput("https://t.me/c/6064564688"))
+        val fullPrivate = TelegramCloudDestination.parseTopicInput("https://t.me/c/6064564688/2")
+        assertEquals("-1006064564688", fullPrivate?.chatIdHint)
+        assertEquals(2L, fullPrivate?.topicId)
+    }
 }
 
 private class LocalInMemoryPrefStore : PreferenceStore {

@@ -670,9 +670,9 @@ class TelegramCloudManagerScreen : Screen() {
                                                 )
                                                 Text(
                                                     text = stringResource(MR.strings.tg_cloud_local_scan_caps_size, series.chaptersCount, sizeMb) +
-                                                        (if (series.duplicateCount > 0) stringResource(MR.strings.tg_cloud_local_scan_in_cloud, series.duplicateCount) else "") +
-                                                        (if (series.over20MbCount > 0) stringResource(MR.strings.tg_cloud_local_scan_over_limit, series.over20MbCount) else "") +
-                                                        (if (seriesDest?.topicId != null) stringResource(MR.strings.tg_cloud_local_scan_topic_suffix, seriesDest.topicId) else ""),
+                                                        (if (series.duplicateCount > 0) " " + stringResource(MR.strings.tg_cloud_local_scan_in_cloud, series.duplicateCount).trimStart() else "") +
+                                                        (if (series.over20MbCount > 0) " " + stringResource(MR.strings.tg_cloud_local_scan_over_limit, series.over20MbCount).trimStart() else "") +
+                                                        (if (seriesDest?.topicId != null) " " + stringResource(MR.strings.tg_cloud_local_scan_topic_suffix, seriesDest.topicId).trimStart() else ""),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -858,6 +858,7 @@ class TelegramCloudManagerScreen : Screen() {
                                 items(knownTopics, key = { "${it.chatId}_${it.topicId}" }) { kt ->
                                     val isGeneral = kt.topicId == 1L
                                     TextButton(
+                                        enabled = !kt.isClosed,
                                         onClick = {
                                             chatInput = kt.chatId
                                             topicInput = kt.topicId.toString()
@@ -865,12 +866,13 @@ class TelegramCloudManagerScreen : Screen() {
                                         },
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
+                                        val baseLabel = if (isGeneral) {
+                                            stringResource(MR.strings.tg_cloud_topic_general_tag, kt.title)
+                                        } else {
+                                            "#${kt.topicId} • ${kt.title}"
+                                        }
                                         Text(
-                                            text = if (isGeneral) {
-                                                stringResource(MR.strings.tg_cloud_topic_general_tag, kt.title)
-                                            } else {
-                                                "#${kt.topicId} • ${kt.title}"
-                                            },
+                                            text = if (kt.isClosed) "🔒 $baseLabel" else baseLabel,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.fillMaxWidth(),

@@ -680,13 +680,15 @@ private fun TelegramCloudGuidedWizardDialog(
                                 knownWizardTopics.take(8).forEach { kt ->
                                     FilterChip(
                                         selected = testTopicInput.trim() == kt.topicId.toString(),
+                                        enabled = !kt.isClosed,
                                         onClick = {
                                             testTopicInput = kt.topicId.toString()
                                             allowGeneralTest = kt.topicId == 1L
                                         },
                                         label = {
+                                            val chipText = if (kt.topicId == 1L) "#1 Geral" else "#${kt.topicId} ${kt.title.take(18)}"
                                             Text(
-                                                text = if (kt.topicId == 1L) "#1 Geral" else "#${kt.topicId} ${kt.title.take(18)}",
+                                                text = if (kt.isClosed) "🔒 $chipText" else chipText,
                                                 maxLines = 1,
                                             )
                                         },

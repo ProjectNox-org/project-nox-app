@@ -28,6 +28,7 @@ data class TelegramKnownTopic(
     val topicId: Long,
     val title: String,
     val lastUsedEpochMs: Long = System.currentTimeMillis(),
+    val isClosed: Boolean = false,
 )
 
 data class ResolvedTelegramDestination(
@@ -203,6 +204,8 @@ object TelegramCloudDestination {
         val publicMatch = Regex("""(?:https?://)?t\.me/([A-Za-z0-9_]+)/(\d+)""", RegexOption.IGNORE_CASE).find(clean)
         if (publicMatch != null) {
             val username = publicMatch.groupValues[1]
+            // Never misparse partial private supergroup prefix `t.me/c/6...` while the user is typing `t.me/c/<chat>/<topic>`.
+            if (username.equals("c", ignoreCase = true)) return null
             val topicId = publicMatch.groupValues[2].toLongOrNull()?.takeIf { it > 0L } ?: return null
             return ParsedTelegramTopicLink(chatIdHint = "@$username", topicId = topicId)
         }
@@ -229,23 +232,41 @@ object TelegramCloudDestination {
         return loadKnownTopics(preferences).filter { it.chatId.trim() == cleanChat }
     }
 
+    fun isTopicClosed(
+        preferences: TelegramPreferences,
+        chatId: String,
+        topicId: Long?,
+    ): Boolean {
+        if (topicId == null || topicId <= 0L) return false
+        return loadKnownTopicsForChat(preferences, chatId)
+            .firstOrNull { it.topicId == topicId }
+            ?.isClosed == true
+    }
+
     fun recordKnownTopic(
         preferences: TelegramPreferences,
         chatId: String,
         topicId: Long,
         title: String,
+        isClosed: Boolean? = null,
     ) {
         val cleanChat = chatId.trim()
         if (cleanChat.isBlank() || topicId <= 0L) return
         val existing = loadKnownTopics(preferences).toMutableList()
+        val prev = existing.firstOrNull { it.chatId.trim() == cleanChat && it.topicId == topicId }
+        val resolvedTitle = title.trim().ifBlank {
+            prev?.title?.takeIf { it.isNotBlank() } ?: "Tópico #$topicId"
+        }
+        val resolvedClosed = isClosed ?: prev?.isClosed ?: false
         existing.removeAll { it.chatId.trim() == cleanChat && it.topicId == topicId }
         existing.add(
             0,
             TelegramKnownTopic(
                 chatId = cleanChat,
                 topicId = topicId,
-                title = title.trim().ifBlank { "Tópico #$topicId" },
+                title = resolvedTitle,
                 lastUsedEpochMs = System.currentTimeMillis(),
+                isClosed = resolvedClosed,
             ),
         )
         // Preserve up to 256 topics per chat so multi-group forums do not evict each other.
@@ -259,6 +280,24 @@ object TelegramCloudDestination {
             }
         }
         preferences.cloudKnownTopicsJson.set(json.encodeToString(bounded))
+
+        // Sync renamed topic label across persisted per-work associations while preserving topicId identity.
+        if (!resolvedTitle.startsWith("Tópico #")) {
+            val works = loadWorkDestinations(preferences)
+            var changed = false
+            val updatedWorks = works.map { dest ->
+                val effChat = dest.chatId.trim().ifBlank { preferences.chatId.get().trim() }
+                if (effChat == cleanChat && dest.topicId == topicId && dest.topicTitle != resolvedTitle) {
+                    changed = true
+                    dest.copy(topicTitle = resolvedTitle)
+                } else {
+                    dest
+                }
+            }
+            if (changed) {
+                saveWorkDestinations(preferences, updatedWorks)
+            }
+        }
     }
 
     fun mediaTopicName(
@@ -335,6 +374,11 @@ object TelegramCloudDestination {
             val chatStr = msgChatId.toString()
             val key = chatStr to threadId
             val existing = discovered[key]
+            val resolvedClosed = when {
+                msgObj.has("forum_topic_closed") -> true
+                msgObj.has("forum_topic_reopened") -> false
+                else -> existing?.isClosed ?: false
+            }
             val resolvedTitle = when {
                 rawTitle.isNotBlank() -> rawTitle
                 existing != null && !existing.title.startsWith("Tópico #") -> existing.title
@@ -344,6 +388,7 @@ object TelegramCloudDestination {
                 chatId = chatStr,
                 topicId = threadId,
                 title = resolvedTitle,
+                isClosed = resolvedClosed,
             )
         }
 
@@ -365,7 +410,13 @@ object TelegramCloudDestination {
                 } else {
                     topic.title
                 }
-                recordKnownTopic(preferences, topic.chatId, topic.topicId, titleToSave)
+                recordKnownTopic(
+                    preferences = preferences,
+                    chatId = topic.chatId,
+                    topicId = topic.topicId,
+                    title = titleToSave,
+                    isClosed = topic.isClosed,
+                )
             }
         }
         return list
