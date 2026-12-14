@@ -14,8 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -23,7 +23,6 @@ import kotlinx.coroutines.launch
 import mihon.domain.extension.model.RepoFilterOption
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import kotlin.time.Duration.Companion.milliseconds
 
 class NovelsViewModel(
     private val manager: NovelExtensionManager = Injekt.get(),
@@ -34,8 +33,8 @@ class NovelsViewModel(
     private val _searchQuery = MutableStateFlow<String?>(null)
     val searchQuery = _searchQuery.asStateFlow()
 
-    private val _selectedRepoUrl = MutableStateFlow<String?>(null)
-    private val _groupByRepo = MutableStateFlow(false)
+    private val selectedRepoUrlState = MutableStateFlow<String?>(null)
+    private val groupByRepoState = MutableStateFlow(false)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -47,8 +46,6 @@ class NovelsViewModel(
                     it to SourceSearchMatcher.buildNormalizedBlob(
                         it.plugin.name,
                         it.plugin.id,
-                        it.plugin.lang,
-                        it.plugin.resolvedRepoName,
                     )
                 }
             }
@@ -57,16 +54,14 @@ class NovelsViewModel(
                     it to SourceSearchMatcher.buildNormalizedBlob(
                         it.plugin.name,
                         it.plugin.id,
-                        it.plugin.lang,
-                        it.plugin.resolvedRepoName,
                     )
                 }
             }
-            val filterOptionsFlow = combine(_selectedRepoUrl, _groupByRepo) { repoUrl, groupByRepo ->
+            val filterOptionsFlow = combine(selectedRepoUrlState, groupByRepoState) { repoUrl, groupByRepo ->
                 repoUrl to groupByRepo
             }
             val baseFlow = combine(
-                _searchQuery.debounce(150.milliseconds).map { SourceSearchMatcher.splitTerms(it) },
+                _searchQuery.map { SourceSearchMatcher.splitTerms(it) },
                 installedIndexedFlow,
                 availableIndexedFlow,
                 preferences.enabledNovelLanguages.changes(),
@@ -124,7 +119,7 @@ class NovelsViewModel(
                 base.copy(isRefreshing = isRefreshing, syncError = syncError)
             }
                 .flowOn(Dispatchers.Default)
-                .collect { newState ->
+                .collectLatest { newState ->
                     _state.value = newState
                 }
         }
@@ -152,13 +147,13 @@ class NovelsViewModel(
     }
 
     fun selectRepo(indexUrl: String?) {
-        _selectedRepoUrl.update { current ->
+        selectedRepoUrlState.update { current ->
             if (indexUrl != null && current == indexUrl) null else indexUrl
         }
     }
 
     fun toggleGroupByRepo() {
-        _groupByRepo.update { !it }
+        groupByRepoState.update { !it }
     }
 
     fun refresh() {
@@ -229,7 +224,9 @@ internal fun buildNovelAvailableSections(
             }
             .entries
             .sortedWith(
-                compareBy<Map.Entry<Pair<String, String>, List<NovelExtension.Available>>, String>(String.CASE_INSENSITIVE_ORDER) {
+                compareBy<Map.Entry<Pair<String, String>, List<NovelExtension.Available>>, String>(
+                    String.CASE_INSENSITIVE_ORDER,
+                ) {
                     it.key.first
                 }.thenBy(LocaleHelper.comparator) { it.key.second },
             )

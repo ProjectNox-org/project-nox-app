@@ -15,10 +15,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
@@ -33,7 +34,6 @@ import mihon.domain.extension.model.RepoFilterOption
 import tachiyomi.core.common.util.lang.launchIO
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class ExtensionsViewModel(
@@ -45,16 +45,15 @@ class ExtensionsViewModel(
 
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
     private val catalogLoadStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val _searchQuery = MutableStateFlow<String?>(null)
+    val searchQuery: StateFlow<String?> = _searchQuery.asStateFlow()
 
     init {
         val context = Injekt.get<Application>()
 
         viewModelScope.launchIO {
             combine(
-                state.map { it.searchQuery }
-                    .distinctUntilChanged()
-                    .debounce(150.milliseconds)
-                    .map { SourceSearchMatcher.splitTerms(it) },
+                _searchQuery.map { SourceSearchMatcher.splitTerms(it) },
                 currentDownloads,
                 getExtensions.subscribe().map { (_updates, _installed, _available, _untrusted) ->
                     ExtensionSearchHelper.indexTuple(_updates, _installed, _available, _untrusted)
@@ -104,6 +103,7 @@ class ExtensionsViewModel(
     }
 
     fun search(query: String?) {
+        _searchQuery.value = query
         mutableState.update {
             it.copy(searchQuery = query)
         }

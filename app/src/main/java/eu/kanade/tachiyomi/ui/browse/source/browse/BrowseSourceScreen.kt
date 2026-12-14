@@ -1,13 +1,19 @@
 package eu.kanade.tachiyomi.ui.browse.source.browse
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Close
@@ -16,7 +22,6 @@ import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,21 +41,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.core.util.ifSourceReady
+import eu.kanade.domain.nox.NoxDeviceAuthState
+import eu.kanade.domain.nox.NoxSiteAccountManager
+import eu.kanade.domain.nox.ProjectNoxConstants
 import eu.kanade.presentation.browse.BrowseSourceContent
 import eu.kanade.presentation.browse.BrowseSourceHub
 import eu.kanade.presentation.browse.MissingSourceScreen
 import eu.kanade.presentation.browse.components.BrowseSourceToolbar
+import eu.kanade.presentation.browse.components.NoxDeviceAuthDialog
+import eu.kanade.presentation.browse.components.NoxSeasonRankingDialog
+import eu.kanade.presentation.browse.components.NoxSourceBrandHeader
 import eu.kanade.presentation.browse.components.RemoveMangaDialog
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
@@ -65,6 +83,7 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import tachiyomi.core.common.Constants
@@ -76,6 +95,8 @@ import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.LocalSource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 data class BrowseSourceScreen(
     val sourceId: Long,
@@ -104,6 +125,26 @@ data class BrowseSourceScreen(
         val hubState by viewModel.hub.collectAsState()
         val savedSearches by viewModel.savedSearches.collectAsState()
         var showSaveDialog by remember { mutableStateOf(false) }
+        val noxManager = remember { Injekt.get<NoxSiteAccountManager>() }
+        val isOfficialNox = remember(sourceId) { noxManager.isOfficialProjectNoxSource(sourceId) }
+        val noxSession by noxManager.session.collectAsState()
+        val noxAdultEnabled by noxManager.adultCatalogEnabled.collectAsState()
+        val noxAdultMode by noxManager.adultCatalogMode.collectAsState()
+        val noxHeaderExpanded by noxManager.headerExpanded.collectAsState()
+        val noxCatalogConfigVersion by noxManager.catalogConfigVersion.collectAsState()
+        var lastObservedCatalogConfigVersion by remember { mutableStateOf(noxCatalogConfigVersion) }
+        LaunchedEffect(isOfficialNox, noxCatalogConfigVersion) {
+            if (isOfficialNox && noxCatalogConfigVersion != lastObservedCatalogConfigVersion) {
+                lastObservedCatalogConfigVersion = noxCatalogConfigVersion
+                viewModel.refreshNoxCatalog()
+            }
+        }
+        val noxPendingSync by noxManager.pendingSyncCount.collectAsState()
+        val noxHistory by noxManager.history.collectAsState()
+        val noxAuthState by noxManager.deviceAuthState.collectAsState()
+        val noxRanking by noxManager.ranking.collectAsState()
+        var showNoxAuthDialog by remember { mutableStateOf(false) }
+        var showNoxRankingDialog by remember { mutableStateOf(false) }
         val currentSearchQuery = (state.listing as? Listing.Search)?.query?.takeIf { it.isNotBlank() }
             ?: state.toolbarQuery?.takeIf { it.isNotBlank() }
 
@@ -177,71 +218,101 @@ data class BrowseSourceScreen(
                         onSearch = viewModel::search,
                     )
 
+                    if (isOfficialNox) {
+                        NoxSourceBrandHeader(
+                            session = noxSession,
+                            adultEnabled = noxAdultEnabled,
+                            adultMode = noxAdultMode,
+                            pendingSyncCount = noxPendingSync,
+                            latestHistory = noxHistory.firstOrNull(),
+                            isExpanded = noxHeaderExpanded,
+                            onToggleExpanded = noxManager::toggleHeaderExpanded,
+                            onConnectClick = { showNoxAuthDialog = true },
+                            onOpenProfileClick = {
+                                val targetProfileUrl = noxSession?.profileUrl?.takeIf { it.isNotBlank() }
+                                    ?: noxSession?.username?.takeIf { it.isNotBlank() }?.let { uname ->
+                                        "${ProjectNoxConstants.OFFICIAL_SITE_URL}/u/${android.net.Uri.encode(uname)}"
+                                    }
+                                    ?: "${ProjectNoxConstants.OFFICIAL_SITE_URL}/perfil"
+                                runCatching { uriHandler.openUri(targetProfileUrl) }
+                            },
+                            onOpenRankingClick = { showNoxRankingDialog = true },
+                            onContinueLastReadClick = { item ->
+                                viewModel.openNoxHistoryWork(item) { localId ->
+                                    navigator.push(MangaScreen(localId, true))
+                                }
+                            },
+                            onToggleAdultCatalog = {
+                                if (noxSession == null) {
+                                    showNoxAuthDialog = true
+                                } else {
+                                    val (nextEnabled, nextMode) = when {
+                                        !noxAdultEnabled || noxAdultMode == "normal" -> true to "all"
+                                        noxAdultMode == "all" -> true to "adult"
+                                        else -> false to "normal"
+                                    }
+                                    noxManager.setAdultCatalogConfig(enabled = nextEnabled, mode = nextMode)
+                                }
+                            },
+                        )
+                    }
+
                     if (!state.showHub) {
-                        Row(
+                        Column(
                             modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = MaterialTheme.padding.small),
-                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            FilterChip(
-                                selected = state.listing == Listing.Popular,
-                                onClick = {
-                                    viewModel.resetFilters()
-                                    viewModel.setListing(Listing.Popular)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Favorite,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(FilterChipDefaults.IconSize),
-                                    )
-                                },
-                                label = {
-                                    Text(text = stringResource(MR.strings.popular))
-                                },
-                            )
-                            if (viewModel.source.supportsLatest) {
-                                FilterChip(
-                                    selected = state.listing == Listing.Latest,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CompactSourceActionChip(
+                                    selected = state.listing == Listing.Popular,
+                                    icon = Icons.Outlined.Favorite,
+                                    label = stringResource(MR.strings.popular),
+                                    modifier = Modifier.weight(1f),
                                     onClick = {
                                         viewModel.resetFilters()
-                                        viewModel.setListing(Listing.Latest)
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.NewReleases,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = {
-                                        Text(text = stringResource(MR.strings.latest))
+                                        viewModel.setListing(Listing.Popular)
                                     },
                                 )
+                                if (viewModel.source.supportsLatest) {
+                                    CompactSourceActionChip(
+                                        selected = state.listing == Listing.Latest,
+                                        icon = Icons.Outlined.NewReleases,
+                                        label = stringResource(MR.strings.latest),
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.resetFilters()
+                                            viewModel.setListing(Listing.Latest)
+                                        },
+                                    )
+                                }
+                                if (state.filters.isNotEmpty()) {
+                                    CompactSourceActionChip(
+                                        selected = state.listing is Listing.Search,
+                                        icon = Icons.Outlined.FilterList,
+                                        label = stringResource(MR.strings.action_filter),
+                                        modifier = Modifier.weight(1f),
+                                        onClick = viewModel::openFilterSheet,
+                                    )
+                                }
                             }
-                            if (state.filters.isNotEmpty()) {
-                                FilterChip(
-                                    selected = state.listing is Listing.Search,
-                                    onClick = viewModel::openFilterSheet,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.FilterList,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = {
-                                        Text(text = stringResource(MR.strings.action_filter))
-                                    },
+                            if (currentSearchQuery != null) {
+                                CompactSourceActionChip(
+                                    selected = false,
+                                    icon = Icons.Outlined.BookmarkAdd,
+                                    label = stringResource(MR.strings.saved_search_save),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { showSaveDialog = true },
                                 )
                             }
                         }
 
-                        if (savedSearches.isNotEmpty() || currentSearchQuery != null) {
+                        if (savedSearches.isNotEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .horizontalScroll(rememberScrollState())
@@ -249,7 +320,7 @@ data class BrowseSourceScreen(
                                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                             ) {
                                 savedSearches.forEach { saved ->
-                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         FilterChip(
                                             selected = false,
                                             onClick = { viewModel.search(saved.query) },
@@ -263,20 +334,6 @@ data class BrowseSourceScreen(
                                             )
                                         }
                                     }
-                                }
-                                if (currentSearchQuery != null) {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { showSaveDialog = true },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.BookmarkAdd,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                            )
-                                        },
-                                        label = { Text(stringResource(MR.strings.saved_search_save)) },
-                                    )
                                 }
                             }
                         }
@@ -398,6 +455,32 @@ data class BrowseSourceScreen(
                     }
                 }
         }
+
+        if (isOfficialNox) {
+            LaunchedEffect(noxAuthState) {
+                if (noxAuthState is NoxDeviceAuthState.Authorized) {
+                    viewModel.refreshNoxCatalog()
+                }
+            }
+            if (showNoxAuthDialog) {
+                NoxDeviceAuthDialog(
+                    onDirectLogin = noxManager::loginWithCredentials,
+                    onRecoverPassword = noxManager::requestPasswordRecovery,
+                    onLoginSuccess = {
+                        showNoxAuthDialog = false
+                        viewModel.refreshNoxCatalog()
+                    },
+                    onDismiss = { showNoxAuthDialog = false },
+                )
+            }
+            if (showNoxRankingDialog) {
+                NoxSeasonRankingDialog(
+                    ranking = noxRanking,
+                    onRefresh = { scope.launch { noxManager.refreshRanking() } },
+                    onDismiss = { showNoxRankingDialog = false },
+                )
+            }
+        }
     }
 
     suspend fun search(query: String) = queryEvent.send(SearchType.Text(query))
@@ -442,4 +525,62 @@ private fun SaveSearchDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CompactSourceActionChip(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderStroke = if (selected) {
+        null
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 40.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = borderStroke,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

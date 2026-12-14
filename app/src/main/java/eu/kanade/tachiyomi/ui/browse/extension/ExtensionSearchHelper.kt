@@ -1,11 +1,9 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
 import android.content.Context
-import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import mihon.domain.extension.model.RepoFilterOption
@@ -57,32 +55,24 @@ internal object ExtensionSearchHelper {
         val parts = ArrayList<String?>(8)
         val ids = HashSet<Long>(4)
         parts.add(extension.name)
+        val canonicalPkgSlug = ExtensionInstaller.canonicalPackageKey(extension.pkgName)
+            .substringAfterLast('.')
+            .takeIf { it.isNotBlank() && it.toLongOrNull() == null }
+        parts.add(canonicalPkgSlug)
         when (extension) {
             is Extension.Installed -> {
-                parts.add(extension.resolvedStoreName)
-                parts.add(extension.updateStoreName)
                 for (source in extension.sources) {
-                    parts.add(source.name)
-                    if (source is HttpSource) {
-                        parts.add(source.getHomeUrl())
-                    }
-                    if (source is AnimeHttpSource) {
-                        parts.add(source.baseUrl)
-                    }
-                    runCatching { source.id }.getOrNull()?.let { ids.add(it) }
+                    runCatching { source.name }.getOrNull()?.let(parts::add)
+                    runCatching { source.id }.getOrNull()?.let(ids::add)
                 }
             }
             is Extension.Available -> {
-                parts.add(extension.resolvedStoreName)
                 for (source in extension.sources) {
                     parts.add(source.name)
-                    parts.add(source.baseUrl)
                     ids.add(source.id)
                 }
             }
-            is Extension.Untrusted -> {
-                parts.add(extension.storeName)
-            }
+            is Extension.Untrusted -> {}
         }
         return SearchKey(
             normalizedBlob = SourceSearchMatcher.buildNormalizedBlob(*parts.toTypedArray()),
@@ -114,8 +104,8 @@ internal object ExtensionSearchHelper {
     fun matches(extension: Extension, key: SearchKey?, terms: List<String>): Boolean {
         if (terms.isEmpty()) return true
         if (key == null) return false
+        if (SourceSearchMatcher.matchesPreNormalized(key.normalizedBlob, terms)) return true
         return terms.any { term ->
-            if (key.normalizedBlob.contains(term)) return@any true
             val idQuery = term.toLongOrNull() ?: return@any false
             idQuery in key.sourceIds
         }

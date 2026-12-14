@@ -50,22 +50,22 @@ import eu.kanade.translation.TranslationManager
 import eu.kanade.translation.TranslationRequestOrigin
 import eu.kanade.translation.model.Translation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
@@ -470,6 +470,11 @@ class MangaViewModel(
                 )
             }
 
+            // Pull latest reading progress from Project Nox cloud if this is our official source
+            runCatching {
+                Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().syncWorkProgressFromSite(manga)
+            }
+
             // Initial loading finished
             updateSuccessState { it.copy(isRefreshingData = false) }
         }
@@ -516,7 +521,8 @@ class MangaViewModel(
                             candidate.author.orEmpty().trim().lowercase() == author
                         val sameSource = candidate.source == manga.source
                         val tasteScore = tasteProfile.score(candidate.genre, tasteWeights).coerceAtMost(8)
-                        val score = sharedGenres * 2 + tasteScore + (if (sameAuthor) 3 else 0) + (if (sameSource) 1 else 0)
+                        val score =
+                            sharedGenres * 2 + tasteScore + (if (sameAuthor) 3 else 0) + (if (sameSource) 1 else 0)
                         if (score > 0) candidate to score else null
                     }
                     .sortedByDescending { it.second }
@@ -702,6 +708,9 @@ class MangaViewModel(
                     mergeManager.removeFromGroup(mergeGroup.relatedIds, listOf(manga.id))
                 }
                 if (updateManga.awaitUpdateFavorite(manga.id, false)) {
+                    runCatching {
+                        Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onWorkFavoriteChanged(manga, false)
+                    }
                     // Remove covers and update last modified in db
                     if (manga.removeCovers() != manga) {
                         updateManga.awaitUpdateCoverLastModified(manga.id)
@@ -729,6 +738,9 @@ class MangaViewModel(
                     defaultCategory != null -> {
                         val result = updateManga.awaitUpdateFavorite(manga.id, true)
                         if (!result) return@launchIO
+                        runCatching {
+                            Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onWorkFavoriteChanged(manga, true)
+                        }
                         moveMangaToCategory(defaultCategory)
                     }
 
@@ -736,6 +748,9 @@ class MangaViewModel(
                     defaultCategoryId == 0L || categories.isEmpty() -> {
                         val result = updateManga.awaitUpdateFavorite(manga.id, true)
                         if (!result) return@launchIO
+                        runCatching {
+                            Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onWorkFavoriteChanged(manga, true)
+                        }
                         moveMangaToCategory(null)
                     }
 
@@ -878,7 +893,11 @@ class MangaViewModel(
         if (manga.favorite) return
 
         viewModelScope.launchIO {
-            updateManga.awaitUpdateFavorite(manga.id, true)
+            if (updateManga.awaitUpdateFavorite(manga.id, true)) {
+                runCatching {
+                    Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onWorkFavoriteChanged(manga, true)
+                }
+            }
         }
     }
 
@@ -1100,7 +1119,9 @@ class MangaViewModel(
                 else -> Download.State.NOT_DOWNLOADED
             }
             val hasLiveTranslation = translationManager.getQueuedTranslationOrNull(chapter.id) != null
-            val translationState = if (!isAnime && !isNovel && (downloadState == Download.State.DOWNLOADED || hasLiveTranslation)) {
+            val translationState = if (!isAnime && !isNovel &&
+                (downloadState == Download.State.DOWNLOADED || hasLiveTranslation)
+            ) {
                 translationManager.getChapterTranslationStatus(
                     chapter.id,
                     chapter.name,
@@ -1111,7 +1132,9 @@ class MangaViewModel(
             } else {
                 Translation.State.NOT_TRANSLATED
             }
-            val translationProgress = if (!isAnime && !isNovel && (downloadState == Download.State.DOWNLOADED || hasLiveTranslation)) {
+            val translationProgress = if (!isAnime && !isNovel &&
+                (downloadState == Download.State.DOWNLOADED || hasLiveTranslation)
+            ) {
                 translationManager.getChapterTranslationProgress(
                     chapter.id,
                     chapter.name,
@@ -2097,7 +2120,8 @@ sealed class ChapterList {
         val chapter: Chapter,
         val downloadState: Download.State,
         val translationState: Translation.State = Translation.State.NOT_TRANSLATED,
-        val translationProgress: eu.kanade.translation.model.TranslationProgress = eu.kanade.translation.model.TranslationProgress(),
+        val translationProgress: eu.kanade.translation.model.TranslationProgress =
+            eu.kanade.translation.model.TranslationProgress(),
         val downloadProgress: Int,
         val selected: Boolean = false,
     ) : ChapterList() {

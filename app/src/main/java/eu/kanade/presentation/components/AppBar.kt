@@ -45,8 +45,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -287,18 +289,38 @@ fun SearchToolbar(
 
             val keyboardController = LocalSoftwareKeyboardController.current
             val focusManager = LocalFocusManager.current
+            var textFieldValue by remember {
+                mutableStateOf(
+                    TextFieldValue(
+                        text = searchQuery,
+                        selection = TextRange(searchQuery.length),
+                    ),
+                )
+            }
+            if (textFieldValue.text != searchQuery) {
+                textFieldValue = TextFieldValue(
+                    text = searchQuery,
+                    selection = TextRange(searchQuery.length),
+                )
+            }
 
             val searchAndClearFocus: () -> Unit = f@{
-                if (searchQuery.isBlank()) return@f
-                onSearch(searchQuery)
+                val currentText = textFieldValue.text
+                if (currentText.isBlank()) return@f
+                onSearch(currentText)
                 focusManager.clearFocus()
                 keyboardController?.hide()
                 focusManager.moveFocus(FocusDirection.Next)
             }
 
             BasicTextField(
-                value = searchQuery,
-                onValueChange = onChangeSearchQuery,
+                value = textFieldValue,
+                onValueChange = { newValue ->
+                    textFieldValue = newValue
+                    if (newValue.text != searchQuery) {
+                        onChangeSearchQuery(newValue.text)
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
@@ -318,7 +340,7 @@ fun SearchToolbar(
                 interactionSource = interactionSource,
                 decorationBox = { innerTextField ->
                     TextFieldDefaults.DecorationBox(
-                        value = searchQuery,
+                        value = textFieldValue.text,
                         innerTextField = innerTextField,
                         enabled = true,
                         singleLine = true,

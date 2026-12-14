@@ -385,6 +385,19 @@ class ReaderViewModel @JvmOverloads constructor(
                 )
             }
         }
+        runCatching {
+            val activeManga = mergedGroup.mangaById[chapter.chapter.manga_id] ?: manga
+            if (activeManga != null) {
+                Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onReaderChapterActive(
+                    manga = activeManga,
+                    chapterUrl = chapter.chapter.url,
+                    chapterTitle = chapter.chapter.name,
+                    initialPageIndex = chapter.requestedPage,
+                    totalPages = chapter.pages?.size ?: 0,
+                    incognito = incognitoMode || getIncognitoState.await(activeManga.source),
+                )
+            }
+        }
         return newChapters
     }
 
@@ -667,6 +680,20 @@ class ReaderViewModel @JvmOverloads constructor(
                     lastPageRead = readerChapter.chapter.last_page_read.toLong(),
                 ),
             )
+
+            runCatching {
+                val activeManga = mergedGroup.mangaById[readerChapter.chapter.manga_id] ?: manga
+                if (activeManga != null) {
+                    Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onReaderPageSelected(
+                        manga = activeManga,
+                        chapterUrl = readerChapter.chapter.url,
+                        chapterTitle = readerChapter.chapter.name,
+                        pageIndex = pageIndex,
+                        totalPages = readerChapter.pages?.size ?: 0,
+                        incognito = incognitoMode || getIncognitoState.await(activeManga.source),
+                    )
+                }
+            }
         }
     }
 
@@ -677,7 +704,9 @@ class ReaderViewModel @JvmOverloads constructor(
         runCatching {
             val domainCh = readerChapter.chapter.toDomainChapter()?.copy(read = true)
             if (domainCh != null) {
-                Injekt.get<eu.kanade.domain.gamification.NoxGamificationManager>().onChaptersMarkedRead(listOf(domainCh))
+                Injekt.get<eu.kanade.domain.gamification.NoxGamificationManager>().onChaptersMarkedRead(
+                    listOf(domainCh),
+                )
             }
         }
 
@@ -822,7 +851,11 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private fun Manga.isLikelyWebtoon(): Boolean {
         val tags = genre.orEmpty().map { it.lowercase() }
-        if (tags.any { it.contains("manhwa") || it.contains("manhua") || it.contains("webtoon") || it.contains("web novel") }) {
+        if (tags.any {
+                it.contains("manhwa") || it.contains("manhua") || it.contains("webtoon") ||
+                    it.contains("web novel")
+            }
+        ) {
             return true
         }
         val sourceName = sourceManager.getOrStub(source).name.lowercase()

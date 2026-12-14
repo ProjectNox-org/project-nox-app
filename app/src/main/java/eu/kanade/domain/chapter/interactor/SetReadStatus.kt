@@ -68,6 +68,29 @@ class SetReadStatus(
             }
         }
 
+        // Manual read/unread state syncs reading progress with projectnox.org ONLY — NEVER grants XP.
+        runCatching {
+            val officialIds = chaptersToUpdate
+                .map { it.mangaId }
+                .distinct()
+                .filter { mangaId ->
+                    mangaRepository.getMangaById(mangaId)?.source ==
+                        eu.kanade.domain.nox.ProjectNoxConstants.OFFICIAL_SOURCE_ID
+                }
+                .toSet()
+            val officialChapters = if (officialIds.isEmpty()) {
+                emptyList()
+            } else {
+                chaptersToUpdate.filter { it.mangaId in officialIds }
+            }
+            if (officialChapters.isNotEmpty()) {
+                Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onChaptersManualReadStatus(
+                    read = read,
+                    chapters = officialChapters,
+                )
+            }
+        }
+
         if (read && downloadPreferences.removeAfterMarkedAsRead.get()) {
             chaptersToUpdate
                 .groupBy { it.mangaId }

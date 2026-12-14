@@ -45,10 +45,10 @@ import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.manga.model.toDomainManga
-import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
@@ -140,7 +140,9 @@ class BrowseSourceViewModel(
             sourcePreferences.lastUsedSource.set(source.id)
         }
         val initMs = (System.nanoTime() - initStartNs) / 1_000_000L
-        logcat(LogPriority.INFO) { "[NoxPerf][BrowseSource] vmInit sourceId=$sourceId (${source.name}) took=${initMs}ms" }
+        logcat(LogPriority.INFO) {
+            "[NoxPerf][BrowseSource] vmInit sourceId=$sourceId (${source.name}) took=${initMs}ms"
+        }
     }
 
     /**
@@ -206,9 +208,9 @@ class BrowseSourceViewModel(
      * Flow of Pager flow tied to [State.listing]
      */
     private val hideInLibraryItems = sourcePreferences.hideInLibraryItems.get()
-    val mangaPagerFlowFlow = state.map { it.listing }
+    val mangaPagerFlowFlow = state.map { it.listing to it.refreshNonce }
         .distinctUntilChanged()
-        .map { listing ->
+        .map { (listing, _) ->
             Pager(PagingConfig(pageSize = 25)) {
                 getRemoteManga(sourceId, listing.query ?: "", listing.filters)
             }.flow.map { pagingData ->
@@ -342,7 +344,11 @@ class BrowseSourceViewModel(
                 addTracks.bindEnhancedTrackers(manga, source)
             }
 
-            updateManga.await(new.toMangaUpdate())
+            if (updateManga.await(new.toMangaUpdate())) {
+                runCatching {
+                    Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>().onWorkFavoriteChanged(new, new.favorite)
+                }
+            }
         }
     }
 
@@ -435,6 +441,43 @@ class BrowseSourceViewModel(
         mutableState.update { it.copy(toolbarQuery = query) }
     }
 
+    fun refreshNoxCatalog() {
+        mutableState.update {
+            it.copy(
+                refreshNonce = it.refreshNonce + 1L,
+                filters = source.getFilterList(),
+            )
+        }
+        loadHub(force = true)
+    }
+
+    fun openNoxHistoryWork(
+        item: eu.kanade.domain.nox.NoxHistoryItemDto,
+        onReady: (Long) -> Unit,
+    ) {
+        if (item.workSlug.isBlank()) {
+            if (item.workTitle.isNotBlank()) search(item.workTitle)
+            return
+        }
+        viewModelScope.launchIO {
+            val stub = eu.kanade.tachiyomi.source.model.SManga.create().apply {
+                url = "/obra/${item.workSlug}"
+                title = item.workTitle.ifBlank { item.workSlug }
+                thumbnail_url = item.coverUrl
+            }
+            val domain = runCatching {
+                networkToLocalManga(listOf(stub.toDomainManga(sourceId))).firstOrNull()
+            }.getOrNull()
+            if (domain != null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onReady(domain.id)
+                }
+            } else if (item.workTitle.isNotBlank()) {
+                search(item.workTitle)
+            }
+        }
+    }
+
     sealed class Listing(open val query: String?, open val filters: FilterList) {
         data object Popular : Listing(query = GetRemoteManga.QUERY_POPULAR, filters = FilterList())
         data object Latest : Listing(query = GetRemoteManga.QUERY_LATEST, filters = FilterList())
@@ -483,6 +526,7 @@ class BrowseSourceViewModel(
         val toolbarQuery: String? = null,
         val dialog: Dialog? = null,
         val showHub: Boolean = true,
+        val refreshNonce: Long = 0L,
     ) {
         val isUserQuery get() = listing is Listing.Search && !listing.query.isNullOrEmpty()
     }
