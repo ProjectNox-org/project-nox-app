@@ -22,7 +22,7 @@ class NovelDownloadManagerStorageTest {
             val futures = (1..16).map {
                 pool.submit(
                     Callable {
-                        NovelDownloadManager.selectWritableCacheDir(
+                        selectWritableNovelCacheDir(
                             novelsRootPath = externalRoot.absolutePath,
                             internalFallback = internalFallback,
                             onExternalFallback = { synchronized(warnings) { warnings.add(it) } },
@@ -47,7 +47,7 @@ class NovelDownloadManagerStorageTest {
         val internalFallback = File(tempDir, "internal/novel_downloads")
         val warnings = mutableListOf<String>()
 
-        val resolved = NovelDownloadManager.selectWritableCacheDir(
+        val resolved = selectWritableNovelCacheDir(
             novelsRootPath = blockingFile.absolutePath,
             internalFallback = internalFallback,
             onExternalFallback = { warnings.add(it) },

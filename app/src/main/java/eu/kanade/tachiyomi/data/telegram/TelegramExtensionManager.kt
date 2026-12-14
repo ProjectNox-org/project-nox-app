@@ -451,6 +451,9 @@ class TelegramExtensionManager(
     fun ensureInitialized(): Boolean {
         if (tdClient != null) return true
         return runCatching {
+            // Suppress TDLib native C++ (I DLTD) logging so api_hash, tokens, and session secrets never reach logcat.
+            runCatching { Client.execute(TdApi.SetLogVerbosityLevel(0)) }
+            runCatching { Client.execute(TdApi.SetLogStream(TdApi.LogStreamEmpty())) }
             tdClient = Client.create(this, null, null)
             true
         }.onFailure {

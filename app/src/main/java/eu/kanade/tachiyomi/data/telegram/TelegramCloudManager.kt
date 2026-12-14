@@ -405,6 +405,10 @@ class TelegramCloudManager(
     fun initializeTdlib() {
         if (tdClient != null) return
         if (!ensureTdlibLoaded()) return
+        // Suppress TDLib native C++ (I DLTD) info logging before client creation so bot tokens,
+        // api_hash, and phone credentials are never dumped to Android logcat.
+        runCatching { Client.execute(TdApi.SetLogVerbosityLevel(0)) }
+        runCatching { Client.execute(TdApi.SetLogStream(TdApi.LogStreamEmpty())) }
         tdClient = runCatching { Client.create(this, null, null) }
             .onFailure { error ->
                 logcat(LogPriority.ERROR, error) { "Falha ao iniciar o TDLib" }

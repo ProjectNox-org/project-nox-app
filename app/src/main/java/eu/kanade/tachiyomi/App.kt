@@ -22,6 +22,7 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import coil3.size.Precision
 import coil3.util.DebugLogger
 import dev.mihon.injekt.patchInjekt
 import eu.kanade.domain.DomainModule
@@ -338,7 +339,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
             memoryCache(
                 MemoryCache.Builder()
-                    .maxSizePercent(context, if (isLowRam) 0.12 else 0.20)
+                    .maxSizePercent(context, if (isLowRam) 0.10 else 0.16)
                     .build(),
             )
 
@@ -354,11 +355,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             val crossfadeMs = if (isLowRam) 0 else (150 * this@App.animatorDurationScale).toInt()
             crossfade(crossfadeMs)
             allowRgb565(true) // Otimização: Força uso de memória reduzida (capinhas leves)
+            precision(Precision.INEXACT) // Reaproveita bitmaps próximos sem reamostragem exata em grids
             if (networkPreferences.verboseLogging.get()) logger(DebugLogger())
 
             // Bound concurrency so cover decoding never starves UI composition on weaker CPUs
-            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(if (isLowConcurrency) 3 else 6))
-            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(if (isLowConcurrency) 2 else 3))
+            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(if (isLowConcurrency) 2 else 4))
+            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(if (isLowConcurrency) 1 else 2))
         }
             .build()
     }

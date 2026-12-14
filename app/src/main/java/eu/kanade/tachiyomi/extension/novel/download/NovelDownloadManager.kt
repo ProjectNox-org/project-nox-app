@@ -35,6 +35,30 @@ import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun selectWritableNovelCacheDir(
+    novelsRootPath: String?,
+    internalFallback: File,
+    cacheDirName: String = ".nox_cache",
+    onExternalFallback: ((String) -> Unit)? = null,
+): File {
+    if (!novelsRootPath.isNullOrBlank()) {
+        val external = File(novelsRootPath, cacheDirName)
+        if (!external.isDirectory) {
+            external.mkdirs()
+        }
+        if (external.isDirectory && external.canWrite()) {
+            return external
+        }
+        onExternalFallback?.invoke(
+            "External novel cache directory unavailable (${external.absolutePath}); falling back to ${internalFallback.absolutePath}",
+        )
+    }
+    if (!internalFallback.isDirectory) {
+        internalFallback.mkdirs()
+    }
+    return internalFallback
+}
+
 object NovelDownloadManager {
 
     private const val MAX_CONCURRENT_DOWNLOADS = 3
@@ -100,34 +124,14 @@ object NovelDownloadManager {
         runCatching { novelsUniDir?.createDirectory(NOVEL_CACHE_DIR) }
         val novelsRootPath = runCatching { novelsUniDir?.filePath }.getOrNull()
         val internalFallback = File(app.filesDir, LEGACY_CACHE_DIR)
-        val root = selectWritableCacheDir(novelsRootPath, internalFallback) { warnMsg ->
-            logcat(LogPriority.WARN) { warnMsg }
-        }
+        val root = selectWritableNovelCacheDir(
+            novelsRootPath = novelsRootPath,
+            internalFallback = internalFallback,
+            cacheDirName = NOVEL_CACHE_DIR,
+            onExternalFallback = { warnMsg -> logcat(LogPriority.WARN) { warnMsg } },
+        )
         migrateLegacyCache(root)
         return root
-    }
-
-    internal fun selectWritableCacheDir(
-        novelsRootPath: String?,
-        internalFallback: File,
-        onExternalFallback: ((String) -> Unit)? = null,
-    ): File {
-        if (!novelsRootPath.isNullOrBlank()) {
-            val external = File(novelsRootPath, NOVEL_CACHE_DIR)
-            if (!external.isDirectory) {
-                external.mkdirs()
-            }
-            if (external.isDirectory && external.canWrite()) {
-                return external
-            }
-            onExternalFallback?.invoke(
-                "External novel cache directory unavailable (${external.absolutePath}); falling back to ${internalFallback.absolutePath}",
-            )
-        }
-        if (!internalFallback.isDirectory) {
-            internalFallback.mkdirs()
-        }
-        return internalFallback
     }
 
     /**

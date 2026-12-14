@@ -58,9 +58,18 @@ class NetworkHelper(
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
 
         if (preferences.verboseLogging.get()) {
-            val httpLoggingInterceptor = HttpLoggingInterceptor().apply {
+            val sanitizeSecrets = preferences.redactSensitiveHeaders.get()
+            val logger = HttpLoggingInterceptor.Logger { message ->
+                val safe = if (sanitizeSecrets) {
+                    message.replace(Regex("""(/bot)\d+:[A-Za-z0-9_-]+"""), "$1[REDACTED_TOKEN]")
+                } else {
+                    message
+                }
+                okhttp3.internal.platform.Platform.get().log(safe)
+            }
+            val httpLoggingInterceptor = HttpLoggingInterceptor(logger).apply {
                 level = HttpLoggingInterceptor.Level.HEADERS
-                if (preferences.redactSensitiveHeaders.get()) {
+                if (sanitizeSecrets) {
                     REDACTED_HEADERS.forEach(::redactHeader)
                 }
             }
