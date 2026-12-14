@@ -45,7 +45,7 @@
         <item quantity="other">For %d titles</item>
     </plurals>
     <plurals name="notification_episodes_generic">
-        <item quantity="one">%d new episode</item>
+        <item quantity="one">%1$d new episode</item>
         <item quantity="other">%1$d new episodes</item>
     </plurals>
     <plurals name="seconds">

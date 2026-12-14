@@ -184,4 +184,12 @@
         <item quantity="many">فشل %1$d تحديث</item>
         <item quantity="other">فشل %1$d تحديث</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="zero">0 أيام</item>
+        <item quantity="one">يوم واحد</item>
+        <item quantity="two">يومان</item>
+        <item quantity="few">%1$d أيام</item>
+        <item quantity="many">%1$d يوماً</item>
+        <item quantity="other">%1$d يوم</item>
+    </plurals>
 </resources>

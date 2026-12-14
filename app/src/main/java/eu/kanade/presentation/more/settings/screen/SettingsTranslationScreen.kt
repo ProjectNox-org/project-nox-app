@@ -55,11 +55,20 @@ object SettingsTranslationScreen : SearchableSettings {
 
         val activeOcrOrdinal by translationPreferences.ocrEngine().collectAsState()
         val activeTransOrdinal by translationPreferences.translationEngine().collectAsState()
-        val activeOcrLabel = remember(activeOcrOrdinal) {
-            OcrEngineType.entries.getOrNull(activeOcrOrdinal)?.name ?: "MEGA"
+        val megaOcrDisplay = stringResource(ATMR.strings.ocr_mega_local).substringBefore(" (")
+        val megaTransDisplay = stringResource(ATMR.strings.translator_mega).substringBefore(" (")
+        val activeOcrLabel = when (val engine = OcrEngineType.entries.getOrNull(activeOcrOrdinal)) {
+            null, OcrEngineType.MEGA_OCR -> megaOcrDisplay
+            OcrEngineType.ML_KIT -> "Google ML Kit"
+            OcrEngineType.PADDLE_OCR -> "PaddleOCR"
+            OcrEngineType.AUTO_SMART -> "Auto Smart"
+            OcrEngineType.DBNET_HYBRID -> "DBNet Hybrid"
+            OcrEngineType.PC_SERVER -> "PC OCR"
+            else -> engine.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
         }
-        val activeTransLabel = remember(activeTransOrdinal) {
-            TextTranslators.entries.getOrNull(activeTransOrdinal)?.name ?: "MEGA"
+        val activeTransLabel = when (val translator = TextTranslators.entries.getOrNull(activeTransOrdinal)) {
+            null, TextTranslators.MEGA -> megaTransDisplay
+            else -> translator.label.substringBefore(" [")
         }
 
         return listOf(

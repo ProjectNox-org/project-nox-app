@@ -209,19 +209,19 @@ data class BrowseSourceScreen(
             )
         }
         var showQuickActions by remember(sourceId, state.showHub) { mutableStateOf(true) }
-        LaunchedEffect(state.listing, state.showHub, state.activeSavedSearchId) {
+        LaunchedEffect(state.listing, state.showHub, state.activeSavedSearchId, state.toolbarQuery != null) {
             quickActionsTracker.reset()
             showQuickActions = true
         }
         val quickActionsNestedScroll = remember(quickActionsTracker) {
             object : NestedScrollConnection {
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    showQuickActions = quickActionsTracker.onPreScroll(available.y)
-                    return Offset.Zero
-                }
-
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    showQuickActions = quickActionsTracker.onPostScroll(consumed.y, available.y)
+                    // Only collapse when content actually scrolls (short/non-scrollable lists stay visible)
+                    showQuickActions = if (consumed.y != 0f) {
+                        quickActionsTracker.onPreScroll(consumed.y)
+                    } else {
+                        quickActionsTracker.onPostScroll(consumed.y, available.y)
+                    }
                     return Offset.Zero
                 }
             }
@@ -316,7 +316,7 @@ data class BrowseSourceScreen(
                     }
 
                     AnimatedVisibility(
-                        visible = showQuickActions || state.showHub,
+                        visible = showQuickActions,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut(),
                     ) {
@@ -637,13 +637,13 @@ private fun SourceQuickActionGrid(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isWide || items.size <= 2) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items.forEach { chip -> chip(Modifier.weight(1f)) }
@@ -653,7 +653,7 @@ private fun SourceQuickActionGrid(
             rows.forEach { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     pair.forEach { chip -> chip(Modifier.weight(1f)) }
@@ -908,7 +908,7 @@ private fun CompactSourceActionChip(
 
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 38.dp),
+        modifier = modifier.heightIn(min = 34.dp),
         shape = RoundedCornerShape(10.dp),
         color = containerColor,
         contentColor = contentColor,
@@ -917,20 +917,20 @@ private fun CompactSourceActionChip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                fontSize = 13.5.sp,
-                lineHeight = 18.sp,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,

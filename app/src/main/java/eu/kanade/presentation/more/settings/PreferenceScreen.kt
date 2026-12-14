@@ -15,6 +15,7 @@ import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.presentation.more.settings.widget.PreferenceGroupHeader
 import kotlinx.coroutines.delay
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
+import tachiyomi.presentation.core.util.plus
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -44,7 +45,7 @@ fun PreferenceScreen(
     ScrollbarLazyColumn(
         modifier = modifier,
         state = state,
-        contentPadding = contentPadding,
+        contentPadding = contentPadding + PaddingValues(bottom = 24.dp),
     ) {
         items.fastForEachIndexed { i, preference ->
             when (preference) {

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="relative_time_hours">
+        <item quantity="other">%1$d giờ trước</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="other">%1$d phút trước</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="other">Sau %1$d giờ</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="other">Sau %1$d phút</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="other">Thiếu %1$s mục</item>
+    </plurals>
+    <plurals name="next_unseen_episodes">
+        <item quantity="other">%d tập chưa xem tiếp theo</item>
+    </plurals>
+    <plurals name="anime_num_episodes">
+        <item quantity="other">%1$s tập</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="other">%d mùa</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="other">%d mục</item>
+    </plurals>
+    <plurals name="download_amount_anime">
+        <item quantity="other">%d tập tiếp theo</item>
+    </plurals>
+    <plurals name="notification_new_episodes_summary">
+        <item quantity="other">Cho %d bộ</item>
+    </plurals>
+    <plurals name="notification_episodes_generic">
+        <item quantity="other">%1$d tập mới</item>
+    </plurals>
+    <plurals name="seconds">
+        <item quantity="other">%d giây</item>
+    </plurals>
+    <plurals name="notification_episodes_multiple_and_more">
+        <item quantity="other">Các tập %1$s và %2$d tập nữa</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="other">%d video</item>
+    </plurals>
+</resources>

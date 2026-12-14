@@ -28,4 +28,36 @@
         <item quantity="one">%1$s bölüm ve 1 tane daha</item>
         <item quantity="other">%1$s bölüm ve %2$d tane daha</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="one">1 saat önce</item>
+        <item quantity="other">%1$d saat önce</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="one">1 dakika önce</item>
+        <item quantity="other">%1$d dakika önce</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="one">1 saat sonra</item>
+        <item quantity="other">%1$d saat sonra</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="one">1 dakika sonra</item>
+        <item quantity="other">%1$d dakika sonra</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="one">%1$s öğe eksik</item>
+        <item quantity="other">%1$s öğe eksik</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="one">%d sezon</item>
+        <item quantity="other">%d sezon</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="one">%d girdi</item>
+        <item quantity="other">%d girdi</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d video</item>
+    </plurals>
 </resources>

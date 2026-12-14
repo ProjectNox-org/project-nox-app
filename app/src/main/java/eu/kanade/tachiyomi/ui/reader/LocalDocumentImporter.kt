@@ -11,11 +11,13 @@ import kotlinx.coroutines.withContext
 import mihon.core.archive.EpubBookParser
 import mihon.core.archive.ZipBytesEpubEntrySource
 import mihon.domain.manga.model.toDomainManga
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.i18n.MR
 import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.io.PdfCoverHelper
 import uy.kohesive.injekt.Injekt
@@ -51,7 +53,7 @@ object LocalDocumentImporter {
     ): InspectedDocument = withContext(Dispatchers.IO) {
         val rawName = queryDisplayName(context, uri)
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            ?: "Documento"
+            ?: context.stringResource(MR.strings.doc_default_name)
         val cleanName = sanitizeFilename(rawName)
 
         val header = runCatching {
@@ -64,7 +66,7 @@ object LocalDocumentImporter {
             kind = null,
             displayName = cleanName,
             title = cleanName,
-            errorMessage = "Não foi possível abrir o arquivo selecionado",
+            errorMessage = context.stringResource(MR.strings.doc_error_open_selected),
         )
 
         val isPdfByMagic = PdfCoverHelper.isValidPdfHeader(header)
@@ -92,7 +94,7 @@ object LocalDocumentImporter {
                         kind = DocumentKind.PDF,
                         displayName = cleanName,
                         title = cleanName.substringBeforeLast('.'),
-                        errorMessage = "Arquivo PDF inválido ou corrompido",
+                        errorMessage = context.stringResource(MR.strings.doc_error_invalid_pdf),
                     )
                 }
                 return@withContext try {
@@ -102,14 +104,14 @@ object LocalDocumentImporter {
                             kind = DocumentKind.PDF,
                             displayName = cleanName,
                             title = cleanName.substringBeforeLast('.'),
-                            errorMessage = "Falha ao ler as páginas do documento PDF",
+                            errorMessage = context.stringResource(MR.strings.doc_error_read_pdf_pages),
                         )
                     } else {
                         InspectedDocument(
                             kind = DocumentKind.PDF,
                             displayName = cleanName,
-                            title = cleanName.substringBeforeLast('.').ifBlank { "Documento PDF" },
-                            subtitle = "$pages págs. • PDF",
+                            title = cleanName.substringBeforeLast('.').ifBlank { context.stringResource(MR.strings.doc_default_pdf_title) },
+                            subtitle = context.stringResource(MR.strings.doc_subtitle_pdf_pages, pages),
                         )
                     }
                 } catch (_: SecurityException) {
@@ -117,14 +119,14 @@ object LocalDocumentImporter {
                         kind = DocumentKind.PDF,
                         displayName = cleanName,
                         title = cleanName.substringBeforeLast('.'),
-                        errorMessage = "PDFs protegidos por senha não são suportados",
+                        errorMessage = context.stringResource(MR.strings.doc_error_encrypted_pdf),
                     )
                 } catch (e: Throwable) {
                     InspectedDocument(
                         kind = DocumentKind.PDF,
                         displayName = cleanName,
                         title = cleanName.substringBeforeLast('.'),
-                        errorMessage = e.message ?: "Falha ao abrir documento PDF",
+                        errorMessage = e.message ?: context.stringResource(MR.strings.doc_error_open_pdf),
                     )
                 }
             }
@@ -135,7 +137,7 @@ object LocalDocumentImporter {
                         kind = DocumentKind.EPUB,
                         displayName = cleanName,
                         title = cleanName.substringBeforeLast('.'),
-                        errorMessage = "Arquivo EPUB inválido ou corrompido",
+                        errorMessage = context.stringResource(MR.strings.doc_error_invalid_epub),
                     )
                 }
                 return@withContext try {
@@ -143,14 +145,14 @@ object LocalDocumentImporter {
                         ZipBytesEpubEntrySource.fromStream(stream).use { entrySource ->
                             EpubBookParser.parse(entrySource, cleanName.substringBeforeLast('.'))
                         }
-                    } ?: throw IOException("Não foi possível ler o EPUB")
+                    } ?: throw IOException(context.stringResource(MR.strings.doc_error_read_epub))
 
                     val title = book.metadata.title?.takeIf { it.isNotBlank() }
-                        ?: cleanName.substringBeforeLast('.').ifBlank { "Livro EPUB" }
+                        ?: cleanName.substringBeforeLast('.').ifBlank { context.stringResource(MR.strings.doc_default_epub_title) }
                     val subtitle = if (book.hasReflowableText) {
-                        "${book.chapters.size} capítulos • EPUB"
+                        context.stringResource(MR.strings.doc_subtitle_epub_chapters, book.chapters.size)
                     } else {
-                        "EPUB ilustrado"
+                        context.stringResource(MR.strings.doc_subtitle_epub_illustrated)
                     }
                     InspectedDocument(
                         kind = DocumentKind.EPUB,
@@ -165,7 +167,7 @@ object LocalDocumentImporter {
                         kind = DocumentKind.EPUB,
                         displayName = cleanName,
                         title = cleanName.substringBeforeLast('.'),
-                        errorMessage = e.message ?: "Falha ao abrir livro EPUB",
+                        errorMessage = e.message ?: context.stringResource(MR.strings.doc_error_open_epub),
                     )
                 }
             }
@@ -175,7 +177,7 @@ object LocalDocumentImporter {
                     kind = null,
                     displayName = cleanName,
                     title = cleanName,
-                    errorMessage = "Formato de arquivo não suportado (esperado PDF ou EPUB)",
+                    errorMessage = context.stringResource(MR.strings.doc_error_unsupported),
                 )
             }
         }
@@ -187,12 +189,12 @@ object LocalDocumentImporter {
         inspected: InspectedDocument,
     ): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
-            val kind = inspected.kind ?: throw IllegalArgumentException("Tipo de documento inválido")
+            val kind = inspected.kind ?: throw IllegalArgumentException(context.stringResource(MR.strings.doc_error_invalid_type))
             val ext = if (kind == DocumentKind.PDF) "pdf" else "epub"
 
             val storageManager: StorageManager = Injekt.get()
             val baseDir = storageManager.getLocalSourceDirectory()
-                ?: throw IOException("Diretório da Fonte Local do Project Nox indisponível")
+                ?: throw IOException(context.stringResource(MR.strings.doc_error_local_dir))
 
             val baseTitle = sanitizeFilename(inspected.title.ifBlank { inspected.displayName.substringBeforeLast('.') })
                 .ifBlank { "Documento_${System.currentTimeMillis()}" }
@@ -205,13 +207,13 @@ object LocalDocumentImporter {
             }
 
             val mangaDir = baseDir.createDirectory(targetFolderName)
-                ?: throw IOException("Não foi possível criar a pasta na Fonte Local")
+                ?: throw IOException(context.stringResource(MR.strings.doc_error_create_folder))
 
             val targetFileName = "$targetFolderName.$ext"
             val targetFile = mangaDir.createFile(targetFileName)
                 ?: run {
                     mangaDir.delete()
-                    throw IOException("Não foi possível criar arquivo na Fonte Local")
+                    throw IOException(context.stringResource(MR.strings.doc_error_create_file))
                 }
 
             try {
@@ -219,7 +221,7 @@ object LocalDocumentImporter {
                     targetFile.openOutputStream().use { output ->
                         input.copyTo(output)
                     }
-                } ?: throw IOException("Não foi possível copiar o arquivo original")
+                } ?: throw IOException(context.stringResource(MR.strings.doc_error_copy_file))
             } catch (t: Throwable) {
                 targetFile.delete()
                 mangaDir.delete()
@@ -228,7 +230,7 @@ object LocalDocumentImporter {
 
             val sourceManager: SourceManager = Injekt.get()
             val localSource = sourceManager.get(LocalSource.ID) as? LocalSource
-                ?: throw IllegalStateException("LocalSource não inicializada")
+                ?: throw IllegalStateException(context.stringResource(MR.strings.doc_error_local_source))
             val networkToLocalManga: NetworkToLocalManga = Injekt.get()
             val getManga: GetManga = Injekt.get()
             val updateManga: UpdateManga = Injekt.get()

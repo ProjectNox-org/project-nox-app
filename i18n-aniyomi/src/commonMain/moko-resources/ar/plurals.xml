@@ -17,12 +17,12 @@
         <item quantity="other">%1$s حلقة</item>
     </plurals>
     <plurals name="download_amount_anime">
-        <item quantity="zero">لا يوجد</item>
+        <item quantity="zero">لا توجد حلقات تالية</item>
         <item quantity="one">الحلقة التالية</item>
-        <item quantity="two">الحلقتان التالية</item>
-        <item quantity="few">الحلقات التالية</item>
-        <item quantity="many">الحلقات التالية</item>
-        <item quantity="other">الحلقات التالية</item>
+        <item quantity="two">الحلقتان التاليتان</item>
+        <item quantity="few">%d حلقات تالية</item>
+        <item quantity="many">%d حلقة تالية</item>
+        <item quantity="other">%d حلقة تالية</item>
     </plurals>
     <plurals name="notification_new_episodes_summary">
         <item quantity="zero">لعنوان واحد</item>
@@ -55,5 +55,69 @@
         <item quantity="few">الحلقات %1$s و %2$d أخرى</item>
         <item quantity="many">الحلقات %1$s و %2$d أخرى</item>
         <item quantity="other">الحلقات %1$s و %2$d أخرى</item>
+    </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="zero">منذ 0 ساعات</item>
+        <item quantity="one">منذ ساعة واحدة</item>
+        <item quantity="two">منذ ساعتين</item>
+        <item quantity="few">منذ %1$d ساعات</item>
+        <item quantity="many">منذ %1$d ساعة</item>
+        <item quantity="other">منذ %1$d ساعة</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="zero">منذ 0 دقائق</item>
+        <item quantity="one">منذ دقيقة واحدة</item>
+        <item quantity="two">منذ دقيقتين</item>
+        <item quantity="few">منذ %1$d دقائق</item>
+        <item quantity="many">منذ %1$d دقيقة</item>
+        <item quantity="other">منذ %1$d دقيقة</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="zero">خلال 0 ساعات</item>
+        <item quantity="one">خلال ساعة واحدة</item>
+        <item quantity="two">خلال ساعتين</item>
+        <item quantity="few">خلال %1$d ساعات</item>
+        <item quantity="many">خلال %1$d ساعة</item>
+        <item quantity="other">خلال %1$d ساعة</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="zero">خلال 0 دقائق</item>
+        <item quantity="one">خلال دقيقة واحدة</item>
+        <item quantity="two">خلال دقيقتين</item>
+        <item quantity="few">خلال %1$d دقائق</item>
+        <item quantity="many">خلال %1$d دقيقة</item>
+        <item quantity="other">خلال %1$d دقيقة</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="zero">لا توجد عناصر مفقودة</item>
+        <item quantity="one">عنصر واحد مفقود</item>
+        <item quantity="two">عنصران مفقودان</item>
+        <item quantity="few">%1$s عناصر مفقودة</item>
+        <item quantity="many">%1$s عنصراً مفقوداً</item>
+        <item quantity="other">%1$s عنصر مفقود</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="zero">لا توجد مواسم</item>
+        <item quantity="one">موسم واحد</item>
+        <item quantity="two">موسمان</item>
+        <item quantity="few">%d مواسم</item>
+        <item quantity="many">%d موسماً</item>
+        <item quantity="other">%d موسم</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="zero">لا توجد عناصر</item>
+        <item quantity="one">عنصر واحد</item>
+        <item quantity="two">عنصران</item>
+        <item quantity="few">%d عناصر</item>
+        <item quantity="many">%d عنصراً</item>
+        <item quantity="other">%d عنصر</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="zero">لا توجد مقاطع فيديو</item>
+        <item quantity="one">فيديو واحد</item>
+        <item quantity="two">فيديوهان</item>
+        <item quantity="few">%d مقاطع فيديو</item>
+        <item quantity="many">%d فيديو</item>
+        <item quantity="other">%d فيديو</item>
     </plurals>
 </resources>

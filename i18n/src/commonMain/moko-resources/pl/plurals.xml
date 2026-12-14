@@ -120,4 +120,28 @@
         <item quantity="many">%1$d aktualizacji się nie powiodły</item>
         <item quantity="other">%1$d aktualizacji się nie powiodły</item>
     </plurals>
+    <plurals name="migrationListScreen.migrateDialog.migrateTitle">
+        <item quantity="one">Przenieść %1$d wpis?</item>
+        <item quantity="few">Przenieść %1$d wpisy?</item>
+        <item quantity="many">Przenieść %1$d wpisów?</item>
+        <item quantity="other">Przenieść %1$d wpisu?</item>
+    </plurals>
+    <plurals name="migrationListScreen.migrateDialog.copyTitle">
+        <item quantity="one">Skopiować %1$d wpis?</item>
+        <item quantity="few">Skopiować %1$d wpisy?</item>
+        <item quantity="many">Skopiować %1$d wpisów?</item>
+        <item quantity="other">Skopiować %1$d wpisu?</item>
+    </plurals>
+    <plurals name="migrationListScreen.migrateDialog.skipText">
+        <item quantity="one">Pominięto 1 wpis</item>
+        <item quantity="few">Pominięto %1$d wpisy</item>
+        <item quantity="many">Pominięto %1$d wpisów</item>
+        <item quantity="other">Pominięto %1$d wpisu</item>
+    </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d dzień</item>
+        <item quantity="few">%1$d dni</item>
+        <item quantity="many">%1$d dni</item>
+        <item quantity="other">%1$d dnia</item>
+    </plurals>
 </resources>

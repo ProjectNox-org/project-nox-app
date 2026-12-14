@@ -10,7 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
 
 class TrackLoginActivity : BaseOAuthLoginActivity() {
 
@@ -21,7 +23,7 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
             val oauthError = data["error_description"] ?: data["error"]
             if (!oauthError.isNullOrBlank()) {
                 logcat(LogPriority.WARN) { "OAuth callback returned error for ${uri.host}: $oauthError" }
-                showToastOnMain("Login cancelado ou recusado: $oauthError")
+                showToastOnMain(stringResource(MR.strings.track_oauth_cancelled, oauthError))
                 returnToSettings()
                 return@launch
             }
@@ -41,7 +43,7 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
                 }
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e) { "Unexpected error during OAuth login for ${uri.host}" }
-                showToastOnMain(e.message ?: "Erro ao concluir login do monitorador")
+                showToastOnMain(e.message ?: stringResource(MR.strings.track_oauth_error))
             }
             returnToSettings()
         }
@@ -54,12 +56,12 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
     ) {
         if (tokenOrCode.isNullOrBlank()) {
             tracker.logout()
-            showToastOnMain("${tracker.name}: token de autorização ausente")
+            showToastOnMain(stringResource(MR.strings.track_oauth_missing_token, tracker.name))
             return
         }
         action()
         if (!tracker.isLoggedIn) {
-            showToastOnMain("${tracker.name}: não foi possível autenticar. Tente novamente.")
+            showToastOnMain(stringResource(MR.strings.track_oauth_failed, tracker.name))
         }
     }
 

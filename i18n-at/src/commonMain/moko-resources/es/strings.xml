@@ -407,7 +407,7 @@
     <string name="pref_pc_ocr_server_test">Probar conexión LAN</string>
     <string name="pref_pc_ocr_server_test_sub">Comprueba el endpoint /saude en la red local sin enviar páginas.</string>
     <string name="pref_pc_ocr_server_lan_notice">Las páginas enviadas al servidor PC permanecen en tu red local. Nunca es obligatorio para Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Tradutor combina traducción local sin conexión (ML Kit) con servicios en línea gratuitos tras consentimiento. El Modo sin conexión estricto bloquea envíos externos.</string>
+    <string name="pref_translation_mode_transparency_info">Mega Traductor combina traducción local sin conexión (ML Kit) con servicios en línea gratuitos tras consentimiento. El Modo sin conexión estricto bloquea envíos externos.</string>
     <string name="glossary_learned_section_title">Glosario aprendido automáticamente</string>
     <string name="glossary_learned_section_sub">Términos guardados al traducir. Elimina entradas erróneas para evitar errores repetidos.</string>
     <string name="glossary_learned_clear_manga">Limpiar de esta obra</string>

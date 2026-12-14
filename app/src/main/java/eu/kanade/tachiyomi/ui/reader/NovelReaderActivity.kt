@@ -93,6 +93,8 @@ import androidx.compose.ui.unit.sp
 import org.jsoup.parser.Parser
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.icerock.moko.resources.StringResource
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -340,17 +342,17 @@ class NovelReaderActivity : ComponentActivity() {
         return text.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    enum class ReaderTheme(val title: String, val bg: Color, val text: Color) {
-        DEFAULT("Sistema", Color.Unspecified, Color.Unspecified),
-        LIGHT("Claro", Color(0xFFFFFFFF), Color(0xFF1C1B1F)),
-        SEPIA("Sépia", Color(0xFFFBF0D9), Color(0xFF4A3525)),
-        AMOLED("Preto Puro", Color(0xFF000000), Color(0xFFDCDCDC)),
+    enum class ReaderTheme(val titleRes: StringResource, val bg: Color, val text: Color) {
+        DEFAULT(MR.strings.novel_theme_system, Color.Unspecified, Color.Unspecified),
+        LIGHT(MR.strings.novel_theme_light, Color(0xFFFFFFFF), Color(0xFF1C1B1F)),
+        SEPIA(MR.strings.novel_theme_sepia, Color(0xFFFBF0D9), Color(0xFF4A3525)),
+        AMOLED(MR.strings.novel_theme_amoled, Color(0xFF000000), Color(0xFFDCDCDC)),
     }
 
-    enum class NovelFontFamily(val label: String, val family: FontFamily) {
-        SANS("Sem Serifa", FontFamily.SansSerif),
-        SERIF("Literária (Serifa)", FontFamily.Serif),
-        MONO("Monoespaçada", FontFamily.Monospace),
+    enum class NovelFontFamily(val labelRes: StringResource, val family: FontFamily) {
+        SANS(MR.strings.novel_font_sans, FontFamily.SansSerif),
+        SERIF(MR.strings.novel_font_serif, FontFamily.Serif),
+        MONO(MR.strings.novel_font_mono, FontFamily.Monospace),
     }
 
     private fun formatNovelText(raw: String, baseUrl: String? = null): String {
@@ -540,7 +542,7 @@ class NovelReaderActivity : ComponentActivity() {
         val tempFile = File(extEpubCacheDir, "${key.hashCode().toUInt()}.epub")
         contentResolver.openInputStream(uri)?.use { input ->
             tempFile.outputStream().use { output -> input.copyTo(output) }
-        } ?: throw IllegalStateException("Não foi possível abrir o arquivo EPUB")
+        } ?: throw IllegalStateException(ctxStringResource(MR.strings.novel_error_open_epub))
         extEpubTempFiles[key] = tempFile
         tempFile.inputStream().use { stream ->
             return ZipBytesEpubEntrySource.fromStream(stream)
@@ -572,7 +574,7 @@ class NovelReaderActivity : ComponentActivity() {
             }
             val chapter = holder.book.chapters.firstOrNull { it.spineIndex == spineIndex }
                 ?: holder.book.chapters.getOrNull(spineIndex)
-                ?: throw IllegalStateException("Capítulo EPUB não encontrado (#$spineIndex)")
+                ?: throw IllegalStateException(ctxStringResource(MR.strings.novel_error_chapter_not_found, spineIndex))
 
             val resolved = EPUB_IMAGE_TOKEN_REGEX.replace(chapter.text) { match ->
                 val relPath = match.groupValues[1].trim()
@@ -820,7 +822,7 @@ class NovelReaderActivity : ComponentActivity() {
                                 sourceObj is LocalSource && state.chapter.url.contains(LocalSource.EPUB_CHAPTER_ANCHOR) -> {
                                     val format = sourceObj.getFormat(state.chapter.toSChapter())
                                     if (format !is Format.Epub) {
-                                        throw IllegalStateException("Capítulo local não é um EPUB")
+                                        throw IllegalStateException(this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_not_epub))
                                     }
                                     val spineIdx = state.chapter.url
                                         .substringAfter(LocalSource.EPUB_CHAPTER_ANCHOR, "0")
@@ -838,7 +840,7 @@ class NovelReaderActivity : ComponentActivity() {
                                 }
                                 sourceObj is eu.kanade.tachiyomi.source.TelegramSource && state.chapter.url.contains(LocalSource.EPUB_CHAPTER_ANCHOR) -> {
                                     val epubFile = sourceObj.openEpubUniFile(state.chapter.url)
-                                        ?: throw IllegalStateException("EPUB do Telegram não disponível")
+                                        ?: throw IllegalStateException(this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_telegram_epub))
                                     val spineIdx = state.chapter.url
                                         .substringAfter(LocalSource.EPUB_CHAPTER_ANCHOR, "0")
                                         .toIntOrNull() ?: 0
@@ -856,7 +858,7 @@ class NovelReaderActivity : ComponentActivity() {
                                 novelSource != null && m != null -> {
                                     novelSource.getChapterText(m.url, state.chapter.url)
                                 }
-                                else -> throw Exception("Fonte não é um plugin de novel ou EPUB local")
+                                else -> throw Exception(this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_not_novel_source))
                             }
                         }
 
@@ -1062,7 +1064,9 @@ class NovelReaderActivity : ComponentActivity() {
                                 EpubBookParser.parse(source, externalEpubTitle)
                             }
                         }.onFailure { err ->
-                            withContext(Dispatchers.Main) { toast(err.message ?: "EPUB inválido ou corrompido") }
+                            withContext(Dispatchers.Main) {
+                                toast(err.message ?: this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_corrupt_epub))
+                            }
                         }.getOrNull() ?: return@withContext null
 
                         epubBookCache[externalEpubUri.toString()] = CachedEpubBook(book)
@@ -2019,7 +2023,7 @@ class NovelReaderActivity : ComponentActivity() {
                                                             } catch (e: Exception) {
                                                                 withContext(Dispatchers.Main) {
                                                                     item.isTranslating = false
-                                                                    toast(e.message ?: "Erro ao traduzir capítulo")
+                                                                    toast(e.message ?: this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_translate_chapter))
                                                                 }
                                                             }
                                                         }
@@ -2253,7 +2257,7 @@ class NovelReaderActivity : ComponentActivity() {
 
                             // Font Family Selection
                             Text(
-                                text = "Tipografia / Fonte",
+                                text = stringResource(MR.strings.novel_font_family_label),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = uiTextColor,
@@ -2270,7 +2274,7 @@ class NovelReaderActivity : ComponentActivity() {
                                             fontFamilyChoice = familyOption
                                             prefs.edit().putString("font_family", familyOption.name).apply()
                                         },
-                                        label = { Text(familyOption.label, style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text(stringResource(familyOption.labelRes), style = MaterialTheme.typography.labelSmall) },
                                     )
                                 }
                             }
@@ -2279,7 +2283,7 @@ class NovelReaderActivity : ComponentActivity() {
 
                             // Line Height & Paragraph Spacing & Margins
                             Text(
-                                text = "Altura da linha (${"%.1f".format(Locale.US, lineHeightMultiplier)}x)",
+                                text = stringResource(MR.strings.novel_line_height_value, lineHeightMultiplier),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = uiTextColor,
@@ -2299,7 +2303,7 @@ class NovelReaderActivity : ComponentActivity() {
                             )
 
                             Text(
-                                text = "Espaçamento entre parágrafos (${paragraphSpacingDp.toInt()}dp)",
+                                text = stringResource(MR.strings.novel_paragraph_spacing_value, paragraphSpacingDp.toInt()),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = uiTextColor,
@@ -2319,7 +2323,7 @@ class NovelReaderActivity : ComponentActivity() {
                             )
 
                             Text(
-                                text = "Margens laterais (${horizontalMarginDp.toInt()}dp)",
+                                text = stringResource(MR.strings.novel_side_margins_value, horizontalMarginDp.toInt()),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = uiTextColor,
@@ -2344,7 +2348,7 @@ class NovelReaderActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Texto Justificado",
+                                    text = stringResource(MR.strings.novel_justified_text),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = uiTextColor,
                                 )
@@ -2363,7 +2367,7 @@ class NovelReaderActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Rolar com botões de volume",
+                                    text = stringResource(MR.strings.novel_volume_scroll),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = uiTextColor,
                                 )
@@ -2425,7 +2429,7 @@ class NovelReaderActivity : ComponentActivity() {
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = theme.title,
+                                            text = stringResource(theme.titleRes),
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                             color = if (isSelected) MaterialTheme.colorScheme.primary else uiSubtextColor,
@@ -2649,7 +2653,7 @@ class NovelReaderActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Avançar cap. automaticamente",
+                                text = stringResource(MR.strings.novel_tts_auto_advance),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = uiTextColor,
                             )
@@ -2664,7 +2668,11 @@ class NovelReaderActivity : ComponentActivity() {
 
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (sleepTimerMinutes > 0) "Sleep Timer (${sleepTimerMinutes} min restantes)" else "Sleep Timer (Desligar narração)",
+                            text = if (sleepTimerMinutes > 0) {
+                                stringResource(MR.strings.novel_sleep_timer_remaining, sleepTimerMinutes)
+                            } else {
+                                stringResource(MR.strings.novel_sleep_timer_off)
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,

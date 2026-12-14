@@ -42,4 +42,52 @@
         <item quantity="many">Епізоди %1$s та інші %2$d</item>
         <item quantity="other">Епізоди %1$s та інші %2$d</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="one">%1$d годину тому</item>
+        <item quantity="few">%1$d години тому</item>
+        <item quantity="many">%1$d годин тому</item>
+        <item quantity="other">%1$d годин тому</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="one">%1$d хвилину тому</item>
+        <item quantity="few">%1$d хвилини тому</item>
+        <item quantity="many">%1$d хвилин тому</item>
+        <item quantity="other">%1$d хвилин тому</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="one">За %1$d годину</item>
+        <item quantity="few">За %1$d години</item>
+        <item quantity="many">За %1$d годин</item>
+        <item quantity="other">За %1$d годин</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="one">За %1$d хвилину</item>
+        <item quantity="few">За %1$d хвилини</item>
+        <item quantity="many">За %1$d хвилин</item>
+        <item quantity="other">За %1$d хвилин</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="one">Відсутній %1$s елемент</item>
+        <item quantity="few">Відсутні %1$s елементи</item>
+        <item quantity="many">Відсутні %1$s елементів</item>
+        <item quantity="other">Відсутні %1$s елементів</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="one">%d сезон</item>
+        <item quantity="few">%d сезони</item>
+        <item quantity="many">%d сезонів</item>
+        <item quantity="other">%d сезонів</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="one">%d запис</item>
+        <item quantity="few">%d записи</item>
+        <item quantity="many">%d записів</item>
+        <item quantity="other">%d записів</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="one">%d відео</item>
+        <item quantity="few">%d відео</item>
+        <item quantity="many">%d відео</item>
+        <item quantity="other">%d відео</item>
+    </plurals>
 </resources>

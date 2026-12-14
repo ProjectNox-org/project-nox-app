@@ -115,4 +115,9 @@
         <item quantity="many">No se han podido actualizar %1$d elementos</item>
         <item quantity="other">No se han podido actualizar %1$d elementos</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d día</item>
+        <item quantity="many">%1$d días</item>
+        <item quantity="other">%1$d días</item>
+    </plurals>
 </resources>

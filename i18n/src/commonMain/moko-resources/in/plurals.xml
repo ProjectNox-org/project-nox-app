@@ -69,4 +69,7 @@
     <plurals name="notification_update_error">
         <item quantity="other">%1$d update gagal</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="other">%1$d hari</item>
+    </plurals>
 </resources>

@@ -404,13 +404,14 @@ private fun UpdatesUiItem(
 ) {
     val haptic = LocalHapticFeedback.current
     val textAlpha = if (update.read) DISABLED_ALPHA else 1f
-    val displayName = remember(update.chapterName, isAnime) {
+    val epPrefix = stringResource(MR.strings.episode_prefix)
+    val displayName = remember(update.chapterName, isAnime, epPrefix) {
         if (isAnime) {
             val replaced = update.chapterName
-                .replace(Regex("(?i)^(?:cap[íi]tulo|cap\\.?|chapter)\\s*"), "Episódio ")
-                .replace(Regex("(?i)\\b(?:cap[íi]tulo|cap\\.?|chapter)\\b"), "Episódio")
+                .replace(Regex("(?i)^(?:cap[íi]tulo|cap\\.?|chapter)\\s*"), "$epPrefix ")
+                .replace(Regex("(?i)\\b(?:cap[íi]tulo|cap\\.?|chapter)\\b"), epPrefix)
             if (replaced == update.chapterName && update.chapterName.trim().matches(Regex("^\\d+(?:\\.\\d+)?$"))) {
-                "Episódio ${update.chapterName.trim()}"
+                "$epPrefix ${update.chapterName.trim()}"
             } else {
                 replaced
             }

@@ -146,7 +146,7 @@
     <string name="enable_auto_play">Automatska reprodukcija je aktivirana</string>
     <string name="disable_auto_play">Automatska reprodukcija je deaktivirana</string>
     <string name="player_aniskip_dontskip">Nemoj preskočiti</string>
-    <string name="player_aniskip_dontskip_toast">%s se preskače za %d sekunde</string>
+    <string name="player_aniskip_dontskip_toast">%1$s se preskače za %2$d sekunde</string>
     <string name="player_aniskip_skip">%s preskočeno</string>
     <string name="no_next_episode">Sljedeća epizoda nije pronađena!</string>
     <string name="no_prev_episode">Prethodna epizoda nije pronađena!</string>

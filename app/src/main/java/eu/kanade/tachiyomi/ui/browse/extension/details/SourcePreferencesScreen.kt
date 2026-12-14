@@ -43,6 +43,8 @@ import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.util.system.toast
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
 import eu.kanade.tachiyomi.widget.TachiyomiTextInputEditText.Companion.setIncognito
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -210,11 +212,11 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
             if (syncingWidgets) return@setOnPreferenceChangeListener true
             val enable = newValue == true
             if (enable && noxManager.session.value == null) {
-                requireContext().toast("Entre na sua conta Project Nox para habilitar o conteúdo +18.")
+                requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_sign_in_enable))
                 return@setOnPreferenceChangeListener false
             }
             if (enable && !noxManager.isAdultAccountEligible()) {
-                requireContext().toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_blocked_minor))
                 return@setOnPreferenceChangeListener false
             }
             val targetMode = if (!enable) {
@@ -240,11 +242,11 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
             val mode = newValue?.toString()?.lowercase() ?: "normal"
             val wantsAdult = mode == "adult" || mode == "all"
             if (wantsAdult && noxManager.session.value == null) {
-                requireContext().toast("Entre na sua conta Project Nox para habilitar o conteúdo +18.")
+                requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_sign_in_enable))
                 return@setOnPreferenceChangeListener false
             }
             if (wantsAdult && !noxManager.isAdultAccountEligible()) {
-                requireContext().toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_blocked_minor))
                 return@setOnPreferenceChangeListener false
             }
             syncingWidgets = true

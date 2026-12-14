@@ -21,4 +21,28 @@
     <plurals name="notification_episodes_multiple_and_more">
         <item quantity="other">에피소드 %1$s와 그 외 %2$d</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="other">%1$d시간 전</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="other">%1$d분 전</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="other">%1$d시간 후</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="other">%1$d분 후</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="other">%1$s개 항목 누락</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="other">%d개 시즌</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="other">%d개 항목</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="other">비디오 %d개</item>
+    </plurals>
 </resources>

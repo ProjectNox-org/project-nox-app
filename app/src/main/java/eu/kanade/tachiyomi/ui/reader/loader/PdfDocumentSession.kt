@@ -11,6 +11,8 @@ import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
 import tachiyomi.source.local.io.PdfCoverHelper
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -101,10 +103,10 @@ class PdfDocumentSession private constructor(
                 val buf = ByteArray(5)
                 val read = input.read(buf)
                 read == 5 && PdfCoverHelper.isValidPdfHeader(buf)
-            } ?: throw IOException("Não foi possível abrir o arquivo PDF")
+            } ?: throw IOException(context.stringResource(MR.strings.pdf_error_open))
 
             if (!headerOk) {
-                throw IllegalArgumentException("Arquivo inválido ou não é um PDF válido")
+                throw IllegalArgumentException(context.stringResource(MR.strings.pdf_error_invalid))
             }
 
             // Try direct seekable FD first
@@ -115,12 +117,12 @@ class PdfDocumentSession private constructor(
                     if (renderer.pageCount <= 0) {
                         renderer.close()
                         directPfd.close()
-                        throw IllegalArgumentException("O arquivo PDF não possui páginas")
+                        throw IllegalArgumentException(context.stringResource(MR.strings.pdf_error_empty))
                     }
                     return PdfDocumentSession(directPfd, renderer, null)
                 } catch (sec: SecurityException) {
                     runCatching { directPfd.close() }
-                    throw SecurityException("PDF protegido por senha não é suportado", sec)
+                    throw SecurityException(context.stringResource(MR.strings.doc_error_encrypted_pdf), sec)
                 } catch (_: Throwable) {
                     runCatching { directPfd.close() }
                     // Fall through to bounded temp file for non-seekable providers
@@ -139,27 +141,27 @@ class PdfDocumentSession private constructor(
                             if (read == -1) break
                             total += read
                             if (total > MAX_STREAM_CACHE_BYTES) {
-                                throw IOException("PDF excede o limite de tamanho suportado")
+                                throw IOException(context.stringResource(MR.strings.pdf_error_too_large))
                             }
                             output.write(buffer, 0, read)
                         }
                     }
-                } ?: throw IOException("Não foi possível ler o fluxo do PDF")
+                } ?: throw IOException(context.stringResource(MR.strings.pdf_error_read_stream))
 
                 val filePfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 val renderer = try {
                     PdfRenderer(filePfd)
                 } catch (sec: SecurityException) {
                     runCatching { filePfd.close() }
-                    throw SecurityException("PDF protegido por senha não é suportado", sec)
+                    throw SecurityException(context.stringResource(MR.strings.doc_error_encrypted_pdf), sec)
                 } catch (t: Throwable) {
                     runCatching { filePfd.close() }
-                    throw IllegalArgumentException("Arquivo PDF corrompido ou ilegível", t)
+                    throw IllegalArgumentException(context.stringResource(MR.strings.pdf_error_corrupt), t)
                 }
                 if (renderer.pageCount <= 0) {
                     renderer.close()
                     filePfd.close()
-                    throw IllegalArgumentException("O arquivo PDF não possui páginas")
+                    throw IllegalArgumentException(context.stringResource(MR.strings.pdf_error_empty))
                 }
                 return PdfDocumentSession(filePfd, renderer, tempFile)
             } catch (t: Throwable) {

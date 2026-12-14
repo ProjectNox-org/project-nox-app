@@ -110,4 +110,14 @@
         <item quantity="many">%1$d voci sono state saltate</item>
         <item quantity="other">%1$d voci sono state saltate</item>
     </plurals>
+    <plurals name="notification_update_error">
+        <item quantity="one">%1$d aggiornamento non riuscito</item>
+        <item quantity="many">%1$d aggiornamenti non riusciti</item>
+        <item quantity="other">%1$d aggiornamenti non riusciti</item>
+    </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d giorno</item>
+        <item quantity="many">%1$d giorni</item>
+        <item quantity="other">%1$d giorni</item>
+    </plurals>
 </resources>

@@ -31,6 +31,8 @@ import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.tachiyomi.data.coil.getBestColor
 import eu.kanade.tachiyomi.util.system.getBitmapOrNull
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.util.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.CreationExtras
@@ -315,7 +317,7 @@ class MangaScreen(
             onEditInfoClicked = { navigator.push(EditMangaInfoScreen(successState.manga.id)) },
             onExportEpubClicked = if (isNovel) {
                 {
-                    context.toast("Gerando EPUB...")
+                    context.toast(context.stringResource(MR.strings.novel_generating_epub))
                     scope.launch {
                         val result = eu.kanade.tachiyomi.extension.novel.epub.NovelEpubExporter.exportNovelToEpub(
                             context = context,
@@ -324,10 +326,10 @@ class MangaScreen(
                             preferTranslated = true,
                         )
                         result.onSuccess { epubFile ->
-                            context.toast("EPUB salvo na pasta novels do Project Nox!")
+                            context.toast(context.stringResource(MR.strings.novel_epub_saved))
                             eu.kanade.tachiyomi.extension.novel.epub.NovelEpubExporter.shareEpub(context, epubFile)
                         }.onFailure { err ->
-                            context.toast(err.message ?: "Erro ao exportar EPUB")
+                            context.toast(err.message ?: context.stringResource(MR.strings.novel_epub_export_error))
                         }
                     }
                 }

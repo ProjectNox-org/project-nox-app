@@ -107,7 +107,7 @@ fun MoreScreen(
         containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
         val extraBottomPadding = PaddingValues(
-            bottom = if (homeBottomBarPadding > 0.dp) homeBottomBarPadding else 16.dp,
+            bottom = if (homeBottomBarPadding > 0.dp) homeBottomBarPadding + 24.dp else 24.dp,
         )
         ScrollbarLazyColumn(
             contentPadding = contentPadding + extraBottomPadding,

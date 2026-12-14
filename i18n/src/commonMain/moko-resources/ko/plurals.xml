@@ -69,4 +69,7 @@
     <plurals name="notification_update_error">
         <item quantity="other">%1$d개 업데이트 실패</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="other">%1$d일</item>
+    </plurals>
 </resources>

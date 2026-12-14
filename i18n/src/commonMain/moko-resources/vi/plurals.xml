@@ -69,4 +69,7 @@
     <plurals name="notification_update_error">
         <item quantity="other">%1$d cập nhật không thành công</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="other">%1$d ngày</item>
+    </plurals>
 </resources>

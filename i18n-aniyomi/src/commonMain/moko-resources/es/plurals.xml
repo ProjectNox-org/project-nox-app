@@ -35,4 +35,44 @@
         <item quantity="many">Episodios %1$s y %2$d más</item>
         <item quantity="other">Episodios %1$s y %2$d más</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="one">Hace 1 hora</item>
+        <item quantity="many">Hace %1$d horas</item>
+        <item quantity="other">Hace %1$d horas</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="one">Hace 1 minuto</item>
+        <item quantity="many">Hace %1$d minutos</item>
+        <item quantity="other">Hace %1$d minutos</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="one">En 1 hora</item>
+        <item quantity="many">En %1$d horas</item>
+        <item quantity="other">En %1$d horas</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="one">En 1 minuto</item>
+        <item quantity="many">En %1$d minutos</item>
+        <item quantity="other">En %1$d minutos</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="one">Falta %1$s elemento</item>
+        <item quantity="many">Faltan %1$s elementos</item>
+        <item quantity="other">Faltan %1$s elementos</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="one">%d temporada</item>
+        <item quantity="many">%d temporadas</item>
+        <item quantity="other">%d temporadas</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="one">%d entrada</item>
+        <item quantity="many">%d entradas</item>
+        <item quantity="other">%d entradas</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="one">%d vídeo</item>
+        <item quantity="many">%d vídeos</item>
+        <item quantity="other">%d vídeos</item>
+    </plurals>
 </resources>

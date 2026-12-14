@@ -42,4 +42,52 @@
         <item quantity="many">Odcinki %1$s i %2$d więcej</item>
         <item quantity="other">Odcinki %1$s i %2$d więcej</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="one">1 godzinę temu</item>
+        <item quantity="few">%1$d godziny temu</item>
+        <item quantity="many">%1$d godzin temu</item>
+        <item quantity="other">%1$d godziny temu</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="one">1 minutę temu</item>
+        <item quantity="few">%1$d minuty temu</item>
+        <item quantity="many">%1$d minut temu</item>
+        <item quantity="other">%1$d minuty temu</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="one">Za 1 godzinę</item>
+        <item quantity="few">Za %1$d godziny</item>
+        <item quantity="many">Za %1$d godzin</item>
+        <item quantity="other">Za %1$d godziny</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="one">Za 1 minutę</item>
+        <item quantity="few">Za %1$d minuty</item>
+        <item quantity="many">Za %1$d minut</item>
+        <item quantity="other">Za %1$d minuty</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="one">Brak %1$s elementu</item>
+        <item quantity="few">Brak %1$s elementów</item>
+        <item quantity="many">Brak %1$s elementów</item>
+        <item quantity="other">Brak %1$s elementu</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="one">%d sezon</item>
+        <item quantity="few">%d sezony</item>
+        <item quantity="many">%d sezonów</item>
+        <item quantity="other">%d sezonu</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="one">%d wpis</item>
+        <item quantity="few">%d wpisy</item>
+        <item quantity="many">%d wpisów</item>
+        <item quantity="other">%d wpisu</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="one">%d wideo</item>
+        <item quantity="few">%d wideo</item>
+        <item quantity="many">%d wideo</item>
+        <item quantity="other">%d wideo</item>
+    </plurals>
 </resources>

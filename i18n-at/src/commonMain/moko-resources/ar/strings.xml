@@ -245,7 +245,7 @@
     <string name="pref_discord_cover_backdrop_blur">ضبابية ناعمة للغلاف (افتراضي)</string>
     <string name="pref_discord_cover_backdrop_dark">خلفية داكنة صلبة</string>
     <string name="translator_mymemory">MyMemory (مجاني عبر الإنترنت)</string>
-    <string name="translator_mega">Mega Tradutor (موصى به • هجين مجاني)</string>
+    <string name="translator_mega">Mega Translator (موصى به • هجين مجاني)</string>
     <string name="pref_mymemory_email">البريد الإلكتروني (اختياري)</string>
     <string name="pref_mymemory_email_sub">يرفع الحصة المجانية من 5,000 إلى 50,000 حرف يومياً بدون مفتاح.</string>
     <string name="translation_error_google_busy_resumable">خدمة ترجمة Google مشغولة مؤقتاً. تم حفظ تقدم التعرف على النص وسيتم الاستئناف.</string>
@@ -301,7 +301,7 @@
     <string name="pref_pc_ocr_server_test">اختبار الاتصال المحلي</string>
     <string name="pref_pc_ocr_server_test_sub">يفحص مسار /saude على الشبكة المحلية دون إرسال صفحات.</string>
     <string name="pref_pc_ocr_server_lan_notice">تبقى الصفحات المرسلة ضمن شبكتك المحلية فقط، والخادم ليس مطلوباً لتشغيل Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">يجمع Mega Tradutor بين النماذج المحلية غير المتصلة (ML Kit) والخدمات المجانية عبر الإنترنت بعد الموافقة. الوضع غير المتصل الصارم يمنع أي إرسال خارجي.</string>
+    <string name="pref_translation_mode_transparency_info">يجمع Mega Translator بين النماذج المحلية غير المتصلة (ML Kit) والخدمات المجانية عبر الإنترنت بعد الموافقة. الوضع غير المتصل الصارم يمنع أي إرسال خارجي.</string>
     <string name="glossary_learned_section_title">القاموس المكتسب تلقائياً</string>
     <string name="glossary_learned_section_sub">مصطلحات تم تعلمها أثناء الترجمة. احذف أي ترجمة خاطئة لمنع تكرارها.</string>
     <string name="glossary_learned_clear_manga">مسح هذا العمل</string>

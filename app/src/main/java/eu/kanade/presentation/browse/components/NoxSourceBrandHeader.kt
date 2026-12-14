@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -440,7 +441,7 @@ fun NoxSourceBrandHeader(
                             Surface(
                                 onClick = {
                                     if (!isAdultEligible) {
-                                        context.toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                                        context.toast(context.ctxStringResource(MR.strings.nox_adult_blocked_minor))
                                     } else {
                                         onToggleAdultCatalog()
                                     }
@@ -451,8 +452,8 @@ fun NoxSourceBrandHeader(
                                 Text(
                                     text = when {
                                         !adultEnabled || adultMode == "normal" -> "+18"
-                                        adultMode == "adult" -> "Só +18"
-                                        else -> "+18 On"
+                                        adultMode == "adult" -> stringResource(MR.strings.nox_adult_only_chip)
+                                        else -> stringResource(MR.strings.nox_adult_on_chip)
                                     },
                                     color = adultTxt,
                                     fontSize = 9.sp,
@@ -832,10 +833,10 @@ fun NoxSourceBrandHeader(
                             border = adultBorder,
                             onClick = {
                                 if (session == null) {
-                                    context.toast("Entre na sua conta Project Nox para gerenciar o catálogo +18.")
+                                    context.toast(context.ctxStringResource(MR.strings.nox_adult_sign_in_manage))
                                     onConnectClick()
                                 } else if (!isAdultEligible) {
-                                    context.toast("Conteúdo +18 bloqueado para contas menores de 18 anos.")
+                                    context.toast(context.ctxStringResource(MR.strings.nox_adult_blocked_minor))
                                 } else {
                                     onToggleAdultCatalog()
                                 }

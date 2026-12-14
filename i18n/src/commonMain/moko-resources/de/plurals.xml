@@ -92,4 +92,8 @@
         <item quantity="one">%1$d Aktualisierung ist fehlgeschlagen</item>
         <item quantity="other">%1$d Aktualisierungen sind fehlgeschlagen</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d Tag</item>
+        <item quantity="other">%1$d Tage</item>
+    </plurals>
 </resources>

@@ -42,7 +42,11 @@ class AppLanguageScreen : Screen() {
 
         val langs = remember { getLangs(context) }
         var currentLanguage by remember {
-            mutableStateOf(AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag() ?: "")
+            mutableStateOf(
+                normalizeIndonesianTag(
+                    AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag().orEmpty(),
+                ),
+            )
         }
 
         LaunchedEffect(currentLanguage) {
@@ -67,12 +71,13 @@ class AppLanguageScreen : Screen() {
                 modifier = Modifier.padding(contentPadding),
             ) {
                 items(langs) {
+                    val normalizedItemTag = normalizeIndonesianTag(it.langTag)
                     ListItem(
                         modifier = Modifier.clickable {
-                            currentLanguage = it.langTag
+                            currentLanguage = normalizedItemTag
                         },
                         trailingContent = {
-                            if (currentLanguage == it.langTag) {
+                            if (normalizeIndonesianTag(currentLanguage) == normalizedItemTag) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
@@ -112,6 +117,12 @@ class AppLanguageScreen : Screen() {
 
         sortBy { it.displayName }
         add(0, Language("", context.stringResource(MR.strings.label_default), null))
+    }
+
+    private fun normalizeIndonesianTag(tag: String): String = when {
+        tag.equals("in", ignoreCase = true) -> "id"
+        tag.startsWith("in-", ignoreCase = true) -> "id-${tag.substring(3)}"
+        else -> tag
     }
 
     private data class Language(

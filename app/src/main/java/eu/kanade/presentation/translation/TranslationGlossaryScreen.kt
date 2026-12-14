@@ -522,8 +522,8 @@ class TranslationGlossaryScreen(
 
         selectedPreset?.let { preset ->
             val presetName = when (preset) {
-                GlossaryPresetType.MANHWA -> "Termos Manhwa"
-                GlossaryPresetType.MANGA -> "Termos Mangá"
+                GlossaryPresetType.MANHWA -> stringResource(MR.strings.glossary_terms_manhwa)
+                GlossaryPresetType.MANGA -> stringResource(MR.strings.glossary_terms_manga)
             }
             val presetCount = GlossaryPresets.getEntries(preset).size
             AlertDialog(
@@ -531,7 +531,7 @@ class TranslationGlossaryScreen(
                 title = { Text(presetName) },
                 text = {
                     Text(
-                        "Deseja aplicar todos os $presetCount termos padronizados de $presetName ao glossário desta obra?",
+                        stringResource(MR.strings.glossary_preset_confirm, presetCount, presetName),
                     )
                 },
                 confirmButton = {
@@ -540,7 +540,7 @@ class TranslationGlossaryScreen(
                             val count = TranslationGlossaryManager.applyPreset(translationContext, preset)
                             refresh()
                             selectedPreset = null
-                            message = "$count $presetName aplicados com sucesso!"
+                            message = context.stringResource(MR.strings.glossary_preset_applied, count, presetName)
                         },
                     ) {
                         Text(stringResource(MR.strings.action_apply))
@@ -564,7 +564,7 @@ class TranslationGlossaryScreen(
                     val count = TranslationGlossaryManager.applyCategories(translationContext, categories)
                     refresh()
                     showSmartFilterDialog = false
-                    message = "$count termos compatíveis com esta obra foram aplicados!"
+                    message = context.stringResource(MR.strings.glossary_smart_applied, count)
                 },
             )
         }
@@ -572,11 +572,10 @@ class TranslationGlossaryScreen(
         if (showAiConfirmDialog) {
             AlertDialog(
                 onDismissRequest = { showAiConfirmDialog = false },
-                title = { Text("✨ Gerar Glossário com IA") },
+                title = { Text(stringResource(MR.strings.glossary_ai_title)) },
                 text = {
                     Text(
-                        "A IA configurada nas Traduções vai analisar \"$mangaTitle\" (título, gêneros e sinopse) " +
-                            "para gerar personagens protegidos, títulos, técnicas e termos exclusivos desta obra.",
+                        stringResource(MR.strings.glossary_ai_desc, mangaTitle),
                     )
                 },
                 confirmButton = {
@@ -584,7 +583,7 @@ class TranslationGlossaryScreen(
                         onClick = {
                             showAiConfirmDialog = false
                             isGeneratingAi = true
-                            message = "Gerando glossário exclusivo de \"$mangaTitle\" com IA… aguarde alguns segundos."
+                            message = context.stringResource(MR.strings.glossary_ai_generating, mangaTitle)
                             coroutineScope.launch {
                                 val result = AiGlossaryGenerator.generateAndApply(
                                     context = translationContext,
@@ -596,12 +595,15 @@ class TranslationGlossaryScreen(
                                 when (result) {
                                     is AiGlossaryResult.Success -> {
                                         refresh()
-                                        message =
-                                            "✨ ${result.addedCount} termos exclusivos da obra gerados via ${result.providerLabel} (${result.modelName})!"
+                                        message = context.stringResource(
+                                            MR.strings.glossary_ai_generated,
+                                            result.addedCount,
+                                            result.providerLabel,
+                                            result.modelName,
+                                        )
                                     }
                                     AiGlossaryResult.MissingApiKey -> {
-                                        message =
-                                            "Configure sua chave de API do Gemini ou Groq em Configurações > Traduções primeiro."
+                                        message = context.stringResource(MR.strings.glossary_ai_missing_key)
                                     }
                                     is AiGlossaryResult.Failure -> {
                                         message = result.reason
@@ -610,7 +612,7 @@ class TranslationGlossaryScreen(
                             }
                         },
                     ) {
-                        Text("Gerar")
+                        Text(stringResource(MR.strings.glossary_ai_generate_action))
                     }
                 },
                 dismissButton = {

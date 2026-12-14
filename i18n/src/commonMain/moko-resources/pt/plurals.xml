@@ -110,4 +110,14 @@
         <item quantity="many">%1$s páginas</item>
         <item quantity="other">%1$s páginas</item>
     </plurals>
+    <plurals name="notification_update_error">
+        <item quantity="one">Falha em %1$d atualização</item>
+        <item quantity="many">Falha em %1$d atualizações</item>
+        <item quantity="other">Falha em %1$d atualizações</item>
+    </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d dia</item>
+        <item quantity="many">%1$d dias</item>
+        <item quantity="other">%1$d dias</item>
+    </plurals>
 </resources>

@@ -22,9 +22,11 @@ import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import kotlinx.coroutines.delay
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
@@ -46,7 +48,7 @@ class NovelTranslationJob(
         val notification = applicationContext.notificationBuilder(Notifications.CHANNEL_TRANSLATION_PROGRESS) {
             setSmallIcon(android.R.drawable.ic_menu_edit)
             setContentTitle("Project Nox")
-            setContentText("Traduzindo capítulos de novel em segundo plano...")
+            setContentText(applicationContext.stringResource(MR.strings.novel_translating_background))
             setOngoing(true)
             setOnlyAlertOnce(true)
             setProgress(0, 0, true)

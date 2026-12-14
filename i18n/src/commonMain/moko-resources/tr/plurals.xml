@@ -92,4 +92,8 @@
         <item quantity="one">%1$d güncelleme başarısız</item>
         <item quantity="other">%1$d güncelleme başarısız</item>
     </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d gün</item>
+        <item quantity="other">%1$d gün</item>
+    </plurals>
 </resources>

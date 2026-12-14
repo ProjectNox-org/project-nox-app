@@ -89,6 +89,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -554,7 +555,7 @@ class NoxShowcaseScreen : Screen() {
                                         Text(
                                             text = "${stringResource(
                                                 MR.strings.streak_title,
-                                            )}: ${stringResource(MR.strings.streak_days, state.currentStreak)}",
+                                            )}: ${pluralStringResource(MR.plurals.streak_days_count, state.currentStreak, state.currentStreak)}",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                         )

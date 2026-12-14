@@ -114,4 +114,34 @@
         <item quantity="many">Через %1$d днів</item>
         <item quantity="other">Через %1$d днів</item>
     </plurals>
+    <plurals name="migrationListScreen.migrateDialog.migrateTitle">
+        <item quantity="one">Перенести %1$d запис?</item>
+        <item quantity="few">Перенести %1$d записи?</item>
+        <item quantity="many">Перенести %1$d записів?</item>
+        <item quantity="other">Перенести %1$d записів?</item>
+    </plurals>
+    <plurals name="migrationListScreen.migrateDialog.copyTitle">
+        <item quantity="one">Скопіювати %1$d запис?</item>
+        <item quantity="few">Скопіювати %1$d записи?</item>
+        <item quantity="many">Скопіювати %1$d записів?</item>
+        <item quantity="other">Скопіювати %1$d записів?</item>
+    </plurals>
+    <plurals name="migrationListScreen.migrateDialog.skipText">
+        <item quantity="one">%1$d запис пропущено</item>
+        <item quantity="few">%1$d записи пропущено</item>
+        <item quantity="many">%1$d записів пропущено</item>
+        <item quantity="other">%1$d записів пропущено</item>
+    </plurals>
+    <plurals name="notification_update_error">
+        <item quantity="one">Не вдалося виконати %1$d оновлення</item>
+        <item quantity="few">Не вдалося виконати %1$d оновлення</item>
+        <item quantity="many">Не вдалося виконати %1$d оновлень</item>
+        <item quantity="other">Не вдалося виконати %1$d оновлень</item>
+    </plurals>
+    <plurals name="streak_days_count">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дні</item>
+        <item quantity="many">%1$d днів</item>
+        <item quantity="other">%1$d днів</item>
+    </plurals>
 </resources>

@@ -20,9 +20,17 @@ class I18nCompletenessTest {
         "ru",
         "zh-rCN",
         "zh-rTW",
+        "fr",
+        "de",
+        "it",
+        "in",
+        "pl",
+        "tr",
+        "uk",
+        "vi",
     )
 
-    private val modules = listOf("i18n", "i18n-at")
+    private val modules = listOf("i18n", "i18n-aniyomi", "i18n-at")
 
     private val printfSpecRegex = Regex("""%(?:[0-9]+\$)?(?:[a-zA-Z%]|\.[0-9]+[fF])""")
 
@@ -101,6 +109,75 @@ class I18nCompletenessTest {
                     mismatched,
                     "Format specifier mismatches in $mod/$locale",
                 )
+            }
+        }
+    }
+
+    private fun parsePluralsXml(file: File): LinkedHashMap<String, LinkedHashMap<String, String>> {
+        assertTrue(file.exists(), "Missing plurals.xml: ${file.absolutePath}")
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+        val nodes = doc.documentElement.getElementsByTagName("plurals")
+        val map = LinkedHashMap<String, LinkedHashMap<String, String>>(nodes.length)
+        for (i in 0 until nodes.length) {
+            val el = nodes.item(i) as Element
+            val name = el.getAttribute("name")
+            assertFalse(map.containsKey(name), "Duplicate <plurals name=\"$name\"> in ${file.absolutePath}")
+            val items = el.getElementsByTagName("item")
+            val qtyMap = LinkedHashMap<String, String>(items.length)
+            for (j in 0 until items.length) {
+                val itemEl = items.item(j) as Element
+                val qty = itemEl.getAttribute("quantity")
+                qtyMap[qty] = itemEl.textContent
+            }
+            map[name] = qtyMap
+        }
+        return map
+    }
+
+    @Test
+    fun `all target locales have complete plurals and valid xml across all locale folders`() {
+        val root = resolveRepoRoot()
+        for (mod in listOf("i18n", "i18n-aniyomi")) {
+            val basePlurals = parsePluralsXml(File(root, "$mod/src/commonMain/moko-resources/base/plurals.xml"))
+            for (locale in targetLocales) {
+                val locFile = File(root, "$mod/src/commonMain/moko-resources/$locale/plurals.xml")
+                val locPlurals = parsePluralsXml(locFile)
+                val missing = basePlurals.keys - locPlurals.keys
+                assertTrue(
+                    missing.isEmpty(),
+                    "$mod/$locale missing plurals: $missing",
+                )
+                for ((name, baseItems) in basePlurals) {
+                    val locItems = locPlurals.getValue(name)
+                    assertTrue(
+                        locItems.isNotEmpty() && locItems.values.all { it.isNotBlank() },
+                        "$mod/$locale plural $name has empty item",
+                    )
+                    val baseSpecs = baseItems.values.flatMap { printfSpecRegex.findAll(it).map { m -> m.value } }.toSet()
+                    val locSpecs = locItems.values.flatMap { printfSpecRegex.findAll(it).map { m -> m.value } }.toSet()
+                    assertEquals(
+                        baseSpecs,
+                        locSpecs,
+                        "Plural format specifier mismatch for $mod/$locale/$name",
+                    )
+                }
+            }
+        }
+
+        // Validate XML well-formedness & zero duplicate keys across every declared locale directory
+        for (mod in modules) {
+            val resDir = File(root, "$mod/src/commonMain/moko-resources")
+            val localeDirs = resDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
+            assertTrue(localeDirs.isNotEmpty(), "No resource directories in $mod")
+            for (dir in localeDirs) {
+                val stringsFile = File(dir, "strings.xml")
+                if (stringsFile.exists()) {
+                    parseStringsXml(stringsFile)
+                }
+                val pluralsFile = File(dir, "plurals.xml")
+                if (pluralsFile.exists()) {
+                    parsePluralsXml(pluralsFile)
+                }
             }
         }
     }

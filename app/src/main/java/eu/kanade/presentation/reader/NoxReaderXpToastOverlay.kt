@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.kanade.domain.nox.NoxRewardFeedback
 import eu.kanade.tachiyomi.R
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 fun NoxReaderXpToastOverlay(
@@ -86,9 +88,9 @@ fun NoxReaderXpToastOverlay(
                         ) {
                             Text(
                                 text = if (reward.xpGained <= 0 && reward.achievements.isNotEmpty()) {
-                                    "Conquista desbloqueada"
+                                    stringResource(MR.strings.xp_achievement_unlocked)
                                 } else {
-                                    "Capítulo concluído"
+                                    stringResource(MR.strings.xp_chapter_completed)
                                 },
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
@@ -112,11 +114,11 @@ fun NoxReaderXpToastOverlay(
                             }
                         }
 
-                        val rankSuffix = reward.rankPosition?.let { " · Ranking #$it" }.orEmpty()
+                        val rankSuffix = reward.rankPosition?.let { stringResource(MR.strings.xp_rank_suffix, it) }.orEmpty()
                         val lvlLine = if (reward.leveledUp) {
-                            "SUBIU PARA O NÍVEL ${reward.level}!$rankSuffix"
+                            stringResource(MR.strings.xp_leveled_up, reward.level, rankSuffix)
                         } else {
-                            "Nível ${reward.level} · ${reward.progressPercent}%$rankSuffix"
+                            stringResource(MR.strings.xp_level_progress, reward.level, reward.progressPercent, rankSuffix)
                         }
                         Text(
                             text = lvlLine,
@@ -129,7 +131,7 @@ fun NoxReaderXpToastOverlay(
 
                         if (reward.achievements.isNotEmpty()) {
                             Text(
-                                text = "Conquista: ${reward.achievements.first().title}",
+                                text = stringResource(MR.strings.xp_achievement_prefix, reward.achievements.first().title),
                                 color = Color(0xFFA7F3D0),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,

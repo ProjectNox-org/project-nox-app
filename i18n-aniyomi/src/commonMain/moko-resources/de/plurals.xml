@@ -28,4 +28,36 @@
         <item quantity="one">Folgen %1$s und 1 mehr</item>
         <item quantity="other">Folgen %1$s und %2$d mehr</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="one">Vor 1 Stunde</item>
+        <item quantity="other">Vor %1$d Stunden</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="one">Vor 1 Minute</item>
+        <item quantity="other">Vor %1$d Minuten</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="one">In 1 Stunde</item>
+        <item quantity="other">In %1$d Stunden</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="one">In 1 Minute</item>
+        <item quantity="other">In %1$d Minuten</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="one">%1$s Element fehlt</item>
+        <item quantity="other">%1$s Elemente fehlen</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="one">%d Staffel</item>
+        <item quantity="other">%d Staffeln</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="one">%d Eintrag</item>
+        <item quantity="other">%d Einträge</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="one">%d Video</item>
+        <item quantity="other">%d Videos</item>
+    </plurals>
 </resources>

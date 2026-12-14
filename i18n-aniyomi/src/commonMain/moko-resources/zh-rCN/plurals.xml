@@ -9,4 +9,40 @@
     <plurals name="seconds">
         <item quantity="other">%d秒</item>
     </plurals>
+    <plurals name="relative_time_hours">
+        <item quantity="other">%1$d 小时前</item>
+    </plurals>
+    <plurals name="relative_time_minutes">
+        <item quantity="other">%1$d 分钟前</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_hours">
+        <item quantity="other">%1$d 小时后</item>
+    </plurals>
+    <plurals name="upcoming_relative_time_minutes">
+        <item quantity="other">%1$d 分钟后</item>
+    </plurals>
+    <plurals name="missing_items">
+        <item quantity="other">缺少 %1$s 项</item>
+    </plurals>
+    <plurals name="next_unseen_episodes">
+        <item quantity="other">接下来的 %d 集未看剧集</item>
+    </plurals>
+    <plurals name="anime_num_seasons">
+        <item quantity="other">%d 季</item>
+    </plurals>
+    <plurals name="anime_num_entries">
+        <item quantity="other">%d 部作品</item>
+    </plurals>
+    <plurals name="download_amount_anime">
+        <item quantity="other">接下来的 %d 集</item>
+    </plurals>
+    <plurals name="notification_new_episodes_summary">
+        <item quantity="other">共 %d 部作品</item>
+    </plurals>
+    <plurals name="notification_episodes_multiple_and_more">
+        <item quantity="other">第 %1$s 集等共多出 %2$d 集</item>
+    </plurals>
+    <plurals name="hoster_video_count">
+        <item quantity="other">%d 个视频</item>
+    </plurals>
 </resources>
