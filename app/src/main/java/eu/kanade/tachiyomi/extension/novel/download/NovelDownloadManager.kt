@@ -61,11 +61,15 @@ object NovelDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
 
-    // Resolved lazily but invalidated when the storage root changes: a lazy val kept writing
-    // novels into the old (possibly removed) volume after the user switched folders.
+    // Resolved lazily under baseDirLock and invalidated when the storage root changes: prevents
+    // concurrent startup coroutines from hitting mkdirs() races or caching an unwritable external path.
+    private val baseDirLock = Any()
+    @Volatile
     private var baseDirCache: File? = null
     private val baseDir: File
-        get() = baseDirCache ?: resolveBaseDir().also { baseDirCache = it }
+        get() = baseDirCache ?: synchronized(baseDirLock) {
+            baseDirCache ?: resolveBaseDir().also { baseDirCache = it }
+        }
     private val activeJobs = ConcurrentHashMap<Long, Job>()
 
     private val _downloadedChapters = MutableStateFlow<Set<Long>>(emptySet())
@@ -79,29 +83,51 @@ object NovelDownloadManager {
         sweepStaleTempFiles()
         scope.launch {
             storageManager.changes.collect {
-                baseDirCache = null
+                synchronized(baseDirLock) {
+                    baseDirCache = null
+                }
                 refreshDownloadedCache()
             }
         }
     }
 
     /**
-     * Resolves the novel cache root through StorageManager, so the chapter cache and the exported
-     * `novels` folder can never point at different volumes.
+     * Resolves the novel cache root through StorageManager, falling back safely to app private
+     * storage when the external SAF/FUSE volume cannot expose a writable filesystem directory.
      */
     private fun resolveBaseDir(): File {
-        val novelsRoot = runCatching { storageManager.getNovelDownloadsDirectory()?.filePath }.getOrNull()
-        val root = if (novelsRoot != null) {
-            File(novelsRoot, NOVEL_CACHE_DIR)
-        } else {
-            File(app.filesDir, LEGACY_CACHE_DIR)
-        }
-
-        if (!root.exists() && !root.mkdirs()) {
-            logcat(LogPriority.ERROR) { "Failed to create novel download directory: ${root.absolutePath}" }
+        val novelsUniDir = runCatching { storageManager.getNovelDownloadsDirectory() }.getOrNull()
+        runCatching { novelsUniDir?.createDirectory(NOVEL_CACHE_DIR) }
+        val novelsRootPath = runCatching { novelsUniDir?.filePath }.getOrNull()
+        val internalFallback = File(app.filesDir, LEGACY_CACHE_DIR)
+        val root = selectWritableCacheDir(novelsRootPath, internalFallback) { warnMsg ->
+            logcat(LogPriority.WARN) { warnMsg }
         }
         migrateLegacyCache(root)
         return root
+    }
+
+    internal fun selectWritableCacheDir(
+        novelsRootPath: String?,
+        internalFallback: File,
+        onExternalFallback: ((String) -> Unit)? = null,
+    ): File {
+        if (!novelsRootPath.isNullOrBlank()) {
+            val external = File(novelsRootPath, NOVEL_CACHE_DIR)
+            if (!external.isDirectory) {
+                external.mkdirs()
+            }
+            if (external.isDirectory && external.canWrite()) {
+                return external
+            }
+            onExternalFallback?.invoke(
+                "External novel cache directory unavailable (${external.absolutePath}); falling back to ${internalFallback.absolutePath}",
+            )
+        }
+        if (!internalFallback.isDirectory) {
+            internalFallback.mkdirs()
+        }
+        return internalFallback
     }
 
     /**
