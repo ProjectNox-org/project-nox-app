@@ -2390,4 +2390,10 @@
     <string name="pdf_error_read_stream">Не вдалося прочитати потік PDF</string>
     <string name="pdf_error_too_large">Розмір PDF перевищує підтримуваний ліміт</string>
     <string name="pdf_error_corrupt">Пошкоджений або нечитабельний файл PDF</string>
+    <string name="tg_auth_qr_button">Увійти за QR-кодом</string>
+    <string name="tg_auth_qr_desc">Відкрийте Telegram на іншому пристрої &gt; Налаштування &gt; Пристрої &gt; Підключити пристрій і відскануйте код.</string>
+    <string name="tg_auth_qr_copy_link">Копіювати посилання входу</string>
+    <string name="tg_auth_qr_copied">Посилання скопійовано</string>
+    <string name="tg_auth_use_phone">Використати номер телефону</string>
+    <string name="tg_cloud_connect_tdlib">Підключити акаунт Telegram (TDLib) для пошуку тем</string>
 </resources>

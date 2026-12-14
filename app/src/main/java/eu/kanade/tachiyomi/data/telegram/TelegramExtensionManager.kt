@@ -273,6 +273,9 @@ enum class TelegramCodeDeliveryType {
 sealed interface TelegramUserAuthState {
     data object Idle : TelegramUserAuthState
     data object WaitPhone : TelegramUserAuthState
+    data class WaitQrCode(
+        val link: String = "",
+    ) : TelegramUserAuthState
     data class WaitCode(
         val phoneNumberMasked: String = "",
         val deliveryType: TelegramCodeDeliveryType = TelegramCodeDeliveryType.UNKNOWN,
@@ -488,6 +491,9 @@ class TelegramExtensionManager(
                     is TdApi.AuthorizationStateWaitPhoneNumber -> {
                         _authState.value = TelegramUserAuthState.WaitPhone
                     }
+                    is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> {
+                        _authState.value = TelegramUserAuthState.WaitQrCode(link = auth.link.orEmpty())
+                    }
                     is TdApi.AuthorizationStateWaitCode -> {
                         val info = auth.codeInfo
                         val maskedPhone = info?.phoneNumber?.takeIf { it.isNotBlank() }?.let(::maskPhoneNumber)
@@ -602,6 +608,24 @@ class TelegramExtensionManager(
         }
         lastSubmittedPhoneMasked = maskPhoneNumber(cleaned)
         val res = sendTdResult(TdApi.SetAuthenticationPhoneNumber(cleaned, null))
+        if (res.isFailure) {
+            return@withContext Result.failure(Exception(translateTdAuthError(res.exceptionOrNull()?.message)))
+        }
+        Result.success(Unit)
+    }
+
+    suspend fun requestQrCodeLogin(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!ensureInitialized()) {
+            return@withContext Result.failure(IllegalStateException("TDLIB_UNAVAILABLE"))
+        }
+        val currentState = _authState.value
+        if (currentState == TelegramUserAuthState.Ready) {
+            return@withContext Result.success(Unit)
+        }
+        if (currentState != TelegramUserAuthState.WaitPhone && currentState != TelegramUserAuthState.Idle) {
+            restartAuthToPhoneNumber().getOrElse { return@withContext Result.failure(it) }
+        }
+        val res = sendTdResult(TdApi.RequestQrCodeAuthentication(longArrayOf()))
         if (res.isFailure) {
             return@withContext Result.failure(Exception(translateTdAuthError(res.exceptionOrNull()?.message)))
         }
@@ -860,8 +884,9 @@ class TelegramExtensionManager(
             if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
                 return@withContext Result.failure(IllegalStateException("NEEDS_USER_AUTH"))
             }
-            val chat = sendTdObject(TdApi.GetChat(chatId)) as? TdApi.Chat
-                ?: return@withContext Result.failure(IllegalStateException("CHAT_UNAVAILABLE"))
+            val chat = resolveChatForCloud(chatId).getOrElse { err ->
+                return@withContext Result.failure(err)
+            }
             val isForum = when (val t = chat.type) {
                 is TdApi.ChatTypeSupergroup -> {
                     val sg = sendTdObject(TdApi.GetSupergroup(t.supergroupId)) as? TdApi.Supergroup
@@ -870,8 +895,34 @@ class TelegramExtensionManager(
                 else -> false
             }
             if (!isForum) return@withContext Result.success(emptyList())
-            Result.success(fetchForumTopics(chatId))
+            fetchForumTopicsResult(chat.id)
         }
+
+    private suspend fun resolveChatForCloud(chatId: Long): Result<TdApi.Chat> {
+        val direct = sendTdObject(TdApi.GetChat(chatId))
+        if (direct is TdApi.Chat) return Result.success(direct)
+
+        // Newly authorized TDLib sessions often do not have the supergroup cached locally yet.
+        runCatching { sendTdObject(TdApi.LoadChats(TdApi.ChatListMain(), 100)) }
+        val afterLoad = sendTdObject(TdApi.GetChat(chatId))
+        if (afterLoad is TdApi.Chat) return Result.success(afterLoad)
+
+        val sgId = supergroupIdFromTdChatId(chatId)
+        if (sgId != null) {
+            val sgObj = sendTdObject(TdApi.GetSupergroup(sgId))
+            if (sgObj is TdApi.Supergroup) {
+                val created = sendTdObject(TdApi.CreateSupergroupChat(sgId, false))
+                if (created is TdApi.Chat) return Result.success(created)
+                if (created is TdApi.Error) {
+                    return Result.failure(IllegalStateException("CHAT_UNAVAILABLE:${created.code}:${created.message}"))
+                }
+            } else if (sgObj is TdApi.Error) {
+                return Result.failure(IllegalStateException("CHAT_UNAVAILABLE:${sgObj.code}:${sgObj.message}"))
+            }
+        }
+        val errSuffix = (afterLoad as? TdApi.Error)?.let { ":${it.code}:${it.message}" }.orEmpty()
+        return Result.failure(IllegalStateException("CHAT_UNAVAILABLE$errSuffix"))
+    }
 
     suspend fun addConfiguredSource(
         rawLink: String,
@@ -1548,36 +1599,69 @@ class TelegramExtensionManager(
         }
     }
 
-    private suspend fun fetchForumTopics(chatId: Long): List<TelegramForumTopicSummary> {
+    private suspend fun fetchForumTopics(chatId: Long): List<TelegramForumTopicSummary> =
+        fetchForumTopicsResult(chatId).getOrDefault(emptyList())
+
+    private suspend fun fetchForumTopicsResult(chatId: Long): Result<List<TelegramForumTopicSummary>> {
         val topics = mutableListOf<TelegramForumTopicSummary>()
         var offsetDate = 0
         var offsetMsgId = 0L
         var offsetTopicId = 0
-        repeat(6) {
+        var page = 0
+        while (page < MAX_FORUM_TOPIC_PAGES) {
+            page++
             val res = sendTdObject(TdApi.GetForumTopics(chatId, "", offsetDate, offsetMsgId, offsetTopicId, 100))
-            val parsed = res as? TdApi.ForumTopics ?: return@repeat
-            val list = parsed.topics ?: return@repeat
-            if (list.isEmpty()) return@repeat
-            for (ft in list) {
-                val info = ft.info ?: continue
-                val title = info.name.orEmpty().ifBlank { "Tópico #${info.forumTopicId}" }
-                topics.add(
-                    TelegramForumTopicSummary(
-                        forumTopicId = info.forumTopicId,
-                        title = title,
-                        isGeneral = info.isGeneral,
-                        isClosed = info.isClosed,
-                        isHidden = info.isHidden,
-                        isMenuOrAdmin = info.isGeneral || TelegramDocumentClassifier.isAdminOrMenuTopicName(title),
-                    ),
-                )
+            when (res) {
+                is TdApi.ForumTopics -> {
+                    val list = res.topics ?: break
+                    if (list.isEmpty()) break
+                    for (ft in list) {
+                        val info = ft.info ?: continue
+                        val title = info.name.orEmpty().ifBlank {
+                            if (info.isGeneral) "General" else "Tópico #${info.forumTopicId}"
+                        }
+                        topics.add(
+                            TelegramForumTopicSummary(
+                                forumTopicId = info.forumTopicId,
+                                title = title,
+                                isGeneral = info.isGeneral,
+                                isClosed = info.isClosed,
+                                isHidden = info.isHidden,
+                                isMenuOrAdmin = info.isGeneral || TelegramDocumentClassifier.isAdminOrMenuTopicName(title),
+                            ),
+                        )
+                    }
+                    val noMore = shouldStopForumTopicPagination(
+                        pageCount = list.size,
+                        nextOffsetDate = res.nextOffsetDate,
+                        nextOffsetMsgId = res.nextOffsetMessageId,
+                        nextOffsetTopicId = res.nextOffsetForumTopicId,
+                        prevOffsetDate = offsetDate,
+                        prevOffsetMsgId = offsetMsgId,
+                        prevOffsetTopicId = offsetTopicId,
+                    )
+                    if (noMore) break
+                    offsetDate = res.nextOffsetDate
+                    offsetMsgId = res.nextOffsetMessageId
+                    offsetTopicId = res.nextOffsetForumTopicId
+                }
+                is TdApi.Error -> {
+                    return if (topics.isNotEmpty()) {
+                        Result.success(topics.distinctBy { it.forumTopicId })
+                    } else {
+                        Result.failure(IllegalStateException("TDLIB_${res.code}:${res.message}"))
+                    }
+                }
+                else -> {
+                    return if (topics.isNotEmpty()) {
+                        Result.success(topics.distinctBy { it.forumTopicId })
+                    } else {
+                        Result.failure(IllegalStateException("TDLIB_UNEXPECTED_RESPONSE"))
+                    }
+                }
             }
-            if (list.size < 100 || parsed.nextOffsetForumTopicId == offsetTopicId) return@repeat
-            offsetDate = parsed.nextOffsetDate
-            offsetMsgId = parsed.nextOffsetMessageId
-            offsetTopicId = parsed.nextOffsetForumTopicId
         }
-        return topics.distinctBy { it.forumTopicId }
+        return Result.success(topics.distinctBy { it.forumTopicId })
     }
 
     private suspend fun fetchForumTopicDocumentsAndPresentation(
@@ -2979,6 +3063,27 @@ class TelegramExtensionManager(
         fun normalizeTelegramLink(raw: String): String? = parseTelegramReference(raw)?.canonicalChannelUrl
 
         fun normalizeSeriesKey(raw: String): String = TelegramDocumentClassifier.normalizeSeriesKey(raw)
+
+        internal const val MAX_FORUM_TOPIC_PAGES = 20
+
+        internal fun supergroupIdFromTdChatId(chatId: Long): Long? =
+            if (chatId <= -1_000_000_000_000L) -chatId - 1_000_000_000_000L else null
+
+        internal fun shouldStopForumTopicPagination(
+            pageCount: Int,
+            nextOffsetDate: Int,
+            nextOffsetMsgId: Long,
+            nextOffsetTopicId: Int,
+            prevOffsetDate: Int,
+            prevOffsetMsgId: Long,
+            prevOffsetTopicId: Int,
+        ): Boolean = pageCount < 100 ||
+            nextOffsetTopicId == 0 ||
+            (
+                nextOffsetTopicId == prevOffsetTopicId &&
+                    nextOffsetMsgId == prevOffsetMsgId &&
+                    nextOffsetDate == prevOffsetDate
+                )
 
         fun extractSeriesAndChapter(fileName: String, caption: String = ""): ParsedDocSeries {
             val info = TelegramDocumentClassifier.extractDocInfo(fileName, caption)

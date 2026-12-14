@@ -2394,4 +2394,10 @@
     <string name="pdf_error_read_stream">Tidak dapat membaca aliran PDF</string>
     <string name="pdf_error_too_large">PDF melebihi batas ukuran yang didukung</string>
     <string name="pdf_error_corrupt">Berkas PDF rusak atau tidak dapat dibaca</string>
+    <string name="tg_auth_qr_button">Masuk dengan Kode QR</string>
+    <string name="tg_auth_qr_desc">Buka Telegram di perangkat lain &gt; Pengaturan &gt; Perangkat &gt; Tautkan Perangkat Desktop lalu pindai kode ini.</string>
+    <string name="tg_auth_qr_copy_link">Salin tautan masuk</string>
+    <string name="tg_auth_qr_copied">Tautan disalin</string>
+    <string name="tg_auth_use_phone">Gunakan nomor telepon</string>
+    <string name="tg_cloud_connect_tdlib">Hubungkan akun Telegram (TDLib) untuk mendeteksi topik</string>
 </resources>

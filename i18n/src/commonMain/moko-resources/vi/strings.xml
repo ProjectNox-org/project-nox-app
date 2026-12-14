@@ -2391,4 +2391,10 @@
     <string name="pdf_error_read_stream">Không thể đọc luồng dữ liệu PDF</string>
     <string name="pdf_error_too_large">Kích thước PDF vượt quá giới hạn hỗ trợ</string>
     <string name="pdf_error_corrupt">Tệp PDF bị hỏng hoặc không thể đọc được</string>
+    <string name="tg_auth_qr_button">Đăng nhập bằng mã QR</string>
+    <string name="tg_auth_qr_desc">Mở Telegram trên thiết bị khác &gt; Cài đặt &gt; Thiết bị &gt; Liên kết thiết bị và quét mã này.</string>
+    <string name="tg_auth_qr_copy_link">Sao chép liên kết đăng nhập</string>
+    <string name="tg_auth_qr_copied">Đã sao chép liên kết</string>
+    <string name="tg_auth_use_phone">Dùng số điện thoại</string>
+    <string name="tg_cloud_connect_tdlib">Kết nối tài khoản Telegram (TDLib) để tự động tìm chủ đề</string>
 </resources>

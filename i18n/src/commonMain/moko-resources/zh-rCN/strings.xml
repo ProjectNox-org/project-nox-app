@@ -2401,4 +2401,10 @@
     <string name="pdf_error_read_stream">无法读取 PDF 流</string>
     <string name="pdf_error_too_large">PDF 超出支持的大小限制</string>
     <string name="pdf_error_corrupt">PDF 文件已损坏或无法读取</string>
+    <string name="tg_auth_qr_button">使用二维码登录</string>
+    <string name="tg_auth_qr_desc">在另一台设备上打开 Telegram &gt; 设置 &gt; 设备 &gt; 关联桌面设备 并扫描此二维码。</string>
+    <string name="tg_auth_qr_copy_link">复制登录链接</string>
+    <string name="tg_auth_qr_copied">已复制链接</string>
+    <string name="tg_auth_use_phone">改用手机号登录</string>
+    <string name="tg_cloud_connect_tdlib">连接 Telegram 账号 (TDLib) 以自动发现话题</string>
 </resources>

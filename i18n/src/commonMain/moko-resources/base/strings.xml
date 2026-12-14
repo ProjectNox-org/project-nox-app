@@ -2561,4 +2561,10 @@
     <string name="pdf_error_read_stream">Could not read PDF stream</string>
     <string name="pdf_error_too_large">PDF exceeds supported size limit</string>
     <string name="pdf_error_corrupt">Corrupted or unreadable PDF file</string>
+    <string name="tg_auth_qr_button">Login with QR Code</string>
+    <string name="tg_auth_qr_desc">Open Telegram on another device &gt; Settings &gt; Devices &gt; Link Desktop Device and scan this code.</string>
+    <string name="tg_auth_qr_copy_link">Copy login link</string>
+    <string name="tg_auth_qr_copied">Login link copied</string>
+    <string name="tg_auth_use_phone">Use phone number instead</string>
+    <string name="tg_cloud_connect_tdlib">Connect Telegram account (TDLib) to auto-discover topics</string>
 </resources>

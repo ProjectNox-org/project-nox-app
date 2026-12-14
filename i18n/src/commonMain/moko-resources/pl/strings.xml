@@ -2398,4 +2398,10 @@
     <string name="pdf_error_read_stream">Nie udało się odczytać strumienia PDF</string>
     <string name="pdf_error_too_large">Plik PDF przekracza obsługiwany limit rozmiaru</string>
     <string name="pdf_error_corrupt">Uszkodzony lub nieczytelny plik PDF</string>
+    <string name="tg_auth_qr_button">Zaloguj przez kod QR</string>
+    <string name="tg_auth_qr_desc">Otwórz Telegram na innym urządzeniu &gt; Ustawienia &gt; Urządzenia &gt; Połącz urządzenie i zeskanuj ten kod.</string>
+    <string name="tg_auth_qr_copy_link">Kopiuj link logowania</string>
+    <string name="tg_auth_qr_copied">Skopiowano link</string>
+    <string name="tg_auth_use_phone">Użyj numeru telefonu</string>
+    <string name="tg_cloud_connect_tdlib">Połącz konto Telegram (TDLib), aby wykryć tematy</string>
 </resources>

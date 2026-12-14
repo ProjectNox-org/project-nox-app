@@ -2388,4 +2388,10 @@
     <string name="pdf_error_read_stream">تعذر قراءة دفق بيانات PDF</string>
     <string name="pdf_error_too_large">يتجاوز ملف PDF الحد الأقصى للحجم المدعوم</string>
     <string name="pdf_error_corrupt">ملف PDF تالف أو غير قابل للقراءة</string>
+    <string name="tg_auth_qr_button">تسجيل الدخول برمز QR</string>
+    <string name="tg_auth_qr_desc">افتح تيليجرام على جهاز آخر &gt; الإعدادات &gt; الأجهزة &gt; ربط جهاز كمبيوتر وامسح هذا الرمز.</string>
+    <string name="tg_auth_qr_copy_link">نسخ رابط تسجيل الدخول</string>
+    <string name="tg_auth_qr_copied">تم نسخ الرابط</string>
+    <string name="tg_auth_use_phone">استخدام رقم الهاتف بدلاً من ذلك</string>
+    <string name="tg_cloud_connect_tdlib">ربط حساب تيليجرام (TDLib) لاكتشاف المواضيع تلقائياً</string>
 </resources>

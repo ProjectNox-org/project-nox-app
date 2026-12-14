@@ -2393,4 +2393,10 @@
     <string name="pdf_error_read_stream">無法讀取 PDF 串流</string>
     <string name="pdf_error_too_large">PDF 超出支援的大小上限</string>
     <string name="pdf_error_corrupt">PDF 檔案已損毀或無法讀取</string>
+    <string name="tg_auth_qr_button">使用 QR 碼登入</string>
+    <string name="tg_auth_qr_desc">在另一部裝置開啟 Telegram &gt; 設定 &gt; 裝置 &gt; 連結電腦裝置並掃描此代碼。</string>
+    <string name="tg_auth_qr_copy_link">複製登入連結</string>
+    <string name="tg_auth_qr_copied">已複製連結</string>
+    <string name="tg_auth_use_phone">改用電話號碼登入</string>
+    <string name="tg_cloud_connect_tdlib">連結 Telegram 帳號 (TDLib) 以自動探索話題</string>
 </resources>

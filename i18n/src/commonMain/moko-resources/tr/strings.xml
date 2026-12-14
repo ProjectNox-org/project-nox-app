@@ -2394,4 +2394,10 @@
     <string name="pdf_error_read_stream">PDF akışı okunamadı</string>
     <string name="pdf_error_too_large">PDF desteklenen boyut sınırını aşıyor</string>
     <string name="pdf_error_corrupt">Bozuk veya okunamayan PDF dosyası</string>
+    <string name="tg_auth_qr_button">QR Kod ile Giriş Yap</string>
+    <string name="tg_auth_qr_desc">Başka bir cihazda Telegram &gt; Ayarlar &gt; Cihazlar &gt; Masaüstü Cihazı Bağla bölümünü açıp bu kodu tarayın.</string>
+    <string name="tg_auth_qr_copy_link">Giriş bağlantısını kopyala</string>
+    <string name="tg_auth_qr_copied">Bağlantı kopyalandı</string>
+    <string name="tg_auth_use_phone">Telefon numarası kullan</string>
+    <string name="tg_cloud_connect_tdlib">Konuları keşfetmek için Telegram hesabını (TDLib) bağla</string>
 </resources>

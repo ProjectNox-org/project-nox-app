@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
@@ -79,8 +82,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -96,6 +104,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.BuildConfig
+import eu.kanade.tachiyomi.data.telegram.QrCodeMatrixEncoder
 import eu.kanade.tachiyomi.data.telegram.TelegramAccountChat
 import eu.kanade.tachiyomi.data.telegram.TelegramChannelDoc
 import eu.kanade.tachiyomi.data.telegram.TelegramChannelSource
@@ -335,6 +344,7 @@ class TelegramExtensionScreen : Screen() {
                         item(key = "auth_card") {
                             val currentAuth = authState
                             val isPendingAuth = currentAuth is TelegramUserAuthState.WaitCode ||
+                                currentAuth is TelegramUserAuthState.WaitQrCode ||
                                 currentAuth is TelegramUserAuthState.WaitPassword ||
                                 currentAuth is TelegramUserAuthState.WaitEmailAddress ||
                                 currentAuth is TelegramUserAuthState.WaitEmailCode ||
@@ -361,6 +371,7 @@ class TelegramExtensionScreen : Screen() {
                                                     val phoneHint = currentAuth.phoneNumberMasked.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                                                     "${stringResource(MR.strings.tg_auth_code)}$phoneHint"
                                                 }
+                                                is TelegramUserAuthState.WaitQrCode -> stringResource(MR.strings.tg_auth_qr_button)
                                                 is TelegramUserAuthState.WaitPassword -> stringResource(MR.strings.tg_auth_password)
                                                 is TelegramUserAuthState.LoggingOut -> stringResource(MR.strings.tg_auth_restarting)
                                                 is TelegramUserAuthState.Error -> currentAuth.message
@@ -1760,12 +1771,14 @@ class TelegramExtensionScreen : Screen() {
             }
 
             val isCodeStep = currentAuth is TelegramUserAuthState.WaitCode || currentAuth is TelegramUserAuthState.WaitEmailCode
+            val isQrStep = currentAuth is TelegramUserAuthState.WaitQrCode
             val isPasswordStep = currentAuth is TelegramUserAuthState.WaitPassword
             val isPhoneStep = currentAuth is TelegramUserAuthState.WaitPhone ||
                 currentAuth is TelegramUserAuthState.Idle ||
                 currentAuth is TelegramUserAuthState.Error
 
             val deliveryInfoText = when (currentAuth) {
+                is TelegramUserAuthState.WaitQrCode -> stringResource(MR.strings.tg_auth_qr_desc)
                 is TelegramUserAuthState.WaitCode -> {
                     val channelDesc = when (currentAuth.deliveryType) {
                         TelegramCodeDeliveryType.TELEGRAM_APP -> stringResource(MR.strings.tg_auth_delivery_app)
@@ -1824,6 +1837,65 @@ class TelegramExtensionScreen : Screen() {
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Text(stringResource(MR.strings.tg_auth_restarting), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else if (isQrStep) {
+                            val qrLink = (currentAuth as TelegramUserAuthState.WaitQrCode).link
+                            val qrMatrix = remember(qrLink) {
+                                if (qrLink.isNotBlank()) runCatching { QrCodeMatrixEncoder.encode(qrLink) }.getOrNull() else null
+                            }
+                            val clipboard = LocalClipboardManager.current
+                            var linkCopied by remember(qrLink) { mutableStateOf(false) }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (qrMatrix != null) {
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(216.dp),
+                                    ) {
+                                        Canvas(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(14.dp),
+                                        ) {
+                                            val n = qrMatrix.size
+                                            val cell = size.minDimension / n.toFloat()
+                                            for (y in 0 until n) {
+                                                for (x in 0 until n) {
+                                                    if (qrMatrix.get(x, y)) {
+                                                        drawRect(
+                                                            color = Color.Black,
+                                                            topLeft = Offset(x * cell, y * cell),
+                                                            size = Size(cell + 0.4f, cell + 0.4f),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                                }
+                                if (qrLink.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(qrLink))
+                                            linkCopied = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            stringResource(
+                                                if (linkCopied) MR.strings.tg_auth_qr_copied else MR.strings.tg_auth_qr_copy_link,
+                                            ),
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             OutlinedTextField(
@@ -1912,7 +1984,29 @@ class TelegramExtensionScreen : Screen() {
                             }
                         }
 
-                        if (isCodeStep || isPasswordStep || currentAuth is TelegramUserAuthState.WaitEmailAddress || currentAuth is TelegramUserAuthState.WaitRegistration) {
+                        if (isPhoneStep) {
+                            OutlinedButton(
+                                enabled = !isSubmitting,
+                                onClick = {
+                                    scope.launch {
+                                        isSubmitting = true
+                                        localError = null
+                                        val r = manager.requestQrCodeLogin()
+                                        isSubmitting = false
+                                        if (r.isFailure) {
+                                            localError = r.exceptionOrNull()?.message
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(MR.strings.tg_auth_qr_button))
+                            }
+                        }
+
+                        if (isQrStep || isCodeStep || isPasswordStep || currentAuth is TelegramUserAuthState.WaitEmailAddress || currentAuth is TelegramUserAuthState.WaitRegistration) {
                             OutlinedButton(
                                 enabled = !isSubmitting,
                                 onClick = {
@@ -1929,14 +2023,19 @@ class TelegramExtensionScreen : Screen() {
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(stringResource(MR.strings.tg_auth_change_phone))
+                                Text(
+                                    stringResource(
+                                        if (isQrStep) MR.strings.tg_auth_use_phone else MR.strings.tg_auth_change_phone,
+                                    ),
+                                )
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    Button(
-                        enabled = !isSubmitting && currentAuth !is TelegramUserAuthState.LoggingOut && input.isNotBlank(),
+                    if (!isQrStep) {
+                        Button(
+                            enabled = !isSubmitting && currentAuth !is TelegramUserAuthState.LoggingOut && input.isNotBlank(),
                         onClick = {
                             scope.launch {
                                 isSubmitting = true
@@ -1957,8 +2056,9 @@ class TelegramExtensionScreen : Screen() {
                                 }
                             }
                         },
-                    ) {
-                        Text(stringResource(MR.strings.tg_auth_send))
+                        ) {
+                            Text(stringResource(MR.strings.tg_auth_send))
+                        }
                     }
                 },
                 dismissButton = {

@@ -2387,4 +2387,10 @@
     <string name="pdf_error_read_stream">PDF ストリームを読み取れませんでした</string>
     <string name="pdf_error_too_large">PDF が対応サイズ上限を超えています</string>
     <string name="pdf_error_corrupt">破損しているか読み取れない PDF ファイルです</string>
+    <string name="tg_auth_qr_button">QRコードでログイン</string>
+    <string name="tg_auth_qr_desc">別の端末でTelegramを開き、設定 &gt; デバイス &gt; デスクトップデバイスをリンク からスキャンしてください。</string>
+    <string name="tg_auth_qr_copy_link">ログインリンクをコピー</string>
+    <string name="tg_auth_qr_copied">リンクをコピーしました</string>
+    <string name="tg_auth_use_phone">電話番号でログイン</string>
+    <string name="tg_cloud_connect_tdlib">Telegramアカウント (TDLib) を接続してトピックを自動検出</string>
 </resources>

@@ -300,6 +300,59 @@ object TelegramCloudDestination {
         }
     }
 
+    /**
+     * Authoritatively reconciles all known topics for [chatId] from a complete TDLib
+     * `GetForumTopics` listing: updates titles/closed status by numeric `topicId`, removes
+     * deleted/stale topics from [chatId], and updates renamed topic titles in work bindings
+     * without ever silently falling back or deleting user work associations.
+     */
+    fun reconcileKnownTopicsFromTdlib(
+        preferences: TelegramPreferences,
+        chatId: String,
+        authoritativeTopics: List<TelegramKnownTopic>,
+    ) {
+        val cleanChat = chatId.trim()
+        if (cleanChat.isBlank()) return
+        val now = System.currentTimeMillis()
+        val otherChats = loadKnownTopics(preferences).filterNot { it.chatId.trim() == cleanChat }
+        val deduped = LinkedHashMap<Long, TelegramKnownTopic>(authoritativeTopics.size)
+        for (item in authoritativeTopics) {
+            if (item.topicId <= 0L) continue
+            val cleanTitle = item.title.trim().ifBlank {
+                if (item.topicId == 1L) "General" else "Tópico #${item.topicId}"
+            }
+            deduped[item.topicId] = TelegramKnownTopic(
+                chatId = cleanChat,
+                topicId = item.topicId,
+                title = cleanTitle,
+                lastUsedEpochMs = now,
+                isClosed = item.isClosed,
+            )
+        }
+        val merged = (deduped.values.toList() + otherChats)
+        preferences.cloudKnownTopicsJson.set(json.encodeToString(merged))
+
+        val works = loadWorkDestinations(preferences)
+        var changed = false
+        val updatedWorks = works.map { dest ->
+            val effChat = dest.chatId.trim().ifBlank { preferences.chatId.get().trim() }
+            if (effChat == cleanChat && dest.topicId != null) {
+                val auth = deduped[dest.topicId]
+                if (auth != null && !auth.title.startsWith("Tópico #") && dest.topicTitle != auth.title) {
+                    changed = true
+                    dest.copy(topicTitle = auth.title)
+                } else {
+                    dest
+                }
+            } else {
+                dest
+            }
+        }
+        if (changed) {
+            saveWorkDestinations(preferences, updatedWorks)
+        }
+    }
+
     fun mediaTopicName(
         isNovel: Boolean,
         isAnime: Boolean = false,

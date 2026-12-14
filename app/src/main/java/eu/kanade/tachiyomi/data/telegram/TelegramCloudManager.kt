@@ -3095,25 +3095,30 @@ class TelegramCloudManager(
         // able to call GetForumTopics and return the full topic list. Bots receive BOT_METHOD_INVALID.
         val userTdTopics = runCatching {
             Injekt.get<TelegramExtensionManager>().discoverForumTopicsForCloud(numericChat)
-        }.getOrNull()
+        }.getOrElse { Result.failure(it) }
 
-        if (userTdTopics != null && userTdTopics.isSuccess) {
+        if (userTdTopics.isSuccess) {
             val summaries = userTdTopics.getOrNull().orEmpty()
             if (summaries.isNotEmpty()) {
                 isForumDetected = true
                 preferences.cloudChatIsForum.set(true)
             }
-            summaries.forEach { ft ->
+            val authoritative = summaries.map { ft ->
                 val topicId = ft.forumTopicId.toLong()
-                val title = ft.title.ifBlank { if (ft.isGeneral) "Geral" else "Tópico #$topicId" }
-                TelegramCloudDestination.recordKnownTopic(
-                    preferences = preferences,
+                val title = ft.title.ifBlank { if (ft.isGeneral) "General" else "Tópico #$topicId" }
+                TelegramKnownTopic(
                     chatId = numericChat.toString(),
                     topicId = topicId,
                     title = title,
+                    lastUsedEpochMs = System.currentTimeMillis(),
                     isClosed = ft.isClosed,
                 )
             }
+            TelegramCloudDestination.reconcileKnownTopicsFromTdlib(
+                preferences = preferences,
+                chatId = numericChat.toString(),
+                authoritativeTopics = authoritative,
+            )
             val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
             return@withContext TopicDiscoveryResult(
                 topics = knownForChat,
@@ -3124,7 +3129,12 @@ class TelegramCloudManager(
         }
 
         val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
-        val authHint = "A Bot API não lista tópicos antigos automaticamente; exibindo apenas tópicos de eventos recentes e links importados."
+        val tdErr = userTdTopics.exceptionOrNull()?.message.orEmpty()
+        val authHint = if (tdErr.startsWith("CHAT_UNAVAILABLE") || tdErr.startsWith("TDLIB_")) {
+            "Sessão TDLib autenticada, mas o grupo/fórum não pôde ser acessado ($tdErr). Verifique se a conta integra o grupo."
+        } else {
+            "A Bot API não lista tópicos antigos automaticamente; exibindo apenas tópicos de eventos recentes e links importados."
+        }
         return@withContext TopicDiscoveryResult(
             topics = knownForChat,
             isCompleteList = false,

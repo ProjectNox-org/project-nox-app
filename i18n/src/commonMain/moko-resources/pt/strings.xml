@@ -2400,4 +2400,10 @@
     <string name="pdf_error_read_stream">Não foi possível ler o fluxo do PDF</string>
     <string name="pdf_error_too_large">O PDF excede o limite de tamanho suportado</string>
     <string name="pdf_error_corrupt">Ficheiro PDF corrompido ou ilegível</string>
+    <string name="tg_auth_qr_button">Iniciar sessão com código QR</string>
+    <string name="tg_auth_qr_desc">Abra o Telegram noutro dispositivo &gt; Definições &gt; Dispositivos &gt; Associar dispositivo e leia este código.</string>
+    <string name="tg_auth_qr_copy_link">Copiar ligação de início de sessão</string>
+    <string name="tg_auth_qr_copied">Ligação copiada</string>
+    <string name="tg_auth_use_phone">Usar número de telefone</string>
+    <string name="tg_cloud_connect_tdlib">Ligar conta Telegram (TDLib) para descobrir tópicos</string>
 </resources>

@@ -70,6 +70,8 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.telegram.CloudManga
 import eu.kanade.tachiyomi.data.telegram.LocalScanSeries
 import eu.kanade.tachiyomi.data.telegram.TelegramCloudManager
+import eu.kanade.tachiyomi.data.telegram.TelegramExtensionManager
+import eu.kanade.tachiyomi.data.telegram.TelegramUserAuthState
 import androidx.compose.ui.platform.LocalContext
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
@@ -754,6 +756,8 @@ class TelegramCloudManagerScreen : Screen() {
             var discoveryNote by remember(targetWork) { mutableStateOf<String?>(null) }
             var creatingTopic by remember(targetWork) { mutableStateOf(false) }
             var discoveringTopics by remember(targetWork) { mutableStateOf(false) }
+            val extManager = remember { Injekt.get<TelegramExtensionManager>() }
+            val tdAuthState by extManager.authState.collectAsState()
 
             val context = androidx.compose.ui.platform.LocalContext.current
             AlertDialog(
@@ -811,6 +815,17 @@ class TelegramCloudManagerScreen : Screen() {
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        if (tdAuthState != TelegramUserAuthState.Ready) {
+                            TextButton(
+                                onClick = {
+                                    topicTargetWork = null
+                                    navigator.push(TelegramExtensionScreen())
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(MR.strings.tg_cloud_connect_tdlib))
+                            }
                         }
                         OutlinedTextField(
                             value = chatInput,
