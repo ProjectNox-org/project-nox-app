@@ -254,35 +254,55 @@ class TranslatedChapterStore(
     internal fun writeBytesAtomic(dir: UniFile, targetName: String, payload: ByteArray) {
         val filePath = dir.filePath
         if (!filePath.isNullOrBlank()) {
-            val nativeDir = File(filePath)
-            if (nativeDir.exists() || nativeDir.mkdirs()) {
+            val wroteDirect = runCatching {
+                val nativeDir = File(filePath)
+                if (!nativeDir.exists() && !nativeDir.mkdirs()) return@runCatching false
                 val tmp = File(nativeDir, "$targetName.tmp")
                 val target = File(nativeDir, targetName)
-                tmp.outputStream().use {
-                    it.write(payload)
-                    it.fd.sync()
-                }
-                if (!tmp.renameTo(target)) {
-                    target.delete()
-                    if (!tmp.renameTo(target)) {
-                        target.writeBytes(payload)
-                        tmp.delete()
+                try {
+                    tmp.outputStream().use {
+                        it.write(payload)
+                        it.fd.sync()
                     }
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        if (!tmp.renameTo(target)) {
+                            target.writeBytes(payload)
+                            tmp.delete()
+                        }
+                    }
+                    target.isFile && target.length() == payload.size.toLong()
+                } catch (_: Throwable) {
+                    runCatching { tmp.delete() }
+                    false
                 }
-                return
-            }
+            }.getOrDefault(false)
+            if (wroteDirect) return
         }
 
         val tmpName = "$targetName.tmp"
-        dir.findFile(tmpName)?.delete()
-        val tmpUni = dir.createFile(tmpName) ?: throw IOException("Unable to create temp file $tmpName")
-        writeUniFileBytes(tmpUni, payload)
-        dir.findFile(targetName)?.delete()
-        if (!tmpUni.renameTo(targetName)) {
-            val targetUni = dir.createFile(targetName) ?: throw IOException("Unable to create file $targetName")
-            writeUniFileBytes(targetUni, payload)
-            tmpUni.delete()
+        runCatching { dir.findFile(tmpName)?.delete() }
+        val tmpUni = runCatching { dir.createFile(tmpName) }.getOrNull()
+        if (tmpUni != null) {
+            writeUniFileBytes(tmpUni, payload)
+            runCatching { dir.findFile(targetName)?.delete() }
+            if (runCatching { tmpUni.renameTo(targetName) }.getOrDefault(false) &&
+                dir.findFile(targetName)?.length() == payload.size.toLong()
+            ) {
+                return
+            }
+            val directTarget = dir.findFile(targetName)
+                ?: dir.createFile(targetName)
+                ?: throw IOException("Unable to create file $targetName")
+            writeUniFileBytes(directTarget, payload)
+            runCatching { tmpUni.delete() }
+            return
         }
+
+        // Some DocumentProviders disallow arbitrary `.tmp` extensions; write directly to targetName.
+        runCatching { dir.findFile(targetName)?.delete() }
+        val directTarget = dir.createFile(targetName) ?: throw IOException("Unable to create file $targetName")
+        writeUniFileBytes(directTarget, payload)
     }
 
     private fun writeUniFileBytes(file: UniFile, payload: ByteArray) {

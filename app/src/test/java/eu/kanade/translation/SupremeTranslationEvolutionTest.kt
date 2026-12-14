@@ -166,4 +166,50 @@ class SupremeTranslationEvolutionTest {
         assertTrue(shaped.lines.size >= 2)
         assertTrue(shaped.lines.last().contains(' ') || shaped.lines.last().length >= 5, "Lines=${shaped.lines}")
     }
+
+    @Test
+    fun `TranslatedChapterStore writeBytesAtomic falls back to UniFile when POSIX path fails with EPERM`() {
+        val written = LinkedHashMap<String, ByteArray>()
+        val blockedPosixPath = "/proc/1/impossible_saf_mount"
+
+        fun makeFileMock(name: String): com.hippo.unifile.UniFile {
+            val f = io.mockk.mockk<com.hippo.unifile.UniFile>(relaxed = true)
+            io.mockk.every { f.name } returns name
+            io.mockk.every { f.length() } answers { written[name]?.size?.toLong() ?: 0L }
+            io.mockk.every { f.isFile } returns true
+            io.mockk.every { f.openOutputStream() } answers {
+                object : java.io.ByteArrayOutputStream() {
+                    override fun close() {
+                        super.close()
+                        written[name] = toByteArray()
+                    }
+                }
+            }
+            io.mockk.every { f.renameTo(any()) } answers {
+                val dst = firstArg<String>()
+                val bytes = written.remove(name) ?: return@answers false
+                written[dst] = bytes
+                true
+            }
+            io.mockk.every { f.delete() } answers { written.remove(name) != null }
+            return f
+        }
+
+        val safDir = io.mockk.mockk<com.hippo.unifile.UniFile>(relaxed = true)
+        io.mockk.every { safDir.filePath } returns blockedPosixPath
+        io.mockk.every { safDir.findFile(any()) } answers {
+            val n = firstArg<String>()
+            if (written.containsKey(n)) makeFileMock(n) else null
+        }
+        io.mockk.every { safDir.createFile(any()) } answers {
+            makeFileMock(firstArg())
+        }
+
+        val store = eu.kanade.translation.data.TranslatedChapterStore(context = null)
+        val payload = byteArrayOf(1, 2, 3, 4, 5, 6)
+        store.writeBytesAtomic(safDir, "page_0000.webp", payload)
+
+        assertTrue(written.containsKey("page_0000.webp"), "Expected UniFile fallback to persist page_0000.webp")
+        assertEquals(6, written["page_0000.webp"]!!.size)
+    }
 }
