@@ -2393,4 +2393,10 @@
     <string name="tg_auth_qr_copied">リンクをコピーしました</string>
     <string name="tg_auth_use_phone">電話番号でログイン</string>
     <string name="tg_cloud_connect_tdlib">Telegramアカウント (TDLib) を接続してトピックを自動検出</string>
+    <string name="tg_auth_connected_as">接続済み: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Telegram拡張機能と共有されたアカウントセッションでフォーラムトピックを完全取得します。Bot Tokenでのアップロードは独立して動作します。</string>
+    <string name="tg_auth_shared_ext_note">Telegram Cloudと共有されているアカウントセッションです。</string>
+    <string name="tg_auth_disconnect_confirm_title">Telegramアカウントを切断しますか？</string>
+    <string name="tg_auth_disconnect_confirm_body">切断すると、Telegram CloudとTelegram拡張機能の両方で共有TDLibセッションが終了します。Bot Tokenによるアップロードは通常どおり継続されます。</string>
+    <string name="tg_auth_disconnect_confirm_action">切断</string>
 </resources>

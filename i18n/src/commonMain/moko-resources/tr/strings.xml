@@ -2400,4 +2400,10 @@
     <string name="tg_auth_qr_copied">Bağlantı kopyalandı</string>
     <string name="tg_auth_use_phone">Telefon numarası kullan</string>
     <string name="tg_cloud_connect_tdlib">Konuları keşfetmek için Telegram hesabını (TDLib) bağla</string>
+    <string name="tg_auth_connected_as">Bağlandı: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Forum konularının tam keşfi için Telegram Uzantısı ile paylaşılan hesap oturumu. Bot Token yüklemeleri bağımsız kalır.</string>
+    <string name="tg_auth_shared_ext_note">Telegram Cloud ile paylaşılan hesap oturumu.</string>
+    <string name="tg_auth_disconnect_confirm_title">Telegram hesabının bağlantısı kesilsin mi?</string>
+    <string name="tg_auth_disconnect_confirm_body">Bağlantıyı kesmek hem Telegram Cloud hem de Telegram Uzantısındaki paylaşılan TDLib oturumunu sonlandırır. Bot Token yüklemeleriniz normal şekilde çalışmaya devam eder.</string>
+    <string name="tg_auth_disconnect_confirm_action">Bağlantıyı kes</string>
 </resources>

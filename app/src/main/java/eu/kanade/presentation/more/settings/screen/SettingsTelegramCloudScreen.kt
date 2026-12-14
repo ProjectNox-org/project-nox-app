@@ -18,7 +18,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,12 +30,15 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination
+import eu.kanade.tachiyomi.data.telegram.TelegramCloudManager
+import eu.kanade.tachiyomi.data.telegram.TelegramExtensionManager
 import eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode
 import eu.kanade.tachiyomi.data.telegram.TelegramTranslationUploadMode
 import eu.kanade.tachiyomi.data.telegram.TelegramUploadNaming
 import eu.kanade.tachiyomi.data.telegram.TelegramUploadNamingMode
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.launch
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -49,7 +55,11 @@ object SettingsTelegramCloudScreen : SearchableSettings {
     @Composable
     override fun getPreferences(): List<Preference> {
         val preferences = remember { Injekt.get<TelegramPreferences>() }
+        val extManager = remember { Injekt.get<TelegramExtensionManager>() }
+        val cloudManager = remember { Injekt.get<TelegramCloudManager>() }
         val navigator = LocalNavigator.currentOrThrow
+        val scope = rememberCoroutineScope()
+        var showSharedAuthDialog by remember { mutableStateOf(false) }
         val namingModeRaw by preferences.cloudUploadNamingMode.prefCollectAsState()
         val namingTemplate by preferences.cloudUploadNamingTemplate.prefCollectAsState()
         val topicsRaw by preferences.cloudKnownTopicsJson.prefCollectAsState()
@@ -82,6 +92,38 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                         navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TELEGRAM_CLOUD))
                     },
                 )
+            },
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_auth_title),
+            ) {
+                TelegramSharedAccountCard(
+                    manager = extManager,
+                    contextMode = TelegramAuthUiContext.CLOUD,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    onOpenAuthDialog = { showSharedAuthDialog = true },
+                    onAuthenticated = {
+                        val configuredChat = preferences.chatId.get().trim()
+                        if (configuredChat.isNotBlank()) {
+                            scope.launch {
+                                cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                            }
+                        }
+                    },
+                )
+                if (showSharedAuthDialog) {
+                    TelegramSharedAuthDialog(
+                        manager = extManager,
+                        onDismiss = { showSharedAuthDialog = false },
+                        onAuthenticated = {
+                            val configuredChat = preferences.chatId.get().trim()
+                            if (configuredChat.isNotBlank()) {
+                                scope.launch {
+                                    cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                                }
+                            }
+                        },
+                    )
+                }
             },
             Preference.PreferenceItem.SwitchPreference(
                 preference = preferences.enableTelegramCloud,

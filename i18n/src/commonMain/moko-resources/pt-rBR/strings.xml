@@ -2421,4 +2421,10 @@
     <string name="tg_auth_qr_copied">Link de login copiado</string>
     <string name="tg_auth_use_phone">Usar número de telefone</string>
     <string name="tg_cloud_connect_tdlib">Conectar conta Telegram (TDLib) para descobrir tópicos</string>
+    <string name="tg_auth_connected_as">Conectado: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Sessão compartilhada com a Extensão do Telegram para descoberta completa de tópicos. Envios por Bot Token continuam independentes.</string>
+    <string name="tg_auth_shared_ext_note">Sessão de conta compartilhada com o Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Desconectar conta do Telegram?</string>
+    <string name="tg_auth_disconnect_confirm_body">Desconectar encerrará a sessão TDLib compartilhada tanto no Telegram Cloud quanto na Extensão do Telegram. Seus envios via Bot Token continuarão funcionando normalmente.</string>
+    <string name="tg_auth_disconnect_confirm_action">Desconectar</string>
 </resources>

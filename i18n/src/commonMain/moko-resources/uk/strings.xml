@@ -2396,4 +2396,10 @@
     <string name="tg_auth_qr_copied">Посилання скопійовано</string>
     <string name="tg_auth_use_phone">Використати номер телефону</string>
     <string name="tg_cloud_connect_tdlib">Підключити акаунт Telegram (TDLib) для пошуку тем</string>
+    <string name="tg_auth_connected_as">Підключено: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Спільна сесія облікового запису з розширенням Telegram для повного виявлення тем форуму. Завантаження через Bot Token залишаються незалежними.</string>
+    <string name="tg_auth_shared_ext_note">Спільна сесія облікового запису з Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Від’єднати обліковий запис Telegram?</string>
+    <string name="tg_auth_disconnect_confirm_body">Від’єднання завершить спільну сесію TDLib як у Telegram Cloud, так і в розширенні Telegram. Завантаження через Bot Token продовжать працювати у звичному режимі.</string>
+    <string name="tg_auth_disconnect_confirm_action">Від’єднати</string>
 </resources>

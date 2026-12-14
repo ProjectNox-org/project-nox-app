@@ -2567,4 +2567,10 @@
     <string name="tg_auth_qr_copied">Login link copied</string>
     <string name="tg_auth_use_phone">Use phone number instead</string>
     <string name="tg_cloud_connect_tdlib">Connect Telegram account (TDLib) to auto-discover topics</string>
+    <string name="tg_auth_connected_as">Connected: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Shared account session with Telegram Extension for full forum topic discovery. Bot Token uploads stay independent.</string>
+    <string name="tg_auth_shared_ext_note">Shared account session with Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Disconnect Telegram account?</string>
+    <string name="tg_auth_disconnect_confirm_body">Disconnecting ends the shared TDLib session across both Telegram Cloud and Telegram Extension. Your Bot Token uploads will continue working normally.</string>
+    <string name="tg_auth_disconnect_confirm_action">Disconnect</string>
 </resources>

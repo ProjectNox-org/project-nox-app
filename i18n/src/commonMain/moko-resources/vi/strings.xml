@@ -2397,4 +2397,10 @@
     <string name="tg_auth_qr_copied">Đã sao chép liên kết</string>
     <string name="tg_auth_use_phone">Dùng số điện thoại</string>
     <string name="tg_cloud_connect_tdlib">Kết nối tài khoản Telegram (TDLib) để tự động tìm chủ đề</string>
+    <string name="tg_auth_connected_as">Đã kết nối: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Phiên tài khoản dùng chung với Tiện ích Telegram để phát hiện đầy đủ chủ đề diễn đàn. Tải lên bằng Bot Token vẫn hoạt động độc lập.</string>
+    <string name="tg_auth_shared_ext_note">Phiên tài khoản dùng chung với Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Ngắt kết nối tài khoản Telegram?</string>
+    <string name="tg_auth_disconnect_confirm_body">Việc ngắt kết nối sẽ kết thúc phiên TDLib dùng chung ở cả Telegram Cloud và Tiện ích Telegram. Quá trình tải lên qua Bot Token vẫn hoạt động bình thường.</string>
+    <string name="tg_auth_disconnect_confirm_action">Ngắt kết nối</string>
 </resources>

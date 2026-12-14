@@ -304,6 +304,24 @@ sealed interface TelegramUserAuthState {
     ) : TelegramUserAuthState
 }
 
+data class TelegramConnectedAccount(
+    val userId: Long,
+    val displayName: String,
+    val username: String? = null,
+) {
+    fun formattedLabel(): String {
+        val cleanName = displayName.trim()
+        val cleanHandle = username?.trim()?.trimStart('@')?.takeIf { it.isNotEmpty() }
+        return when {
+            cleanName.isNotEmpty() && cleanHandle != null -> "$cleanName (@$cleanHandle)"
+            cleanName.isNotEmpty() -> cleanName
+            cleanHandle != null -> "@$cleanHandle"
+            userId > 0L -> "#$userId"
+            else -> ""
+        }
+    }
+}
+
 private data class TopicPresentationBundle(
     val metadata: ExtractedTopicMetadata,
     val coverPhotoFileId: Int? = null,
@@ -331,6 +349,9 @@ class TelegramExtensionManager(
 
     private val _authState = MutableStateFlow<TelegramUserAuthState>(TelegramUserAuthState.Idle)
     val authState: StateFlow<TelegramUserAuthState> = _authState.asStateFlow()
+
+    private val _connectedAccount = MutableStateFlow<TelegramConnectedAccount?>(null)
+    val connectedAccount: StateFlow<TelegramConnectedAccount?> = _connectedAccount.asStateFlow()
 
     private val _channels = MutableStateFlow<List<TelegramChannelSource>>(emptyList())
     val channels: StateFlow<List<TelegramChannelSource>> = _channels.asStateFlow()
@@ -450,6 +471,15 @@ class TelegramExtensionManager(
         publishStateLocked(newChannels, newWorks, snapshot, persistToPrefs = true)
     }
 
+    fun hasPersistedSession(): Boolean =
+        hasPersistedSessionInDir(sessionDir())
+
+    suspend fun ensureInitializedIfSessionExists(): Boolean = withContext(Dispatchers.IO) {
+        if (tdClient != null) return@withContext true
+        if (!hasPersistedSession()) return@withContext false
+        ensureInitialized()
+    }
+
     @Synchronized
     fun ensureInitialized(): Boolean {
         if (tdClient != null) return true
@@ -489,9 +519,11 @@ class TelegramExtensionManager(
                         }
                     }
                     is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                        _connectedAccount.value = null
                         _authState.value = TelegramUserAuthState.WaitPhone
                     }
                     is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> {
+                        _connectedAccount.value = null
                         _authState.value = TelegramUserAuthState.WaitQrCode(link = auth.link.orEmpty())
                     }
                     is TdApi.AuthorizationStateWaitCode -> {
@@ -530,14 +562,17 @@ class TelegramExtensionManager(
                     is TdApi.AuthorizationStateReady -> {
                         lastSubmittedPhoneMasked = ""
                         _authState.value = TelegramUserAuthState.Ready
+                        fetchConnectedAccountAsync()
                     }
                     is TdApi.AuthorizationStateLoggingOut,
                     is TdApi.AuthorizationStateClosing,
                     -> {
+                        _connectedAccount.value = null
                         _authState.value = TelegramUserAuthState.LoggingOut
                     }
                     is TdApi.AuthorizationStateClosed -> {
                         tdClient = null
+                        _connectedAccount.value = null
                         _authState.value = TelegramUserAuthState.Idle
                         authClosedSignal?.complete(Unit)
                     }
@@ -721,6 +756,7 @@ class TelegramExtensionManager(
             if (_authState.value != TelegramUserAuthState.Ready) {
                 runCatching { sessionDir().deleteRecursively() }
             }
+            _connectedAccount.value = null
             _authState.value = TelegramUserAuthState.Idle
             if (!ensureInitialized()) {
                 return@withContext Result.failure(IllegalStateException("TDLIB_UNAVAILABLE"))
@@ -736,7 +772,29 @@ class TelegramExtensionManager(
         }
     }
 
-    suspend fun logout(): Result<Unit> = sendTdResult(TdApi.LogOut())
+    private fun fetchConnectedAccountAsync() {
+        val client = tdClient ?: return
+        client.send(TdApi.GetMe()) { res ->
+            if (res is TdApi.User) {
+                val fullName = listOfNotNull(
+                    res.firstName?.trim()?.takeIf { it.isNotEmpty() },
+                    res.lastName?.trim()?.takeIf { it.isNotEmpty() },
+                ).joinToString(" ")
+                val handle = res.usernames?.editableUsername?.takeIf { it.isNotBlank() }
+                    ?: res.usernames?.activeUsernames?.firstOrNull { it.isNotBlank() }
+                _connectedAccount.value = TelegramConnectedAccount(
+                    userId = res.id,
+                    displayName = fullName,
+                    username = handle,
+                )
+            }
+        }
+    }
+
+    suspend fun logout(): Result<Unit> {
+        _connectedAccount.value = null
+        return sendTdResult(TdApi.LogOut())
+    }
 
     fun defaultOrganizeMode(): TelegramOrganizeMode = parseOrganizeMode(preferences.extensionOrganizeMode.get())
 
@@ -3065,6 +3123,9 @@ class TelegramExtensionManager(
         fun normalizeSeriesKey(raw: String): String = TelegramDocumentClassifier.normalizeSeriesKey(raw)
 
         internal const val MAX_FORUM_TOPIC_PAGES = 20
+
+        internal fun hasPersistedSessionInDir(dir: File): Boolean =
+            dir.isDirectory && (File(dir, "td.binlog").exists() || File(dir, "db.sqlite").exists())
 
         internal fun supergroupIdFromTdChatId(chatId: Long): Long? =
             if (chatId <= -1_000_000_000_000L) -chatId - 1_000_000_000_000L else null

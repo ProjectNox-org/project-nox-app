@@ -2400,4 +2400,10 @@
     <string name="tg_auth_qr_copied">Tautan disalin</string>
     <string name="tg_auth_use_phone">Gunakan nomor telepon</string>
     <string name="tg_cloud_connect_tdlib">Hubungkan akun Telegram (TDLib) untuk mendeteksi topik</string>
+    <string name="tg_auth_connected_as">Terhubung: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Sesi akun dibagikan dengan Ekstensi Telegram untuk menemukan semua topik forum. Unggahan Bot Token tetap berjalan secara terpisah.</string>
+    <string name="tg_auth_shared_ext_note">Sesi akun dibagikan dengan Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Putuskan akun Telegram?</string>
+    <string name="tg_auth_disconnect_confirm_body">Memutuskan sambungan akan mengakhiri sesi TDLib bersama di Telegram Cloud dan Ekstensi Telegram. Unggahan Bot Token Anda akan tetap berjalan normal.</string>
+    <string name="tg_auth_disconnect_confirm_action">Putuskan</string>
 </resources>

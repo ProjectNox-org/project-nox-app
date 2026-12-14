@@ -2400,4 +2400,10 @@
     <string name="tg_auth_qr_copied">Lien copié</string>
     <string name="tg_auth_use_phone">Utiliser le numéro de téléphone</string>
     <string name="tg_cloud_connect_tdlib">Connecter le compte Telegram (TDLib) pour découvrir les sujets</string>
+    <string name="tg_auth_connected_as">Connecté : %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Session de compte partagée avec l’extension Telegram pour découvrir tous les sujets du forum. Les envois par Bot Token restent indépendants.</string>
+    <string name="tg_auth_shared_ext_note">Session de compte partagée avec Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Déconnecter le compte Telegram ?</string>
+    <string name="tg_auth_disconnect_confirm_body">La déconnexion mettra fin à la session TDLib partagée dans Telegram Cloud et dans l’extension Telegram. Vos envois via Bot Token continueront de fonctionner normalement.</string>
+    <string name="tg_auth_disconnect_confirm_action">Déconnecter</string>
 </resources>

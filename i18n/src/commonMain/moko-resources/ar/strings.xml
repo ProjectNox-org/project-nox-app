@@ -2394,4 +2394,10 @@
     <string name="tg_auth_qr_copied">تم نسخ الرابط</string>
     <string name="tg_auth_use_phone">استخدام رقم الهاتف بدلاً من ذلك</string>
     <string name="tg_cloud_connect_tdlib">ربط حساب تيليجرام (TDLib) لاكتشاف المواضيع تلقائياً</string>
+    <string name="tg_auth_connected_as">متصل: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">جلسة حساب مشتركة مع إضافة تيليجرام لاكتشاف جميع مواضيع المنتدى. تبقى عمليات الرفع عبر Bot Token مستقلة.</string>
+    <string name="tg_auth_shared_ext_note">جلسة حساب مشتركة مع Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">قطع اتصال حساب تيليجرام؟</string>
+    <string name="tg_auth_disconnect_confirm_body">سيؤدي قطع الاتصال إلى إنهاء جلسة TDLib المشتركة في كل من Telegram Cloud وإضافة تيليجرام. ستستمر عمليات الرفع عبر Bot Token بشكل طبيعي.</string>
+    <string name="tg_auth_disconnect_confirm_action">قطع الاتصال</string>
 </resources>

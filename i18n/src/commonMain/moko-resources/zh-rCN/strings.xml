@@ -2407,4 +2407,10 @@
     <string name="tg_auth_qr_copied">已复制链接</string>
     <string name="tg_auth_use_phone">改用手机号登录</string>
     <string name="tg_cloud_connect_tdlib">连接 Telegram 账号 (TDLib) 以自动发现话题</string>
+    <string name="tg_auth_connected_as">已连接：%1$s</string>
+    <string name="tg_auth_shared_cloud_note">与 Telegram 扩展共享账号会话以完整发现论坛主题。Bot Token 上传仍保持独立运行。</string>
+    <string name="tg_auth_shared_ext_note">与 Telegram Cloud 共享账号会话。</string>
+    <string name="tg_auth_disconnect_confirm_title">断开 Telegram 账号连接？</string>
+    <string name="tg_auth_disconnect_confirm_body">断开连接将同时结束 Telegram Cloud 和 Telegram 扩展中的共享 TDLib 会话。Bot Token 上传功能将继续正常使用。</string>
+    <string name="tg_auth_disconnect_confirm_action">断开连接</string>
 </resources>

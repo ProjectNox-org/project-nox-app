@@ -758,6 +758,7 @@ class TelegramCloudManagerScreen : Screen() {
             var discoveringTopics by remember(targetWork) { mutableStateOf(false) }
             val extManager = remember { Injekt.get<TelegramExtensionManager>() }
             val tdAuthState by extManager.authState.collectAsState()
+            var showInlineAuthDialog by remember(targetWork) { mutableStateOf(false) }
 
             val context = androidx.compose.ui.platform.LocalContext.current
             AlertDialog(
@@ -819,13 +820,40 @@ class TelegramCloudManagerScreen : Screen() {
                         if (tdAuthState != TelegramUserAuthState.Ready) {
                             TextButton(
                                 onClick = {
-                                    topicTargetWork = null
-                                    navigator.push(TelegramExtensionScreen())
+                                    showInlineAuthDialog = true
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(stringResource(MR.strings.tg_cloud_connect_tdlib))
                             }
+                        }
+                        if (showInlineAuthDialog) {
+                            TelegramSharedAuthDialog(
+                                manager = extManager,
+                                onDismiss = { showInlineAuthDialog = false },
+                                onAuthenticated = {
+                                    discoveringTopics = true
+                                    topicError = null
+                                    scope.launch {
+                                        val effectiveChat = chatInput.trim().ifBlank { telegramPrefs.chatId.get().trim() }
+                                        val res = cloudManager.discoverForumTopicsWithStatus(rawChatId = effectiveChat)
+                                        discoveringTopics = false
+                                        workDestinationsVersion++
+                                        discoveryNote = when (res.source) {
+                                            eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.USER_TDLIB_COMPLETE ->
+                                                context.stringResource(MR.strings.tg_cloud_discovery_user_complete, res.topics.size)
+                                            eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.BOT_API_PARTIAL ->
+                                                context.stringResource(
+                                                    MR.strings.tg_cloud_discovery_bot_partial,
+                                                    res.errorMessage.orEmpty(),
+                                                    res.topics.size,
+                                                )
+                                            eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.ERROR ->
+                                                res.errorMessage
+                                        }
+                                    }
+                                },
+                            )
                         }
                         OutlinedTextField(
                             value = chatInput,

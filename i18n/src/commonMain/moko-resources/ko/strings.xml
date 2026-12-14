@@ -2400,4 +2400,10 @@
     <string name="tg_auth_qr_copied">링크가 복사됨</string>
     <string name="tg_auth_use_phone">전화번호 사용</string>
     <string name="tg_cloud_connect_tdlib">Telegram 계정(TDLib) 연결로 토픽 자동 탐색</string>
+    <string name="tg_auth_connected_as">연결됨: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">포럼 토픽 전체 탐색을 위해 Telegram 확장과 계정 세션을 공유합니다. Bot Token 업로드는 독립적으로 유지됩니다.</string>
+    <string name="tg_auth_shared_ext_note">Telegram Cloud와 공유되는 계정 세션입니다.</string>
+    <string name="tg_auth_disconnect_confirm_title">Telegram 계정 연결을 해제하시겠습니까?</string>
+    <string name="tg_auth_disconnect_confirm_body">연결을 해제하면 Telegram Cloud와 Telegram 확장 모두에서 공유 TDLib 세션이 종료됩니다. Bot Token 업로드는 정상적으로 계속 작동합니다.</string>
+    <string name="tg_auth_disconnect_confirm_action">연결 해제</string>
 </resources>

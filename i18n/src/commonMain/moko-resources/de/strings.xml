@@ -2400,4 +2400,10 @@
     <string name="tg_auth_qr_copied">Link kopiert</string>
     <string name="tg_auth_use_phone">Stattdessen Telefonnummer verwenden</string>
     <string name="tg_cloud_connect_tdlib">Telegram-Konto (TDLib) verbinden, um Themen zu finden</string>
+    <string name="tg_auth_connected_as">Verbunden: %1$s</string>
+    <string name="tg_auth_shared_cloud_note">Geteilte Kontositzung mit der Telegram-Erweiterung zur vollständigen Erkennung von Forum-Themen. Bot-Token-Uploads bleiben unabhängig.</string>
+    <string name="tg_auth_shared_ext_note">Geteilte Kontositzung mit Telegram Cloud.</string>
+    <string name="tg_auth_disconnect_confirm_title">Telegram-Konto trennen?</string>
+    <string name="tg_auth_disconnect_confirm_body">Durch das Trennen wird die gemeinsame TDLib-Sitzung sowohl in Telegram Cloud als auch in der Telegram-Erweiterung beendet. Ihre Bot-Token-Uploads funktionieren weiterhin normal.</string>
+    <string name="tg_auth_disconnect_confirm_action">Trennen</string>
 </resources>

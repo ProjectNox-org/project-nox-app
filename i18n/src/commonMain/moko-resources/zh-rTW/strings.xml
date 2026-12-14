@@ -2399,4 +2399,10 @@
     <string name="tg_auth_qr_copied">已複製連結</string>
     <string name="tg_auth_use_phone">改用電話號碼登入</string>
     <string name="tg_cloud_connect_tdlib">連結 Telegram 帳號 (TDLib) 以自動探索話題</string>
+    <string name="tg_auth_connected_as">已連線：%1$s</string>
+    <string name="tg_auth_shared_cloud_note">與 Telegram 擴充功能共用帳號工作階段以完整探索論壇主題。Bot Token 上傳仍維持獨立運作。</string>
+    <string name="tg_auth_shared_ext_note">與 Telegram Cloud 共用帳號工作階段。</string>
+    <string name="tg_auth_disconnect_confirm_title">中斷 Telegram 帳號連線？</string>
+    <string name="tg_auth_disconnect_confirm_body">中斷連線將同時結束 Telegram Cloud 與 Telegram 擴充功能共用的 TDLib 工作階段。透過 Bot Token 的上傳功能仍可正常運作。</string>
+    <string name="tg_auth_disconnect_confirm_action">中斷連線</string>
 </resources>

@@ -148,4 +148,36 @@ class TelegramTdlibTopicDiscoveryTest {
         assertTrue(TelegramCloudDestination.isTopicClosed(prefs, chatId, 88L))
         assertNotNull(TelegramCloudDestination.resolveDestination(prefs, mangaId = 77L))
     }
+
+    @Test
+    fun `TelegramConnectedAccount formats clean public label without phone exposure`() {
+        assertEquals(
+            "Project Nox (@projectnox)",
+            TelegramConnectedAccount(12345L, "Project Nox", "@projectnox").formattedLabel(),
+        )
+        assertEquals(
+            "Project Nox",
+            TelegramConnectedAccount(12345L, "Project Nox", null).formattedLabel(),
+        )
+        assertEquals(
+            "@noxuser",
+            TelegramConnectedAccount(12345L, "", "noxuser").formattedLabel(),
+        )
+        assertEquals(
+            "#999",
+            TelegramConnectedAccount(999L, " ", "").formattedLabel(),
+        )
+    }
+
+    @Test
+    fun `hasPersistedSessionInDir detects only existing TDLib binlog or sqlite database`() {
+        val tmpDir = kotlin.io.path.createTempDirectory("tdlib_session_test").toFile()
+        try {
+            assertFalse(TelegramExtensionManager.hasPersistedSessionInDir(tmpDir))
+            java.io.File(tmpDir, "td.binlog").writeText("session")
+            assertTrue(TelegramExtensionManager.hasPersistedSessionInDir(tmpDir))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
