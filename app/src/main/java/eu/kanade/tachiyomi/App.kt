@@ -325,21 +325,17 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             }
 
             val uiPrefs = Injekt.get<UiPreferences>()
-            val profile = uiPrefs.performanceProfile.get()
-            val isLowRam = eu.kanade.domain.ui.model.DevicePerformanceTier.shouldUseReducedImageCache(
-                profile = profile,
-                customReduced = uiPrefs.reducedImageCache.get(),
+            val adaptive = eu.kanade.domain.ui.model.DevicePerformanceTier.resolveAdaptiveProfile(
                 context = context,
-            )
-            val isLowConcurrency = eu.kanade.domain.ui.model.DevicePerformanceTier.shouldUseLowConcurrency(
-                profile = profile,
+                profile = uiPrefs.performanceProfile.get(),
+                customReducedCache = uiPrefs.reducedImageCache.get(),
                 customLowConcurrency = uiPrefs.lowConcurrencyMode.get(),
-                context = context,
+                animationsEnabled = this@App.animatorDurationScale > 0f,
             )
 
             memoryCache(
                 MemoryCache.Builder()
-                    .maxSizePercent(context, if (isLowRam) 0.10 else 0.16)
+                    .maxSizePercent(context, adaptive.memoryCachePercent)
                     .build(),
             )
 
@@ -348,19 +344,19 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             diskCache {
                 coil3.disk.DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(if (isLowRam) 96L * 1024 * 1024 else 224L * 1024 * 1024)
+                    .maxSizeBytes(adaptive.diskCacheBytes)
                     .build()
             }
 
-            val crossfadeMs = if (isLowRam) 0 else (150 * this@App.animatorDurationScale).toInt()
+            val crossfadeMs = if (!adaptive.allowCoverCrossfade) 0 else (120 * this@App.animatorDurationScale).toInt()
             crossfade(crossfadeMs)
             allowRgb565(true) // Otimização: Força uso de memória reduzida (capinhas leves)
             precision(Precision.INEXACT) // Reaproveita bitmaps próximos sem reamostragem exata em grids
             if (networkPreferences.verboseLogging.get()) logger(DebugLogger())
 
-            // Bound concurrency so cover decoding never starves UI composition on weaker CPUs
-            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(if (isLowConcurrency) 2 else 4))
-            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(if (isLowConcurrency) 1 else 2))
+            // Adaptive parallelism eliminates cover decode starvation without flooding weak CPUs
+            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(adaptive.coilFetcherParallelism))
+            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(adaptive.coilDecoderParallelism))
         }
             .build()
     }

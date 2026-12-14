@@ -160,13 +160,23 @@ data object BrowseTab : Tab {
 
         val homeBottomBarScroll = eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection.current
         val nestedScrollConnection = remember(homeBottomBarScroll) {
+            var scrollAccum = 0f
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val delta = available.y
-                    if (delta < -6f) {
-                        isTopContentVisible = false
-                    } else if (delta > 6f) {
-                        isTopContentVisible = true
+                    if (delta != 0f) {
+                        scrollAccum = if ((scrollAccum > 0f && delta < 0f) || (scrollAccum < 0f && delta > 0f)) {
+                            delta
+                        } else {
+                            scrollAccum + delta
+                        }
+                        if (scrollAccum <= -48f) {
+                            if (isTopContentVisible) isTopContentVisible = false
+                            scrollAccum = 0f
+                        } else if (scrollAccum >= 48f) {
+                            if (!isTopContentVisible) isTopContentVisible = true
+                            scrollAccum = 0f
+                        }
                     }
                     homeBottomBarScroll?.onPreScroll(available, source)
                     return Offset.Zero

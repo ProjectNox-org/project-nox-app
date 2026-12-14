@@ -17,16 +17,37 @@ enum class BackgroundAnimationMode {
     FULL,
 }
 
+enum class HardwareTier {
+    ENTRY,
+    MID,
+    HIGH,
+}
+
+data class HardwareAdaptiveProfile(
+    val tier: HardwareTier,
+    val memoryCachePercent: Double,
+    val diskCacheBytes: Long,
+    val coilFetcherParallelism: Int,
+    val coilDecoderParallelism: Int,
+    val allowCoverCrossfade: Boolean,
+    val readerPrefetchPages: Int,
+    val ocrMaxConcurrency: Int,
+)
+
 object DevicePerformanceTier {
     private const val ULTRA_LOW_RAM_THRESHOLD_BYTES = 2_048L * 1024L * 1024L // 2 GB
+    private const val ENTRY_RAM_THRESHOLD_BYTES = 3_072L * 1024L * 1024L // 3 GB
+    private const val MID_RAM_THRESHOLD_BYTES = 6_144L * 1024L * 1024L // 6 GB
 
     @Volatile
     private var cachedIsEntryLevel: Boolean? = null
 
-    fun isEntryLevelDevice(context: Context): Boolean {
-        cachedIsEntryLevel?.let { return it }
+    @Volatile
+    private var cachedTotalRamBytes: Long? = null
+
+    fun totalRamBytes(context: Context): Long {
+        cachedTotalRamBytes?.let { return it }
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val isLowRam = activityManager?.isLowRamDevice == true
         val memInfo = ActivityManager.MemoryInfo()
         val totalMem = if (activityManager != null) {
             runCatching {
@@ -36,9 +57,100 @@ object DevicePerformanceTier {
         } else {
             0L
         }
+        if (totalMem > 0L) cachedTotalRamBytes = totalMem
+        return totalMem
+    }
+
+    fun isEntryLevelDevice(context: Context): Boolean {
+        cachedIsEntryLevel?.let { return it }
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = activityManager?.isLowRamDevice == true
+        val totalMem = totalRamBytes(context)
         val result = isLowRam || (totalMem in 1L..ULTRA_LOW_RAM_THRESHOLD_BYTES)
         cachedIsEntryLevel = result
         return result
+    }
+
+    fun resolveHardwareTier(totalRamBytes: Long, isLowRamDevice: Boolean): HardwareTier = when {
+        isLowRamDevice || (totalRamBytes in 1L..ENTRY_RAM_THRESHOLD_BYTES) -> HardwareTier.ENTRY
+        totalRamBytes in (ENTRY_RAM_THRESHOLD_BYTES + 1L)..MID_RAM_THRESHOLD_BYTES -> HardwareTier.MID
+        else -> HardwareTier.HIGH
+    }
+
+    fun resolveAdaptiveProfile(
+        context: Context,
+        profile: PerformanceProfile,
+        customReducedCache: Boolean,
+        customLowConcurrency: Boolean,
+        animationsEnabled: Boolean = true,
+    ): HardwareAdaptiveProfile {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        return resolveAdaptiveProfile(
+            totalRamBytes = totalRamBytes(context),
+            cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+            isLowRamDevice = am?.isLowRamDevice == true,
+            profile = profile,
+            customReducedCache = customReducedCache,
+            customLowConcurrency = customLowConcurrency,
+            animationsEnabled = animationsEnabled,
+        )
+    }
+
+    fun resolveAdaptiveProfile(
+        totalRamBytes: Long,
+        cpuCores: Int,
+        isLowRamDevice: Boolean,
+        profile: PerformanceProfile,
+        customReducedCache: Boolean,
+        customLowConcurrency: Boolean,
+        animationsEnabled: Boolean = true,
+    ): HardwareAdaptiveProfile {
+        val hwTier = resolveHardwareTier(totalRamBytes, isLowRamDevice)
+        val effectiveTier = when (profile) {
+            PerformanceProfile.MAX_PERFORMANCE -> HardwareTier.ENTRY
+            PerformanceProfile.VISUAL_QUALITY -> HardwareTier.HIGH
+            PerformanceProfile.BALANCED -> if (hwTier == HardwareTier.ENTRY) HardwareTier.ENTRY else HardwareTier.MID
+            PerformanceProfile.CUSTOM -> when {
+                customReducedCache && customLowConcurrency -> HardwareTier.ENTRY
+                customReducedCache || customLowConcurrency -> HardwareTier.MID
+                else -> hwTier
+            }
+            PerformanceProfile.AUTO -> hwTier
+        }
+        val cores = cpuCores.coerceAtLeast(2)
+        return when (effectiveTier) {
+            HardwareTier.ENTRY -> HardwareAdaptiveProfile(
+                tier = HardwareTier.ENTRY,
+                memoryCachePercent = 0.16,
+                diskCacheBytes = 128L * 1024 * 1024,
+                coilFetcherParallelism = 3,
+                // Never starve cover grid decoding down to 1 thread
+                coilDecoderParallelism = 2,
+                allowCoverCrossfade = false,
+                readerPrefetchPages = 2,
+                ocrMaxConcurrency = 1,
+            )
+            HardwareTier.MID -> HardwareAdaptiveProfile(
+                tier = HardwareTier.MID,
+                memoryCachePercent = 0.22,
+                diskCacheBytes = 256L * 1024 * 1024,
+                coilFetcherParallelism = 4,
+                coilDecoderParallelism = (cores / 2).coerceIn(2, 3),
+                allowCoverCrossfade = false,
+                readerPrefetchPages = 4,
+                ocrMaxConcurrency = 2,
+            )
+            HardwareTier.HIGH -> HardwareAdaptiveProfile(
+                tier = HardwareTier.HIGH,
+                memoryCachePercent = 0.28,
+                diskCacheBytes = 320L * 1024 * 1024,
+                coilFetcherParallelism = 6,
+                coilDecoderParallelism = (cores / 2).coerceIn(2, 4),
+                allowCoverCrossfade = animationsEnabled && profile == PerformanceProfile.VISUAL_QUALITY,
+                readerPrefetchPages = 6,
+                ocrMaxConcurrency = (cores / 2).coerceIn(2, 3),
+            )
+        }
     }
 
     fun resolveAnimationMode(

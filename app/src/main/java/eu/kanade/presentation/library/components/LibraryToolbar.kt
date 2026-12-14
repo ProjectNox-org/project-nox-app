@@ -1,11 +1,5 @@
 package eu.kanade.presentation.library.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +45,6 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.components.SearchToolbar
-import eu.kanade.presentation.components.TopMediaSelector
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
@@ -212,16 +205,6 @@ private fun LibraryRegularToolbar(
                         NoxProfileAvatarButton()
                     },
                     scrollBehavior = scrollBehavior,
-                )
-            }
-            AnimatedVisibility(
-                visible = searchQuery == null && isMediaSelectorVisible,
-                enter = expandVertically(animationSpec = tween(200)) + fadeIn(animationSpec = tween(150)),
-                exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(150)),
-            ) {
-                TopMediaSelector(
-                    selectedMedia = selectedMedia,
-                    onSelectMedia = onSelectMedia,
                 )
             }
         }

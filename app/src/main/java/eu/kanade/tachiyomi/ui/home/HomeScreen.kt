@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -207,22 +208,21 @@ object HomeScreen : Screen() {
                     animationsOverride = if (navigator.lastItem != HomeScreen) false else null,
                 ) {
                     val tabletUi = isTabletUi()
-                    val globalProgress by GlobalProgressBus.state.collectAsState()
                     val scrollTracker = remember { HomeChromeLayout.HomeBottomBarScrollTracker() }
-                    var scrollBottomNavVisible by remember { mutableStateOf(true) }
-                    val forceShowBottomNav by produceState(initialValue = true) {
+                    val scrollBottomNavVisibleState = remember { mutableStateOf(true) }
+                    val forceShowBottomNavState = produceState(initialValue = true) {
                         showBottomNavEvent.receiveAsFlow().collectLatest { value = it }
                     }
                     LaunchedEffect(tabNavigator.current) {
                         scrollTracker.reset()
-                        scrollBottomNavVisible = true
+                        scrollBottomNavVisibleState.value = true
                     }
                     val homeScrollConnection = remember(scrollTracker) {
                         object : NestedScrollConnection {
                             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                                 val nextVisible = scrollTracker.onPreScroll(available.y)
-                                if (nextVisible != scrollBottomNavVisible) {
-                                    scrollBottomNavVisible = nextVisible
+                                if (nextVisible != scrollBottomNavVisibleState.value) {
+                                    scrollBottomNavVisibleState.value = nextVisible
                                 }
                                 return Offset.Zero
                             }
@@ -233,8 +233,8 @@ object HomeScreen : Screen() {
                                 source: NestedScrollSource,
                             ): Offset {
                                 val nextVisible = scrollTracker.onPostScroll(consumed.y, available.y)
-                                if (nextVisible != scrollBottomNavVisible) {
-                                    scrollBottomNavVisible = nextVisible
+                                if (nextVisible != scrollBottomNavVisibleState.value) {
+                                    scrollBottomNavVisibleState.value = nextVisible
                                 }
                                 return Offset.Zero
                             }
@@ -247,7 +247,6 @@ object HomeScreen : Screen() {
                         isTablet = tabletUi,
                         navBarBottomInset = navBarBottomInset,
                     )
-                    val effectiveBottomNavVisible = scrollBottomNavVisible && forceShowBottomNav
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         Scaffold(
@@ -263,6 +262,7 @@ object HomeScreen : Screen() {
                             },
                             bottomBar = {
                                 if (tabletUi) {
+                                    val globalProgress by GlobalProgressBus.state.collectAsState()
                                     globalProgress?.let { progress ->
                                         Box(
                                             modifier = Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets),
@@ -313,45 +313,13 @@ object HomeScreen : Screen() {
                         }
 
                         if (!tabletUi) {
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth(),
-                            ) {
-                                globalProgress?.let { progress ->
-                                    Box(
-                                        modifier = if (!effectiveBottomNavVisible) {
-                                            Modifier.windowInsetsPadding(
-                                                WindowInsets.navigationBars.only(
-                                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
-                                                ),
-                                            )
-                                        } else {
-                                            Modifier.windowInsetsPadding(
-                                                WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal),
-                                            )
-                                        },
-                                    ) {
-                                        GlobalProgressBanner(state = progress)
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = effectiveBottomNavVisible,
-                                    enter = slideInVertically(
-                                        animationSpec = tween(durationMillis = 220),
-                                        initialOffsetY = { it },
-                                    ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-                                    exit = slideOutVertically(
-                                        animationSpec = tween(durationMillis = 200),
-                                        targetOffsetY = { it },
-                                    ) + fadeOut(animationSpec = tween(durationMillis = 150)),
-                                ) {
-                                    HomeBottomBar(
-                                        layoutStyle = layoutStyle,
-                                        tabs = activeTabs,
-                                    )
-                                }
-                            }
+                            HomeBottomBarOverlay(
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                                scrollBottomNavVisibleState = scrollBottomNavVisibleState,
+                                forceShowBottomNavState = forceShowBottomNavState,
+                                layoutStyle = layoutStyle,
+                                activeTabs = activeTabs,
+                            )
                         }
                     }
 
@@ -434,6 +402,55 @@ object HomeScreen : Screen() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun HomeBottomBarOverlay(
+        modifier: Modifier,
+        scrollBottomNavVisibleState: State<Boolean>,
+        forceShowBottomNavState: State<Boolean>,
+        layoutStyle: AppLayoutStyle,
+        activeTabs: List<eu.kanade.presentation.util.Tab>,
+    ) {
+        val globalProgress by GlobalProgressBus.state.collectAsState()
+        val effectiveBottomNavVisible = scrollBottomNavVisibleState.value && forceShowBottomNavState.value
+        Column(
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            globalProgress?.let { progress ->
+                Box(
+                    modifier = if (!effectiveBottomNavVisible) {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.navigationBars.only(
+                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                    } else {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal),
+                        )
+                    },
+                ) {
+                    GlobalProgressBanner(state = progress)
+                }
+            }
+            AnimatedVisibility(
+                visible = effectiveBottomNavVisible,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 220),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 200),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(durationMillis = 150)),
+            ) {
+                HomeBottomBar(
+                    layoutStyle = layoutStyle,
+                    tabs = activeTabs,
+                )
             }
         }
     }

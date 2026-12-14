@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import tachiyomi.domain.library.model.LibraryManga
-import tachiyomi.domain.manga.model.MangaCover as MangaCoverModel
 import tachiyomi.presentation.core.components.BadgeGroup
 import tachiyomi.presentation.core.components.FastScrollLazyVerticalGrid
 import tachiyomi.presentation.core.util.plus
@@ -74,13 +73,7 @@ internal fun LibraryYokaiGrid(
             YokaiGridItem(
                 isSelected = manga.id in selection,
                 title = manga.title,
-                coverData = MangaCoverModel(
-                    mangaId = manga.id,
-                    sourceId = manga.source,
-                    isMangaFavorite = manga.favorite,
-                    url = manga.thumbnailUrl,
-                    lastModified = manga.coverLastModified,
-                ),
+                coverData = libraryItem.coverData,
                 downloadCount = libraryItem.badges.downloadCount,
                 unreadCount = libraryItem.badges.unreadCount,
                 onLongClick = { onLongClick(libraryItem.libraryManga) },
@@ -98,7 +91,7 @@ internal fun LibraryYokaiGrid(
 @Composable
 private fun YokaiGridItem(
     title: String,
-    coverData: MangaCoverModel,
+    coverData: tachiyomi.domain.manga.model.MangaCover,
     downloadCount: Int,
     unreadCount: Long,
     isSelected: Boolean,

@@ -38,24 +38,63 @@ enum class MangaCover(val ratio: Float) {
         data: Any?,
         modifier: Modifier = Modifier,
         contentDescription: String = "",
-        shape: Shape = RoundedCornerShape(12.dp),
+        shape: Shape = CoverDefaultShape,
         onClick: (() -> Unit)? = null,
         onLongClick: (() -> Unit)? = null,
     ) {
         val context = LocalContext.current
         val isPanorama = this == Panorama
+        val isBook = this == Book
         var srcAspect by remember { mutableStateOf<Float?>(null) }
-        val model = if (isPanorama && data !is ImageRequest) {
-            remember(data) {
+        val model = when {
+            isPanorama && data !is ImageRequest -> remember(data, context) {
                 ImageRequest.Builder(context)
                     .data(data)
                     .scale(Scale.FIT)
                     .crossfade(false)
                     .build()
             }
-        } else {
-            data
+            isBook && data !is ImageRequest -> remember(data, context) {
+                ImageRequest.Builder(context)
+                    .data(data)
+                    .crossfade(false)
+                    .build()
+            }
+            else -> data
         }
+        val baseModifier = modifier
+            .aspectRatio(ratio)
+            .clip(shape)
+            .then(
+                if (isPanorama) {
+                    Modifier.drawWithContent {
+                        val aspect = srcAspect
+                        if (aspect != null && aspect > 0f && size.width > 0f && size.height > 0f) {
+                            val dstAspect = size.width / size.height
+                            val sx = if (aspect < dstAspect) dstAspect / aspect else 1f
+                            val sy = if (aspect > dstAspect) aspect / dstAspect else 1f
+                            scale(scaleX = sx, scaleY = sy, pivot = center) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            drawContent()
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
         AsyncImage(
             model = model,
             placeholder = CoverPlaceholderPainter,
@@ -72,43 +111,12 @@ enum class MangaCover(val ratio: Float) {
             } else {
                 null
             },
-            modifier = modifier
-                .aspectRatio(ratio)
-                .clip(shape)
-                .then(
-                    if (this == Panorama) {
-                        Modifier.drawWithContent {
-                            val aspect = srcAspect
-                            if (aspect != null && aspect > 0f && size.width > 0f && size.height > 0f) {
-                                val dstAspect = size.width / size.height
-                                val sx = if (aspect < dstAspect) dstAspect / aspect else 1f
-                                val sy = if (aspect > dstAspect) aspect / dstAspect else 1f
-                                scale(scaleX = sx, scaleY = sy, pivot = center) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            } else {
-                                drawContent()
-                            }
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
-                .then(
-                    if (onClick != null || onLongClick != null) {
-                        Modifier.combinedClickable(
-                            role = Role.Button,
-                            onClick = { onClick?.invoke() },
-                            onLongClick = onLongClick,
-                        )
-                    } else {
-                        Modifier
-                    },
-                ),
-            contentScale = if (this == Panorama) ContentScale.Fit else ContentScale.Crop,
+            modifier = baseModifier,
+            contentScale = if (isPanorama) ContentScale.Fit else ContentScale.Crop,
         )
     }
 }
 
+private val CoverDefaultShape = RoundedCornerShape(12.dp)
 private val CoverPlaceholderColor = Color(0x1F888888)
 private val CoverPlaceholderPainter = ColorPainter(CoverPlaceholderColor)

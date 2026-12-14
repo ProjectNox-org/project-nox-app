@@ -32,7 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -117,9 +116,12 @@ fun MangaCompactGridItem(
     }
 }
 
+private val CoverTextOverlayShape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+
 private val CoverTextOverlayGradient = Brush.verticalGradient(
     0f to Color.Transparent,
-    1f to Color(0xAA000000),
+    0.45f to Color(0x55000000),
+    1f to Color(0xCC000000),
 )
 
 /**
@@ -132,9 +134,9 @@ private fun BoxScope.CoverTextOverlay(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+            .clip(CoverTextOverlayShape)
             .background(CoverTextOverlayGradient)
-            .fillMaxHeight(0.33f)
+            .fillMaxHeight(0.36f)
             .fillMaxWidth()
             .align(Alignment.BottomCenter),
     )
@@ -149,10 +151,6 @@ private fun BoxScope.CoverTextOverlay(
             title = title,
             style = MaterialTheme.typography.titleSmall.copy(
                 color = Color.White,
-                shadow = Shadow(
-                    color = Color.Black,
-                    blurRadius = 4f,
-                ),
             ),
             minLines = 1,
         )

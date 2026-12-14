@@ -115,10 +115,10 @@ data object LibraryTab : Tab {
 
         val snackbarHostState = remember { SnackbarHostState() }
 
-        var isMediaSelectorVisible by rememberSaveable { mutableStateOf(true) }
+        val isMediaSelectorVisibleState = rememberSaveable { mutableStateOf(true) }
 
         LaunchedEffect(state.coercedActiveCategoryIndex) {
-            isMediaSelectorVisible = true
+            isMediaSelectorVisibleState.value = true
         }
 
         LaunchedEffect(selectedMedia) {
@@ -136,13 +136,23 @@ data object LibraryTab : Tab {
 
         val homeBottomBarScroll = eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection.current
         val nestedScrollConnection = remember(homeBottomBarScroll) {
+            var scrollAccum = 0f
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val delta = available.y
-                    if (delta < -6f) {
-                        isMediaSelectorVisible = false
-                    } else if (delta > 6f) {
-                        isMediaSelectorVisible = true
+                    if (delta != 0f) {
+                        scrollAccum = if ((scrollAccum > 0f && delta < 0f) || (scrollAccum < 0f && delta > 0f)) {
+                            delta
+                        } else {
+                            scrollAccum + delta
+                        }
+                        if (scrollAccum <= -48f) {
+                            if (isMediaSelectorVisibleState.value) isMediaSelectorVisibleState.value = false
+                            scrollAccum = 0f
+                        } else if (scrollAccum >= 48f) {
+                            if (!isMediaSelectorVisibleState.value) isMediaSelectorVisibleState.value = true
+                            scrollAccum = 0f
+                        }
                     }
                     homeBottomBarScroll?.onPreScroll(available, source)
                     return Offset.Zero
@@ -221,7 +231,7 @@ data object LibraryTab : Tab {
                     onSearchQueryChange = viewModel::search,
                     // For scroll overlay when no tab
                     scrollBehavior = scrollBehavior.takeIf { !state.showEffectiveCategoryTabs },
-                    isMediaSelectorVisible = isMediaSelectorVisible,
+                    isMediaSelectorVisible = true,
                 )
             },
             bottomBar = {
@@ -266,6 +276,9 @@ data object LibraryTab : Tab {
                         hasActiveFilters = state.hasActiveFilters,
                         hasCustomCategories = state.hasCustomCategories,
                         showPageTabs = state.hasCustomCategories && (state.showCategoryTabs || !state.searchQuery.isNullOrEmpty()),
+                        selectedMedia = selectedMedia,
+                        onSelectMedia = { uiPreferences.lastUsedLibraryMedia.set(it) },
+                        isMediaSelectorVisibleState = isMediaSelectorVisibleState,
                         onChangeCurrentPage = viewModel::updateActiveCategoryIndex,
                         onClickManga = { navigator.push(MangaScreen(it)) },
                         onContinueReadingClicked = { it: LibraryManga ->
