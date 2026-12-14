@@ -2413,4 +2413,18 @@
     <string name="tg_auth_disconnect_confirm_title">断开 Telegram 账号连接？</string>
     <string name="tg_auth_disconnect_confirm_body">断开连接将同时结束 Telegram Cloud 和 Telegram 扩展中的共享 TDLib 会话。Bot Token 上传功能将继续正常使用。</string>
     <string name="tg_auth_disconnect_confirm_action">断开连接</string>
+    <string name="tg_cloud_simple_setup_cta">设置 Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">管理藏书与话题</string>
+    <string name="tg_cloud_advanced_toggle_show">显示高级设置与诊断</string>
+    <string name="tg_cloud_advanced_toggle_hide">隐藏高级设置</string>
+    <string name="tg_cloud_pick_from_account">从我的账号选择群组</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot 负责自动上传；个人账号（可选）可直接选择群组并自动发现全部话题。</string>
+    <string name="tg_topic_full_title_dialog">完整话题名称</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">未发现重复项</string>
+    <string name="duplicates_empty_subtitle">漫画、动画和小说按媒体类型分开检测。</string>
+    <string name="duplicates_groups_summary">%1$d 个分组 · %2$d 条重复记录（按媒体分离）</string>
+    <string name="duplicates_merged_success">已合并分组“%1$s”。</string>
+    <string name="duplicates_merged_failed">无法合并：%1$s</string>
+    <string name="duplicates_removed_success">已从书架移除“%1$s”。</string>
 </resources>

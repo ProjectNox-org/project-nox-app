@@ -2406,4 +2406,18 @@
     <string name="tg_auth_disconnect_confirm_title">Telegram hesabının bağlantısı kesilsin mi?</string>
     <string name="tg_auth_disconnect_confirm_body">Bağlantıyı kesmek hem Telegram Cloud hem de Telegram Uzantısındaki paylaşılan TDLib oturumunu sonlandırır. Bot Token yüklemeleriniz normal şekilde çalışmaya devam eder.</string>
     <string name="tg_auth_disconnect_confirm_action">Bağlantıyı kes</string>
+    <string name="tg_cloud_simple_setup_cta">Telegram Cloud\'u Ayarla</string>
+    <string name="tg_cloud_open_collection_cta">Koleksiyon ve konuları yönet</string>
+    <string name="tg_cloud_advanced_toggle_show">Gelişmiş ayarları ve tanıları göster</string>
+    <string name="tg_cloud_advanced_toggle_hide">Gelişmiş ayarları gizle</string>
+    <string name="tg_cloud_pick_from_account">Hesabımdan grup seç</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot otomatik yükler; kişisel hesap (isteğe bağlı) grup seçer ve tüm konuları bulur.</string>
+    <string name="tg_topic_full_title_dialog">Tam konu adı</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">Yinelenen öğe bulunamadı</string>
+    <string name="duplicates_empty_subtitle">Manga, anime ve romanlar medya türüne göre ayrı değerlendirilir.</string>
+    <string name="duplicates_groups_summary">%1$d grup · %2$d yinelenen giriş (medya ayrı)</string>
+    <string name="duplicates_merged_success">\"%1$s\" grubu birleştirildi.</string>
+    <string name="duplicates_merged_failed">Birleştirilemedi: %1$s</string>
+    <string name="duplicates_removed_success">\"%1$s\" kitaplıktan kaldırıldı.</string>
 </resources>

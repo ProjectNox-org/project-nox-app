@@ -1,6 +1,8 @@
 package tachiyomi.domain.manga.interactor
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.service.MediaTypeResolver
 import tachiyomi.domain.manga.service.TitleNormalizer
@@ -31,9 +33,9 @@ class FindAllLibraryDuplicates(
     private val mediaTypeResolver: MediaTypeResolver,
 ) {
 
-    suspend fun await(): List<DuplicateLibraryGroup> {
+    suspend fun await(): List<DuplicateLibraryGroup> = withContext(Dispatchers.Default) {
         val library = getLibraryManga.await()
-        if (library.size < 2) return emptyList()
+        if (library.size < 2) return@withContext emptyList()
 
         val tracksByManga = runCatching { getTracksPerManga.subscribe().first() }
             .getOrDefault(emptyMap())
@@ -51,7 +53,7 @@ class FindAllLibraryDuplicates(
             groups += clusterBucket(mediaType, items, tracksByManga)
         }
 
-        return groups.sortedWith(
+        groups.sortedWith(
             compareBy<DuplicateLibraryGroup> { it.mediaType.ordinal }
                 .thenByDescending { it.entries.size }
                 .thenBy { it.displayTitle.lowercase() },

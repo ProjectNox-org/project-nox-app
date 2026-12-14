@@ -2358,7 +2358,7 @@
     <string name="nox_tut_tgc_step1_title">1. Create your Bot in seconds</string>
     <string name="nox_tut_tgc_step1_body">In the 2-step wizard, tap Open @BotFather, generate your bot with /newbot and paste the token. Nox verifies the @username automatically.</string>
     <string name="nox_tut_tgc_step2_title">2. Detect your group or forum</string>
-    <string name="nox_tut_tgc_step2_body">Add the bot as admin to your private group (can be a Forum with topics), send any message in it and tap Detect chats — forum groups automatically show discovered topics.</string>
+    <string name="nox_tut_tgc_step2_body">Add the bot as admin to your private group. If your Telegram account is connected, pick the group directly from your list — otherwise use Detect channel.</string>
     <string name="nox_tut_tgc_step3_title">Choose upload mode and topics</string>
     <string name="nox_tut_tgc_step3_body">Choose whether to upload Originals, Translated Only (already typeset .cbz) or Both, and organize forum topics by Work, by Media Type or Manually.</string>
     <string name="nox_tut_tgc_faq1_q">Do existing forum topics show up automatically?</string>
@@ -2371,7 +2371,7 @@
     <string name="nox_tut_tge_tip_title">Privacy &amp; Wi-Fi</string>
     <string name="nox_tut_tge_tip_body">Your TDLib session stays exclusively on your device. Use the Wi-Fi filter and automatic organization mode to avoid downloading large files over mobile data.</string>
     <string name="nox_tut_tge_step1_title">Open the Extension Manager</string>
-    <string name="nox_tut_tge_step1_body">Go to Open Telegram Extension Manager and add the @username, invite link, or ID of the desired channel/supergroup.</string>
+    <string name="nox_tut_tge_step1_body">Connect your Telegram account once (shared with Cloud), tap My chats to pick your channels directly, or paste an @username / t.me link.</string>
     <string name="nox_tut_tge_step2_title">Choose the organization mode</string>
     <string name="nox_tut_tge_step2_body">Automatic mode detects whether the channel publishes a single work, multiple works per message, or a dedicated forum topic per series.</string>
     <string name="nox_tut_tge_step3_title">Sync and read in Nox</string>
@@ -2573,4 +2573,18 @@
     <string name="tg_auth_disconnect_confirm_title">Disconnect Telegram account?</string>
     <string name="tg_auth_disconnect_confirm_body">Disconnecting ends the shared TDLib session across both Telegram Cloud and Telegram Extension. Your Bot Token uploads will continue working normally.</string>
     <string name="tg_auth_disconnect_confirm_action">Disconnect</string>
+    <string name="tg_cloud_simple_setup_cta">Set up Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">Manage collection &amp; topics</string>
+    <string name="tg_cloud_advanced_toggle_show">Show advanced settings &amp; diagnostics</string>
+    <string name="tg_cloud_advanced_toggle_hide">Hide advanced settings</string>
+    <string name="tg_cloud_pick_from_account">Choose group from my account</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot sends automatically; personal account (optional) picks groups and discovers all topics.</string>
+    <string name="tg_topic_full_title_dialog">Full topic name</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">No duplicates found</string>
+    <string name="duplicates_empty_subtitle">Manga, anime, and novels are evaluated separately by media type.</string>
+    <string name="duplicates_groups_summary">%1$d groups · %2$d duplicate entries (separated by media)</string>
+    <string name="duplicates_merged_success">Group \"%1$s\" merged.</string>
+    <string name="duplicates_merged_failed">Could not merge: %1$s</string>
+    <string name="duplicates_removed_success">\"%1$s\" removed from library.</string>
 </resources>

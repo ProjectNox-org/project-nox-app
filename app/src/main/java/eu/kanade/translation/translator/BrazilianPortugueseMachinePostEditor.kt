@@ -32,8 +32,34 @@ internal fun postEditMachineTranslation(
     }
     edited = ellipsisNormRegex.replace(edited, "...")
     edited = questionBangRegex.replace(edited, "?!")
+    edited = gluedBracketTagRegex.replace(edited, "$1 [$2")
     edited = spacedPunctuationRegex.replace(edited, "$1")
     edited = multiSpaceRegex.replace(edited, " ").trim()
+    return edited
+}
+
+internal fun postEditNovelTranslation(
+    sourceText: String,
+    translatedText: String,
+    targetLanguageCode: String,
+): String {
+    if (!targetLanguageCode.startsWith("pt", ignoreCase = true)) return translatedText
+    val trimmed = translatedText.trim()
+    if (trimmed.isEmpty()) return trimmed
+
+    val hasHtml = trimmed.contains('<') && trimmed.contains('>')
+    var edited = postEditMachineTranslation(
+        sourceText = sourceText,
+        translatedText = trimmed,
+        targetLanguage = TextTranslatorLanguage.PORTUGUESE,
+    )
+    edited = novelLiteraryCalques.fold(edited) { acc, (regex, ptBrFn) ->
+        regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
+    }
+    // Preserve clean spacing after leading dialogue em-dash ("—Disse" -> "— Disse") without corrupting HTML attributes
+    if (!hasHtml) {
+        edited = leadingDialogueDashRegex.replace(edited, "— ")
+    }
     return edited
 }
 
@@ -99,7 +125,19 @@ private val ptBrDialogueCalques: List<Pair<Regex, (MatchResult) -> String>> = li
     Regex("""(?<!\p{L})leve\s+com\s+calma(?!\p{L})""", RegexOption.IGNORE_CASE) to { "vai com calma" },
     Regex("""(?<!\p{L})fazer\s+um\s+sentido(?!\p{L})""", RegexOption.IGNORE_CASE) to { "fazer sentido" },
     Regex("""(?<!\p{L})me\s+escute\s+aqui(?!\p{L})""", RegexOption.IGNORE_CASE) to { "olha só" },
+    Regex("""(?<!\p{L})dar\s+um\s+olhar(?!\p{L})""", RegexOption.IGNORE_CASE) to { "dar uma olhada" },
+    Regex("""(?<!\p{L})tomar\s+um\s+assento(?!\p{L})""", RegexOption.IGNORE_CASE) to { "sentar-se" },
+    Regex("""(?<!\p{L})quebr(?:e|ar)\s+uma\s+perna(?!\p{L})""", RegexOption.IGNORE_CASE) to { "boa sorte" },
 )
+
+private val novelLiteraryCalques: List<Pair<Regex, (MatchResult) -> String>> = listOf(
+    Regex("""(?<!\p{L})fazer\s+o\s+seu\s+melhor(?!\p{L})""", RegexOption.IGNORE_CASE) to { "dar o seu melhor" },
+    Regex("""(?<!\p{L})fazer\s+o\s+meu\s+melhor(?!\p{L})""", RegexOption.IGNORE_CASE) to { "dar o meu melhor" },
+    Regex("""(?<!\p{L})ter\s+uma\s+palavra\s+com(?!\p{L})""", RegexOption.IGNORE_CASE) to { "conversar com" },
+    Regex("""(?<!\p{L})pegou\s+f[oô]lego(?!\p{L})""", RegexOption.IGNORE_CASE) to { "tomou fôlego" },
+)
+
+private val leadingDialogueDashRegex = Regex("""^—\s*(?=[^\s])""")
 
 private val fullwidthPunctReplacements = listOf(
     Regex("""！？|？！""") to "?!",
@@ -114,6 +152,7 @@ private val fullwidthPunctReplacements = listOf(
     Regex("""[—–]{2,}""") to " — ",
 )
 private val spacedPunctuationRegex = Regex("""\s+([!?.,;:]|\.{3})""")
+private val gluedBracketTagRegex = Regex("""(\p{L})\[(\p{L})""")
 private val questionBangRegex = Regex("""\?\s*!""")
 private val ellipsisNormRegex = Regex("""…|\.\s+\.\s+\.""")
 private val multiSpaceRegex = Regex("""\s{2,}""")

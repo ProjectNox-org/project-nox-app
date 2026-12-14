@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
@@ -164,6 +165,7 @@ class TelegramExtensionScreen : Screen() {
         var joinedChats by remember { mutableStateOf<List<TelegramAccountChat>>(emptyList()) }
         var topicPickerChannel by remember { mutableStateOf<TelegramChannelSource?>(null) }
         var topicPickerLoading by remember { mutableStateOf(false) }
+        var fullExtTopicTitle by remember { mutableStateOf<String?>(null) }
         var expandedChannelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
         var editingWork by remember { mutableStateOf<TelegramWorkEntry?>(null) }
         var editingDocTarget by remember { mutableStateOf<Pair<String, TelegramChannelDoc>?>(null) }
@@ -1036,7 +1038,23 @@ class TelegramExtensionScreen : Screen() {
                                                     selectedTopicIds = if (chk) selectedTopicIds + t.forumTopicId else selectedTopicIds - t.forumTopicId
                                                 },
                                             )
-                                            Text(t.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = t.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = { fullExtTopicTitle = "#${t.forumTopicId} • ${t.title}" },
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Info,
+                                                    contentDescription = stringResource(MR.strings.tg_topic_full_title_dialog),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                         }
                                     }
                             }
@@ -1168,7 +1186,23 @@ class TelegramExtensionScreen : Screen() {
                                                     selectedIds = if (chk) selectedIds + t.forumTopicId else selectedIds - t.forumTopicId
                                                 },
                                             )
-                                            Text(t.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = t.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = { fullExtTopicTitle = "#${t.forumTopicId} • ${t.title}" },
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Info,
+                                                    contentDescription = stringResource(MR.strings.tg_topic_full_title_dialog),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                         }
                                     }
                             }
@@ -1192,6 +1226,19 @@ class TelegramExtensionScreen : Screen() {
                 dismissButton = {
                     TextButton(onClick = { topicPickerChannel = null }) {
                         Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
+
+        if (fullExtTopicTitle != null) {
+            AlertDialog(
+                onDismissRequest = { fullExtTopicTitle = null },
+                title = { Text(stringResource(MR.strings.tg_topic_full_title_dialog)) },
+                text = { Text(fullExtTopicTitle!!) },
+                confirmButton = {
+                    TextButton(onClick = { fullExtTopicTitle = null }) {
+                        Text(stringResource(MR.strings.action_close))
                     }
                 },
             )

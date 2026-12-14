@@ -2410,4 +2410,18 @@
     <string name="tg_auth_disconnect_confirm_title">Odłączyć konto Telegram?</string>
     <string name="tg_auth_disconnect_confirm_body">Rozłączenie zakończy wspólną sesję TDLib zarówno w Telegram Cloud, jak i w rozszerzeniu Telegram. Wysyłanie za pomocą Bot Token będzie nadal działać normalnie.</string>
     <string name="tg_auth_disconnect_confirm_action">Odłącz</string>
+    <string name="tg_cloud_simple_setup_cta">Skonfiguruj Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">Zarządzaj kolekcją i tematami</string>
+    <string name="tg_cloud_advanced_toggle_show">Pokaż ustawienia zaawansowane i diagnostykę</string>
+    <string name="tg_cloud_advanced_toggle_hide">Ukryj ustawienia zaawansowane</string>
+    <string name="tg_cloud_pick_from_account">Wybierz grupę z mojego konta</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot wysyła automatycznie; konto osobiste (opcjonalne) wybiera grupy i wykrywa wszystkie tematy.</string>
+    <string name="tg_topic_full_title_dialog">Pełna nazwa tematu</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">Nie znaleziono duplikatów</string>
+    <string name="duplicates_empty_subtitle">Mangi, anime i powieści są oceniane oddzielnie według typu mediów.</string>
+    <string name="duplicates_groups_summary">%1$d grup · %2$d duplikatów (oddzielne media)</string>
+    <string name="duplicates_merged_success">Połączono grupę „%1$s”.</string>
+    <string name="duplicates_merged_failed">Nie udało się połączyć: %1$s</string>
+    <string name="duplicates_removed_success">Usunięto „%1$s” z biblioteki.</string>
 </resources>

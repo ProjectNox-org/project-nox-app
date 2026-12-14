@@ -4,15 +4,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +66,7 @@ object SettingsTelegramCloudScreen : SearchableSettings {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         var showSharedAuthDialog by remember { mutableStateOf(false) }
+        var showAdvanced by rememberSaveable { mutableStateOf(false) }
         val namingModeRaw by preferences.cloudUploadNamingMode.prefCollectAsState()
         val namingTemplate by preferences.cloudUploadNamingTemplate.prefCollectAsState()
         val topicsRaw by preferences.cloudKnownTopicsJson.prefCollectAsState()
@@ -82,7 +89,7 @@ object SettingsTelegramCloudScreen : SearchableSettings {
             )
         }
 
-        return listOf(
+        val coreItems = listOf(
             Preference.PreferenceItem.CustomPreference(
                 title = stringResource(MR.strings.tg_cloud_wizard_title),
             ) {
@@ -91,39 +98,11 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                     onOpenTutorial = {
                         navigator.push(NoxExclusiveTutorialScreen(NoxExclusiveTutorialTopic.TELEGRAM_CLOUD))
                     },
-                )
-            },
-            Preference.PreferenceItem.CustomPreference(
-                title = stringResource(MR.strings.tg_auth_title),
-            ) {
-                TelegramSharedAccountCard(
-                    manager = extManager,
-                    contextMode = TelegramAuthUiContext.CLOUD,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    onOpenAuthDialog = { showSharedAuthDialog = true },
-                    onAuthenticated = {
-                        val configuredChat = preferences.chatId.get().trim()
-                        if (configuredChat.isNotBlank()) {
-                            scope.launch {
-                                cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
-                            }
-                        }
+                    onOpenManager = {
+                        navigator.push(TelegramCloudManagerScreen())
                     },
+                    showTechnicalActions = showAdvanced,
                 )
-                if (showSharedAuthDialog) {
-                    TelegramSharedAuthDialog(
-                        manager = extManager,
-                        onDismiss = { showSharedAuthDialog = false },
-                        onAuthenticated = {
-                            val configuredChat = preferences.chatId.get().trim()
-                            if (configuredChat.isNotBlank()) {
-                                scope.launch {
-                                    cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
-                                }
-                            }
-                        },
-                    )
-                }
             },
             Preference.PreferenceItem.SwitchPreference(
                 preference = preferences.enableTelegramCloud,
@@ -166,13 +145,74 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                         append(" • ")
                         append(stringResource(MR.strings.tg_cloud_forum_topics_badge, topicCount))
                     }
-                    append(" • ")
-                    append(previewFilename)
                 },
                 onClick = {
                     navigator.push(TelegramCloudManagerScreen())
                 },
             ),
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_cloud_advanced_settings),
+            ) {
+                OutlinedButton(
+                    onClick = { showAdvanced = !showAdvanced },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            if (showAdvanced) {
+                                MR.strings.tg_cloud_advanced_toggle_hide
+                            } else {
+                                MR.strings.tg_cloud_advanced_toggle_show
+                            },
+                        ),
+                    )
+                }
+            },
+        )
+
+        if (!showAdvanced) return coreItems
+
+        return coreItems + listOf(
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_auth_title),
+            ) {
+                TelegramSharedAccountCard(
+                    manager = extManager,
+                    contextMode = TelegramAuthUiContext.CLOUD,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    onOpenAuthDialog = { showSharedAuthDialog = true },
+                    onAuthenticated = {
+                        val configuredChat = preferences.chatId.get().trim()
+                        if (configuredChat.isNotBlank()) {
+                            scope.launch {
+                                cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                            }
+                        }
+                    },
+                )
+                if (showSharedAuthDialog) {
+                    TelegramSharedAuthDialog(
+                        manager = extManager,
+                        onDismiss = { showSharedAuthDialog = false },
+                        onAuthenticated = {
+                            val configuredChat = preferences.chatId.get().trim()
+                            if (configuredChat.isNotBlank()) {
+                                scope.launch {
+                                    cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                                }
+                            }
+                        },
+                    )
+                }
+            },
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.tg_cloud_advanced_settings),
                 preferenceItems = persistentListOf(

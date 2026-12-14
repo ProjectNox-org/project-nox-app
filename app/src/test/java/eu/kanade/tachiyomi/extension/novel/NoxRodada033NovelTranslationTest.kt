@@ -325,4 +325,67 @@ class NoxRodada033NovelTranslationTest {
         assertTrue(NovelTranslatorEngineCatalog.offlineNmtViabilityStudy.any { it.architecture.contains("OPUS-MT") })
         assertTrue(NovelTranslatorEngineCatalog.offlineNmtViabilityStudy.any { it.architecture.contains("NLLB") })
     }
+
+    @Test
+    fun `contextual HTML planner preserves whole sentences across inline tags and multi-paragraph batches fallback cleanly`() = runBlocking {
+        val html = """
+            <p>She whispered, <em>"Never surrender,"</em> and <a href="#note1">vanished</a><sup>1</sup>.</p>
+            <p>"Wait for me!" he shouted into the fog.</p>
+            [[IMG:https://cdn.example/scene.jpg]]
+        """.trimIndent()
+        val seenInputs = mutableListOf<String>()
+        val outcome = NovelTranslator.executeDocumentTranslation(
+            rawText = html,
+            sourceLang = "en",
+            targetLang = "pt",
+            engine = TextTranslators.MEGA,
+            preserveHtml = true,
+            maxFragmentChars = 2_000,
+            concurrency = 1,
+        ) { chunk ->
+            seenInputs += chunk
+            // Verify batch receives both paragraphs together with NOXP0001SEP and inline sentinels inside single sentence
+            if (chunk.contains("NOXP0001SEP")) {
+                val parts = chunk.split(Regex("""\s*NOXP0001SEP\s*"""))
+                parts[0]
+                    .replace("She whispered,", "Ela sussurrou:")
+                    .replace("Never surrender,", "Nunca se renda,")
+                    .replace(" and ", " e ")
+                    .replace("vanished", "desapareceu") +
+                    "\nNOXP0001SEP\n" +
+                    parts[1].replace("\"Wait for me!\" he shouted into the fog.", "— Espere por mim! — gritou ele na neblina.")
+            } else {
+                chunk
+            }
+        }
+        assertTrue(outcome.complete)
+        assertTrue(seenInputs.any { it.contains("NOXP0001SEP") }, "Expected multi-paragraph contextual batch: $seenInputs")
+        assertTrue(outcome.text.contains("<em>“Nunca se renda,”</em>") || outcome.text.contains("<em>\"Nunca se renda,\"</em>"), outcome.text)
+        assertTrue(outcome.text.contains("""<a href="#note1">desapareceu</a><sup>1</sup>"""), outcome.text)
+        assertTrue(outcome.text.contains("[[IMG:https://cdn.example/scene.jpg]]"), outcome.text)
+
+        // Fallback safety check when provider strips batch separator
+        val fallbackHtml = "<p>Alpha paragraph one.</p><p>Beta paragraph two.</p>"
+        val calls = mutableListOf<String>()
+        val fallbackOutcome = NovelTranslator.executeDocumentTranslation(
+            rawText = fallbackHtml,
+            sourceLang = "en",
+            targetLang = "pt",
+            engine = TextTranslators.MEGA,
+            preserveHtml = true,
+            maxFragmentChars = 2_000,
+            concurrency = 1,
+        ) { chunk ->
+            calls += chunk
+            if (chunk.contains("NOXP0001SEP")) {
+                "BROKEN ANCHOR RESPONSE"
+            } else {
+                chunk.replace("Alpha paragraph one.", "Parágrafo alfa um.")
+                    .replace("Beta paragraph two.", "Parágrafo beta dois.")
+            }
+        }
+        assertTrue(fallbackOutcome.complete)
+        assertTrue(fallbackOutcome.text.contains("Parágrafo alfa um.") && fallbackOutcome.text.contains("Parágrafo beta dois."), fallbackOutcome.text)
+        assertEquals(3, calls.size, "Expected 1 failed batch + 2 safe individual paragraph fallbacks: $calls")
+    }
 }

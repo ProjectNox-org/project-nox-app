@@ -284,6 +284,110 @@ class SavedFilterAndFeedIntegrationTest {
         assertEquals(1, capturedSelectState)
         assertTrue(capturedCheckState)
     }
+
+    @Test
+    fun `FeedViewModel retries lazy getFilterList until real filters populate`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Default)
+        val store = InMemoryPreferenceStore()
+        val savedPrefs = SavedSearchPreferences(store)
+        val feedPrefs = FeedPreferences(store)
+
+        var filterCalls = 0
+        var capturedSelectState = -1
+
+        val lazyAnimeSource = object : AnimeCatalogueSource {
+            override val id = 778L
+            override val name = "LazyAnimeBR"
+            override val lang = "pt-BR"
+            override val supportsLatest = true
+
+            override fun getFilterList(): AnimeFilterList {
+                filterCalls++
+                return if (filterCalls <= 2) {
+                    AnimeFilterList(
+                        listOf(
+                            object : AnimeFilter.Header("Aperte 'Redefinir' para tentar mostrar os filtros") {},
+                        ),
+                    )
+                } else {
+                    AnimeFilterList(
+                        listOf(
+                            FakeAnimeSelect("Áudio", arrayOf("Todos", "Dublado", "Legendado"), state = 0),
+                        ),
+                    )
+                }
+            }
+
+            override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
+                capturedSelectState = (filters[0] as AnimeFilter.Select<*>).state
+                val anime = SAnime.create().apply {
+                    url = "/anime/solo-dub"
+                    title = "Solo Leveling (Dublado)"
+                }
+                return AnimesPage(listOf(anime), false)
+            }
+
+            override suspend fun getPopularAnime(page: Int) = AnimesPage(emptyList(), false)
+            override suspend fun getLatestUpdates(page: Int) = AnimesPage(emptyList(), false)
+            override fun fetchPopularAnime(page: Int): rx.Observable<AnimesPage> = rx.Observable.empty()
+            override fun fetchSearchAnime(page: Int, query: String, filters: AnimeFilterList): rx.Observable<AnimesPage> =
+                rx.Observable.empty()
+            override fun fetchLatestUpdates(page: Int): rx.Observable<AnimesPage> = rx.Observable.empty()
+            override suspend fun getAnimeDetails(anime: SAnime) = anime
+            override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> = emptyList()
+        }
+
+        val fullTemplate = AnimeFilterList(
+            listOf(FakeAnimeSelect("Áudio", arrayOf("Todos", "Dublado", "Legendado"), state = 1)),
+        )
+        val saved = savedPrefs.add(
+            sourceId = 778L,
+            name = "Anime Dublado",
+            query = "",
+            filtersJson = SourceFilterSerializer.serialize(fullTemplate),
+        )
+        feedPrefs.add(
+            FeedSection(
+                id = "sec-lazy-anime",
+                sourceId = 778L,
+                sourceName = "LazyAnimeBR",
+                media = "Anime",
+                kind = FeedSectionKind.SAVED_SEARCH,
+                query = "",
+                savedSearchId = saved.id,
+                savedSearchName = saved.name,
+                filtersJson = saved.filtersJson,
+            ),
+        )
+
+        val vm = FeedViewModel(
+            getEnabledSources = mockk { every { subscribe() } returns flowOf(emptyList()) },
+            getLibraryManga = mockk { coEvery { await() } returns emptyList() },
+            getEnabledAnimeSources = mockk { every { subscribe() } returns flowOf(emptyList()) },
+            getEnabledNovelSources = mockk { every { subscribe() } returns flowOf(emptyList()) },
+            novelExtensionManager = mockk { every { installedExtensions } returns MutableStateFlow(emptyList()) },
+            sourceManager = mockk { every { get(778L) } returns lazyAnimeSource },
+            networkToLocalManga = mockk {
+                coEvery { this@mockk.invoke(ofType<List<Manga>>()) } answers {
+                    firstArg<List<Manga>>().mapIndexed { idx, m -> m.copy(id = idx + 1L) }
+                }
+            },
+            feedPreferences = feedPrefs,
+            ioDispatcher = Dispatchers.Default,
+            sourceTimeoutMs = 5_000L,
+            batchTimeoutMs = 6_000L,
+            savedSearchPreferences = savedPrefs,
+        )
+
+        vm.load("Anime")
+        val state = withTimeout(6_000L) {
+            vm.state.first { it is FeedViewModel.State.Success && !it.isRefreshing } as FeedViewModel.State.Success
+        }
+
+        assertFalse(state.rows.isEmpty())
+        assertEquals("Solo Leveling (Dublado)", state.rows.single().entries.single().title)
+        assertEquals(1, capturedSelectState)
+    }
 }
 
 private class PersistentInMemoryStore : tachiyomi.core.common.preference.PreferenceStore {

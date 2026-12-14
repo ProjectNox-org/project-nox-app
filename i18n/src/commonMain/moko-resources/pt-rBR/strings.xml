@@ -2212,7 +2212,7 @@
     <string name="nox_tut_tgc_step1_title">1. Crie seu Bot em segundos</string>
     <string name="nox_tut_tgc_step1_body">No assistente de 2 passos, toque em Abrir @BotFather, gere seu bot com /newbot e cole o token. O Nox valida o @usuário automaticamente.</string>
     <string name="nox_tut_tgc_step2_title">2. Detecte seu grupo ou fórum</string>
-    <string name="nox_tut_tgc_step2_body">Adicione o bot como administrador do seu grupo privado (pode ser um Fórum com tópicos), envie qualquer mensagem nele e toque em Detectar chats — grupos de fórum exibem automaticamente os tópicos encontrados.</string>
+    <string name="nox_tut_tgc_step2_body">Adicione o bot como administrador no seu grupo privado. Com a conta pessoal conectada, basta escolher o grupo na lista — sem precisar copiar ID.</string>
     <string name="nox_tut_tgc_step3_title">Escolha o modo de envio e tópicos</string>
     <string name="nox_tut_tgc_step3_body">Defina se deseja enviar capítulos Originais, Somente Traduzidos (já diagramados em .cbz) ou Ambos, e escolha organizar tópicos do fórum por Obra, por Tipo de Mídia ou Manualmente.</string>
     <string name="nox_tut_tgc_faq1_q">Meus tópicos antigos no fórum aparecem automaticamente?</string>
@@ -2225,7 +2225,7 @@
     <string name="nox_tut_tge_tip_title">Privacidade e Wi-Fi</string>
     <string name="nox_tut_tge_tip_body">Sua sessão TDLib permanece exclusivamente no seu aparelho. Use o filtro Wi-Fi e o modo de organização automático para evitar baixar arquivos grandes em dados móveis.</string>
     <string name="nox_tut_tge_step1_title">Abra o Gerenciador da Extensão</string>
-    <string name="nox_tut_tge_step1_body">Entre em Abrir Gerenciador da Extensão Telegram e adicione o @username, link de convite ou ID do canal/supergrupo desejado.</string>
+    <string name="nox_tut_tge_step1_body">Conecte sua conta do Telegram uma vez (compartilhada com a Nuvem), toque em Meus chats para escolher seus canais na lista ou cole um link/@canal.</string>
     <string name="nox_tut_tge_step2_title">Escolha a organização</string>
     <string name="nox_tut_tge_step2_body">O modo Automático detecta se o canal publica uma única obra, várias obras por mensagem ou um tópico de fórum dedicado por série.</string>
     <string name="nox_tut_tge_step3_title">Sincronize e leia no Nox</string>
@@ -2427,4 +2427,18 @@
     <string name="tg_auth_disconnect_confirm_title">Desconectar conta do Telegram?</string>
     <string name="tg_auth_disconnect_confirm_body">Desconectar encerrará a sessão TDLib compartilhada tanto no Telegram Cloud quanto na Extensão do Telegram. Seus envios via Bot Token continuarão funcionando normalmente.</string>
     <string name="tg_auth_disconnect_confirm_action">Desconectar</string>
+    <string name="tg_cloud_simple_setup_cta">Configurar Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">Gerenciar acervo e tópicos</string>
+    <string name="tg_cloud_advanced_toggle_show">Mostrar configurações avançadas e diagnóstico</string>
+    <string name="tg_cloud_advanced_toggle_hide">Ocultar configurações avançadas</string>
+    <string name="tg_cloud_pick_from_account">Escolher grupo da minha conta</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot faz envios automáticos; conta pessoal (opcional) escolhe grupos e lista todos os tópicos.</string>
+    <string name="tg_topic_full_title_dialog">Nome completo do tópico</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">Nenhuma duplicata encontrada</string>
+    <string name="duplicates_empty_subtitle">Mangás, animes e novels são avaliados separadamente por tipo de mídia.</string>
+    <string name="duplicates_groups_summary">%1$d grupos · %2$d entradas duplicadas (mídias separadas)</string>
+    <string name="duplicates_merged_success">Grupo \"%1$s\" mesclado.</string>
+    <string name="duplicates_merged_failed">Não foi possível mesclar: %1$s</string>
+    <string name="duplicates_removed_success">\"%1$s\" removido da biblioteca.</string>
 </resources>

@@ -2400,4 +2400,18 @@
     <string name="tg_auth_disconnect_confirm_title">قطع اتصال حساب تيليجرام؟</string>
     <string name="tg_auth_disconnect_confirm_body">سيؤدي قطع الاتصال إلى إنهاء جلسة TDLib المشتركة في كل من Telegram Cloud وإضافة تيليجرام. ستستمر عمليات الرفع عبر Bot Token بشكل طبيعي.</string>
     <string name="tg_auth_disconnect_confirm_action">قطع الاتصال</string>
+    <string name="tg_cloud_simple_setup_cta">إعداد Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">إدارة المجموعة والمواضيع</string>
+    <string name="tg_cloud_advanced_toggle_show">إظهار الإعدادات المتقدمة والتشخيص</string>
+    <string name="tg_cloud_advanced_toggle_hide">إخفاء الإعدادات المتقدمة</string>
+    <string name="tg_cloud_pick_from_account">اختر مجموعة من حسابي</string>
+    <string name="tg_cloud_bot_vs_account_hint">يرفع البوت تلقائياً؛ الحساب الشخصي (اختياري) يختار المجموعات ويكتشف كل المواضيع.</string>
+    <string name="tg_topic_full_title_dialog">الاسم الكامل للموضوع</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">لم يتم العثور على تكرارات</string>
+    <string name="duplicates_empty_subtitle">يتم تقييم المانجا والأنمي والروايات بشكل منفصل حسب نوع الوسائط.</string>
+    <string name="duplicates_groups_summary">%1$d مجموعات · %2$d إدخالات مكررة (الوسائط منفصلة)</string>
+    <string name="duplicates_merged_success">تم دمج المجموعة \"%1$s\".</string>
+    <string name="duplicates_merged_failed">تعذر الدمج: %1$s</string>
+    <string name="duplicates_removed_success">تمت إزالة \"%1$s\" من المكتبة.</string>
 </resources>

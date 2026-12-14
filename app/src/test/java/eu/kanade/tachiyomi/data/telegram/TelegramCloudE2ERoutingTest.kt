@@ -315,6 +315,226 @@ class TelegramCloudE2ERoutingTest {
         assertEquals("-1006064564688", fullPrivate?.chatIdHint)
         assertEquals(2L, fullPrivate?.topicId)
     }
+
+    @Test
+    fun `BOTH mode keeps separate Original and Traduzido index entries, syncs DownloadCache, and recovers deferred upload across restart`(): Unit = runBlocking {
+        setupNetworkHelper()
+        val files = File(tempDir, "files_47").apply { mkdirs() }
+        val cache = File(tempDir, "cache_47").apply { mkdirs() }
+        val prefsMap = ConcurrentHashMap<String, String>()
+        val mockSharedPrefs = mockk<android.content.SharedPreferences>(relaxed = true)
+        val mockEditor = mockk<android.content.SharedPreferences.Editor>(relaxed = true)
+        every { mockSharedPrefs.getString(any(), any()) } answers { prefsMap[firstArg()] ?: secondArg() }
+        every { mockSharedPrefs.all } answers { prefsMap }
+        every { mockSharedPrefs.edit() } returns mockEditor
+        every { mockEditor.putString(any(), any()) } answers {
+            prefsMap[firstArg()] = secondArg()
+            mockEditor
+        }
+        every { mockEditor.remove(any()) } answers {
+            prefsMap.remove(firstArg<String>())
+            mockEditor
+        }
+        every { mockEditor.apply() } returns Unit
+
+        val mockNotifManager = mockk<android.app.NotificationManager>(relaxed = true)
+        val ctx = mockk<Context>(relaxed = true) {
+            every { filesDir } returns files
+            every { cacheDir } returns cache
+            every { getSharedPreferences("tg_deferred_post_translation", Context.MODE_PRIVATE) } returns mockSharedPrefs
+            every { getSystemService(Context.NOTIFICATION_SERVICE) } returns mockNotifManager
+        }
+
+        val httpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server = httpServer
+        val originalPayload = "ORIGINAL_CBZ_BYTES_V1".toByteArray()
+        val translatedPayload = "TRANSLATED_CBZ_BYTES_V1".toByteArray()
+        val digestOrig = MessageDigest.getInstance("SHA-256").digest(originalPayload).joinToString("") { "%02x".format(it) }
+        val digestTrans = MessageDigest.getInstance("SHA-256").digest(translatedPayload).joinToString("") { "%02x".format(it) }
+        httpServer.createContext("/") { ex ->
+            val p = ex.requestURI.path
+            when {
+                p.endsWith("/getFile") -> {
+                    val fid = ex.requestURI.rawQuery.orEmpty().substringAfter("file_id=").substringBefore("&")
+                    val pathName = if (fid == "fid_orig") "docs/orig.cbz" else "docs/trans.cbz"
+                    val sz = if (fid == "fid_orig") originalPayload.size else translatedPayload.size
+                    val body = """{"ok":true,"result":{"file_id":"$fid","file_path":"$pathName","file_size":$sz}}""".toByteArray()
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                }
+                p.endsWith("/docs/orig.cbz") -> {
+                    ex.sendResponseHeaders(200, originalPayload.size.toLong())
+                    ex.responseBody.use { it.write(originalPayload) }
+                }
+                p.endsWith("/docs/trans.cbz") -> {
+                    ex.sendResponseHeaders(200, translatedPayload.size.toLong())
+                    ex.responseBody.use { it.write(translatedPayload) }
+                }
+                else -> {
+                    val body = """{"ok":false}""".toByteArray()
+                    ex.sendResponseHeaders(404, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                }
+            }
+        }
+        httpServer.start()
+
+        val dlCache = mockk<eu.kanade.tachiyomi.data.download.DownloadCache>(relaxed = true)
+        Injekt.addSingletonFactory<eu.kanade.tachiyomi.data.download.DownloadCache> { dlCache }
+
+        val prefs = testPrefs().apply {
+            enableTelegramCloud.set(true)
+            botToken.set("123456:TEST_TOKEN")
+            chatId.set("-1006064564688")
+            deleteLocalAfterUpload.set(true)
+            cloudTranslationUploadMode.set(TelegramTranslationUploadMode.BOTH.name)
+        }
+        val mgr1 = TelegramCloudManager(ctx, prefs).apply {
+            botApiBaseUrlOverride = "http://127.0.0.1:${httpServer.address.port}"
+        }
+
+        val manga = Manga.create().copy(id = 777L, title = "Issue47 Series", source = 1L)
+        val chapter = tachiyomi.domain.chapter.model.Chapter.create().copy(id = 888L, mangaId = 777L, name = "Cap 01", url = "/c1")
+        val origLocal = File(tempDir, "orig_local.cbz").apply { writeBytes(originalPayload) }
+        val origUri = mockk<android.net.Uri>(relaxed = true)
+        every { origUri.toString() } returns origLocal.toURI().toString()
+        val uOrig = mockk<com.hippo.unifile.UniFile>(relaxed = true) {
+            every { uri } returns origUri
+            every { exists() } returns true
+            every { delete() } answers { origLocal.delete() }
+        }
+
+        // Bug C verification: enqueue on mgr1 (pre-restart), verify persisted marker, clear on fresh mgr2
+        mgr1.enqueueDeferredPostTranslationUpload(manga, chapter, uOrig)
+        assertEquals(1, mgr1.getLocalDeferredPrefSizeForTest())
+
+        // Simulate translation failure on fresh instance without remote upload -> local original must remain
+        val mgr2 = TelegramCloudManager(ctx, prefs).apply {
+            botApiBaseUrlOverride = "http://127.0.0.1:${httpServer.address.port}"
+        }
+        // Fail path: provider mock returns null if URI isn't a real Android Uri, so set up BOTH tracking directly too
+        mgr2.handlePostTranslationUpload(manga, chapter, translationSucceeded = false)
+        assertEquals(0, mgr2.getLocalDeferredPrefSizeForTest())
+        assertTrue(origLocal.exists())
+
+        // Bug A & Bug B verification via real UpdateMessageSendSucceeded handling (TRANSLATED finishes first, ORIGINAL second)
+        mgr2.initBothTrackingForTest(manga.id, chapter.id)
+        val stagedTrans = File(cache, "trans_staged.cbz").apply { writeBytes(translatedPayload) }
+        val uTrans = mockk<com.hippo.unifile.UniFile>(relaxed = true) {
+            every { exists() } answers { stagedTrans.exists() }
+            every { delete() } answers { stagedTrans.delete() }
+        }
+        mgr2.pendingUploads[1002L] = PendingUpload(
+            file = uTrans,
+            manga = manga,
+            chapter = chapter,
+            expectedSha256 = digestTrans,
+            topicId = 2L,
+            allowDeleteLocal = true,
+            isTranslated = true,
+            onVerifiedDeleteExtraFile = uOrig,
+            chatId = -1006064564688L,
+            topicTitle = "A Vilã Reverte a Ampulheta",
+        )
+        mgr2.pendingUploads[1001L] = PendingUpload(
+            file = uOrig,
+            manga = manga,
+            chapter = chapter,
+            expectedSha256 = digestOrig,
+            topicId = 2L,
+            allowDeleteLocal = false,
+            isTranslated = false,
+            chatId = -1006064564688L,
+            topicTitle = "A Vilã Reverte a Ampulheta",
+        )
+
+        fun buildDocMsg(msgId: Long, remoteId: String, sz: Int): org.drinkless.tdlib.TdApi.Message {
+            val rf = org.drinkless.tdlib.TdApi.RemoteFile().apply { id = remoteId }
+            val tdF = org.drinkless.tdlib.TdApi.File().apply {
+                id = msgId.toInt()
+                size = sz.toLong()
+                expectedSize = sz.toLong()
+                remote = rf
+            }
+            val tdDoc = org.drinkless.tdlib.TdApi.Document().apply { document = tdF }
+            return org.drinkless.tdlib.TdApi.Message().apply {
+                id = msgId
+                chatId = -1006064564688L
+                content = org.drinkless.tdlib.TdApi.MessageDocument().apply { document = tdDoc }
+            }
+        }
+
+        // Send TRANSLATED completion first: original MUST still exist locally!
+        mgr2.onResult(org.drinkless.tdlib.TdApi.UpdateMessageSendSucceeded(buildDocMsg(9002L, "fid_trans", translatedPayload.size), 1002L))
+        val tDeadline1 = System.currentTimeMillis() + 5_000L
+        while (mgr2.transferHistory.value.none { it.id == "-1006064564688_9002" } && System.currentTimeMillis() < tDeadline1) {
+            kotlinx.coroutines.delay(50L)
+        }
+        assertTrue(origLocal.exists(), "Original local file MUST NOT be deleted before ORIGINAL upload is also verified")
+
+        // Send ORIGINAL completion second: now BOTH are verified -> index has 2 distinct chapters & original is deleted + DownloadCache synced!
+        mgr2.onResult(org.drinkless.tdlib.TdApi.UpdateMessageSendSucceeded(buildDocMsg(9001L, "fid_orig", originalPayload.size), 1001L))
+        val tDeadline2 = System.currentTimeMillis() + 5_000L
+        while (mgr2.transferHistory.value.none { it.id == "-1006064564688_9001" } && System.currentTimeMillis() < tDeadline2) {
+            kotlinx.coroutines.delay(50L)
+        }
+        kotlinx.coroutines.delay(150L)
+
+        val idxNames = mgr2.getCloudIndex().firstOrNull { it.title == "Issue47 Series" }?.chapters?.map { it.name }.orEmpty()
+        assertTrue(idxNames.contains("Cap 01"), "Original index entry missing: $idxNames")
+        assertTrue(idxNames.contains("Cap 01 [Traduzido]"), "Translated index entry missing: $idxNames")
+        assertFalse(origLocal.exists(), "Original local file should be removed only once both BOTH artifacts verify SHA-256")
+        io.mockk.coVerify(atLeast = 1) { dlCache.removeChapter(chapter, manga) }
+
+        // Guard > 20 MB: non-recoverable upload NEVER deletes local file
+        val bigLocal = File(tempDir, "big_local.cbz").apply { writeBytes(ByteArray(32)) }
+        val uBig = mockk<com.hippo.unifile.UniFile>(relaxed = true) {
+            every { exists() } returns true
+            every { delete() } answers { bigLocal.delete() }
+        }
+        mgr2.pendingUploads[1003L] = PendingUpload(
+            file = uBig,
+            manga = manga,
+            chapter = chapter,
+            expectedSha256 = digestOrig,
+            topicId = 2L,
+            allowDeleteLocal = true,
+            isTranslated = false,
+            chatId = -1006064564688L,
+            topicTitle = "A Vilã Reverte a Ampulheta",
+        )
+        mgr2.onResult(
+            org.drinkless.tdlib.TdApi.UpdateMessageSendSucceeded(
+                buildDocMsg(9003L, "fid_big", (TelegramCloudManager.BOT_API_MAX_GETFILE_BYTES + 1024L).toInt()),
+                1003L,
+            ),
+        )
+        val tDeadline3 = System.currentTimeMillis() + 5_000L
+        while (mgr2.transferHistory.value.none { it.id == "-1006064564688_9003" } && System.currentTimeMillis() < tDeadline3) {
+            kotlinx.coroutines.delay(50L)
+        }
+        assertTrue(bigLocal.exists(), ">20 MB file must NEVER be deleted locally")
+
+        // Forum General-topic guard: uploadRemoteIndexSnapshot must NOT post to General on forum supergroups
+        val indexCalls = CopyOnWriteArrayList<String>()
+        val forumIdxServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        forumIdxServer.createContext("/") { ex ->
+            indexCalls += ex.requestURI.path
+            val b = """{"ok":true,"result":{"message_id":999}}""".toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.use { it.write(b) }
+        }
+        forumIdxServer.start()
+        try {
+            prefs.cloudChatIsForum.set(true)
+            mgr2.botApiBaseUrlOverride = "http://127.0.0.1:${forumIdxServer.address.port}"
+            mgr2.uploadRemoteIndexSnapshot()
+            assertTrue(indexCalls.isEmpty(), "Forum supergroup must NOT send index snapshot into General (#1): $indexCalls")
+        } finally {
+            forumIdxServer.stop(0)
+        }
+    }
 }
 
 private class LocalInMemoryPrefStore : PreferenceStore {

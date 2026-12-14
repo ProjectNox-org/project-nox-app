@@ -2406,4 +2406,18 @@
     <string name="tg_auth_disconnect_confirm_title">Telegram-Konto trennen?</string>
     <string name="tg_auth_disconnect_confirm_body">Durch das Trennen wird die gemeinsame TDLib-Sitzung sowohl in Telegram Cloud als auch in der Telegram-Erweiterung beendet. Ihre Bot-Token-Uploads funktionieren weiterhin normal.</string>
     <string name="tg_auth_disconnect_confirm_action">Trennen</string>
+    <string name="tg_cloud_simple_setup_cta">Telegram Cloud einrichten</string>
+    <string name="tg_cloud_open_collection_cta">Sammlung &amp; Themen verwalten</string>
+    <string name="tg_cloud_advanced_toggle_show">Erweiterte Einstellungen &amp; Diagnose anzeigen</string>
+    <string name="tg_cloud_advanced_toggle_hide">Erweiterte Einstellungen ausblenden</string>
+    <string name="tg_cloud_pick_from_account">Gruppe aus meinem Konto wählen</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot lädt automatisch hoch; persönliches Konto (optional) wählt Gruppen und findet alle Themen.</string>
+    <string name="tg_topic_full_title_dialog">Vollständiger Themenname</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">Keine Duplikate gefunden</string>
+    <string name="duplicates_empty_subtitle">Manga, Anime und Novels werden getrennt nach Medientyp ausgewertet.</string>
+    <string name="duplicates_groups_summary">%1$d Gruppen · %2$d doppelte Einträge (Medien getrennt)</string>
+    <string name="duplicates_merged_success">Gruppe „%1$s“ zusammengeführt.</string>
+    <string name="duplicates_merged_failed">Zusammenführen fehlgeschlagen: %1$s</string>
+    <string name="duplicates_removed_success">„%1$s“ aus der Bibliothek entfernt.</string>
 </resources>

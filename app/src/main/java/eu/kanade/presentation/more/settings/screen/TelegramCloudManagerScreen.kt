@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -759,6 +760,7 @@ class TelegramCloudManagerScreen : Screen() {
             val extManager = remember { Injekt.get<TelegramExtensionManager>() }
             val tdAuthState by extManager.authState.collectAsState()
             var showInlineAuthDialog by remember(targetWork) { mutableStateOf(false) }
+            var fullTopicTitleTarget by remember(targetWork) { mutableStateOf<String?>(null) }
 
             val context = androidx.compose.ui.platform.LocalContext.current
             AlertDialog(
@@ -900,29 +902,56 @@ class TelegramCloudManagerScreen : Screen() {
                             ) {
                                 items(knownTopics, key = { "${it.chatId}_${it.topicId}" }) { kt ->
                                     val isGeneral = kt.topicId == 1L
-                                    TextButton(
-                                        enabled = !kt.isClosed,
-                                        onClick = {
-                                            chatInput = kt.chatId
-                                            topicInput = kt.topicId.toString()
-                                            topicTitleInput = kt.title
-                                        },
+                                    Row(
                                         modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        val baseLabel = if (isGeneral) {
-                                            stringResource(MR.strings.tg_cloud_topic_general_tag, kt.title)
-                                        } else {
-                                            "#${kt.topicId} • ${kt.title}"
+                                        TextButton(
+                                            enabled = !kt.isClosed,
+                                            onClick = {
+                                                chatInput = kt.chatId
+                                                topicInput = kt.topicId.toString()
+                                                topicTitleInput = kt.title
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            val baseLabel = if (isGeneral) {
+                                                stringResource(MR.strings.tg_cloud_topic_general_tag, kt.title)
+                                            } else {
+                                                "#${kt.topicId} • ${kt.title}"
+                                            }
+                                            Text(
+                                                text = if (kt.isClosed) "🔒 $baseLabel" else baseLabel,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
                                         }
-                                        Text(
-                                            text = if (kt.isClosed) "🔒 $baseLabel" else baseLabel,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
+                                        IconButton(
+                                            onClick = { fullTopicTitleTarget = "#${kt.topicId} • ${kt.title}" },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Info,
+                                                contentDescription = stringResource(MR.strings.tg_topic_full_title_dialog),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+                        if (fullTopicTitleTarget != null) {
+                            AlertDialog(
+                                onDismissRequest = { fullTopicTitleTarget = null },
+                                title = { Text(stringResource(MR.strings.tg_topic_full_title_dialog)) },
+                                text = { Text(fullTopicTitleTarget!!) },
+                                confirmButton = {
+                                    TextButton(onClick = { fullTopicTitleTarget = null }) {
+                                        Text(stringResource(MR.strings.action_close))
+                                    }
+                                },
+                            )
                         }
                         if (telegramPrefs.botToken.get().isNotBlank() &&
                             (chatInput.trim().ifBlank { telegramPrefs.chatId.get().trim() }).toLongOrNull() != null

@@ -1,11 +1,16 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
@@ -27,7 +32,9 @@ object SettingsTelegramExtensionScreen : SearchableSettings {
     @Composable
     override fun getPreferences(): List<Preference> {
         val preferences = remember { Injekt.get<TelegramPreferences>() }
+        val extManager = remember { Injekt.get<TelegramExtensionManager>() }
         val navigator = LocalNavigator.currentOrThrow
+        var showSharedAuthDialog by remember { mutableStateOf(false) }
         val channelsRaw by preferences.extensionChannelsJson.collectAsState()
         val hasChannels = remember(channelsRaw) { channelsRaw.trim().let { it.isNotEmpty() && it != "[]" } }
 
@@ -52,13 +59,22 @@ object SettingsTelegramExtensionScreen : SearchableSettings {
                     },
                 )
             },
-            Preference.PreferenceItem.TextPreference(
-                title = stringResource(MR.strings.tg_ext_open_manager),
-                subtitle = stringResource(MR.strings.tg_ext_open_manager_summary),
-                onClick = {
-                    navigator.push(TelegramExtensionScreen())
-                },
-            ),
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_auth_title),
+            ) {
+                TelegramSharedAccountCard(
+                    manager = extManager,
+                    contextMode = TelegramAuthUiContext.EXTENSION,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    onOpenAuthDialog = { showSharedAuthDialog = true },
+                )
+                if (showSharedAuthDialog) {
+                    TelegramSharedAuthDialog(
+                        manager = extManager,
+                        onDismiss = { showSharedAuthDialog = false },
+                    )
+                }
+            },
             Preference.PreferenceItem.ListPreference(
                 preference = preferences.extensionOrganizeMode,
                 entries = persistentMapOf(
@@ -76,7 +92,7 @@ object SettingsTelegramExtensionScreen : SearchableSettings {
                 title = stringResource(MR.strings.tg_ext_clear_cache),
                 subtitle = stringResource(MR.strings.tg_ext_clear_cache_summary),
                 onClick = {
-                    Injekt.get<TelegramExtensionManager>().clearCache()
+                    extManager.clearCache()
                 },
             ),
         )

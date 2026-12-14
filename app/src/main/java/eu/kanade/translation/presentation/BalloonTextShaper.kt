@@ -337,8 +337,8 @@ object BalloonTextShaper {
         measureWidth: (String, Float) -> Float,
     ): WrapAttempt? {
         val rowLimit = maxRows.coerceAtMost(words.size.coerceAtLeast(1))
-        var firstSuccess: WrapAttempt? = null
-        var firstTargetLines = 0
+        var bestAttempt: WrapAttempt? = null
+        var bestScore = Float.POSITIVE_INFINITY
         for (targetLines in 1..rowLimit) {
             val occupiedH = targetLines * lineHeightPx
             if (occupiedH > boxHeightPx + 0.5f) break
@@ -354,27 +354,25 @@ object BalloonTextShaper {
             val wrapped = wrapExactlyOrAtMost(words, rowWidths, fontSizePx, measureWidth)
             if (wrapped != null) {
                 val maxUsed = wrapped.maxOfOrNull { measureWidth(it, fontSizePx) } ?: 0f
+                val lastW = measureWidth(wrapped.last(), fontSizePx)
+                val lastFill = lastW / rowWidths.last().coerceAtLeast(1f)
+                val lastSingleWord = !wrapped.last().contains(' ')
+                val isTinyOrphan = targetLines >= 2 && lastSingleWord && lastFill < 0.34f
                 val attempt = WrapAttempt(wrapped, maxUsed, yOffset)
-                if (firstSuccess == null) {
-                    firstSuccess = attempt
-                    firstTargetLines = targetLines
-                    // If the last line is NOT an awkward tiny orphan (< 0.28 fill of row width), keep minimal rows for larger margins
-                    val lastW = measureWidth(wrapped.last(), fontSizePx)
-                    val lastFill = lastW / rowWidths.last().coerceAtLeast(1f)
-                    val lastSingleWord = !wrapped.last().contains(' ')
-                    if (!(targetLines >= 2 && lastSingleWord && lastFill < 0.28f && targetLines < rowLimit)) {
-                        return attempt
-                    }
-                } else if (targetLines == firstTargetLines + 1) {
-                    val altLastFill = measureWidth(wrapped.last(), fontSizePx) / rowWidths.last().coerceAtLeast(1f)
-                    if (altLastFill >= 0.42f && wrapped.last().contains(' ')) {
-                        return attempt
-                    }
-                    return firstSuccess
+                // Prefer compact minimal rows unless adding 1 line avoids an ugly trailing orphan
+                val orphanCost = if (isTinyOrphan) 0.55f else 0f
+                val extraLineCost = if (bestAttempt == null) 0f else 0.22f
+                val score = orphanCost + extraLineCost + (1f - lastFill).coerceIn(0f, 1f) * 0.15f
+                if (bestAttempt == null || score < bestScore) {
+                    bestScore = score
+                    bestAttempt = attempt
+                }
+                if (!isTinyOrphan) {
+                    return attempt
                 }
             }
         }
-        return firstSuccess
+        return bestAttempt
     }
 
     private fun wrapExactlyOrAtMost(
@@ -514,7 +512,26 @@ object BalloonTextShaper {
         if (spaceTokens.size > 1) return spaceTokens
         val single = spaceTokens.firstOrNull().orEmpty()
         if (single.any { it.code > 0x2E00 } && single.length > 4) {
-            return single.map { it.toString() }
+            // Respect CJK kinsoku line-breaking: never start a new line with closing punctuation
+            // or split opening brackets from the following character.
+            val cjkKinsokuClose = setOf('。', '、', '，', '．', '！', '？', '…', 'ー', '」', '』', '）', '】', '》', '.', ',', '!', '?', ':', ';')
+            val cjkKinsokuOpen = setOf('「', '『', '（', '【', '《')
+            val grouped = ArrayList<String>(single.length)
+            var i = 0
+            while (i < single.length) {
+                val sb = StringBuilder()
+                while (i < single.length && single[i] in cjkKinsokuOpen) {
+                    sb.append(single[i++])
+                }
+                if (i < single.length) {
+                    sb.append(single[i++])
+                }
+                while (i < single.length && single[i] in cjkKinsokuClose) {
+                    sb.append(single[i++])
+                }
+                if (sb.isNotEmpty()) grouped += sb.toString()
+            }
+            return grouped
         }
         return spaceTokens
     }

@@ -212,4 +212,75 @@ class SupremeTranslationEvolutionTest {
         assertTrue(written.containsKey("page_0000.webp"), "Expected UniFile fallback to persist page_0000.webp")
         assertEquals(6, written["page_0000.webp"]!!.size)
     }
+
+    @Test
+    fun `normalized watershed prevents huge balloon from flooding small connected lobe`() {
+        // Large left circle (radius ~55px at x=60,y=60) joined via narrow waist (x=115, half-height 8px)
+        // to small right circle (radius ~22px at x=142,y=60)
+        val w = 175
+        val h = 120
+        val connected = BooleanArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx1 = x - 60
+                val dy1 = y - 60
+                val dx2 = x - 142
+                val dy2 = y - 60
+                val inLarge = dx1 * dx1 + dy1 * dy1 <= 55 * 55
+                val inSmall = dx2 * dx2 + dy2 * dy2 <= 22 * 22
+                val inNeck = x in 108..126 && kotlin.math.abs(y - 60) <= 7
+                connected[y * w + x] = inLarge || inSmall || inNeck
+            }
+        }
+        val ownBounds = listOf(intArrayOf(40, 44, 80, 76))
+        val peerClusters = listOf(listOf(intArrayOf(132, 52, 152, 68)))
+        val workMask = connected.copyOf()
+        val ok = ConnectedBubblePartitioner.partitionByDistanceWatershed(
+            connected = workMask,
+            w = w,
+            h = h,
+            ownBounds = ownBounds,
+            peerClusters = peerClusters,
+            left = 0,
+            top = 0,
+        )
+        assertTrue(ok)
+        assertTrue(workMask[60 * w + 60], "Large lobe center must stay own label")
+        assertFalse(workMask[60 * w + 142], "Small peer lobe center must NOT be flooded by large lobe")
+    }
+
+    @Test
+    fun `CJK wrapper keeps closing punctuation attached to preceding glyph (kinsoku)`() {
+        val shaped = BalloonTextShaper.solve(
+            text = "そんなことありえない！",
+            boxWidthPx = 92f,
+            boxHeightPx = 150f,
+            contourLeftFractions = List(12) { 0.05f },
+            contourRightFractions = List(12) { 0.95f },
+            minFontSizePx = 12f,
+            maxFontSizePx = 22f,
+        ) { s, font -> s.length * font * 1.0f }
+        assertTrue(shaped.fitsInside)
+        assertTrue(shaped.lines.size >= 2)
+        assertFalse(shaped.lines.drop(1).any { it.startsWith("！") || it.startsWith("。") }, "Kinsoku violated: ${shaped.lines}")
+    }
+
+    @Test
+    fun `local tile contrast normalization enhances gradient tinted boxes cleanly`() {
+        val w = 90
+        val h = 60
+        val gradient = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            val isText = y in 22..36 && x in 20..65 && (x % 5 != 0)
+            val baseBg = 135 + (x * 40) / w
+            val v = if (isText) (baseBg - 38).coerceIn(0, 255) else baseBg
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val enhanced = OcrContrastRescuer.enhancePixelsLocallyOrGlobal(gradient, w, h)
+        assertNotNull(enhanced, "Low-contrast gradient box should be enhanced")
+        val textPxLum = (enhanced!![28 * w + 22] ushr 16) and 0xFF
+        val bgPxLum = (enhanced[5 * w + 5] ushr 16) and 0xFF
+        assertTrue(bgPxLum - textPxLum >= 120, "Gradient contrast separation improved: bg=$bgPxLum text=$textPxLum")
+    }
 }

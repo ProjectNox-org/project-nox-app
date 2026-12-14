@@ -33,13 +33,18 @@ internal object SeriesProperNounProtector {
         "june", "july", "august", "september", "october", "november", "december", "i'm", "it's",
     )
 
+    private val bracketTitlePattern = Regex("""\[([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s'-]{2,28})\]""")
+    private val titleHonorificPrefixPattern = Regex(
+        """\b(?:Lord|Lady|Elder|Master|Sir|Duke|Duchess|Prince|Princess|Senior\s+Brother|Senior\s+Sister|Junior\s+Brother|Captain|Commander|General|Saint|Archmage)\s+([A-Z][a-z]{2,18})\b""",
+    )
+
     fun extractRecurringNames(
         sourceTexts: List<String>,
         fromLang: TextRecognizerLanguage,
     ): List<LearnedGlossaryTerm> {
         if (sourceTexts.isEmpty()) return emptyList()
         if (fromLang != TextRecognizerLanguage.ENGLISH) {
-            return emptyList()
+            return extractBracketedAndHonorificTerms(sourceTexts)
         }
         val counts = LinkedHashMap<String, Int>()
         val originalCasing = LinkedHashMap<String, String>()
@@ -64,6 +69,19 @@ internal object SeriesProperNounProtector {
                 }
             }
 
+            for (match in titleHonorificPrefixPattern.findAll(clean)) {
+                val full = match.value.trim()
+                val name = match.groupValues[1]
+                if (isCandidateProperNoun(name)) {
+                    val key = name.lowercase(Locale.ROOT)
+                    counts[key] = (counts[key] ?: 0) + 2
+                    originalCasing.putIfAbsent(key, name)
+                    val fullKey = full.lowercase(Locale.ROOT)
+                    counts[fullKey] = (counts[fullKey] ?: 0) + 2
+                    originalCasing.putIfAbsent(fullKey, full)
+                }
+            }
+
             for (match in midSentenceNamePattern.findAll(clean)) {
                 val candidate = match.groupValues[1].trim()
                 val parts = candidate.split(' ').filter { it.isNotBlank() }
@@ -79,7 +97,7 @@ internal object SeriesProperNounProtector {
             .asSequence()
             .filter { it.value >= 2 }
             .sortedByDescending { it.value }
-            .take(24)
+            .take(32)
             .mapNotNull { (key, _) ->
                 val display = originalCasing[key] ?: return@mapNotNull null
                 LearnedGlossaryTerm(
@@ -87,6 +105,35 @@ internal object SeriesProperNounProtector {
                     dst = display,
                     origin = "chapter_name",
                 )
+            }
+            .toList()
+    }
+
+    private fun extractBracketedAndHonorificTerms(sourceTexts: List<String>): List<LearnedGlossaryTerm> {
+        val counts = LinkedHashMap<String, Int>()
+        val originalCasing = LinkedHashMap<String, String>()
+        for (raw in sourceTexts) {
+            for (m in honorificPattern.findAll(raw)) {
+                val v = m.value
+                val k = v.lowercase(Locale.ROOT)
+                counts[k] = (counts[k] ?: 0) + 2
+                originalCasing.putIfAbsent(k, v)
+            }
+            for (m in bracketTitlePattern.findAll(raw)) {
+                val v = m.groupValues[1].trim()
+                val k = v.lowercase(Locale.ROOT)
+                counts[k] = (counts[k] ?: 0) + 1
+                originalCasing.putIfAbsent(k, v)
+            }
+        }
+        return counts.entries
+            .asSequence()
+            .filter { it.value >= 2 }
+            .sortedByDescending { it.value }
+            .take(16)
+            .mapNotNull { (k, _) ->
+                val d = originalCasing[k] ?: return@mapNotNull null
+                LearnedGlossaryTerm(src = d, dst = d, origin = "chapter_name")
             }
             .toList()
     }

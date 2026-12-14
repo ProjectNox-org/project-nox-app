@@ -33,13 +33,19 @@ class GlobalDuplicatesViewModel(
         NOVEL,
     }
 
+    sealed interface StatusEvent {
+        data class Merged(val title: String) : StatusEvent
+        data class MergeFailed(val reason: String) : StatusEvent
+        data class Removed(val title: String) : StatusEvent
+    }
+
     data class State(
         val isLoading: Boolean = true,
         val groups: List<DuplicateLibraryGroup> = emptyList(),
         val selectedFilter: MediaFilter = MediaFilter.ALL,
         val sourceNames: Map<Long, String> = emptyMap(),
         val mergingEnabled: Boolean = true,
-        val statusMessage: String? = null,
+        val statusEvent: StatusEvent? = null,
     ) {
         val visibleGroups: List<DuplicateLibraryGroup>
             get() = when (selectedFilter) {
@@ -87,10 +93,10 @@ class GlobalDuplicatesViewModel(
             runCatching {
                 mangaMergeManager.merge(group.mediaType, group.entries.map { it.manga.id })
             }.onSuccess {
-                mutableState.update { it.copy(statusMessage = "Grupo \"${group.displayTitle}\" mesclado.") }
+                mutableState.update { it.copy(statusEvent = StatusEvent.Merged(group.displayTitle)) }
                 refresh()
             }.onFailure { err ->
-                mutableState.update { it.copy(statusMessage = "Não foi possível mesclar: ${err.message}") }
+                mutableState.update { it.copy(statusEvent = StatusEvent.MergeFailed(err.message.orEmpty())) }
             }
         }
     }
@@ -101,13 +107,13 @@ class GlobalDuplicatesViewModel(
                 entry.manga.removeCovers(coverCache)
                 updateManga.awaitUpdateFavorite(entry.manga.id, false)
             }.onSuccess {
-                mutableState.update { it.copy(statusMessage = "\"${entry.manga.title}\" removido da biblioteca.") }
+                mutableState.update { it.copy(statusEvent = StatusEvent.Removed(entry.manga.title)) }
                 refresh()
             }
         }
     }
 
     fun clearStatusMessage() {
-        mutableState.update { it.copy(statusMessage = null) }
+        mutableState.update { it.copy(statusEvent = null) }
     }
 }

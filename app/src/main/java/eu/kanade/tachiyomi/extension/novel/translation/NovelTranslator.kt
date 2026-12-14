@@ -15,11 +15,13 @@ import eu.kanade.translation.memory.PreparedGlossaryText
 import eu.kanade.translation.memory.TranslationGlossary
 import eu.kanade.translation.memory.TranslationMemory
 import eu.kanade.translation.translator.ComicTranslationContext
+import eu.kanade.translation.translator.SeriesProperNounProtector
 import eu.kanade.translation.translator.TextTranslatorLanguage
 import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslationFallbackEngine
 import eu.kanade.translation.translator.TranslationNetworkHelper
 import eu.kanade.translation.translator.executeGeminiStreamWithFallback
+import eu.kanade.translation.translator.postEditNovelTranslation
 import eu.kanade.translation.translator.toGeminiHttpResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -88,7 +90,9 @@ object NovelTranslator {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightTranslations = ConcurrentHashMap<String, Deferred<String>>()
     private val inFlightListeners = ConcurrentHashMap<String, CopyOnWriteArrayList<(Int) -> Unit>>()
-    private val cacheDir by lazy { File(context.cacheDir, "novel_translations").apply { mkdirs() } }
+    // Permanent offline chapter storage in filesDir (OS cacheDir cleanup never evicts translated chapters)
+    private val persistentDir by lazy { File(context.filesDir, "novel_translations").apply { mkdirs() } }
+    private val legacyCacheDir by lazy { File(context.cacheDir, "novel_translations") }
     private val checkpointDir by lazy { File(context.filesDir, "nox_novel_checkpoints").apply { mkdirs() } }
     private val checkpointJson = Json {
         ignoreUnknownKeys = true
@@ -232,7 +236,9 @@ object NovelTranslator {
         seriesTitle: String = "",
         originalText: String? = null,
     ): String? {
-        val scopedKey = buildCacheKey(chapterId, targetLang = targetLang, seriesTitle = seriesTitle)
+        val resolvedTargetLang = targetLang.ifBlank { resolveTargetLanguageCode("pt") }
+        val safeLang = resolvedTargetLang.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val scopedKey = buildCacheKey(chapterId, targetLang = resolvedTargetLang, seriesTitle = seriesTitle)
         translationCache[scopedKey]?.let { cached ->
             if (isInvalidCachedContent(cached, originalText)) {
                 translationCache.remove(scopedKey)
@@ -240,8 +246,8 @@ object NovelTranslator {
                 return cached
             }
         }
-        val scopedFile = File(cacheDir, "$scopedKey.txt")
-        if (scopedFile.exists()) {
+        val scopedFile = File(persistentDir, "$scopedKey.txt")
+        if (scopedFile.isFile) {
             val text = scopedFile.readText()
             if (isInvalidCachedContent(text, originalText)) {
                 scopedFile.delete()
@@ -250,17 +256,52 @@ object NovelTranslator {
             translationCache[scopedKey] = text
             return text
         }
-        val legacyFile = File(cacheDir, "$chapterId.txt")
-        if (legacyFile.exists()) {
-            val text = legacyFile.readText()
+        // Check previously persisted translation for the same chapter + target language + engine even if auto-glossary expanded later
+        val enginePrefix = "${chapterId}_${safeLang}_${currentEngine().name}_"
+        val matchingPersistent = persistentDir.listFiles()
+            ?.firstOrNull { it.isFile && it.name.startsWith(enginePrefix) && it.extension == "txt" }
+            ?: legacyCacheDir.takeIf { it.isDirectory }?.let { dir ->
+                File(dir, "$scopedKey.txt").takeIf { it.isFile }
+                    ?: dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith(enginePrefix) && it.extension == "txt" }
+                    ?: File(dir, "$chapterId.txt").takeIf { it.isFile }
+            }
+        if (matchingPersistent != null && matchingPersistent.isFile) {
+            val text = matchingPersistent.readText()
             if (isInvalidCachedContent(text, originalText)) {
-                legacyFile.delete()
+                matchingPersistent.delete()
+                return null
+            }
+            // Promote legacy cacheDir entry cleanly to permanent filesDir
+            if (matchingPersistent.parentFile != persistentDir) {
+                runCatching { writeTextAtomic(scopedFile, text) }
+            }
+            translationCache[scopedKey] = text
+            return text
+        }
+        val legacyFlat = File(persistentDir, "$chapterId.txt")
+        if (legacyFlat.isFile) {
+            val text = legacyFlat.readText()
+            if (isInvalidCachedContent(text, originalText)) {
+                legacyFlat.delete()
                 return null
             }
             translationCache[scopedKey] = text
             return text
         }
         return null
+    }
+
+    private fun writeTextAtomic(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
     }
 
     private fun isInvalidCachedContent(cached: String, originalText: String?): Boolean {
@@ -287,11 +328,13 @@ object NovelTranslator {
             val keysToRemove = translationCache.keys.filter { it == chapterId.toString() || it.startsWith(prefix) }
             keysToRemove.forEach(translationCache::remove)
         }
-        runCatching {
-            File(cacheDir, "$chapterId.txt").takeIf { it.exists() }?.delete()
-            cacheDir.listFiles()?.forEach { f ->
-                if (f.name.startsWith(prefix) && f.extension == "txt") {
-                    f.delete()
+        listOf(persistentDir, legacyCacheDir).forEach { dir ->
+            runCatching {
+                File(dir, "$chapterId.txt").takeIf { it.exists() }?.delete()
+                dir.listFiles()?.forEach { f ->
+                    if (f.name.startsWith(prefix) && f.extension == "txt") {
+                        f.delete()
+                    }
                 }
             }
         }
@@ -399,9 +442,9 @@ object NovelTranslator {
                     if (outcome.complete && outcome.text.isNotBlank()) {
                         translationCache[cacheKey] = outcome.text
                         runCatching {
-                            File(cacheDir, "$cacheKey.txt").writeText(outcome.text)
+                            writeTextAtomic(File(persistentDir, "$cacheKey.txt"), outcome.text)
                         }.onFailure { e ->
-                            logcat(throwable = e) { "Failed to write translation cache" }
+                            logcat(throwable = e) { "Failed to write persistent novel translation" }
                         }
                         inFlightListeners[cacheKey]?.forEach { listener -> runCatching { listener(100) } }
                     }
@@ -445,11 +488,15 @@ object NovelTranslator {
         if (rawText.isBlank()) return DocumentTranslationOutcome(rawText, complete = true)
 
         val isHtml = preserveHtml && NovelTranslationFragmentPlanner.containsHtmlMarkup(rawText)
-        val htmlPlan = if (isHtml) NovelTranslationFragmentPlanner.extractHtmlPlan(rawText) else null
+        val contextualHtmlPlan = if (isHtml) NovelTranslationFragmentPlanner.extractContextualHtmlPlan(rawText) else null
+        val htmlPlan = if (isHtml && contextualHtmlPlan == null) NovelTranslationFragmentPlanner.extractHtmlPlan(rawText) else null
         val sourceSegments: List<String>
         val structuralTokensPerSegment: List<ProtectedStructuralText>
 
-        if (htmlPlan != null && htmlPlan.segments.isNotEmpty()) {
+        if (contextualHtmlPlan != null && contextualHtmlPlan.segments.isNotEmpty()) {
+            sourceSegments = contextualHtmlPlan.segments
+            structuralTokensPerSegment = sourceSegments.map { NovelTranslationFragmentPlanner.protectStructuralTokens(it) }
+        } else if (htmlPlan != null && htmlPlan.segments.isNotEmpty()) {
             sourceSegments = htmlPlan.segments
             structuralTokensPerSegment = sourceSegments.map { NovelTranslationFragmentPlanner.protectStructuralTokens(it) }
         } else {
@@ -457,6 +504,24 @@ object NovelTranslator {
             if (rawParagraphs.isEmpty()) return DocumentTranslationOutcome(rawText, complete = true)
             sourceSegments = rawParagraphs
             structuralTokensPerSegment = rawParagraphs.map { NovelTranslationFragmentPlanner.protectStructuralTokens(it) }
+        }
+
+        if (glossaryContext != null && glossaryContext.mangaTitle.isNotBlank()) {
+            val fromEnum = eu.kanade.translation.recognizer.TextRecognizerLanguage.entries.firstOrNull {
+                it.code.equals(sourceLang.substringBefore('-'), ignoreCase = true)
+            } ?: eu.kanade.translation.recognizer.TextRecognizerLanguage.ENGLISH
+            val toEnum = TextTranslatorLanguage.entries.firstOrNull {
+                it.code.equals(targetLang, ignoreCase = true) ||
+                    it.code.substringBefore('-').equals(targetLang.substringBefore('-'), ignoreCase = true)
+            } ?: TextTranslatorLanguage.PORTUGUESE
+            runCatching {
+                SeriesProperNounProtector.seedChapterProperNouns(
+                    context = glossaryContext,
+                    fromLang = fromEnum,
+                    toLang = toEnum,
+                    sourceTexts = sourceSegments,
+                )
+            }
         }
 
         val nonStructuralIndices = mutableListOf<Int>()
@@ -514,20 +579,40 @@ object NovelTranslator {
         var lastResult: NovelTranslationPassResult? = null
         var complete = false
 
+        val batchGroupSize = if (maxFragmentChars >= 120 && preparedInputs.size >= 2) 4 else 1
+        val batchCharLimit = if (batchGroupSize > 1) minOf(maxFragmentChars, 1_800) else maxFragmentChars
         try {
             while (passCount < 3) {
                 passCount++
                 val result = executor.execute(
                     fragments = currentFragments,
-                    maxBatchSize = 1,
-                    maxRequestChars = maxFragmentChars,
+                    maxBatchSize = batchGroupSize,
+                    maxRequestChars = batchCharLimit,
                     concurrency = effectiveConcurrency,
                     beforeRequest = { gate.cooldownRemainingMs(gateKey) == 0L },
                     request = { items ->
-                        val single = items.firstOrNull() ?: return@execute emptyList()
-                        val translated = gate.execute(gateKey) {
+                        if (items.isEmpty()) return@execute emptyList()
+                        if (items.size == 1 || items.any { it.contains('\n') }) {
+                            val translatedList = items.map { single ->
+                                gate.execute(gateKey) {
+                                    try {
+                                        segmentTranslator(single)
+                                    } catch (e: NovelTranslationAttemptException) {
+                                        if (e.failure.kind == NovelTranslationFailureKind.RATE_LIMIT ||
+                                            e.failure.kind == NovelTranslationFailureKind.TRANSIENT
+                                        ) {
+                                            e.failure.retryAfterAt?.let { due -> gate.defer(gateKey, due) }
+                                        }
+                                        throw e
+                                    }
+                                }
+                            }
+                            return@execute translatedList
+                        }
+                        val joined = NovelTranslationFragmentPlanner.formatContextualBatch(items)
+                        val batchOut = gate.execute(gateKey) {
                             try {
-                                segmentTranslator(single)
+                                segmentTranslator(joined)
                             } catch (e: NovelTranslationAttemptException) {
                                 if (e.failure.kind == NovelTranslationFailureKind.RATE_LIMIT ||
                                     e.failure.kind == NovelTranslationFailureKind.TRANSIENT
@@ -537,7 +622,26 @@ object NovelTranslator {
                                 throw e
                             }
                         }
-                        listOf(translated)
+                        val parsed = NovelTranslationFragmentPlanner.parseContextualBatch(batchOut, items.size)
+                        if (parsed != null && parsed.none { it.isBlank() }) {
+                            parsed
+                        } else {
+                            // Provider dropped/altered paragraph divider anchor — translate each paragraph individually so zero paragraphs are ever lost
+                            items.map { single ->
+                                gate.execute(gateKey) {
+                                    try {
+                                        segmentTranslator(single)
+                                    } catch (e: NovelTranslationAttemptException) {
+                                        if (e.failure.kind == NovelTranslationFailureKind.RATE_LIMIT ||
+                                            e.failure.kind == NovelTranslationFailureKind.TRANSIENT
+                                        ) {
+                                            e.failure.retryAfterAt?.let { due -> gate.defer(gateKey, due) }
+                                        }
+                                        throw e
+                                    }
+                                }
+                            }
+                        }
                     },
                     checkpoint = { updatedFrags ->
                         updatedFrags.forEach { mergedFragments[it.id] = it }
@@ -584,7 +688,11 @@ object NovelTranslator {
                         glossaryRestored,
                         structuralTokensPerSegment[origIdx].tokens,
                     )
-                    finalSegmentByOriginalIdx[origIdx] = tokenRestored
+                    finalSegmentByOriginalIdx[origIdx] = postEditNovelTranslation(
+                        sourceText = sourceSegments[origIdx],
+                        translatedText = tokenRestored,
+                        targetLanguageCode = targetLang,
+                    )
                 } else {
                     finalSegmentByOriginalIdx[origIdx] = sourceSegments[origIdx]
                 }
@@ -595,10 +703,13 @@ object NovelTranslator {
                 }
             }
 
-            val rendered = if (htmlPlan != null && htmlPlan.segments.isNotEmpty()) {
-                htmlPlan.render(finalSegmentByOriginalIdx)
-            } else {
-                sourceSegments.indices.joinToString("\n\n") { idx -> finalSegmentByOriginalIdx[idx] ?: sourceSegments[idx] }
+            val rendered = when {
+                contextualHtmlPlan != null && contextualHtmlPlan.segments.isNotEmpty() ->
+                    contextualHtmlPlan.render(finalSegmentByOriginalIdx)
+                htmlPlan != null && htmlPlan.segments.isNotEmpty() ->
+                    htmlPlan.render(finalSegmentByOriginalIdx)
+                else ->
+                    sourceSegments.indices.joinToString("\n\n") { idx -> finalSegmentByOriginalIdx[idx] ?: sourceSegments[idx] }
             }
             return DocumentTranslationOutcome(
                 text = rendered,

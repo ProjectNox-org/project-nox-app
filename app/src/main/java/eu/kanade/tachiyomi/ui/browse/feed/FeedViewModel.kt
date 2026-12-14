@@ -621,18 +621,34 @@ class FeedViewModel(
             }
         }
 
-    private fun <T : eu.kanade.tachiyomi.source.model.FilterList> resolveSearchParams(
+    private suspend fun <T : eu.kanade.tachiyomi.source.model.FilterList> resolveSearchParams(
         section: FeedSection,
         createFilterList: () -> T,
     ): Pair<String, T> {
         val latestSaved = section.savedSearchId?.let { resolveSavedSearchPreferences()?.getById(it) }
         val effectiveQuery = (latestSaved?.query ?: section.query).trim()
         val effectiveFiltersJson = (latestSaved?.filtersJson ?: section.filtersJson).trim()
-        val filters = createFilterList()
-        if (effectiveFiltersJson.isNotBlank()) {
-            SourceFilterSerializer.applyTo(filters, effectiveFiltersJson)
+        var bestFilters = createFilterList()
+        if (effectiveFiltersJson.isNotBlank() && effectiveFiltersJson != "[]") {
+            var bestReport = SourceFilterSerializer.applyTo(bestFilters, effectiveFiltersJson)
+            var attempt = 0
+            // Lazy extensions (e.g. Animes Digital / Animes Drive) return a Header placeholder on first
+            // getFilterList() while populating real filters asynchronously over the network.
+            while (attempt < 10 && (bestReport.appliedCount == 0 || bestReport.missingFilters.isNotEmpty())) {
+                attempt++
+                kotlinx.coroutines.delay(350L)
+                val candidateFilters = createFilterList()
+                val candidateReport = SourceFilterSerializer.applyTo(candidateFilters, effectiveFiltersJson)
+                if (candidateReport.appliedCount > bestReport.appliedCount ||
+                    (candidateReport.appliedCount == bestReport.appliedCount &&
+                        candidateReport.missingFilters.size < bestReport.missingFilters.size)
+                ) {
+                    bestFilters = candidateFilters
+                    bestReport = candidateReport
+                }
+            }
         }
-        return effectiveQuery to filters
+        return effectiveQuery to bestFilters
     }
 
     fun savedSearchesForSource(sourceId: Long): List<SavedSearch> =

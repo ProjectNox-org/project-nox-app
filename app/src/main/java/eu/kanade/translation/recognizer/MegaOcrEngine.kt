@@ -76,10 +76,16 @@ internal object MegaOcrConsensus {
         val lowCount = calibrated.count { it < SECONDARY_RESCUE_THRESHOLD }
         val mean = calibrated.average()
         if (lowCount >= 1 && (lowCount * 100 / blocks.size.coerceAtLeast(1) >= 20 || mean < 0.82)) return true
-        if (language == TextRecognizerLanguage.JAPANESE && blocks.any { it.height > it.width * 1.45f && (it.confidence ?: 1f) < 0.85f }) {
+        if (language == TextRecognizerLanguage.JAPANESE || language == TextRecognizerLanguage.KOREAN) {
             return true
         }
-        if (blocks.any { it.symbolHeight < 14f && (it.confidence ?: 1f) < 0.85f }) {
+        if (language == TextRecognizerLanguage.ENGLISH && blocks.size <= 6) {
+            return true
+        }
+        if (!isCjkLanguage(language) && blocks.count { it.text.trim().length <= 2 } >= 2) {
+            return true
+        }
+        if (blocks.any { (it.symbolHeight < 15.5f || kotlin.math.abs(it.angle) >= 6f) && (it.confidence ?: 1f) < 0.86f }) {
             return true
         }
         return false
@@ -111,9 +117,34 @@ internal object MegaOcrConsensus {
                 continue
             }
 
-            if (pCal >= HIGH_CONFIDENCE_KEEP) {
+            val pLex = p.text.count { it.isLetterOrDigit() }
+            val richerMultiLineCandidate = overlapping.firstOrNull { sIdx ->
+                val s = secondary[sIdx]
+                val sTrim = s.text.trim()
+                val sLex = sTrim.count { it.isLetterOrDigit() }
+                val sNonWs = sTrim.count { !it.isWhitespace() }.coerceAtLeast(1)
+                val sCal = calibrateConfidence(s, s.sourceEngine ?: "mlkit", language)
+                isLexicalCandidate(sTrim, language) &&
+                    sLex >= pLex * 2 + 4 &&
+                    (sLex.toFloat() / sNonWs) >= 0.72f &&
+                    sCal >= 0.70f
+            }
+
+            if (pCal >= HIGH_CONFIDENCE_KEEP && richerMultiLineCandidate == null) {
                 overlapping.forEach { consumedSecondary[it] = true }
                 out += p.copy(confidence = pCal, sourceEngine = pTag)
+                continue
+            }
+
+            if (richerMultiLineCandidate != null) {
+                val chosen = secondary[richerMultiLineCandidate]
+                val sTag = chosen.sourceEngine ?: "mlkit"
+                overlapping.forEach { consumedSecondary[it] = true }
+                out += chosen.copy(
+                    confidence = calibrateConfidence(chosen, sTag, language),
+                    sourceEngine = "${sTag}_multiline_rescue",
+                    dbnetCleanupMask = chosen.dbnetCleanupMask ?: p.dbnetCleanupMask,
+                )
                 continue
             }
 
@@ -521,10 +552,20 @@ class MegaOcrEngine(
 
         val needsContrastRescue = tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
-            (workingPage.blocks.any { (it.confidence ?: 1f) < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD } ||
-                (workingPage.blocks.isEmpty() && workingPage.width >= 300 && workingPage.height >= 300))
+            (workingPage.blocks.any { b ->
+                val c = b.confidence ?: 1f
+                c < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD ||
+                    (b.symbolHeight in 1f..15.5f && c < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP) ||
+                    (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
+            } || (workingPage.blocks.isEmpty() && workingPage.width >= 300 && workingPage.height >= 300))
         if (needsContrastRescue) {
-            workingPage = rescueDarkOrLowContrastCrops(image, workingPage, desiredEngine)
+            workingPage = rescueDarkOrLowContrastCrops(
+                image = image,
+                page = workingPage,
+                primary = desiredEngine,
+                allowHeavyProbes = tier == MemoryTier.HIGH,
+                maxCrops = if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
+            )
         }
 
         return workingPage
@@ -534,12 +575,14 @@ class MegaOcrEngine(
         image: OcrImage,
         page: OcrPage,
         primary: OcrEngine,
+        allowHeavyProbes: Boolean = false,
+        maxCrops: Int = MAX_CONTRAST_RESCUE_CROPS,
     ): OcrPage {
         val pageW = page.width
         val pageH = page.height
         if (pageW < 32 || pageH < 32) return page
 
-        // Case 1: Empty page — probe vertical bands lightly; only run OCR if dark/low-contrast band is detected
+        // Case 1: Empty page — probe vertical bands lightly; apply local tile contrast / invert / upscale rescue
         if (page.blocks.isEmpty()) {
             val bandCount = if (pageH > pageW * 2) 3 else 2
             val recovered = ArrayList<OcrTextBlock>()
@@ -548,14 +591,30 @@ class MegaOcrEngine(
                 val bottom = ((pageH * (bandIdx + 1)) / bandCount).coerceAtLeast(top + 16)
                 val crop = OcrContrastRescuer.decodeBoundedCrop(image, 0, top, pageW, bottom) ?: continue
                 try {
-                    val enhanced = OcrContrastRescuer.enhanceBitmapCropIfNeeded(crop) ?: continue
+                    val variants = OcrContrastRescuer.generateAdaptiveRescueVariants(
+                        crop = crop,
+                        symbolHeight = if (pageW < 720) 13f else 20f,
+                        angleDeg = 0f,
+                        allowHeavyProbes = allowHeavyProbes,
+                    )
                     try {
-                        val candidates = recognizeEnhancedCrop(enhanced, primary)
-                            .map { it.copy(y = it.y + top, sourceEngine = "mega_contrast_rescue") }
-                            .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
-                        recovered += candidates
+                        for (variant in variants) {
+                            val invScale = 1f / variant.scaleFactor.coerceAtLeast(1f)
+                            val candidates = recognizeEnhancedCrop(variant.bitmap, primary)
+                                .map {
+                                    it.copy(
+                                        x = it.x * invScale,
+                                        y = it.y * invScale + top,
+                                        width = it.width * invScale,
+                                        height = it.height * invScale,
+                                        sourceEngine = variant.tag,
+                                    )
+                                }
+                                .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
+                            recovered += candidates
+                        }
                     } finally {
-                        enhanced.recycle()
+                        variants.forEach { it.bitmap.recycle() }
                     }
                 } finally {
                     crop.recycle()
@@ -568,11 +627,16 @@ class MegaOcrEngine(
             return page.copy(blocks = MegaOcrConsensus.deduplicateRegionBlocks(calibrated, language))
         }
 
-        // Case 2: Low-confidence blocks — decode bounded crop only for weakest blocks
+        // Case 2: Weak, tiny, or skewed blocks — decode bounded crop & evaluate adaptive variants
         val weakIndices = page.blocks.withIndex()
-            .filter { (_, b) -> (b.confidence ?: 1f) < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD }
+            .filter { (_, b) ->
+                val c = b.confidence ?: 1f
+                c < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD ||
+                    (b.symbolHeight in 1f..15.5f && c < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP) ||
+                    (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
+            }
             .sortedBy { it.value.confidence ?: 1f }
-            .take(MAX_CONTRAST_RESCUE_CROPS)
+            .take(maxCrops)
             .map { it.index }
         if (weakIndices.isEmpty()) return page
 
@@ -580,43 +644,60 @@ class MegaOcrEngine(
         var changed = false
         for (idx in weakIndices) {
             val b = nextBlocks[idx]
-            val pad = maxOf(8, (maxOf(b.symbolWidth, b.symbolHeight) * 0.65f).toInt())
+            val pad = maxOf(10, (maxOf(b.symbolWidth, b.symbolHeight) * 0.72f).toInt())
             val left = (b.x.toInt() - pad).coerceIn(0, (pageW - 2).coerceAtLeast(0))
             val top = (b.y.toInt() - pad).coerceIn(0, (pageH - 2).coerceAtLeast(0))
             val right = ((b.x + b.width).toInt() + pad).coerceIn(left + 1, pageW)
             val bottom = ((b.y + b.height).toInt() + pad).coerceIn(top + 1, pageH)
             val crop = OcrContrastRescuer.decodeBoundedCrop(image, left, top, right, bottom) ?: continue
             try {
-                val enhanced = OcrContrastRescuer.enhanceBitmapCropIfNeeded(crop) ?: continue
+                val variants = OcrContrastRescuer.generateAdaptiveRescueVariants(
+                    crop = crop,
+                    symbolHeight = b.symbolHeight,
+                    angleDeg = b.angle,
+                    allowHeavyProbes = allowHeavyProbes,
+                )
                 try {
-                    val cropRes = recognizeEnhancedCrop(enhanced, primary)
-                        .map {
-                            it.copy(
-                                x = it.x + left,
-                                y = it.y + top,
-                                sourceEngine = "mega_contrast_rescue",
+                    var bestCandidate: OcrTextBlock? = null
+                    var bestScore = MegaOcrConsensus.candidateQualityScore(b, b.sourceEngine, language)
+                    for (variant in variants) {
+                        val invScale = 1f / variant.scaleFactor.coerceAtLeast(1f)
+                        val cropRes = recognizeEnhancedCrop(variant.bitmap, primary)
+                            .map {
+                                it.copy(
+                                    x = it.x * invScale + left,
+                                    y = it.y * invScale + top,
+                                    width = it.width * invScale,
+                                    height = it.height * invScale,
+                                    sourceEngine = variant.tag,
+                                )
+                            }
+                            .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
+                        if (cropRes.isEmpty()) continue
+                        val mergedText = cropRes.joinToString(if (language == TextRecognizerLanguage.ENGLISH) " " else "") {
+                            it.text.trim()
+                        }.trim()
+                        if (mergedText.isEmpty()) continue
+                        val bestSubConf = cropRes.map { it.confidence ?: 0.80f }.average().toFloat()
+                        val candidateBlock = b.copy(
+                            text = mergedText,
+                            confidence = bestSubConf,
+                            sourceEngine = variant.tag,
+                        )
+                        val newScore = MegaOcrConsensus.candidateQualityScore(candidateBlock, variant.tag, language)
+                        if (newScore > bestScore * 1.03f) {
+                            bestScore = newScore
+                            bestCandidate = candidateBlock.copy(
+                                confidence = MegaOcrConsensus.calibrateConfidence(candidateBlock, variant.tag, language),
                             )
                         }
-                        .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
-                    if (cropRes.isEmpty()) continue
-                    val mergedText = cropRes.joinToString(" ") { it.text.trim() }.trim()
-                    if (mergedText.isEmpty()) continue
-                    val bestSubConf = cropRes.map { it.confidence ?: 0.80f }.average().toFloat()
-                    val candidateBlock = b.copy(
-                        text = mergedText,
-                        confidence = bestSubConf,
-                        sourceEngine = "mega_contrast_rescue",
-                    )
-                    val oldScore = MegaOcrConsensus.candidateQualityScore(b, b.sourceEngine, language)
-                    val newScore = MegaOcrConsensus.candidateQualityScore(candidateBlock, "mega_contrast_rescue", language)
-                    if (newScore > oldScore * 1.03f) {
-                        nextBlocks[idx] = candidateBlock.copy(
-                            confidence = MegaOcrConsensus.calibrateConfidence(candidateBlock, "mega_contrast_rescue", language),
-                        )
+                    }
+                    if (bestCandidate != null) {
+                        nextBlocks[idx] = bestCandidate
                         changed = true
                     }
                 } finally {
-                    enhanced.recycle()
+                    variants.forEach { it.bitmap.recycle() }
                 }
             } finally {
                 crop.recycle()
@@ -740,6 +821,7 @@ class MegaOcrEngine(
     companion object {
         private const val MAX_MANGA_OCR_CROPS_PER_PAGE = 6
         private const val MAX_CONTRAST_RESCUE_CROPS = 4
+        private const val MAX_CONTRAST_RESCUE_CROPS_HIGH = 6
         private const val RESCUE_IDLE_PAGES = 4
     }
 }

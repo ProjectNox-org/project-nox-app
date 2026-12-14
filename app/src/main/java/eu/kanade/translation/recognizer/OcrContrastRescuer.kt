@@ -3,19 +3,31 @@ package eu.kanade.translation.recognizer
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.os.Build
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Adaptive crop-level contrast normalization and dark-bubble polarity inversion for [MegaOcrEngine].
- * Only runs on low-confidence blocks (< 0.72) or non-blank pages that yielded 0 blocks, avoiding
- * overhead on crisp standard balloons while rescuing white-on-black / low-contrast / shaded boxes.
+ * Adaptive crop-level contrast normalization, local tile contrast equalization, small-text
+ * 2x unsharp upscaling, deskewing, and dark-bubble polarity inversion for [MegaOcrEngine].
+ * Runs selectively on low-confidence, small-glyph, tilted, or zero-block regions so clean pages
+ * incur zero overhead while hard scenes (dark bubbles, colored gradients, tilted SFX, small fonts)
+ * gain high recognition accuracy.
  */
 internal object OcrContrastRescuer {
+
+    data class EnhancedVariant(
+        val tag: String,
+        val bitmap: Bitmap,
+        val scaleFactor: Float = 1f,
+    )
 
     data class LuminanceStats(
         val meanLum: Float,
@@ -124,6 +136,210 @@ internal object OcrContrastRescuer {
         val enhanced = enhancePixelsForOcr(pixels) ?: return null
         return Bitmap.createBitmap(enhanced, w, h, Bitmap.Config.ARGB_8888)
     }
+
+    /**
+     * Generates targeted enhanced variants for hard crops (upscaled + sharpened for tiny fonts,
+     * deskewed for tilted SFX/bubbles, local tile contrast stretched + polarity-inverted for dark or
+     * gradient backgrounds). Caller must recycle every returned [EnhancedVariant.bitmap].
+     */
+    fun generateAdaptiveRescueVariants(
+        crop: Bitmap,
+        symbolHeight: Float,
+        angleDeg: Float,
+        allowHeavyProbes: Boolean,
+    ): List<EnhancedVariant> {
+        val w = crop.width
+        val h = crop.height
+        if (w < 8 || h < 8) return emptyList()
+
+        val variants = ArrayList<EnhancedVariant>(3)
+        val workingBase = if (abs(angleDeg) in 5f..38f) {
+            deskewCrop(crop, -angleDeg)
+        } else {
+            null
+        }
+        val activeSrc = workingBase ?: crop
+        val aw = activeSrc.width
+        val ah = activeSrc.height
+        val activePixels = IntArray(aw * ah)
+        activeSrc.getPixels(activePixels, 0, aw, 0, 0, aw, ah)
+        val stats = computeLuminanceStats(activePixels)
+
+        // Variant 1: 2x sharpened upscale when glyphs are tiny (< 15.5px) or crop is small
+        val needsUpscale = (symbolHeight in 1f..15.5f || min(aw, ah) < 44) && max(aw, ah) <= 520
+        if (needsUpscale) {
+            val baseScaled = if (stats.needsRescue) {
+                enhancePixelsLocallyOrGlobal(activePixels, aw, ah, stats)?.let {
+                    Bitmap.createBitmap(it, aw, ah, Bitmap.Config.ARGB_8888)
+                }
+            } else {
+                null
+            }
+            val srcForScale = baseScaled ?: activeSrc
+            val up = upscaleAndSharpen(srcForScale, 2)
+            baseScaled?.recycle()
+            if (up != null) {
+                variants += EnhancedVariant("mega_upscale_sharp", up, scaleFactor = 2f)
+            }
+        }
+
+        // Variant 2: Adaptive contrast / local tile normalization + dark-bubble polarity inversion
+        if (stats.needsRescue) {
+            val enhancedPx = enhancePixelsLocallyOrGlobal(activePixels, aw, ah, stats)
+            if (enhancedPx != null) {
+                variants += EnhancedVariant(
+                    if (stats.darkBubble) "mega_dark_invert" else "mega_local_contrast",
+                    Bitmap.createBitmap(enhancedPx, aw, ah, Bitmap.Config.ARGB_8888),
+                    scaleFactor = 1f,
+                )
+            }
+        } else if (workingBase != null && !needsUpscale) {
+            // Standalone deskewed variant when original lighting was good but angle hurt recognition
+            variants += EnhancedVariant(
+                "mega_deskew",
+                workingBase.copy(Bitmap.Config.ARGB_8888, false),
+                scaleFactor = 1f,
+            )
+        }
+
+        // Variant 3 (high/mid tier heavy probe): polarity-invert bright text over saturated/gradient scenery
+        if (allowHeavyProbes && !stats.darkBubble && stats.meanLum < 156f && (stats.p95 - stats.p5) >= 64) {
+            val invertedPx = enhanceInvertedBrightInk(activePixels, stats)
+            variants += EnhancedVariant(
+                "mega_bright_ink_invert",
+                Bitmap.createBitmap(invertedPx, aw, ah, Bitmap.Config.ARGB_8888),
+                scaleFactor = 1f,
+            )
+        }
+
+        workingBase?.recycle()
+        return variants
+    }
+
+    internal fun enhancePixelsLocallyOrGlobal(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        stats: LuminanceStats = computeLuminanceStats(pixels),
+    ): IntArray? {
+        if (!stats.needsRescue) return null
+        if (stats.darkBubble || w < 48 || h < 48) {
+            return enhancePixelsForOcr(pixels)
+        }
+        // 3x3 overlapping tile local range normalization handles gradient boxes without blowing out highlights
+        val out = IntArray(pixels.size)
+        val cols = 3
+        val rows = 3
+        val cellW = max(8, w / cols)
+        val cellH = max(8, h / rows)
+        val tileLo = IntArray(cols * rows)
+        val tileHi = IntArray(cols * rows)
+        for (ty in 0 until rows) {
+            val y0 = (ty * cellH).coerceIn(0, h - 1)
+            val y1 = if (ty == rows - 1) h else min(h, (ty + 1) * cellH)
+            for (tx in 0 until cols) {
+                val x0 = (tx * cellW).coerceIn(0, w - 1)
+                val x1 = if (tx == cols - 1) w else min(w, (tx + 1) * cellW)
+                var lo = 255
+                var hi = 0
+                for (y in y0 until y1) {
+                    val off = y * w
+                    for (x in x0 until x1) {
+                        val lum = lumOf(pixels[off + x])
+                        if (lum < lo) lo = lum
+                        if (lum > hi) hi = lum
+                    }
+                }
+                if (hi - lo < 22) {
+                    // Uniform local tile without local ink contrast: anchor lo below hi so
+                    // bright background gradients stay bright white (~235..255) instead of darkening to gray.
+                    lo = min(lo - 40, stats.p5).coerceAtLeast(0)
+                    hi = max(lo + 20, hi)
+                }
+                tileLo[ty * cols + tx] = lo
+                tileHi[ty * cols + tx] = max(lo + 20, hi)
+            }
+        }
+        for (y in 0 until h) {
+            val ty = ((y * rows) / h).coerceIn(0, rows - 1)
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val tx = ((x * cols) / w).coerceIn(0, cols - 1)
+                val tid = ty * cols + tx
+                val lo = tileLo[tid]
+                val hi = tileHi[tid]
+                val span = (hi - lo).coerceAtLeast(20)
+                val lum = lumOf(pixels[rowOff + x])
+                val stretched = (((lum - lo) * 255f) / span).roundToInt().coerceIn(0, 255)
+                val midThreshold = 135
+                val boosted = when {
+                    stretched < 95 -> (stretched * 0.45f).roundToInt().coerceIn(0, 255)
+                    stretched >= midThreshold -> 255 - (((255 - stretched) * 0.35f).roundToInt().coerceIn(0, 255))
+                    else -> stretched
+                }
+                out[rowOff + x] = (0xFF shl 24) or (boosted shl 16) or (boosted shl 8) or boosted
+            }
+        }
+        return out
+    }
+
+    private fun enhanceInvertedBrightInk(pixels: IntArray, stats: LuminanceStats): IntArray {
+        val lo = stats.p5
+        val span = (stats.p95 - lo).coerceAtLeast(20)
+        val out = IntArray(pixels.size)
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val lum = ((px ushr 16 and 0xFF) * 299 + (px ushr 8 and 0xFF) * 587 + (px and 0xFF) * 114) / 1000
+            val stretched = (((lum - lo) * 255f) / span).roundToInt().coerceIn(0, 255)
+            val inv = 255 - stretched
+            out[i] = (0xFF shl 24) or (inv shl 16) or (inv shl 8) or inv
+        }
+        return out
+    }
+
+    private fun deskewCrop(src: Bitmap, angleDeg: Float): Bitmap? {
+        val w = src.width
+        val h = src.height
+        if (w < 12 || h < 12) return null
+        val c00 = src.getPixel(0, 0)
+        val c11 = src.getPixel(w - 1, h - 1)
+        val bg = Color.rgb(
+            (Color.red(c00) + Color.red(c11)) / 2,
+            (Color.green(c00) + Color.green(c11)) / 2,
+            (Color.blue(c00) + Color.blue(c11)) / 2,
+        )
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(bg)
+        val m = Matrix().apply { postRotate(angleDeg, w * 0.5f, h * 0.5f) }
+        canvas.drawBitmap(src, m, null)
+        return out
+    }
+
+    private fun upscaleAndSharpen(src: Bitmap, factor: Int): Bitmap? {
+        val dstW = src.width * factor
+        val dstH = src.height * factor
+        if (dstW <= 0 || dstH <= 0 || dstW.toLong() * dstH.toLong() > 1_200_000L) return null
+        val scaled = Bitmap.createScaledBitmap(src, dstW, dstH, true)
+        val px = IntArray(dstW * dstH)
+        scaled.getPixels(px, 0, dstW, 0, 0, dstW, dstH)
+        val sharp = px.copyOf()
+        for (y in 1 until dstH - 1) {
+            val row = y * dstW
+            for (x in 1 until dstW - 1) {
+                val idx = row + x
+                val c = lumOf(px[idx])
+                val avg = (lumOf(px[idx - 1]) + lumOf(px[idx + 1]) + lumOf(px[idx - dstW]) + lumOf(px[idx + dstW])) / 4
+                val v = (c + ((c - avg) * 0.65f).roundToInt()).coerceIn(0, 255)
+                sharp[idx] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+        }
+        scaled.setPixels(sharp, 0, dstW, 0, 0, dstW, dstH)
+        return scaled
+    }
+
+    private fun lumOf(px: Int): Int =
+        ((px ushr 16 and 0xFF) * 299 + (px ushr 8 and 0xFF) * 587 + (px and 0xFF) * 114) / 1000
 
     fun decodeBoundedCrop(
         image: OcrImage,

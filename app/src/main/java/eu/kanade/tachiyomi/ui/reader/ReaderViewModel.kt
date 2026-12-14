@@ -145,6 +145,8 @@ class ReaderViewModel @JvmOverloads constructor(
 
     fun resumeLiveTranslation() = liveTranslator.resume()
 
+    fun setReaderScrolling(scrolling: Boolean) = liveTranslator.notifyScrollState(scrolling)
+
     fun toggleLiveTranslation(): Boolean? {
         val curr = state.value.viewerChapters?.currChapter ?: return null
         val activeManga = mergedGroup.mangaById[curr.chapter.manga_id] ?: manga ?: return null

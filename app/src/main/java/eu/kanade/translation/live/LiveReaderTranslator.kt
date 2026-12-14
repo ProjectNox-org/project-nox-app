@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Process
 import androidx.core.content.getSystemService
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.loader.ArchivePageLoader
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -49,6 +51,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -79,6 +82,13 @@ class LiveReaderTranslator(
 
     private var session: Session? = null
     private val paused = AtomicBoolean(false)
+    private val isScrolling = MutableStateFlow(false)
+
+    fun notifyScrollState(scrolling: Boolean) {
+        if (isScrolling.value != scrolling) {
+            isScrolling.value = scrolling
+        }
+    }
 
     fun attach(
         readerChapter: ReaderChapter,
@@ -323,11 +333,15 @@ class LiveReaderTranslator(
             val refineJobs = ArrayList<Job>()
 
             val workers = List(workerCount) {
-                launch {
+                launch(liveTranslateBgDispatcher) {
+                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                     while (!allSettled()) {
                         if (paused.get()) {
                             delay(IDLE_RETRY_MS)
                             continue
+                        }
+                        if (isScrolling.value && _waitingPage.value == null) {
+                            withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
                         }
                         val page = claimNext()
                         if (page == null) {
@@ -632,6 +646,10 @@ class LiveReaderTranslator(
                     page.renderedTranslationReady = true
                 }
             }
+            // Defer non-blocking UI image swap until scroll settles so active flings stay jitter-free.
+            if (isScrolling.value && _waitingPage.value == null) {
+                withTimeoutOrNull(UI_SWAP_DEFER_MS) { isScrolling.first { !it } }
+            }
             withContext(Dispatchers.Main) {
                 page.translation = translation
                 onPageTranslated(page)
@@ -654,7 +672,8 @@ class LiveReaderTranslator(
                 contourFitting = runCatching { preferences.balloonContourFitting().get() }.getOrDefault(true),
                 blendLettering = runCatching { preferences.blendLetteringIntoArt().get() }.getOrDefault(false),
             )
-            val result = withContext(Dispatchers.Default) {
+            val result = withContext(liveTranslateBgDispatcher) {
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                 TranslatedPageRenderer.renderPage(
                     context = context,
                     openSourceStream = streamFn,
@@ -723,6 +742,14 @@ class LiveReaderTranslator(
     )
 
     internal companion object {
+        private val liveTranslateBgDispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "NoxLiveTranslateBg").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }
+        }.asCoroutineDispatcher()
+        private const val SCROLL_YIELD_MS = 220L
+        private const val UI_SWAP_DEFER_MS = 320L
         private const val FIRST_PAGE_HEAD_START_MS = 4_000L
         const val PAGES_DIR = "nox_live_pages"
         const val PC_SERVER_WORKERS = 3

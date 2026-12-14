@@ -1,9 +1,12 @@
 package eu.kanade.tachiyomi.extension.novel
 
+import android.os.Looper
 import eu.kanade.tachiyomi.extension.novel.model.NovelPlugin
 import eu.kanade.tachiyomi.extension.novel.runtime.NovelJsRuntime
 import eu.kanade.tachiyomi.extension.novel.runtime.NovelNativeApi
 import eu.kanade.tachiyomi.source.INovelSource
+import eu.kanade.tachiyomi.source.model.Filter
+import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -47,6 +50,165 @@ class NovelSourceWrapper(
     override val lang: String = plugin.lang
     override val supportsLatest: Boolean = true
     override val baseUrl: String get() = plugin.site.ifBlank { "https://google.com" }
+
+    private data class NovelFilterOption(val label: String, val value: String)
+    private data class NovelFilterSchema(
+        val key: String,
+        val label: String,
+        val type: String,
+        val defaultValue: String,
+        val defaultList: List<String> = emptyList(),
+        val defaultBool: Boolean = false,
+        val options: List<NovelFilterOption> = emptyList(),
+    )
+
+    private class NovelSelectFilter(
+        val key: String,
+        name: String,
+        val optionDefs: List<NovelFilterOption>,
+        defaultIdx: Int,
+    ) : Filter.Select<String>(name, optionDefs.map { it.label }.toTypedArray(), defaultIdx)
+
+    private class NovelTextFilter(
+        val key: String,
+        name: String,
+        defaultVal: String,
+    ) : Filter.Text(name, defaultVal)
+
+    private class NovelSwitchFilter(
+        val key: String,
+        name: String,
+        defaultVal: Boolean,
+    ) : Filter.CheckBox(name, defaultVal)
+
+    private class NovelCheckOption(
+        val optionValue: String,
+        name: String,
+        state: Boolean = false,
+    ) : Filter.CheckBox(name, state)
+
+    private class NovelCheckGroupFilter(
+        val key: String,
+        name: String,
+        items: List<Filter.CheckBox>,
+    ) : Filter.Group<Filter.CheckBox>(name, items)
+
+    private class NovelTriOption(
+        val optionValue: String,
+        name: String,
+        state: Int = STATE_IGNORE,
+    ) : Filter.TriState(name, state)
+
+    private class NovelTriGroupFilter(
+        val key: String,
+        name: String,
+        items: List<Filter.TriState>,
+    ) : Filter.Group<Filter.TriState>(name, items)
+
+    @Volatile
+    private var cachedFilterSchema: List<NovelFilterSchema>? = null
+
+    private fun extractFilterSchemaFromRuntime(runtime: NovelJsRuntime): List<NovelFilterSchema> {
+        val rawJson = runCatching {
+            runtime.evaluate(
+                """
+                (function() {
+                    var p = module.exports.default || module.exports;
+                    var f = (p && p.filters) ? p.filters : {};
+                    var out = [];
+                    for (var k in f) {
+                        if (!Object.prototype.hasOwnProperty.call(f, k)) continue;
+                        var item = f[k] || {};
+                        out.push({
+                            key: String(k),
+                            label: String(item.label || k),
+                            type: String(item.type || "Text"),
+                            value: item.value == null ? "" : item.value,
+                            options: Array.isArray(item.options) ? item.options.map(function(o) {
+                                return { label: String((o && o.label) || o || ""), value: String((o && o.value != null) ? o.value : (o && o.label) || o || "") };
+                            }) : []
+                        });
+                    }
+                    return JSON.stringify(out);
+                })()
+                """.trimIndent(),
+                fileName = "${plugin.id}_filters.js",
+                timeoutMs = 4_000L,
+            )?.toString()
+        }.getOrNull() ?: return emptyList()
+
+        val parsed = runCatching { Json.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return emptyList()
+        return parsed.mapNotNull { elem ->
+            val obj = (elem as? JsonObject) ?: return@mapNotNull null
+            val key = obj["key"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val label = obj["label"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { key }
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val valElem = obj["value"]
+            val defStr = (valElem as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val defBool = (valElem as? JsonPrimitive)?.booleanOrNull ?: defStr.equals("true", ignoreCase = true)
+            val defList = (valElem as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            val opts = (obj["options"] as? JsonArray)?.mapNotNull { optEl ->
+                val oObj = (optEl as? JsonObject) ?: return@mapNotNull null
+                val oLbl = oObj["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val oVal = oObj["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (oLbl.isBlank() && oVal.isBlank()) null
+                else NovelFilterOption(label = oLbl.ifBlank { oVal }, value = oVal.ifBlank { oLbl })
+            }.orEmpty()
+            NovelFilterSchema(
+                key = key,
+                label = label,
+                type = type,
+                defaultValue = defStr,
+                defaultList = defList,
+                defaultBool = defBool,
+                options = opts,
+            )
+        }
+    }
+
+    private fun buildFilterList(schema: List<NovelFilterSchema>): FilterList {
+        if (schema.isEmpty()) return FilterList(emptyList())
+        val out = schema.mapNotNull { def ->
+            when {
+                def.type.equals("Picker", ignoreCase = true) && def.options.isNotEmpty() -> {
+                    val idx = def.options.indexOfFirst { it.value == def.defaultValue }.coerceAtLeast(0)
+                    NovelSelectFilter(def.key, def.label, def.options, idx)
+                }
+                def.type.equals("Checkbox", ignoreCase = true) && def.options.isNotEmpty() -> {
+                    val checkedSet = def.defaultList.toSet()
+                    NovelCheckGroupFilter(
+                        key = def.key,
+                        name = def.label,
+                        items = def.options.map { NovelCheckOption(it.value, it.label, it.value in checkedSet) },
+                    )
+                }
+                def.type.equals("XCheckbox", ignoreCase = true) && def.options.isNotEmpty() -> {
+                    NovelTriGroupFilter(
+                        key = def.key,
+                        name = def.label,
+                        items = def.options.map { NovelTriOption(it.value, it.label) },
+                    )
+                }
+                def.type.equals("Switch", ignoreCase = true) -> {
+                    NovelSwitchFilter(def.key, def.label, def.defaultBool)
+                }
+                else -> NovelTextFilter(def.key, def.label, def.defaultValue)
+            }
+        }
+        return FilterList(out)
+    }
+
+    override fun getFilterList(): FilterList {
+        cachedFilterSchema?.let { return buildFilterList(it) }
+        // Avoid running synchronous QuickJS startup on the UI main thread.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return FilterList(emptyList())
+        }
+        val schema = runCatching {
+            runInJs { cachedFilterSchema ?: emptyList() }
+        }.getOrDefault(emptyList())
+        return buildFilterList(schema)
+    }
 
     override fun getHomeUrl(): String = plugin.site.ifBlank { baseUrl }
 
@@ -198,6 +360,9 @@ class NovelSourceWrapper(
                 }
             """.trimIndent()
             runtime.evaluate(setupScript + "\n" + jsCode, localPath, timeoutMs = JS_TIMEOUT_MS)
+            if (cachedFilterSchema == null) {
+                cachedFilterSchema = extractFilterSchemaFromRuntime(created)
+            }
             return block(created)
         } finally {
             runtime?.close()
@@ -252,10 +417,67 @@ class NovelSourceWrapper(
 
     override suspend fun getSearchManga(page: Int, query: String, filters: eu.kanade.tachiyomi.source.model.FilterList): MangasPage = runInJs { runtime ->
         val escapedQuery = escapeJsString(query)
+        val defaults = cachedFilterSchema?.let(::buildFilterList)
+        val hasActiveFilters = filters.isNotEmpty() && (
+            defaults == null ||
+                eu.kanade.domain.feed.SourceFilterSerializer.hasActiveDifferences(filters, defaults)
+            )
+        val overridesJson = buildString {
+            append("{")
+            var first = true
+            fun appendKey(k: String, rawValueExpr: String) {
+                if (!first) append(",")
+                first = false
+                append("\"").append(k.replace("\\", "\\\\").replace("\"", "\\\"")).append("\":")
+                append(rawValueExpr)
+            }
+            for (f in filters.list) {
+                when (f) {
+                    is NovelSelectFilter -> {
+                        val v = f.optionDefs.getOrNull(f.state)?.value ?: ""
+                        appendKey(f.key, JsonPrimitive(v).toString())
+                    }
+                    is NovelTextFilter -> appendKey(f.key, JsonPrimitive(f.state).toString())
+                    is NovelSwitchFilter -> appendKey(f.key, f.state.toString())
+                    is NovelCheckGroupFilter -> {
+                        val vals = f.state.mapNotNull { opt ->
+                            (opt as? NovelCheckOption)?.takeIf { it.state }?.optionValue
+                        }
+                        appendKey(f.key, JsonArray(vals.map(::JsonPrimitive)).toString())
+                    }
+                    is NovelTriGroupFilter -> {
+                        val inc = f.state.mapNotNull { opt ->
+                            (opt as? NovelTriOption)?.takeIf { it.isIncluded() }?.optionValue
+                        }
+                        val exc = f.state.mapNotNull { opt ->
+                            (opt as? NovelTriOption)?.takeIf { it.isExcluded() }?.optionValue
+                        }
+                        appendKey(
+                            f.key,
+                            """{"include":${JsonArray(inc.map(::JsonPrimitive))},"exclude":${JsonArray(exc.map(::JsonPrimitive))}}""",
+                        )
+                    }
+                }
+            }
+            append("}")
+        }
+        val escapedOverrides = escapeJsString(overridesJson)
         val script = """
             (function() {
                 var p = module.exports.default || module.exports;
                 var safeFilters = typeof __safeFilters === 'function' ? __safeFilters(p) : ((p && p.filters) ? p.filters : {});
+                var overrides = JSON.parse('$escapedOverrides');
+                for (var ok in overrides) {
+                    if (!Object.prototype.hasOwnProperty.call(overrides, ok)) continue;
+                    if (!safeFilters[ok] || typeof safeFilters[ok] !== 'object') {
+                        safeFilters[ok] = { value: overrides[ok], options: [] };
+                    } else {
+                        safeFilters[ok] = Object.assign({}, safeFilters[ok], { value: overrides[ok] });
+                    }
+                }
+                if (${query.isBlank()} && $hasActiveFilters) {
+                    return p.popularNovels($page, { showLatestNovels: false, filters: safeFilters });
+                }
                 return p.searchNovels('$escapedQuery', $page, { filters: safeFilters });
             })()
         """.trimIndent()

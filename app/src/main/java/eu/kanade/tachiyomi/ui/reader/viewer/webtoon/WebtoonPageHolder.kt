@@ -59,6 +59,8 @@ class WebtoonPageHolder(
     private var errorLayout: ReaderErrorBinding? = null
     private val parentHeight get() = viewer.recycler.height
     private var page: ReaderPage? = null
+    private var loadedPageIndex: Int = -1
+    private var loadedUsePreRendered: Boolean? = null
     private val scope = MainScope()
     private var loadJob: Job? = null
     private var showTranslationsJob: Job? = null
@@ -78,6 +80,8 @@ class WebtoonPageHolder(
         // while the new image/translation is loading.
         clearTranslationsView()
         this.page = page
+        loadedPageIndex = -1
+        loadedUsePreRendered = null
         if (showTranslationsJob?.isActive != true) {
             showTranslationsJob = readerPreferences.showTranslations.changes().onEach {
                 val changed = showTranslations != it
@@ -156,6 +160,8 @@ class WebtoonPageHolder(
         showTranslationsJob = null
         clearTranslationsView()
         page = null
+        loadedPageIndex = -1
+        loadedUsePreRendered = null
         removeErrorLayout()
         frame.recycle()
         progressIndicator.setProgress(0)
@@ -214,8 +220,11 @@ class WebtoonPageHolder(
     }
 
     private suspend fun setImage(expectedPage: ReaderPage) {
-        progressIndicator.setProgress(0)
         val usePreRendered = showTranslations && expectedPage.translatedStream != null
+        if (loadedPageIndex == expectedPage.index && loadedUsePreRendered == usePreRendered) {
+            return
+        }
+        progressIndicator.setProgress(0)
         val streamFn = (if (usePreRendered) expectedPage.translatedStream else expectedPage.stream) ?: return
         try {
             val (source, isAnimated) = withIOContext {
@@ -234,12 +243,18 @@ class WebtoonPageHolder(
                         cropBorders = viewer.config.imageCropBorders,
                     ),
                 )
+                loadedPageIndex = expectedPage.index
+                loadedUsePreRendered = usePreRendered
                 removeErrorLayout()
             }
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
             withUIContext {
-                if (page === expectedPage) setError(e)
+                if (page === expectedPage) {
+                    loadedPageIndex = -1
+                    loadedUsePreRendered = null
+                    setError(e)
+                }
             }
         }
     }

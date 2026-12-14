@@ -76,8 +76,18 @@ class GlobalDuplicatesScreen : Screen() {
         val snackbarHostState = remember { SnackbarHostState() }
         var confirmRemove by remember { mutableStateOf<LibraryManga?>(null) }
 
-        LaunchedEffect(state.statusMessage) {
-            val msg = state.statusMessage ?: return@LaunchedEffect
+        val activeEventMsg = when (val evt = state.statusEvent) {
+            is GlobalDuplicatesViewModel.StatusEvent.Merged ->
+                stringResource(MR.strings.duplicates_merged_success, evt.title)
+            is GlobalDuplicatesViewModel.StatusEvent.MergeFailed ->
+                stringResource(MR.strings.duplicates_merged_failed, evt.reason)
+            is GlobalDuplicatesViewModel.StatusEvent.Removed ->
+                stringResource(MR.strings.duplicates_removed_success, evt.title)
+            null -> null
+        }
+
+        LaunchedEffect(activeEventMsg) {
+            val msg = activeEventMsg ?: return@LaunchedEffect
             snackbarHostState.showSnackbar(msg)
             screenModel.clearStatusMessage()
         }
@@ -122,12 +132,13 @@ class GlobalDuplicatesScreen : Screen() {
                         )
                     }
                     GlobalDuplicatesViewModel.MediaFilter.entries.forEach { filter ->
-                        val label = when (filter) {
-                            GlobalDuplicatesViewModel.MediaFilter.ALL -> "Todos (${counts[filter] ?: 0})"
-                            GlobalDuplicatesViewModel.MediaFilter.MANGA -> "Mangás (${counts[filter] ?: 0})"
-                            GlobalDuplicatesViewModel.MediaFilter.ANIME -> "Animes (${counts[filter] ?: 0})"
-                            GlobalDuplicatesViewModel.MediaFilter.NOVEL -> "Novels (${counts[filter] ?: 0})"
+                        val baseLabel = when (filter) {
+                            GlobalDuplicatesViewModel.MediaFilter.ALL -> stringResource(MR.strings.duplicates_media_all)
+                            GlobalDuplicatesViewModel.MediaFilter.MANGA -> stringResource(MR.strings.duplicates_media_manga)
+                            GlobalDuplicatesViewModel.MediaFilter.ANIME -> stringResource(MR.strings.duplicates_media_anime)
+                            GlobalDuplicatesViewModel.MediaFilter.NOVEL -> stringResource(MR.strings.duplicates_media_novel)
                         }
+                        val label = stringResource(MR.strings.duplicates_filter_count, baseLabel, counts[filter] ?: 0)
                         FilterChip(
                             selected = state.selectedFilter == filter,
                             onClick = { screenModel.setFilter(filter) },
@@ -160,12 +171,12 @@ class GlobalDuplicatesScreen : Screen() {
                                     modifier = Modifier.size(48.dp),
                                 )
                                 Text(
-                                    text = "Nenhuma duplicata encontrada",
+                                    text = stringResource(MR.strings.duplicates_empty_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "Mangás, animes e novels são avaliados separadamente por tipo de mídia.",
+                                    text = stringResource(MR.strings.duplicates_empty_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -174,7 +185,11 @@ class GlobalDuplicatesScreen : Screen() {
                     }
                     else -> {
                         Text(
-                            text = "${state.visibleGroups.size} grupos · ${state.totalEntriesInVisible} entradas duplicadas (mídias separadas)",
+                            text = stringResource(
+                                MR.strings.duplicates_groups_summary,
+                                state.visibleGroups.size,
+                                state.totalEntriesInVisible,
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

@@ -28,14 +28,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +46,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,7 +75,10 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.telegram.BotValidationResult
 import eu.kanade.tachiyomi.data.telegram.CloudConfigDiagnostic
 import eu.kanade.tachiyomi.data.telegram.CloudDetectedChat
+import eu.kanade.tachiyomi.data.telegram.TelegramAccountChat
 import eu.kanade.tachiyomi.data.telegram.TelegramCloudManager
+import eu.kanade.tachiyomi.data.telegram.TelegramExtensionManager
+import eu.kanade.tachiyomi.data.telegram.TelegramUserAuthState
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource as ctxStringResource
@@ -87,8 +95,11 @@ import java.util.Date
 internal fun TelegramCloudAssistantCard(
     preferences: TelegramPreferences,
     onOpenTutorial: () -> Unit,
+    onOpenManager: () -> Unit = {},
+    showTechnicalActions: Boolean = false,
 ) {
     val cloudManager = remember { Injekt.get<TelegramCloudManager>() }
+    val extManager = remember { Injekt.get<TelegramExtensionManager>() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -98,6 +109,13 @@ internal fun TelegramCloudAssistantCard(
     val chatTitle by preferences.cloudChatTitle.changes().collectAsState(initial = preferences.cloudChatTitle.get())
     val isForum by preferences.cloudChatIsForum.changes().collectAsState(initial = preferences.cloudChatIsForum.get())
     val topicsJson by preferences.cloudKnownTopicsJson.changes().collectAsState(initial = preferences.cloudKnownTopicsJson.get())
+    val authState by extManager.authState.collectAsState()
+    val connectedAccount by extManager.connectedAccount.collectAsState()
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            extManager.ensureInitializedIfSessionExists()
+        }
+    }
     val knownTopicCount = remember(topicsJson, chatIdPref) {
         if (chatIdPref.isNotBlank()) {
             eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopicsForChat(preferences, chatIdPref).size
@@ -109,6 +127,7 @@ internal fun TelegramCloudAssistantCard(
 
     var showWizard by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showAccountAuthDialog by remember { mutableStateOf(false) }
     var runningQuickCheck by remember { mutableStateOf(false) }
     var discoveringTopics by remember { mutableStateOf(false) }
     var discoveryStatusNote by remember { mutableStateOf<String?>(null) }
@@ -168,8 +187,130 @@ internal fun TelegramCloudAssistantCard(
                         text = subtitleLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isVerified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                IconButton(onClick = onOpenTutorial) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                        contentDescription = stringResource(MR.strings.tg_view_tutorial),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            // Concise single-line Bot vs Personal Account note + quick account status chip
+            Text(
+                text = stringResource(MR.strings.tg_cloud_bot_vs_account_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isVerified) {
+                    Button(
+                        onClick = onOpenManager,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(MR.strings.tg_cloud_open_collection_cta),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showWizard = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(MR.strings.tg_cloud_assistant_configure_2steps),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = { showWizard = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(MR.strings.tg_cloud_simple_setup_cta),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Secondary compact row: forum topic refresh + personal account connection pill
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isForum || chatIdPref.isNotBlank()) {
+                    FilterChip(
+                        selected = false,
+                        enabled = !discoveringTopics,
+                        onClick = {
+                            scope.launch {
+                                discoveringTopics = true
+                                val res = cloudManager.discoverForumTopicsWithStatus()
+                                discoveringTopics = false
+                                val msg = when (res.source) {
+                                    eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.USER_TDLIB_COMPLETE ->
+                                        context.ctxStringResource(MR.strings.tg_cloud_discover_user_complete, res.topics.size)
+                                    eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.BOT_API_PARTIAL ->
+                                        context.ctxStringResource(MR.strings.tg_cloud_discover_bot_partial, res.topics.size)
+                                    eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.ERROR ->
+                                        res.errorMessage
+                                }
+                                discoveryStatusNote = msg
+                                context.toast(msg)
+                            }
+                        },
+                        leadingIcon = {
+                            if (discoveringTopics) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        },
+                        label = { Text(stringResource(MR.strings.tg_cloud_discover_topics), maxLines = 1) },
+                    )
+                }
+
+                FilterChip(
+                    selected = authState == TelegramUserAuthState.Ready,
+                    onClick = { showAccountAuthDialog = true },
+                    leadingIcon = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = {
+                        val accLabel = if (authState == TelegramUserAuthState.Ready) {
+                            stringResource(
+                                MR.strings.tg_auth_connected_as,
+                                connectedAccount?.formattedLabel()?.ifBlank { "Telegram" } ?: "Telegram",
+                            )
+                        } else {
+                            stringResource(MR.strings.tg_auth_connect)
+                        }
+                        Text(accLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                )
             }
 
             if (!discoveryStatusNote.isNullOrBlank()) {
@@ -207,166 +348,73 @@ internal fun TelegramCloudAssistantCard(
                 }
             }
 
-            // Adaptive 2-column action grid with single highlighted CTA based on setup state (N03).
-            val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-            val renderSetupButton: @Composable (Modifier) -> Unit = { mod ->
-                if (!isVerified) {
-                    Button(onClick = { showWizard = true }, modifier = mod, contentPadding = actionPadding) {
-                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            stringResource(MR.strings.tg_cloud_assistant_configure_2steps),
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
-                    OutlinedButton(onClick = { showWizard = true }, modifier = mod, contentPadding = actionPadding) {
-                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            stringResource(MR.strings.tg_cloud_assistant_configure_2steps),
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            val renderDiscoverButton: @Composable (Modifier) -> Unit = { mod ->
-                val onDiscover: () -> Unit = {
-                    scope.launch {
-                        discoveringTopics = true
-                        val res = cloudManager.discoverForumTopicsWithStatus()
-                        discoveringTopics = false
-                        val msg = when (res.source) {
-                            eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.USER_TDLIB_COMPLETE ->
-                                context.ctxStringResource(MR.strings.tg_cloud_discover_user_complete, res.topics.size)
-                            eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.BOT_API_PARTIAL ->
-                                context.ctxStringResource(MR.strings.tg_cloud_discover_bot_partial, res.topics.size)
-                            eu.kanade.tachiyomi.data.telegram.TopicDiscoverySource.ERROR ->
-                                res.errorMessage
-                        }
-                        discoveryStatusNote = msg
-                        context.toast(msg)
-                    }
-                }
-                if (isVerified && isForum) {
-                    Button(enabled = !discoveringTopics, onClick = onDiscover, modifier = mod, contentPadding = actionPadding) {
-                        if (discoveringTopics) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            stringResource(MR.strings.tg_cloud_discover_topics),
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
-                    OutlinedButton(enabled = !discoveringTopics, onClick = onDiscover, modifier = mod, contentPadding = actionPadding) {
-                        if (discoveringTopics) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            stringResource(MR.strings.tg_cloud_discover_topics),
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            val renderTestButton: @Composable (Modifier) -> Unit = { mod ->
-                val onTest: () -> Unit = {
-                    scope.launch {
-                        runningQuickCheck = true
-                        val result = cloudManager.runReadOnlyConnectivityTest()
-                        quickDiag = result
-                        runningQuickCheck = false
-                        val okMsg = context.ctxStringResource(MR.strings.tg_cloud_diag_ok_toast)
-                        val failMsg = context.ctxStringResource(MR.strings.tg_cloud_diag_fail_toast)
-                        context.toast(if (result.overallOk) okMsg else result.errorSummary.ifBlank { failMsg })
-                    }
-                }
-                if (isVerified && !isForum) {
-                    Button(enabled = !runningQuickCheck, onClick = onTest, modifier = mod, contentPadding = actionPadding) {
-                        if (runningQuickCheck) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            stringResource(MR.strings.tg_cloud_test_readonly),
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
-                    OutlinedButton(enabled = !runningQuickCheck, onClick = onTest, modifier = mod, contentPadding = actionPadding) {
-                        if (runningQuickCheck) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            stringResource(MR.strings.tg_cloud_test_readonly),
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            val renderHistoryButton: @Composable (Modifier) -> Unit = { mod ->
-                OutlinedButton(onClick = { showHistory = true }, modifier = mod, contentPadding = actionPadding) {
-                    Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        "${stringResource(MR.strings.tg_cloud_history_button)} (${history.size})",
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelMedium,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showTechnicalActions) {
+                val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 WizardResponsiveButtonPair(
                     breakpointDp = 310,
-                    primary = renderSetupButton,
-                    secondary = renderDiscoverButton,
+                    primary = { mod ->
+                        OutlinedButton(
+                            enabled = !runningQuickCheck,
+                            onClick = {
+                                scope.launch {
+                                    runningQuickCheck = true
+                                    val result = cloudManager.runReadOnlyConnectivityTest()
+                                    quickDiag = result
+                                    runningQuickCheck = false
+                                    val okMsg = context.ctxStringResource(MR.strings.tg_cloud_diag_ok_toast)
+                                    val failMsg = context.ctxStringResource(MR.strings.tg_cloud_diag_fail_toast)
+                                    context.toast(if (result.overallOk) okMsg else result.errorSummary.ifBlank { failMsg })
+                                }
+                            },
+                            modifier = mod,
+                            contentPadding = actionPadding,
+                        ) {
+                            if (runningQuickCheck) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                stringResource(MR.strings.tg_cloud_test_readonly),
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelMedium,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    secondary = { mod ->
+                        OutlinedButton(onClick = { showHistory = true }, modifier = mod, contentPadding = actionPadding) {
+                            Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "${stringResource(MR.strings.tg_cloud_history_button)} (${history.size})",
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelMedium,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
                 )
-                WizardResponsiveButtonPair(
-                    breakpointDp = 310,
-                    primary = renderTestButton,
-                    secondary = renderHistoryButton,
-                )
-                TextButton(
-                    onClick = onOpenTutorial,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    Text(stringResource(MR.strings.tg_view_tutorial))
-                }
             }
         }
+    }
+
+    if (showAccountAuthDialog) {
+        TelegramSharedAuthDialog(
+            manager = extManager,
+            onDismiss = { showAccountAuthDialog = false },
+            onAuthenticated = {
+                val configuredChat = preferences.chatId.get().trim()
+                if (configuredChat.isNotBlank()) {
+                    scope.launch {
+                        cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                    }
+                }
+            },
+        )
     }
 
     if (showWizard) {
@@ -567,6 +615,13 @@ private fun TelegramCloudGuidedWizardDialog(
                     }
 
                     else -> {
+                        val extManager = remember { Injekt.get<TelegramExtensionManager>() }
+                        val tdAuthState by extManager.authState.collectAsState()
+                        var loadingAccountChats by remember { mutableStateOf(false) }
+                        var accountChats by remember { mutableStateOf<List<TelegramAccountChat>>(emptyList()) }
+                        var accountChatsLoaded by remember { mutableStateOf(false) }
+                        var fullWizardTopicTitle by remember { mutableStateOf<String?>(null) }
+
                         Text(
                             text = stringResource(MR.strings.tg_cloud_step2_forum_header),
                             style = MaterialTheme.typography.titleSmall,
@@ -576,6 +631,72 @@ private fun TelegramCloudGuidedWizardDialog(
                             text = stringResource(MR.strings.tg_cloud_step_3_desc),
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        if (tdAuthState == TelegramUserAuthState.Ready) {
+                            Button(
+                                enabled = !loadingAccountChats,
+                                onClick = {
+                                    scope.launch {
+                                        loadingAccountChats = true
+                                        accountChats = extManager.listJoinedChannels().getOrDefault(emptyList())
+                                        accountChatsLoaded = true
+                                        loadingAccountChats = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (loadingAccountChats) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(MR.strings.tg_cloud_pick_from_account),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (accountChatsLoaded && accountChats.isEmpty()) {
+                                Text(
+                                    text = stringResource(MR.strings.tg_ext_my_chats_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            accountChats.forEach { ch ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            chatIdInput = ch.chatId.toString()
+                                            preferences.chatId.set(chatIdInput)
+                                            preferences.cloudChatIsForum.set(ch.isForum)
+                                            preferences.cloudChatTitle.set(ch.title)
+                                            scope.launch {
+                                                cloudManager.discoverForumTopicsWithStatus(chatIdInput, tokenInput.trim())
+                                            }
+                                        },
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        val forumSuffix = stringResource(MR.strings.tg_cloud_forum_badge)
+                                        Text(
+                                            text = if (ch.isForum) "${ch.title} $forumSuffix" else ch.title,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${if (ch.isForum) "Forum" else if (ch.isChannel) "Channel" else "Group"} • ID: ${ch.chatId}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         OutlinedButton(
                             enabled = !detectingChats && tokenInput.isNotBlank(),
                             onClick = {
@@ -685,16 +806,41 @@ private fun TelegramCloudGuidedWizardDialog(
                                             testTopicInput = kt.topicId.toString()
                                             allowGeneralTest = kt.topicId == 1L
                                         },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = { fullWizardTopicTitle = "#${kt.topicId} • ${kt.title}" },
+                                                modifier = Modifier.size(18.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Info,
+                                                    contentDescription = stringResource(MR.strings.tg_topic_full_title_dialog),
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                        },
                                         label = {
-                                            val chipText = if (kt.topicId == 1L) "#1 Geral" else "#${kt.topicId} ${kt.title.take(18)}"
+                                            val chipText = if (kt.topicId == 1L) "#1 Geral" else "#${kt.topicId} ${kt.title}"
                                             Text(
                                                 text = if (kt.isClosed) "🔒 $chipText" else chipText,
-                                                maxLines = 1,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         },
                                     )
                                 }
                             }
+                        }
+                        if (fullWizardTopicTitle != null) {
+                            AlertDialog(
+                                onDismissRequest = { fullWizardTopicTitle = null },
+                                title = { Text(stringResource(MR.strings.tg_topic_full_title_dialog)) },
+                                text = { Text(fullWizardTopicTitle!!) },
+                                confirmButton = {
+                                    TextButton(onClick = { fullWizardTopicTitle = null }) {
+                                        Text(stringResource(MR.strings.action_close))
+                                    }
+                                },
+                            )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

@@ -360,11 +360,24 @@ object TranslatedPageRenderer {
         )
 
         val readableFloorPx = (if (isRtl) max(minFontPx, 9f) else max(minFontPx, 8f)).coerceAtMost(maxFontPx)
-        val shaped = solveContourWith(minFontPx, allowWordSplit = false).takeIf {
+        val noSplitReadable = solveContourWith(readableFloorPx, allowWordSplit = false).takeIf {
             TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
-        } ?: solveContourWith(readableFloorPx, allowWordSplit = false).takeIf {
-            TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
-        } ?: solveContourWith(readableFloorPx, allowWordSplit = true)
+        }
+        // Only prefer split/hyphenated wrap over intact-word wrap when avoiding splits would shrink text unreadably tiny (< 60% of split size), and NEVER hyphenate RTL/Arabic.
+        val withSplit = if (!isRtl && (noSplitReadable == null || noSplitReadable.fontSizePx < maxFontPx * 0.58f)) {
+            solveContourWith(readableFloorPx, allowWordSplit = true).takeIf {
+                TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
+            }
+        } else {
+            null
+        }
+        val shaped = when {
+            noSplitReadable != null && withSplit != null && withSplit.fontSizePx >= noSplitReadable.fontSizePx * 1.25f -> withSplit
+            noSplitReadable != null -> noSplitReadable
+            else -> solveContourWith(minFontPx, allowWordSplit = false).takeIf {
+                TranslationBlockFitGuard.verifyResultFitsWithoutClipping(it, boxH)
+            } ?: solveContourWith(readableFloorPx, allowWordSplit = true)
+        }
 
         if (TranslationBlockFitGuard.verifyResultFitsWithoutClipping(shaped, boxH)) {
             return PlannedText(

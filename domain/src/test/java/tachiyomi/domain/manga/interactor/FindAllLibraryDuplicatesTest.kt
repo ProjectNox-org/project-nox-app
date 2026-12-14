@@ -102,6 +102,36 @@ class FindAllLibraryDuplicatesTest {
         groups.single().entries.map { it.manga.id }.toSet() shouldBe setOf(10L, 11L)
     }
 
+    @Test
+    fun `scales cleanly off main thread on 1150-work synthetic library`() = runTest {
+        val lib = (1L..1150L).map { id ->
+            val mod = id % 450L
+            val source = when {
+                id <= 500L -> 100L + (id % 3L)
+                id <= 850L -> 200L + (id % 2L)
+                else -> 300L
+            }
+            libManga(id, source, "Series Title #$mod", 50L + (id % 100L))
+        }
+        val getLib = mockk<GetLibraryManga> { coEvery { await() } returns lib }
+        val getTracks = mockk<GetTracksPerManga> { every { subscribe() } returns flowOf(emptyMap()) }
+        val mediaResolver = mockk<MediaTypeResolver> {
+            coEvery { contentTypeOf(any(), any()) } answers {
+                val src = firstArg<Long>()
+                when {
+                    src in 100L..199L -> ContentType.MANGA
+                    src in 200L..299L -> ContentType.ANIME
+                    else -> ContentType.NOVEL
+                }
+            }
+        }
+        val t0 = System.nanoTime()
+        val groups = FindAllLibraryDuplicates(getLib, getTracks, mediaResolver).await()
+        val ms = (System.nanoTime() - t0) / 1_000_000L
+        (groups.isNotEmpty()) shouldBe true
+        (ms < 5_000L) shouldBe true
+    }
+
     private fun libManga(id: Long, source: Long, title: String, totalChapters: Long): LibraryManga {
         val m = Manga.create().copy(id = id, source = source, title = title, favorite = true)
         return LibraryManga(

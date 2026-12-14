@@ -388,7 +388,9 @@ class NoxExclusiveTutorialScreen(
                     ResponsiveFaqCard(
                         question = faq.question,
                         answer = faq.answer,
-                        initiallyExpanded = idx == 0,
+                        initiallyExpanded = idx == 0 &&
+                            topic != NoxExclusiveTutorialTopic.TELEGRAM_CLOUD &&
+                            topic != NoxExclusiveTutorialTopic.TELEGRAM_EXTENSION,
                     )
                 }
             }

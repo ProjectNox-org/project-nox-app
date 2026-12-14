@@ -2408,4 +2408,18 @@
     <string name="tg_auth_disconnect_confirm_title">¿Desconectar cuenta de Telegram?</string>
     <string name="tg_auth_disconnect_confirm_body">Al desconectar se cerrará la sesión compartida de TDLib tanto en Telegram Cloud como en la Extensión de Telegram. Tus envíos con Bot Token seguirán funcionando con normalidad.</string>
     <string name="tg_auth_disconnect_confirm_action">Desconectar</string>
+    <string name="tg_cloud_simple_setup_cta">Configurar Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">Gestionar colección y temas</string>
+    <string name="tg_cloud_advanced_toggle_show">Mostrar ajustes avanzados y diagnóstico</string>
+    <string name="tg_cloud_advanced_toggle_hide">Ocultar ajustes avanzados</string>
+    <string name="tg_cloud_pick_from_account">Elegir grupo de mi cuenta</string>
+    <string name="tg_cloud_bot_vs_account_hint">El bot sube automáticamente; la cuenta personal (opcional) elige grupos y lista todos los temas.</string>
+    <string name="tg_topic_full_title_dialog">Nombre completo del tema</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">No se encontraron duplicados</string>
+    <string name="duplicates_empty_subtitle">Manga, anime y novelas se evalúan por separado según el tipo de medio.</string>
+    <string name="duplicates_groups_summary">%1$d grupos · %2$d entradas duplicadas (medios separados)</string>
+    <string name="duplicates_merged_success">Grupo \"%1$s\" combinado.</string>
+    <string name="duplicates_merged_failed">No se pudo combinar: %1$s</string>
+    <string name="duplicates_removed_success">\"%1$s\" eliminado de la biblioteca.</string>
 </resources>

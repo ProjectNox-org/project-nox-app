@@ -2403,4 +2403,18 @@
     <string name="tg_auth_disconnect_confirm_title">Ngắt kết nối tài khoản Telegram?</string>
     <string name="tg_auth_disconnect_confirm_body">Việc ngắt kết nối sẽ kết thúc phiên TDLib dùng chung ở cả Telegram Cloud và Tiện ích Telegram. Quá trình tải lên qua Bot Token vẫn hoạt động bình thường.</string>
     <string name="tg_auth_disconnect_confirm_action">Ngắt kết nối</string>
+    <string name="tg_cloud_simple_setup_cta">Thiết lập Telegram Cloud</string>
+    <string name="tg_cloud_open_collection_cta">Quản lý bộ sưu tập &amp; chủ đề</string>
+    <string name="tg_cloud_advanced_toggle_show">Hiện cài đặt nâng cao &amp; chẩn đoán</string>
+    <string name="tg_cloud_advanced_toggle_hide">Ẩn cài đặt nâng cao</string>
+    <string name="tg_cloud_pick_from_account">Chọn nhóm từ tài khoản của tôi</string>
+    <string name="tg_cloud_bot_vs_account_hint">Bot tự động tải lên; tài khoản cá nhân (tùy chọn) chọn nhóm và liệt kê mọi chủ đề.</string>
+    <string name="tg_topic_full_title_dialog">Tên chủ đề đầy đủ</string>
+    <string name="duplicates_filter_count">%1$s (%2$d)</string>
+    <string name="duplicates_empty_title">Không tìm thấy mục trùng lặp</string>
+    <string name="duplicates_empty_subtitle">Manga, anime và tiểu thuyết được đánh giá riêng theo từng loại phương tiện.</string>
+    <string name="duplicates_groups_summary">%1$d nhóm · %2$d mục trùng lặp (tách theo loại)</string>
+    <string name="duplicates_merged_success">Đã gộp nhóm \"%1$s\".</string>
+    <string name="duplicates_merged_failed">Không thể gộp: %1$s</string>
+    <string name="duplicates_removed_success">Đã xóa \"%1$s\" khỏi thư viện.</string>
 </resources>

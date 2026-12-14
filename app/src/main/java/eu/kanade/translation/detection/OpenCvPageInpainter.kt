@@ -322,10 +322,11 @@ object OpenCvPageInpainter {
             }
             maskMat.put(0, 0, clearedMask)
 
+            val inpaintMethod = chooseInpaintMethod(rawPixels, clearedMask, pw, ph)
             val teleaRadius = (symHRaw * 0.14).coerceIn(2.5, 6.0)
             Utils.bitmapToMat(subBmp, srcRgba)
             Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
-            Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, Photo.INPAINT_TELEA)
+            Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, inpaintMethod)
 
             val outRgba = Mat()
             try {
@@ -333,24 +334,42 @@ object OpenCvPageInpainter {
                 val outBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
                 try {
                     Utils.matToBitmap(outRgba, outBmp)
-                    // Keep outside-mask pixels fully transparent and encode lossless PNG so
-                    // untouched surrounding artwork (halftones, speedlines, panel borders) has 0.00% diff.
+                    // Feather 1px boundary ring slightly so inpainted colored/gradient patches blend
+                    // smoothly into surrounding untouched artwork without hard pixel steps.
                     val outPixels = IntArray(pw * ph)
                     outBmp.getPixels(outPixels, 0, pw, 0, 0, pw, ph)
                     var lumSum = 0L
                     var lumCount = 0
                     var bgLumSum = 0L
                     var bgLumCount = 0
-                    for (i in outPixels.indices) {
-                        val px = outPixels[i]
-                        val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                        if (clearedMask[i] == 0.toByte()) {
-                            bgLumSum += lum
-                            bgLumCount++
-                            outPixels[i] = Color.TRANSPARENT
-                        } else {
-                            lumSum += lum
-                            lumCount++
+                    for (y in 0 until ph) {
+                        val rowOff = y * pw
+                        for (x in 0 until pw) {
+                            val i = rowOff + x
+                            val px = outPixels[i]
+                            val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
+                            if (clearedMask[i] == 0.toByte()) {
+                                bgLumSum += lum
+                                bgLumCount++
+                                outPixels[i] = Color.TRANSPARENT
+                            } else {
+                                lumSum += lum
+                                lumCount++
+                                val onEdge = (x > 0 && clearedMask[i - 1] == 0.toByte()) ||
+                                    (x + 1 < pw && clearedMask[i + 1] == 0.toByte()) ||
+                                    (y > 0 && clearedMask[i - pw] == 0.toByte()) ||
+                                    (y + 1 < ph && clearedMask[i + pw] == 0.toByte())
+                                if (onEdge) {
+                                    val r = (px ushr 16) and 0xFF
+                                    val g = (px ushr 8) and 0xFF
+                                    val b = px and 0xFF
+                                    val orig = rawPixels[i]
+                                    val mr = (r * 3 + Color.red(orig)) / 4
+                                    val mg = (g * 3 + Color.green(orig)) / 4
+                                    val mb = (b * 3 + Color.blue(orig)) / 4
+                                    outPixels[i] = (0xE0 shl 24) or (mr shl 16) or (mg shl 8) or mb
+                                }
+                            }
                         }
                     }
                     outBmp.setPixels(outPixels, 0, pw, 0, 0, pw, ph)
@@ -477,6 +496,37 @@ object OpenCvPageInpainter {
             stats.release()
             centroids.release()
         }
+    }
+
+    /**
+     * Selects Navier-Stokes (`INPAINT_NS`) when untouched context pixels form smooth colored/luma
+     * gradients (low high-frequency step density), and Telea (`INPAINT_TELEA`) when sharp edges or
+     * textures dominate.
+     */
+    private fun chooseInpaintMethod(
+        rawPixels: IntArray,
+        clearedMask: ByteArray,
+        pw: Int,
+        ph: Int,
+    ): Int {
+        var edgeHits = 0
+        var bgSamples = 0
+        for (y in 0 until ph) {
+            val rowOff = y * pw
+            for (x in 1 until pw) {
+                val i = rowOff + x
+                if (clearedMask[i] != 0.toByte() || clearedMask[i - 1] != 0.toByte()) continue
+                val cur = rawPixels[i]
+                val prev = rawPixels[i - 1]
+                val diff = abs(Color.red(cur) - Color.red(prev)) +
+                    abs(Color.green(cur) - Color.green(prev)) +
+                    abs(Color.blue(cur) - Color.blue(prev))
+                bgSamples++
+                if (diff > 48) edgeHits++
+            }
+        }
+        val edgeRatio = if (bgSamples > 0) edgeHits.toFloat() / bgSamples else 0.5f
+        return if (edgeRatio < 0.08f) Photo.INPAINT_NS else Photo.INPAINT_TELEA
     }
 
     private fun colorDiff(a: Int, b: Int): Int {

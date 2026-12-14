@@ -132,20 +132,58 @@ internal object ConnectedBubblePartitioner {
         if (maxDist <= 0) return false
 
         val labels = IntArray(size) // 0 = unassigned
-        val maxBucket = min(maxDist, 1024)
+        val clusterCount = 1 + peerClusters.size
+        val seedPeakDist = IntArray(clusterCount + 1) { 12 }
+        // Normalized Chamfer priority bucket [0..512] equalizes large and small unequal lobes
+        // so giant chamber 1 cannot overrun small chamber 2 across a pinched saddle neck.
+        val normScale = 256
+        val maxBucket = 512
         val buckets = Array<ArrayList<Int>?>(maxBucket + 1) { null }
-        fun push(idx: Int) {
-            val d = dist[idx].coerceIn(0, maxBucket)
-            var list = buckets[d]
+        fun push(idx: Int, label: Int) {
+            val peak = seedPeakDist[label].coerceAtLeast(12)
+            val norm = ((dist[idx] * normScale) / peak).coerceIn(0, maxBucket)
+            var list = buckets[norm]
             if (list == null) {
                 list = ArrayList()
-                buckets[d] = list
+                buckets[norm] = list
             }
             list.add(idx)
         }
 
         var ownSeedCount = 0
         var peerSeedCount = 0
+        fun computeSeedPeakDist(boxes: List<IntArray>): Int {
+            var peak = 12
+            for (b in boxes) {
+                val bx0 = (b[0] - left).coerceIn(0, w - 1)
+                val bx1 = (b[2] - left).coerceIn(bx0, w - 1)
+                val by0 = (b[1] - top).coerceIn(0, h - 1)
+                val by1 = (b[3] - top).coerceIn(by0, h - 1)
+                val stepX = max(1, (bx1 - bx0) / 5)
+                val stepY = max(1, (by1 - by0) / 5)
+                for (ry in by0..by1 step stepY) {
+                    for (rx in bx0..bx1 step stepX) {
+                        val idx = ry * w + rx
+                        if (connected[idx] && dist[idx] < 1_000_000 && dist[idx] > peak) {
+                            peak = dist[idx]
+                        }
+                    }
+                }
+                val cx = ((bx0 + bx1) / 2).coerceIn(0, w - 1)
+                val cy = ((by0 + by1) / 2).coerceIn(0, h - 1)
+                val cIdx = cy * w + cx
+                if (connected[cIdx] && dist[cIdx] < 1_000_000 && dist[cIdx] > peak) {
+                    peak = dist[cIdx]
+                }
+            }
+            return peak
+        }
+
+        seedPeakDist[1] = computeSeedPeakDist(ownBounds)
+        peerClusters.forEachIndexed { i, boxes ->
+            seedPeakDist[i + 2] = computeSeedPeakDist(boxes)
+        }
+
         fun seedBoxes(boxes: List<IntArray>, label: Int): Int {
             var count = 0
             for (b in boxes) {
@@ -160,7 +198,7 @@ internal object ConnectedBubblePartitioner {
                         val idx = ry * w + rx
                         if (connected[idx] && labels[idx] == 0) {
                             labels[idx] = label
-                            push(idx)
+                            push(idx, label)
                             count++
                         }
                     }
@@ -170,7 +208,7 @@ internal object ConnectedBubblePartitioner {
                 val cIdx = cy * w + cx
                 if (connected[cIdx] && labels[cIdx] == 0) {
                     labels[cIdx] = label
-                    push(cIdx)
+                    push(cIdx, label)
                     count++
                 }
             }
@@ -183,7 +221,7 @@ internal object ConnectedBubblePartitioner {
         }
         if (ownSeedCount == 0 || peerSeedCount == 0) return false
 
-        // Pop from highest distance bucket down to 0: fills deep interior basins before narrow necks.
+        // Pop from highest normalized basin depth down to 0: unequal bubbles drain proportionally and meet at the neck.
         for (bucket in maxBucket downTo 0) {
             val list = buckets[bucket] ?: continue
             var i = 0
@@ -192,18 +230,19 @@ internal object ConnectedBubblePartitioner {
                 val lbl = labels[idx]
                 val rx = idx % w
                 val ry = idx / w
+                val peak = seedPeakDist[lbl].coerceAtLeast(12)
 
                 fun spread(nx: Int, ny: Int) {
                     if (nx !in 0 until w || ny !in 0 until h) return
                     val nIdx = ny * w + nx
                     if (!connected[nIdx] || labels[nIdx] != 0) return
                     labels[nIdx] = lbl
-                    val nd = dist[nIdx].coerceIn(0, maxBucket)
+                    val nd = ((dist[nIdx] * normScale) / peak).coerceIn(0, maxBucket)
                     if (nd >= bucket) {
                         // Still inside or deeper in same basin — expand immediately in same wave
                         list.add(nIdx)
                     } else {
-                        push(nIdx)
+                        push(nIdx, lbl)
                     }
                 }
 
@@ -437,17 +476,39 @@ internal object ConnectedBubblePartitioner {
             var bestCutX = -1
             var bestScore = 0f
             for (x in searchL..searchR) {
-                if (colDarkRatio[x] < 0.78f) continue
-                val continuesOutside = (topExtLen < 3 || colTopExtDark[x] >= 0.55f) &&
-                    (botExtLen < 3 || colBotExtDark[x] >= 0.55f)
+                if (colDarkRatio[x] < 0.72f) continue
+                val continuesOutside = (topExtLen < 3 || colTopExtDark[x] >= 0.45f) &&
+                    (botExtLen < 3 || colBotExtDark[x] >= 0.45f)
                 if (!continuesOutside) continue
-                val leftClear = (max(0, x - 4) until x).any { colDarkRatio[it] < 0.22f }
-                val rightClear = ((x + 1)..min(bw - 1, x + 4)).any { colDarkRatio[it] < 0.22f }
+                val leftClear = (max(0, x - 4) until x).any { colDarkRatio[it] < 0.25f }
+                val rightClear = ((x + 1)..min(bw - 1, x + 4)).any { colDarkRatio[it] < 0.25f }
                 if (leftClear && rightClear) {
                     val score = colDarkRatio[x] + 0.5f
                     if (score > bestScore) {
                         bestScore = score
                         bestCutX = x
+                    }
+                }
+            }
+            // Also detect a white pinched figure-8 waist between two adjacent bright chambers
+            // (no interior ink stroke, just dark outer bubble walls closing in above & below an inter-word gap)
+            if (bestCutX < 0 && words.size >= 2 && topExtLen >= 4 && botExtLen >= 4) {
+                var pinchX = -1
+                var pinchExtDark = 0f
+                for (x in searchL..searchR) {
+                    if (colDarkRatio[x] > 0.14f) continue
+                    val leftDark = (max(0, x - 4)..x).maxOf { colTopExtDark[it] + colBotExtDark[it] }
+                    val extPinch = colTopExtDark[x] + colBotExtDark[x]
+                    if (colTopExtDark[x] >= 0.50f && colBotExtDark[x] >= 0.50f && leftDark > pinchExtDark) {
+                        pinchExtDark = extPinch
+                        pinchX = x
+                    }
+                }
+                if (pinchX >= 0) {
+                    val leftChamberOpen = (0 until pinchX - 2).any { colTopExtDark[it] < 0.25f && colBotExtDark[it] < 0.25f }
+                    val rightChamberOpen = ((pinchX + 3) until bw).any { colTopExtDark[it] < 0.25f && colBotExtDark[it] < 0.25f }
+                    if (leftChamberOpen && rightChamberOpen) {
+                        bestCutX = pinchX
                     }
                 }
             }
@@ -562,9 +623,9 @@ internal object ConnectedBubblePartitioner {
             var bestCutY = -1
             var bestScore = 0f
             for (y in searchTop..searchBot) {
-                if (rowDarkRatio[y] < 0.78f) continue
-                val continuesOutside = (leftExtLen < 3 || rowLeftExtDark[y] >= 0.50f) &&
-                    (rightExtLen < 3 || rowRightExtDark[y] >= 0.50f)
+                if (rowDarkRatio[y] < 0.72f) continue
+                val continuesOutside = (leftExtLen < 3 || rowLeftExtDark[y] >= 0.42f) &&
+                    (rightExtLen < 3 || rowRightExtDark[y] >= 0.42f)
                 if (!continuesOutside) continue
                 val topClear = (max(0, y - 4) until y).any { rowDarkRatio[it] < 0.25f }
                 val botClear = ((y + 1)..min(bh - 1, y + 4)).any { rowDarkRatio[it] < 0.25f }
@@ -573,6 +634,25 @@ internal object ConnectedBubblePartitioner {
                     if (score > bestScore) {
                         bestScore = score
                         bestCutY = y
+                    }
+                }
+            }
+            if (bestCutY < 0 && (lines.size >= 2 || words.size >= 2) && leftExtLen >= 4 && rightExtLen >= 4) {
+                var pinchY = -1
+                var pinchExtDark = 0f
+                for (y in searchTop..searchBot) {
+                    if (rowDarkRatio[y] > 0.14f) continue
+                    val extPinch = rowLeftExtDark[y] + rowRightExtDark[y]
+                    if (rowLeftExtDark[y] >= 0.50f && rowRightExtDark[y] >= 0.50f && extPinch > pinchExtDark) {
+                        pinchExtDark = extPinch
+                        pinchY = y
+                    }
+                }
+                if (pinchY >= 0) {
+                    val topChamberOpen = (0 until pinchY - 2).any { rowLeftExtDark[it] < 0.25f && rowRightExtDark[it] < 0.25f }
+                    val botChamberOpen = ((pinchY + 3) until bh).any { rowLeftExtDark[it] < 0.25f && rowRightExtDark[it] < 0.25f }
+                    if (topChamberOpen && botChamberOpen) {
+                        bestCutY = pinchY
                     }
                 }
             }
