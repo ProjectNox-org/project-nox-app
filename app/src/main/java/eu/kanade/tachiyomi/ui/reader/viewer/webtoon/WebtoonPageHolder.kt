@@ -64,6 +64,7 @@ class WebtoonPageHolder(
     private var loadedRenderedVersion: Int = -1
     private val scope = MainScope()
     private var loadJob: Job? = null
+    private var rerenderJob: Job? = null
     private var showTranslationsJob: Job? = null
 
     init {
@@ -163,7 +164,10 @@ class WebtoonPageHolder(
         val tr = expectedPage.translation ?: return
         val streamFn = expectedPage.stream ?: return
         if (!expectedPage.renderedTranslationReady) return
-        scope.launch {
+        // Instant UI overlay feedback (0ms) while re-baking WebP asynchronously off the main thread.
+        applyOverlayRefresh(expectedPage)
+        rerenderJob?.cancel()
+        rerenderJob = scope.launch {
             val updatedStream = withIOContext { rerender(expectedPage.index, tr, streamFn) }
             if (updatedStream != null && this@WebtoonPageHolder.page === expectedPage) {
                 expectedPage.translatedStream = updatedStream

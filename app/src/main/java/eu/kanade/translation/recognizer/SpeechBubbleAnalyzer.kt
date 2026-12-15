@@ -148,11 +148,10 @@ class SpeechBubbleAnalyzer(
             rawContour2d
         }
         val resolvedLayout = contour2d.trimmedRegion.clamped(pageWidth.toFloat(), pageHeight.toFloat())
-        val shoutTextSignal = block.text.contains('!') || block.text.contains('！') ||
-            (block.text.length >= 4 && block.text == block.text.uppercase() && block.text.any { it.isLetter() })
-        val shortExclamationSfx = block.text.length <= 14 &&
-            (block.text.endsWith('!') || block.text.endsWith('！')) &&
-            block.text == block.text.uppercase()
+        val strongShoutText = block.text.count { it == '!' || it == '！' } >= 2 ||
+            block.text.contains("?!") ||
+            block.text.contains("!?")
+        val shoutTextSignal = strongShoutText || block.text.contains('!') || block.text.contains('！')
         val pageArea = (pageWidth.toFloat() * pageHeight.toFloat()).coerceAtLeast(1f)
         val blockArea = block.width.coerceAtLeast(1f) * block.height.coerceAtLeast(1f)
         val ownPxX0 = toBitmapX(block.x)
@@ -173,6 +172,15 @@ class SpeechBubbleAnalyzer(
             val vGap = maxOf(0, maxOf(ownPxY0, pY0) - minOf(ownPxY1, pY1))
             hOv >= minW * 0.35f && vGap <= symPxH * 2.2f
         }
+        val isolatedArtworkNoise = !isConfirmedBalloon &&
+            !hasVerticalColumnSibling &&
+            block.sourceRegions.size <= 1 &&
+            block.text.trim().length <= 3 &&
+            block.text.trim().all { it.isLetterOrDigit() } &&
+            !block.text.trim().equals("NO", ignoreCase = true) &&
+            !block.text.trim().equals("OK", ignoreCase = true) &&
+            !block.text.trim().equals("HI", ignoreCase = true) &&
+            !block.text.trim().equals("YES", ignoreCase = true)
         val wordsTrimmed = block.text.trim().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
         val smallNonBalloonLabel = !isConfirmedBalloon &&
             !hasVerticalColumnSibling &&
@@ -185,12 +193,14 @@ class SpeechBubbleAnalyzer(
             minOf(block.width, block.height) < 64f &&
             !block.text.any { it in ".!?。！？…" }
         val regionType = when {
-            isLexicalTrueSfx && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
+            (isLexicalTrueSfx || isolatedArtworkNoise) && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
             smallNonBalloonLabel -> TranslationBlock.REGION_TYPE_LABEL
-            isCaptionBox -> TranslationBlock.REGION_TYPE_CAPTION
-            (contour2d.jaggedShoutRatio >= 0.028f && shoutTextSignal) ||
-                contour2d.jaggedShoutRatio >= 0.075f -> TranslationBlock.REGION_TYPE_SHOUT
-            contour2d.jaggedShoutRatio in 0.022f..0.074f && !shoutTextSignal -> TranslationBlock.REGION_TYPE_THOUGHT
+            isCaptionBox && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_CAPTION
+            (contour2d.jaggedShoutRatio >= 0.045f && strongShoutText) ||
+                contour2d.jaggedShoutRatio >= 0.085f -> TranslationBlock.REGION_TYPE_SHOUT
+            contour2d.jaggedShoutRatio in 0.032f..0.084f &&
+                !shoutTextSignal &&
+                block.text.contains("...") -> TranslationBlock.REGION_TYPE_THOUGHT
             else -> TranslationBlock.REGION_TYPE_DIALOGUE
         }
         return SpeechBubbleAnalysis(

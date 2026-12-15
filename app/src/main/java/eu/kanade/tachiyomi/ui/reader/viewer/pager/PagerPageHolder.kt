@@ -80,6 +80,7 @@ class PagerPageHolder(
      * Job for loading the page and processing changes to the page's status.
      */
     private var loadJob: Job? = null
+    private var rerenderJob: Job? = null
 
     init {
         loadJob = scope.launch { loadPageAndProcessStatus() }
@@ -377,7 +378,10 @@ class PagerPageHolder(
         val tr = page.translation ?: return
         val streamFn = page.stream ?: return
         if (!page.renderedTranslationReady) return
-        scope.launch {
+        // Show the edited Compose overlay immediately (0ms UI feedback) while re-baking WebP in background.
+        applyPagerOverlayRefresh()
+        rerenderJob?.cancel()
+        rerenderJob = scope.launch {
             val updatedStream = withIOContext { rerender(page.index, tr, streamFn) }
             if (updatedStream != null) {
                 page.translatedStream = updatedStream

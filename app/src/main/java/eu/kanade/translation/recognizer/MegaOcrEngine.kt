@@ -72,16 +72,23 @@ internal object MegaOcrConsensus {
         return conf * (0.65f + 0.35f * lexRatio) * lengthBonus
     }
 
-    fun needsSecondaryCrossCheck(blocks: List<OcrTextBlock>, language: TextRecognizerLanguage): Boolean {
+    fun needsSecondaryCrossCheck(
+        blocks: List<OcrTextBlock>,
+        language: TextRecognizerLanguage,
+        fastLive: Boolean = false,
+    ): Boolean {
         if (blocks.isEmpty()) return true
         val calibrated = blocks.map { calibrateConfidence(it, it.sourceEngine, language) }
         val lowCount = calibrated.count { it < SECONDARY_RESCUE_THRESHOLD }
         val mean = calibrated.average()
         if (lowCount >= 1 && (lowCount * 100 / blocks.size.coerceAtLeast(1) >= 20 || mean < 0.82)) return true
         if (language == TextRecognizerLanguage.JAPANESE || language == TextRecognizerLanguage.KOREAN) {
-            return true
+            return !fastLive || calibrated.any { it < 0.76f }
         }
         if (language == TextRecognizerLanguage.ENGLISH) {
+            if (fastLive) {
+                return calibrated.any { it < 0.76f } || blocks.any { it.symbolHeight < 12.5f }
+            }
             if (blocks.size <= 1) return true
             if (calibrated.any { it < 0.84f }) return true
             if (blocks.any {
@@ -639,7 +646,7 @@ class MegaOcrEngine(
         val canRunSecondary = tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
             desiredEngine.type != OcrEngineType.ML_KIT &&
-            MegaOcrConsensus.needsSecondaryCrossCheck(workingPage.blocks, language)
+            MegaOcrConsensus.needsSecondaryCrossCheck(workingPage.blocks, language, fastLive = fastLive)
 
         if (canRunSecondary) {
             pagesSinceMlRescue = 0

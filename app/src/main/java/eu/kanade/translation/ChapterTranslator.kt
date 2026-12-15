@@ -2689,7 +2689,7 @@ class ChapterTranslator(
         runCatching { ServerPatchComposer.apply(page, ownTop, pageBottom.toInt()) }
 
         if (translationPreferences.hybridInpainting().get() &&
-            page.blocks.any(eu.kanade.translation.detection.OpenCvPageInpainter::isEligibleForLocalInpaint) &&
+            page.blocks.any { !it.balloonDetected && eu.kanade.translation.detection.OpenCvPageInpainter.isEligibleForLocalInpaint(it) } &&
             com.paddle.ocr.util.OpenCVUtils.init(context)
         ) {
             val bitmap = runCatching { imageFile.inputStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
@@ -3597,12 +3597,24 @@ class ChapterTranslator(
                         isContainedSliceDup
                     val sharedInstance = (cand.balloonInstanceKeys.isNotEmpty() && cand.balloonInstanceKeys.any { it in ex.balloonInstanceKeys }) ||
                         (cand.balloonCompartmentId != null && cand.balloonCompartmentId == ex.balloonCompartmentId)
-                    if (!sharedInstance && layoutOverlap < 0.50f && !isShorterContainedFrag) return@indexOfFirst false
                     val eSrc = norm(ex.text)
                     val eTr = norm(ex.translation)
                     val sameOrSubSrc = cSrc.isNotEmpty() && (eSrc == cSrc || (cSrc.length >= 4 && eSrc.contains(cSrc)))
                     val sameOrSubTr = cTr.isNotEmpty() && (eTr == cTr || (cTr.length >= 4 && eTr.contains(cTr)))
-                    sameOrSubSrc || sameOrSubTr || isContainedSliceDup ||
+                    val highTranslationTokenOverlap = run {
+                        val cTokens = cTr.split(' ').filter { it.length >= 2 }.toSet()
+                        val eTokens = eTr.split(' ').filter { it.length >= 2 }.toSet()
+                        cTokens.isNotEmpty() && eTokens.isNotEmpty() &&
+                            (cTokens.intersect(eTokens).size.toFloat() / cTokens.size.toFloat()) >= 0.80f
+                    }
+                    if (!sharedInstance &&
+                        layoutOverlap < 0.50f &&
+                        !isShorterContainedFrag &&
+                        !(layoutOverlap >= 0.35f && (sameOrSubTr || highTranslationTokenOverlap))
+                    ) {
+                        return@indexOfFirst false
+                    }
+                    sameOrSubSrc || sameOrSubTr || highTranslationTokenOverlap || isContainedSliceDup ||
                         (lineSrcContained >= 0.85f && cAlnum > 0 && cAlnum < (eAlnum * 0.65f))
                 }
                 if (dupIdx >= 0) {

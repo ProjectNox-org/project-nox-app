@@ -145,10 +145,9 @@ internal fun formatComicTranslationRequest(
     inputJson: String,
     glossary: String = "",
 ): String {
-    val workContext = buildList {
-        context.mangaTitle.takeIf { it.isNotBlank() }?.let { add("Series: $it") }
-        context.chapterName.takeIf { it.isNotBlank() }?.let { add("Chapter: $it") }
-    }.joinToString("\n")
+    // Omit series title & chapter name from LLM prompt payloads so +18/gore titles never trigger
+    // unnecessary content-moderation refusals; title context stays strictly local (glossary & cache).
+    val workContext = ""
 
     return buildString {
         if (workContext.isNotBlank()) {

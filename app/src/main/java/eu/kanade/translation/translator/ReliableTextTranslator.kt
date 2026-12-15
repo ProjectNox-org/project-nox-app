@@ -102,9 +102,13 @@ class ReliableTextTranslator(
             throw providerFailure
         }
 
-        // Never double-burst via retryFactory immediately after a provider rate limit (backoff already ran).
-        val shouldRetryPrimary = primaryFailure == null ||
-            (providerFailure?.retryable == true && providerFailure.category != TranslationFailureCategory.RATE_LIMIT)
+        val isRefusal = TranslationRefusalDetector.isRefusalThrowable(primaryFailure) ||
+            failed.any { (_, b) -> TranslationRefusalDetector.isRefusalText(b.translation) }
+        // Never double-burst via retryFactory immediately after a provider rate limit or moderation refusal.
+        val shouldRetryPrimary = !isRefusal && (
+            primaryFailure == null ||
+                (providerFailure?.retryable == true && providerFailure.category != TranslationFailureCategory.RATE_LIMIT)
+            )
         if (shouldRetryPrimary) {
             clearFailedBlocks(failed, context)
             val retryPages = pagesFor(failed, providerPages)
@@ -208,7 +212,9 @@ class ReliableTextTranslator(
     ): List<Pair<String, TranslationBlock>> = buildList {
         pages.forEach { (pageKey, page) ->
             page.blocks.forEach { block ->
-                if (TranslationQualityGuard.shouldRetry(block.text, block.translation, fromLang, toLang)) {
+                if (TranslationRefusalDetector.isRefusalText(block.translation) ||
+                    TranslationQualityGuard.shouldRetry(block.text, block.translation, fromLang, toLang)
+                ) {
                     add(pageKey to block)
                 }
             }

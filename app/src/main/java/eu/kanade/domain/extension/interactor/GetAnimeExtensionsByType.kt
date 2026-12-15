@@ -46,7 +46,10 @@ class GetAnimeExtensionsByType(
                         isAnimeExtension(extension)
                 }
                 .flatMap { ext ->
-                    val filteredSources = ext.sources.filter { it.lang in enabledLanguages }
+                    val enabledNormalized = enabledLanguages.map(GetExtensionLanguages::normalizeLanguageCode).toSet()
+                    val filteredSources = ext.sources.filter {
+                        GetExtensionLanguages.normalizeLanguageCode(it.lang) in enabledNormalized
+                    }
                     if (filteredSources.isNotEmpty()) {
                         filteredSources.map {
                             ext.copy(
@@ -56,7 +59,7 @@ class GetAnimeExtensionsByType(
                                 sources = listOf(it),
                             )
                         }
-                    } else if (ext.sources.isEmpty() && ext.lang in enabledLanguages) {
+                    } else if (ext.sources.isEmpty() && GetExtensionLanguages.normalizeLanguageCode(ext.lang) in enabledNormalized) {
                         listOf(ext)
                     } else {
                         emptyList()

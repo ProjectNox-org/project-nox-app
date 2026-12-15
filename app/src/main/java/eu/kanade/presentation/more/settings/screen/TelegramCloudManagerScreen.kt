@@ -214,16 +214,23 @@ class TelegramCloudManagerScreen : Screen() {
                                 it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING"
                             }
                             if (activeItem != null) {
+                                val detailText = activeItem.stageDetail.takeIf { it.isNotBlank() }
+                                    ?: "${activeItem.status} (${activeItem.progressPercent}%)"
                                 Text(
-                                    text = "${activeItem.mangaTitle} — ${activeItem.chapterName} (${activeItem.status})",
+                                    text = "${activeItem.mangaTitle} — ${activeItem.chapterName} • $detailText",
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             if (isLocalQueueRunning || pendingOrActive > 0) {
+                                val barProgress = if (activeItem != null && activeItem.status == "UPLOADING" && activeItem.progressPercent > 0) {
+                                    (activeItem.progressPercent / 100f).coerceIn(0f, 1f)
+                                } else {
+                                    (completedCount.toFloat() / totalActiveOrDone.toFloat()).coerceIn(0f, 1f)
+                                }
                                 LinearProgressIndicator(
-                                    progress = { (completedCount.toFloat() / totalActiveOrDone.toFloat()).coerceIn(0f, 1f) },
+                                    progress = { barProgress },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -231,7 +238,9 @@ class TelegramCloudManagerScreen : Screen() {
                                 .filter { it.status == "FAILED" || it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING" }
                                 .takeLast(4)
                             visibleIssuesOrActive.forEach { qItem ->
-                                val detail = qItem.errorReason.takeIf { it.isNotBlank() } ?: qItem.status
+                                val detail = qItem.errorReason.takeIf { it.isNotBlank() }
+                                    ?: qItem.stageDetail.takeIf { it.isNotBlank() }
+                                    ?: qItem.status
                                 Text(
                                     text = "• ${qItem.mangaTitle} — ${qItem.chapterName}: $detail",
                                     style = MaterialTheme.typography.labelSmall,

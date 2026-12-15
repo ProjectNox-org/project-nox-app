@@ -118,13 +118,18 @@ object BalloonTextShaper {
             return 0.5f
         }
         val n = contourLeftFractions.size
+        val widths = FloatArray(n) { i ->
+            val l = contourLeftFractions[i].coerceIn(0f, 0.90f)
+            val r = contourRightFractions[i].coerceIn(l, 1f)
+            (r - l).coerceAtLeast(0f)
+        }
+        val maxW = widths.maxOrNull() ?: 0f
+        val chamberThreshold = maxOf(0.05f, maxW * 0.42f)
         var weightedY = 0f
         var weightSum = 0f
         for (i in 0 until n) {
-            val l = contourLeftFractions[i].coerceIn(0f, 0.90f)
-            val r = contourRightFractions[i].coerceIn(l, 1f)
-            val w = (r - l).coerceAtLeast(0f)
-            if (w <= 0.01f) continue
+            val w = widths[i]
+            if (w < chamberThreshold) continue
             val yFrac = (i + 0.5f) / n.toFloat()
             weightedY += yFrac * w
             weightSum += w
@@ -133,11 +138,11 @@ object BalloonTextShaper {
         val rect = inscribedRect(contourLeftFractions, contourRightFractions)
         val blended = if (rect != null) {
             val rectMidY = (rect[2] + rect[3]) * 0.5f
-            rectMidY * 0.55f + centroidY * 0.45f
+            rectMidY * 0.62f + centroidY * 0.38f
         } else {
             centroidY
         }
-        return blended.coerceIn(0.30f, 0.70f)
+        return blended.coerceIn(0.36f, 0.64f)
     }
 
     /**

@@ -39,13 +39,18 @@ class NoxRodada030OcrAndLayoutTest {
         assertTrue(paddleInfo.koreanSupport.contains("Não suportado", ignoreCase = true))
 
         // Online APIs and ARM64-only DBNet must never invent runtime scores on x86_64/no-key.
+        val expectedUnvalidated = when (java.util.Locale.getDefault().language) {
+            "pt" -> "Não validado"
+            "es" -> "No validado"
+            else -> "Not validated"
+        }
         val dbnetInfo = OcrEngineCatalog.get(OcrEngineType.DBNET_HYBRID)
         assertNull(dbnetInfo.overallScore)
-        assertEquals("Não validado", dbnetInfo.formattedScore)
+        assertEquals(expectedUnvalidated, dbnetInfo.formattedScore)
         OcrEngineType.onlineEntries.forEach { api ->
             val info = OcrEngineCatalog.get(api)
             assertNull(info.overallScore, "Online API ${api.name} should report null score")
-            assertEquals("Não validado", info.formattedScore)
+            assertEquals(expectedUnvalidated, info.formattedScore)
         }
     }
 

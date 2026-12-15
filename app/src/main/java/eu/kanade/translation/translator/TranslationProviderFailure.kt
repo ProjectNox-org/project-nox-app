@@ -197,3 +197,53 @@ object TranslationProviderFailureMapper {
         (contains("model") && (contains("not found") || contains("unavailable"))) ||
             contains("no endpoints found")
 }
+
+object TranslationRefusalDetector {
+    private val throwableMarkers = listOf(
+        "prohibited_content",
+        "image_safety",
+        "finish_reason=safety",
+        "reason: safety",
+        "content_filter",
+        "content_policy",
+        "moderation",
+        "refusal",
+        "blocked or truncated",
+        "safety_block",
+        "unsafe content",
+    )
+
+    private val textMarkers = listOf(
+        "i cannot translate",
+        "i can't translate",
+        "i am unable to translate",
+        "i'm unable to translate",
+        "i'm sorry, i cannot",
+        "i'm sorry, but i cannot",
+        "cannot assist with",
+        "cannot fulfill this request",
+        "violates my safety",
+        "against my content policy",
+        "explicit sexual content",
+        "desculpe, não posso traduzir",
+        "desculpe, mas não posso traduzir",
+        "não posso traduzir este conteúdo",
+        "não consigo traduzir conteúdo",
+        "como uma ia",
+        "como um modelo de linguagem",
+    )
+
+    fun isRefusalThrowable(throwable: Throwable?): Boolean {
+        if (throwable == null) return false
+        return generateSequence(throwable) { it.cause }.any { err ->
+            val msg = err.message?.lowercase().orEmpty()
+            msg.isNotEmpty() && throwableMarkers.any { msg.contains(it) }
+        }
+    }
+
+    fun isRefusalText(text: String?): Boolean {
+        val norm = text?.trim()?.lowercase().orEmpty()
+        if (norm.length < 14) return false
+        return textMarkers.any { norm.contains(it) }
+    }
+}

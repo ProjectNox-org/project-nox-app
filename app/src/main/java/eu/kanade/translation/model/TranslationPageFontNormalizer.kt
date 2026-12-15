@@ -7,8 +7,8 @@ import kotlin.math.abs
  * Normalizes the baseline font ceiling across similarly-sized speech balloons on the same page.
  */
 internal object TranslationPageFontNormalizer {
-    const val LOWER_RATIO = 0.85f
-    const val UPPER_RATIO = 1.18f
+    const val LOWER_RATIO = 0.72f
+    const val UPPER_RATIO = 1.30f
     private const val MIN_BLOCKS = 2
 
     fun normalize(blocks: List<TranslationBlock>) {

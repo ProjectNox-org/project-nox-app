@@ -384,7 +384,7 @@ class LiveReaderTranslator(
                 }
             }
 
-            val workerCount = if (pcServer != null) PC_SERVER_WORKERS else 1
+            val workerCount = if (pcServer != null) PC_SERVER_WORKERS else 2
             val refineLimiter = Semaphore(LiveRefinement.MAX_CONCURRENT)
             val refineJobs = ArrayList<Job>()
 
@@ -613,9 +613,15 @@ class LiveReaderTranslator(
             file.parentFile?.mkdirs()
             var keep: File? = null
             try {
-                val previous = pages.getOrNull(page.index - 1)?.takeIf { it.status == Page.State.Ready }
-                val next = pages.getOrNull(page.index + 1)?.let { awaitNeighbour(it) }
-                val stitch = runCatching { LivePageStitcher.write(page, previous, next, file) }.getOrElse {
+                val isFocusedPage = page.index == focus.value
+                val previous = if (isFocusedPage) null else pages.getOrNull(page.index - 1)?.takeIf { it.status == Page.State.Ready }
+                val next = if (isFocusedPage) null else pages.getOrNull(page.index + 1)?.takeIf { it.status == Page.State.Ready }
+                val stitch = if (previous != null || next != null) {
+                    runCatching { LivePageStitcher.write(page, previous, next, file) }.getOrElse {
+                        stream().use { input -> file.outputStream().use { input.copyTo(it) } }
+                        null
+                    }
+                } else {
                     stream().use { input -> file.outputStream().use { input.copyTo(it) } }
                     null
                 }
@@ -874,7 +880,7 @@ class LiveReaderTranslator(
         private const val INTERACTIVE_PREFETCH_BEHIND = 1
         private const val MAX_IMAGE_LOAD_ATTEMPTS = 3
         private const val IMAGE_RETRY_BACKOFF_MS = 220L
-        private const val FIRST_PAGE_HEAD_START_MS = 2_500L
+        private const val FIRST_PAGE_HEAD_START_MS = 900L
         const val PAGES_DIR = "nox_live_pages"
         const val PC_SERVER_WORKERS = 3
         const val WAIT_FOR_IMAGE_MS = 15_000L

@@ -359,7 +359,8 @@ class MlKitOcrEngine(
         val splitExt = EXTENDED_LATIN_BEFORE_CAPS_REGEX.replace(raw, " ")
         val deAccented = Normalizer.normalize(splitExt, Normalizer.Form.NFD)
             .replace(COMBINING_MARKS_REGEX, "")
-        return HYPHEN_JOINED_SHORT_WORD_REGEX.replace(deAccented, " ")
+        val repairedPronoun = L_HYPHEN_PRONOUN_REGEX.replace(deAccented, "I ")
+        return HYPHEN_JOINED_SHORT_WORD_REGEX.replace(repairedPronoun, " ")
     }
 
     private companion object {
@@ -368,7 +369,8 @@ class MlKitOcrEngine(
         const val MLKIT_MIN_TILE_WIDTH = 1024
         private val EXTENDED_LATIN_BEFORE_CAPS_REGEX = Regex("""(?<=[\u1E00-\u1EFF])(?=[A-Z]{2,})""")
         private val COMBINING_MARKS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
+        private val L_HYPHEN_PRONOUN_REGEX = Regex("""\b[lL]-(?=[A-Z]{2,}\b)""")
         private val HYPHEN_JOINED_SHORT_WORD_REGEX =
-            Regex("""(?<=\b[A-Z]{2,8})-(?=(?:MY|TO|ME|UP|IN|ON|OF|AT|BY|SO|HE|WE|IS|IT|BE|AS|DO)\b)""")
+            Regex("""(?<=\b[A-Z]{2,8})-(?=(?:MY|TO|ME|UP|IN|ON|OF|AT|BY|SO|HE|WE|IS|IT|BE|AS|DO|OUT|OFF)\b)""")
     }
 }

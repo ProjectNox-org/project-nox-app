@@ -162,6 +162,9 @@ data class LocalUploadQueueItem(
     val localPreserved: Boolean = true,
     val errorReason: String = "",
     val timestamp: Long = System.currentTimeMillis(),
+    val progressPercent: Int = 0,
+    val uploadedBytes: Long = 0L,
+    val stageDetail: String = "",
 )
 
 data class LocalBatchPreview(
@@ -314,6 +317,33 @@ class TelegramCloudManager(
         val errorMessage: String = "",
     )
 
+    private class ProgressFileRequestBody(
+        private val file: File,
+        private val contentType: okhttp3.MediaType,
+        private val onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)?,
+    ) : okhttp3.RequestBody() {
+        override fun contentType() = contentType
+        override fun contentLength() = file.length()
+        override fun writeTo(sink: okio.BufferedSink) {
+            val total = contentLength().coerceAtLeast(1L)
+            var written = 0L
+            var lastReported = 0L
+            val buf = ByteArray(64 * 1024)
+            file.inputStream().use { input ->
+                while (true) {
+                    val read = input.read(buf)
+                    if (read == -1) break
+                    sink.write(buf, 0, read)
+                    written += read
+                    if (onProgress != null && (written - lastReported >= 256 * 1024 || written >= total)) {
+                        lastReported = written
+                        onProgress.invoke(written, total)
+                    }
+                }
+            }
+        }
+    }
+
     internal suspend fun sendFileViaBotApiStreaming(
         chatId: Long,
         topicId: Long?,
@@ -322,6 +352,7 @@ class TelegramCloudManager(
         caption: String,
         botToken: String = normalizedBotToken(),
         baseUrl: String = botBaseUrl,
+        onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
     ): BotSendDocumentResult = withContext(Dispatchers.IO) {
         val cleanTok = botToken.trim()
         if (cleanTok.isBlank()) {
@@ -342,15 +373,17 @@ class TelegramCloudManager(
             bodyBuilder.addFormDataPart(
                 "document",
                 cleanFilename,
-                file.asRequestBody("application/octet-stream".toMediaType()),
+                ProgressFileRequestBody(file, "application/octet-stream".toMediaType(), onProgress),
             )
             val request = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}/bot$cleanTok/sendDocument")
                 .post(bodyBuilder.build())
                 .build()
             val client = Injekt.get<NetworkHelper>().client.newBuilder()
-                .writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(600, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(900, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             client.newCall(request).execute().use { res ->
                 val raw = res.body.string()
@@ -1824,6 +1857,7 @@ class TelegramCloudManager(
 
                     // Dual transport: fast streaming HTTP Bot API (<= 49.5 MB) works immediately without waiting on TDLib cache.
                     if (botToken.isNotBlank() && fileToUpload.length() in 1L..49_500_000L) {
+                        var lastNotifPct = -1
                         val botRes = sendFileViaBotApiStreaming(
                             chatId = targetChatId,
                             topicId = targetTopicId,
@@ -1831,6 +1865,21 @@ class TelegramCloudManager(
                             cleanFilename = cleanFilename,
                             caption = textCaption,
                             botToken = botToken,
+                            onProgress = { written, total ->
+                                val pct = ((written * 100L) / total.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+                                if (pct != lastNotifPct && (pct - lastNotifPct >= 2 || pct == 100)) {
+                                    lastNotifPct = pct
+                                    val wMb = String.format(java.util.Locale.US, "%.1f", written / 1_048_576.0)
+                                    val tMb = String.format(java.util.Locale.US, "%.1f", total / 1_048_576.0)
+                                    showNotification(
+                                        "Nuvem Telegram",
+                                        "${manga.title} - ${chapter.name}$suffix ($pct% • $wMb/$tMb MB)",
+                                        progress = pct,
+                                        max = 100,
+                                        ongoing = true,
+                                    )
+                                }
+                            },
                         )
                         if (botRes.ok) {
                             val docSize = fileToUpload.length()
@@ -4057,6 +4106,9 @@ class TelegramCloudManager(
         errorReason: String? = null,
         contentHash: String? = null,
         sizeBytes: Long? = null,
+        progressPercent: Int? = null,
+        uploadedBytes: Long? = null,
+        stageDetail: String? = null,
     ) = localQueueMutex.withLock {
         val updated = _localUploadQueue.value.map { item ->
             if (item.id != itemId) {
@@ -4069,11 +4121,33 @@ class TelegramCloudManager(
                     errorReason = errorReason ?: item.errorReason,
                     contentHash = contentHash ?: item.contentHash,
                     sizeBytes = sizeBytes ?: item.sizeBytes,
+                    progressPercent = progressPercent ?: item.progressPercent,
+                    uploadedBytes = uploadedBytes ?: item.uploadedBytes,
+                    stageDetail = stageDetail ?: item.stageDetail,
                 )
             }
         }
         _localUploadQueue.value = updated
         saveLocalUploadQueue(updated)
+    }
+
+    private fun updateLocalQueueItemProgress(
+        itemId: String,
+        progressPercent: Int,
+        uploadedBytes: Long,
+        stageDetail: String,
+    ) {
+        _localUploadQueue.value = _localUploadQueue.value.map { item ->
+            if (item.id != itemId) {
+                item
+            } else {
+                item.copy(
+                    progressPercent = progressPercent,
+                    uploadedBytes = uploadedBytes,
+                    stageDetail = stageDetail,
+                )
+            }
+        }
     }
 
     private suspend fun verifyRemoteSha256Integrity(remoteFileId: String, expectedSha256: String): Boolean {
@@ -4662,22 +4736,60 @@ class TelegramCloudManager(
                         uFile.openInputStream().use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
                     }
                 }
-                val delivered = dispatchLocalQueueFile(
-                    item = item,
-                    uFile = uFile,
-                    syntheticManga = syntheticManga,
-                    syntheticChapter = syntheticChapter,
-                    fileToUpload = fileToUpload,
-                    cleanFilename = cleanFilename,
-                    effectiveChapterName = effectiveChapterName,
-                    isTranslatedVariant = isTranslatedVariant,
-                    targetChatId = targetChatId,
-                    targetTopicId = targetTopicId,
-                    topicTitle = destination.topicTitle.orEmpty(),
-                    baseSha = baseSha,
-                    botToken = botToken,
-                )
-                if (!delivered) return
+                val canUseTdlibLarge = tdClient != null && isAuthReady.value
+                val uploadParts = if (
+                    botToken.isNotBlank() &&
+                    !canUseTdlibLarge &&
+                    fileToUpload.length() > (BOT_API_MAX_GETFILE_BYTES - 512_000L) &&
+                    (fileToUpload.extension.equals("cbz", true) || fileToUpload.extension.equals("zip", true))
+                ) {
+                    prepareCbzPartsForBotApi(fileToUpload, BOT_API_MAX_GETFILE_BYTES - 512_000L)
+                } else {
+                    listOf(fileToUpload)
+                }
+                for ((partIdx, partFile) in uploadParts.withIndex()) {
+                    val partFilename = if (uploadParts.size == 1) {
+                        cleanFilename
+                    } else {
+                        val base = cleanFilename.substringBeforeLast('.')
+                        val ext = cleanFilename.substringAfterLast('.', "cbz")
+                        "${base}_part${partIdx + 1}of${uploadParts.size}.$ext"
+                    }
+                    val partChapterName = if (uploadParts.size == 1) {
+                        effectiveChapterName
+                    } else {
+                        "$effectiveChapterName (Part ${partIdx + 1}/${uploadParts.size})"
+                    }
+                    val delivered = dispatchLocalQueueFile(
+                        item = item,
+                        uFile = uFile,
+                        syntheticManga = syntheticManga,
+                        syntheticChapter = syntheticChapter,
+                        fileToUpload = partFile,
+                        cleanFilename = partFilename,
+                        effectiveChapterName = partChapterName,
+                        isTranslatedVariant = isTranslatedVariant,
+                        targetChatId = targetChatId,
+                        targetTopicId = targetTopicId,
+                        topicTitle = destination.topicTitle.orEmpty(),
+                        baseSha = baseSha,
+                        botToken = botToken,
+                    )
+                    if (!delivered) {
+                        uploadParts.drop(partIdx + 1).forEach { leftover ->
+                            if (leftover != fileToUpload && leftover.absolutePath.startsWith(context.cacheDir.absolutePath)) {
+                                cleanupStagedFile(leftover)
+                            }
+                        }
+                        if (uploadParts.size > 1 && fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)) {
+                            cleanupStagedFile(fileToUpload)
+                        }
+                        return
+                    }
+                }
+                if (uploadParts.size > 1 && fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)) {
+                    cleanupStagedFile(fileToUpload)
+                }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 if (fileToUpload?.absolutePath?.startsWith(context.cacheDir.absolutePath) == true) cleanupStagedFile(fileToUpload)
                 updateLocalQueueItemStatus(item.id, "CANCELLED")
@@ -4692,6 +4804,50 @@ class TelegramCloudManager(
         if (finalState != "VERIFYING" && finalState != "FAILED" && finalState != "CANCELLED") {
             updateLocalQueueItemStatus(item.id, "COMPLETED", recoverable = true, localPreserved = true)
         }
+    }
+
+    internal fun prepareCbzPartsForBotApi(
+        sourceFile: File,
+        maxPartBytes: Long = BOT_API_MAX_GETFILE_BYTES - 512_000L,
+    ): List<File> {
+        if (!sourceFile.exists() || sourceFile.length() <= maxPartBytes) return listOf(sourceFile)
+        return runCatching {
+            val parts = mutableListOf<File>()
+            var partIndex = 1
+            var currentFile = buildStagingFile("tg_part_${System.currentTimeMillis()}_$partIndex.cbz")
+            var currentOut = ZipOutputStream(currentFile.outputStream().buffered())
+            var currentBytes = 0L
+            var entriesInPart = 0
+
+            java.util.zip.ZipFile(sourceFile).use { zip ->
+                val entries = zip.entries().toList().filterNot { it.isDirectory }.sortedBy { it.name }
+                for (entry in entries) {
+                    val data = zip.getInputStream(entry).use { it.readBytes() }
+                    val estSize = data.size.toLong() + 256L
+                    if (entriesInPart > 0 && currentBytes + estSize > maxPartBytes) {
+                        currentOut.close()
+                        parts += currentFile
+                        partIndex++
+                        currentFile = buildStagingFile("tg_part_${System.currentTimeMillis()}_$partIndex.cbz")
+                        currentOut = ZipOutputStream(currentFile.outputStream().buffered())
+                        currentBytes = 0L
+                        entriesInPart = 0
+                    }
+                    currentOut.putNextEntry(ZipEntry(entry.name))
+                    currentOut.write(data)
+                    currentOut.closeEntry()
+                    currentBytes += estSize
+                    entriesInPart++
+                }
+            }
+            currentOut.close()
+            if (entriesInPart > 0) {
+                parts += currentFile
+            } else {
+                cleanupStagedFile(currentFile)
+            }
+            if (parts.isEmpty()) listOf(sourceFile) else parts
+        }.getOrElse { listOf(sourceFile) }
     }
 
     private suspend fun dispatchLocalQueueFile(
@@ -4721,6 +4877,8 @@ class TelegramCloudManager(
         val textCaption = buildUploadCaption(item.mangaTitle, effectiveChapterName)
 
         if (botToken.isNotBlank() && fileToUpload.length() <= 49_500_000L) {
+            var lastUiPct = -1
+            val totalLen = fileToUpload.length().coerceAtLeast(1L)
             val botRes = sendFileViaBotApiStreaming(
                 chatId = targetChatId,
                 topicId = targetTopicId,
@@ -4728,6 +4886,22 @@ class TelegramCloudManager(
                 cleanFilename = cleanFilename,
                 caption = textCaption,
                 botToken = botToken,
+                onProgress = { written, total ->
+                    val pct = ((written * 100L) / total.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+                    if (pct != lastUiPct && (pct - lastUiPct >= 2 || pct == 100)) {
+                        lastUiPct = pct
+                        val wMb = String.format(java.util.Locale.US, "%.1f", written / 1_048_576.0)
+                        val tMb = String.format(java.util.Locale.US, "%.1f", total / 1_048_576.0)
+                        updateLocalQueueItemProgress(item.id, pct, written, "$wMb / $tMb MB ($pct%)")
+                        showNotification(
+                            "Nuvem Telegram",
+                            "${item.mangaTitle} — ${item.chapterName} ($pct% • $wMb/$tMb MB)",
+                            progress = pct,
+                            max = 100,
+                            ongoing = true,
+                        )
+                    }
+                },
             )
             if (botRes.ok) {
                 registerInIndex(

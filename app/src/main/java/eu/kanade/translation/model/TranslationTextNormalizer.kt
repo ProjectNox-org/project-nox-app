@@ -60,6 +60,11 @@ private fun normalizeLine(line: String): String {
     }
 
     return ocrLookalikeNormalized
+        .replace(Regex("""\b[lL]-(?=[A-Z]{2,}\b)"""), "I ")
+        .replace(
+            Regex("""\b([A-Z]{2,})-(IN|ON|AT|TO|OF|BY|UP|IT|IS|AS|OR|SO|NO|GO|DO|MY|ME|WE|HE|BE|AM|AN|US|OUT|OFF)\b"""),
+            "$1 $2",
+        )
         .replace(Regex(" +(?=[\\p{P}~～])"), "")
         .replace(Regex("""(\p{L})(["“])(?=\p{L})"""), "$1 $2")
 }

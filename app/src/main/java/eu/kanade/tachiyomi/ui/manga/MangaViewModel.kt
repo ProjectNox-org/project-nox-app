@@ -477,8 +477,7 @@ class MangaViewModel(
                     val refreshed = runCatching { getManga.await(mangaId) }.getOrNull()
                     if (refreshed != null &&
                         (
-                            refreshed.description != manga.description ||
-                                refreshed.genre != manga.genre ||
+                            refreshed.genre != manga.genre ||
                                 refreshed.ogTitle != manga.ogTitle
                             )
                     ) {
@@ -537,10 +536,12 @@ class MangaViewModel(
                             .count { it.trim().lowercase() in genres }
                         val sameAuthor = author.isNotEmpty() &&
                             candidate.author.orEmpty().trim().lowercase() == author
+                        if (genres.size >= 2 && sharedGenres < 2 && !sameAuthor) return@mapNotNull null
                         val sameSource = candidate.source == manga.source
                         val tasteScore = tasteProfile.score(candidate.genre, tasteWeights).coerceAtMost(8)
+                        val multiGenreBonus = if (sharedGenres >= 3) 4 else 0
                         val score =
-                            sharedGenres * 2 + tasteScore + (if (sameAuthor) 3 else 0) + (if (sameSource) 1 else 0)
+                            sharedGenres * 3 + multiGenreBonus + tasteScore + (if (sameAuthor) 4 else 0) + (if (sameSource) 1 else 0)
                         if (score > 0) candidate to score else null
                     }
                     .sortedByDescending { it.second }

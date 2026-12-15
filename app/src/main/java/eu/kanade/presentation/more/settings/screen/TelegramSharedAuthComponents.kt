@@ -217,7 +217,8 @@ fun TelegramSharedAccountCard(
                         text = stringResource(MR.strings.tg_auth_disconnect),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

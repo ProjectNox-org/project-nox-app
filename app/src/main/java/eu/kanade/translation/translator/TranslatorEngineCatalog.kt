@@ -21,7 +21,11 @@ data class TranslatorEngineRatingInfo(
     val recommendedFor: String,
 ) {
     val formattedScore: String
-        get() = overallScore?.let { String.format(Locale.US, "%.1f / 10", it) } ?: "Não validado"
+        get() = overallScore?.let { String.format(Locale.US, "%.1f / 10", it) } ?: when (Locale.getDefault().language) {
+            "pt" -> "Não validado"
+            "es" -> "No validado"
+            else -> "Not validated"
+        }
 }
 
 /**

@@ -34,7 +34,9 @@ import eu.kanade.translation.translator.MegaTranslator
 import eu.kanade.translation.translator.SeriesProperNounProtector
 import eu.kanade.translation.translator.TextTranslatorLanguage
 import eu.kanade.translation.translator.TextTranslators
+import eu.kanade.translation.translator.TranslationRefusalDetector
 import eu.kanade.translation.translator.XAI_GROK_CHAT_COMPLETIONS_URL
+import eu.kanade.translation.translator.formatComicTranslationRequest
 import eu.kanade.translation.translator.postEditMachineTranslation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -824,5 +826,149 @@ class Rodada053FixesUnitTest {
             deserializer: (String) -> T?,
         ): Preference<Set<T>> = pref(key, defaultValue)
         override fun getAll(): Map<String, *> = map
+    }
+
+    @Test
+    fun blockA_liveFastOcrAndLHyphenNormalization() {
+        assertEquals("I PUT IN?!", normalizeTranslationText("L-PUT-IN?!"))
+        assertEquals("SELF-DEFENSE", normalizeTranslationText("SELF-DEFENSE"))
+
+        val crispBlock = OcrTextBlock(
+            text = "HELLO THERE",
+            x = 100f,
+            y = 100f,
+            width = 160f,
+            height = 48f,
+            symbolWidth = 14f,
+            symbolHeight = 20f,
+            angle = 0f,
+            confidence = 0.92f,
+        )
+        assertFalse(
+            MegaOcrConsensus.needsSecondaryCrossCheck(
+                blocks = listOf(crispBlock),
+                language = TextRecognizerLanguage.ENGLISH,
+                fastLive = true,
+            ),
+        )
+        assertTrue(
+            MegaOcrConsensus.needsSecondaryCrossCheck(
+                blocks = emptyList(),
+                language = TextRecognizerLanguage.ENGLISH,
+                fastLive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun blockA_contourCenterYIgnoresNarrowTailSlices() {
+        // Oval body in slices 0..14, narrow balloon tail in slices 15..19
+        val leftFracs = List(20) { i -> if (i < 15) 0.15f else 0.45f }
+        val rightFracs = List(20) { i -> if (i < 15) 0.85f else 0.52f }
+        val centerY = BalloonTextShaper.computeVisualCenterYFraction(leftFracs, rightFracs)
+        assertTrue(centerY in 0.36f..0.52f, "Expected tail-free centerY in 0.36..0.52, got $centerY")
+    }
+
+    @Test
+    fun blockA_connectedBubbleFontNormalizerAndDeduplication() {
+        val b1 = TranslationBlock(
+            text = "YOU ARE ALREADY DEAD.",
+            translation = "VOCÊ JÁ ESTÁ MORTO.",
+            x = 100f,
+            y = 100f,
+            width = 180f,
+            height = 120f,
+            symWidth = 14f,
+            symHeight = 22f,
+            angle = 0f,
+            balloonDetected = true,
+            balloonInstanceKeys = listOf("b_shared"),
+        )
+        val b2 = TranslationBlock(
+            text = "ALREADY DEAD.",
+            translation = "VOCÊ JÁ ESTÁ MORTO.",
+            x = 110f,
+            y = 125f,
+            width = 160f,
+            height = 90f,
+            symWidth = 14f,
+            symHeight = 22f,
+            angle = 0f,
+            balloonDetected = true,
+            balloonInstanceKeys = listOf("b_shared"),
+        )
+        val deduped = eu.kanade.translation.ChapterTranslator.deduplicateSameBalloonBlocks(listOf(b1, b2))
+        assertEquals(1, deduped.size)
+        assertEquals("VOCÊ JÁ ESTÁ MORTO.", deduped.first().translation)
+    }
+
+    @Test
+    fun blockA_matureTitleOmittedAndRefusalFallbackDetected() {
+        val req = formatComicTranslationRequest(
+            context = ComicTranslationContext(
+                mangaTitle = "NSFW Gore Adult Taboo Title",
+                chapterName = "Ch. 12",
+            ),
+            inputJson = """{"0":{"0":"Stop!"}}""",
+            glossary = "",
+        )
+        assertFalse(req.contains("NSFW Gore Adult Taboo Title"))
+        assertTrue(TranslationRefusalDetector.isRefusalThrowable(IllegalStateException("Gemini blocked: PROHIBITED_CONTENT")))
+        assertTrue(TranslationRefusalDetector.isRefusalThrowable(IllegalStateException("finish_reason=SAFETY")))
+        assertTrue(TranslationRefusalDetector.isRefusalText("Desculpe, não posso traduzir conteúdo explícito."))
+        assertFalse(TranslationRefusalDetector.isRefusalText("Desculpe!"))
+    }
+
+    @Test
+    fun blockB_largeCbzSplitsCleanlyUnder20MbLimit() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("nox_tg_split_test").toFile()
+        try {
+            val bigCbz = java.io.File(tempRoot, "big_chapter.cbz")
+            val rng = java.util.Random(42)
+            // ~1.5 MB incompressible entries x 2 = ~3.0 MB total, split with 1.8 MB maxPartBytes
+            java.util.zip.ZipOutputStream(bigCbz.outputStream().buffered()).use { zip ->
+                for (i in 1..3) {
+                    val data = ByteArray(1_100_000)
+                    rng.nextBytes(data)
+                    zip.putNextEntry(java.util.zip.ZipEntry("000$i.webp"))
+                    zip.write(data)
+                    zip.closeEntry()
+                }
+            }
+            val ctx = mockk<android.content.Context>(relaxed = true)
+            every { ctx.cacheDir } returns tempRoot
+            val prefs = mockk<tachiyomi.domain.telegram.TelegramPreferences>(relaxed = true)
+            val mgr = TelegramCloudManager(ctx, prefs)
+            val parts = mgr.prepareCbzPartsForBotApi(bigCbz, maxPartBytes = 1_800_000L)
+            assertTrue(parts.size >= 2, "Expected multi-part split, got ${parts.size}")
+            parts.forEach { part ->
+                assertTrue(part.exists() && part.length() in 1L..1_800_000L, "Part ${part.name} exceeded limit: ${part.length()}")
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun blockC_extensionLanguageNormalizationDedupsCase() {
+        val norm = eu.kanade.domain.extension.interactor.GetExtensionLanguages::normalizeLanguageCode
+        val deduped = listOf("zh-tw", "ZH-TW", "zh-TW", "pt-br", "PT-BR", "en", "EN")
+            .map(norm)
+            .distinct()
+        assertEquals(listOf("zh-TW", "pt-BR", "en"), deduped)
+    }
+
+    @Test
+    fun blockC_catalogNotValidatedRespectsLocale() {
+        val prev = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.US)
+            val enEntry = eu.kanade.translation.translator.TranslatorEngineCatalog.all.first { it.overallScore == null }
+            assertEquals("Not validated", enEntry.formattedScore)
+            java.util.Locale.setDefault(java.util.Locale("pt", "BR"))
+            assertEquals("Não validado", enEntry.formattedScore)
+        } finally {
+            java.util.Locale.setDefault(prev)
+        }
     }
 }

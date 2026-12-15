@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +80,7 @@ fun TranslationBlockEditorDialog(
     var translation by remember(blockIndex) { mutableStateOf(block.translation) }
     var isWorking by remember(blockIndex) { mutableStateOf(false) }
     var errorMessage by remember(blockIndex) { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
 
     val hasAotPatch = !block.aotPatchBase64.isNullOrBlank()
     val initialBg = remember(blockIndex) {
@@ -503,13 +505,19 @@ fun TranslationBlockEditorDialog(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { if (offsetXPercent > -100) offsetXPercent -= 10 },
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (offsetXPercent > -100) offsetXPercent -= 10
+                            },
                             enabled = !isWorking && offsetXPercent > -100,
                         ) {
                             Icon(Icons.Outlined.Remove, contentDescription = "←")
                         }
                         IconButton(
-                            onClick = { if (offsetXPercent < 100) offsetXPercent += 10 },
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (offsetXPercent < 100) offsetXPercent += 10
+                            },
                             enabled = !isWorking && offsetXPercent < 100,
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = "→")
@@ -531,13 +539,19 @@ fun TranslationBlockEditorDialog(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { if (offsetYPercent > -100) offsetYPercent -= 10 },
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (offsetYPercent > -100) offsetYPercent -= 10
+                            },
                             enabled = !isWorking && offsetYPercent > -100,
                         ) {
                             Icon(Icons.Outlined.Remove, contentDescription = "↑")
                         }
                         IconButton(
-                            onClick = { if (offsetYPercent < 100) offsetYPercent += 10 },
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (offsetYPercent < 100) offsetYPercent += 10
+                            },
                             enabled = !isWorking && offsetYPercent < 100,
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = "↓")

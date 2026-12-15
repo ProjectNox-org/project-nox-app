@@ -860,7 +860,12 @@ private fun TelegramCloudGuidedWizardDialog(
                                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(6.dp))
                                 }
-                                Text(stringResource(MR.strings.tg_cloud_test_readonly), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    stringResource(MR.strings.tg_cloud_test_readonly),
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             Button(
                                 enabled = !runningDiag && !runningReadOnlyCheck && tokenInput.isNotBlank(),

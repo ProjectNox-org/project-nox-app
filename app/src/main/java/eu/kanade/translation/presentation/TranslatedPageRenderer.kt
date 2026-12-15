@@ -635,14 +635,12 @@ object TranslatedPageRenderer {
             0.5f
         }
         val vertPad = if (plan.useContourSlices) (boxH * 0.05f).coerceIn(2f, 12f) else (boxH * 0.025f).coerceIn(1f, 8f)
-        val hasDescenders = plan.lines.any { line -> line.any { it in "gjpqyç," } }
-        val opticalCapNudge = if (!hasDescenders) (fillPaint.fontMetrics.descent * 0.35f).coerceAtLeast(0f) else 0f
         val maxStartOffset = (boxH - vertPad - actualInkH).coerceAtLeast(0f)
         val minStartOffset = vertPad.coerceAtMost(maxStartOffset)
         val startY = targetRect.top + if (plan.useContourSlices) {
-            (visualCenterYFraction * boxH - actualInkH * 0.5f + opticalCapNudge).coerceIn(minStartOffset, maxStartOffset)
+            (visualCenterYFraction * boxH - actualInkH * 0.5f).coerceIn(minStartOffset, maxStartOffset)
         } else {
-            ((boxH - actualInkH) * 0.5f + opticalCapNudge).coerceIn(0f, (boxH - actualInkH).coerceAtLeast(0f))
+            ((boxH - actualInkH) * 0.5f).coerceIn(0f, (boxH - actualInkH).coerceAtLeast(0f))
         }
 
         var minLeft = Float.POSITIVE_INFINITY
@@ -692,6 +690,8 @@ object TranslatedPageRenderer {
             desiredCenterX
         }
 
+        val baseFillTextSize = fillPaint.textSize
+        val baseStrokeTextSize = strokePaint?.textSize ?: baseFillTextSize
         plan.lines.forEachIndexed { idx, line ->
             val yTop = startY + idx * plan.lineHeightPx
             val slice = sliceSpans[idx]
@@ -699,9 +699,17 @@ object TranslatedPageRenderer {
             val sliceRight = targetRect.left + boxW * slice.rightFraction
             val sliceW = (sliceRight - sliceLeft).roundToInt().coerceAtLeast(4)
             val measuredLinePx = measuredLines[idx]
-            val drawW = ceil(measuredLinePx * 1.04f + 4f).toInt().coerceIn(4, boxW.roundToInt().coerceAtLeast(4))
-            val minLeftBound = if (drawW <= sliceW) sliceLeft else targetRect.left
-            val maxLeftBound = if (drawW <= sliceW) {
+            val fitScale = if (plan.useContourSlices && measuredLinePx > sliceW && sliceW > 8) {
+                ((sliceW - 2f) / measuredLinePx).coerceIn(0.45f, 1f)
+            } else {
+                1f
+            }
+            fillPaint.textSize = baseFillTextSize * fitScale
+            strokePaint?.textSize = baseStrokeTextSize * fitScale
+            val maxAllowedW = if (plan.useContourSlices) sliceW else boxW.roundToInt().coerceAtLeast(4)
+            val drawW = ceil(measuredLinePx * fitScale * 1.04f + 4f).toInt().coerceIn(4, maxAllowedW)
+            val minLeftBound = if (plan.useContourSlices || drawW <= sliceW) sliceLeft else targetRect.left
+            val maxLeftBound = if (plan.useContourSlices || drawW <= sliceW) {
                 (sliceRight - drawW).coerceAtLeast(sliceLeft)
             } else {
                 (targetRect.right - drawW).coerceAtLeast(targetRect.left)

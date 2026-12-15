@@ -46,7 +46,8 @@ class GetExtensionsByType(
                         !isAnimeExtension(extension)
                 }
                 .flatMap { ext ->
-                    ext.sources.filter { it.lang in enabledLanguages }
+                    val enabledNormalized = enabledLanguages.map(GetExtensionLanguages::normalizeLanguageCode).toSet()
+                    ext.sources.filter { GetExtensionLanguages.normalizeLanguageCode(it.lang) in enabledNormalized }
                         .map {
                             ext.copy(
                                 name = it.name,

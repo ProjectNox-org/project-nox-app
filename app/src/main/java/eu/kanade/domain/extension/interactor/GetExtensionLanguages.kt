@@ -17,19 +17,32 @@ class GetExtensionLanguages(
             preferences.enabledLanguages.changes(),
             extensionManager.availableExtensionsFlow,
         ) { enabledLanguage, availableExtensions ->
+            val enabledNormalized = enabledLanguage.map(::normalizeLanguageCode).toSet()
             availableExtensions
                 .flatMap { ext ->
-                    ext.sources.map { it.lang }
+                    ext.sources.map { normalizeLanguageCode(it.lang) }
                 }
                 .distinct()
                 .sortedWith(
-                    compareBy<String> { it !in enabledLanguage }.then(LocaleHelper.comparator),
+                    compareBy<String> { it !in enabledNormalized }.then(LocaleHelper.comparator),
                 )
         }
     }
 
     // Attribution: Language-to-flag mapping adapted from Komikku (GetExtensionLanguages).
     companion object {
+        fun normalizeLanguageCode(lang: String): String {
+            val trimmed = lang.trim()
+            if (trimmed.isEmpty()) return trimmed
+            val lower = trimmed.lowercase()
+            return when (lower) {
+                "zh-tw", "zh_tw", "zh-hant" -> "zh-TW"
+                "zh-cn", "zh_cn", "zh-hans" -> "zh-CN"
+                "pt-br", "pt_br" -> "pt-BR"
+                "es-419", "es_419" -> "es-419"
+                else -> lower
+            }
+        }
         fun getLanguageIconID(lang: String): Int? {
             val direct = mapLanguageCodeToFlagDrawable(lang)
             if (direct != null) return direct
