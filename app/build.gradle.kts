@@ -164,7 +164,12 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
-    testOptions { unitTests.all { it.maxHeapSize = "2048m" } }
+    testOptions {
+        unitTests.all {
+            it.maxHeapSize = "3072m"
+            it.forkEvery = 150L
+        }
+    }
 }
 
 kotlin {

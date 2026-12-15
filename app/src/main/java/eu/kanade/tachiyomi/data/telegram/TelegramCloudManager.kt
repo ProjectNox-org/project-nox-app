@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -21,6 +23,7 @@ import org.json.JSONObject
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.storage.service.StorageManager
@@ -179,6 +182,9 @@ data class LocalScanSeries(
     val totalBytes: Long,
     val over20MbCount: Int,
     val duplicateCount: Int,
+    val mangaId: Long = 0L,
+    val sourceId: Long = 0L,
+    val isLibraryDownload: Boolean = false,
 )
 
 data class LocalSyncedHashRecord(
@@ -258,11 +264,14 @@ class TelegramCloudManager(
 
     @Volatile
     private var cachedCloudIndex: List<CloudManga>? = null
+    private val _cloudIndexFlow = MutableStateFlow<List<CloudManga>>(emptyList())
+    val cloudIndexFlow: StateFlow<List<CloudManga>> = _cloudIndexFlow.asStateFlow()
 
     init {
         managerScope.launch {
             _transferHistory.value = loadTransferHistory()
             _localUploadQueue.value = loadLocalUploadQueue()
+            _cloudIndexFlow.value = getCloudIndex()
             if (preferences.enableTelegramCloud.get()) {
                 initializeTdlib()
             }
@@ -294,6 +303,100 @@ class TelegramCloudManager(
                 parent.deleteRecursively()
             }
         }
+    }
+
+    internal data class BotSendDocumentResult(
+        val ok: Boolean,
+        val messageId: Long = 0L,
+        val fileId: Int = 0,
+        val remoteFileId: String = "",
+        val fileSize: Long = 0L,
+        val errorMessage: String = "",
+    )
+
+    internal suspend fun sendFileViaBotApiStreaming(
+        chatId: Long,
+        topicId: Long?,
+        file: File,
+        cleanFilename: String,
+        caption: String,
+        botToken: String = normalizedBotToken(),
+        baseUrl: String = botBaseUrl,
+    ): BotSendDocumentResult = withContext(Dispatchers.IO) {
+        val cleanTok = botToken.trim()
+        if (cleanTok.isBlank()) {
+            return@withContext BotSendDocumentResult(ok = false, errorMessage = "Bot Token não configurado")
+        }
+        if (!file.exists() || file.length() <= 0L) {
+            return@withContext BotSendDocumentResult(ok = false, errorMessage = "Arquivo vazio")
+        }
+        try {
+            val bodyBuilder = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("chat_id", chatId.toString())
+                .addFormDataPart("disable_notification", "true")
+                .addFormDataPart("caption", caption)
+            if (topicId != null && topicId > 1L) {
+                bodyBuilder.addFormDataPart("message_thread_id", topicId.toString())
+            }
+            bodyBuilder.addFormDataPart(
+                "document",
+                cleanFilename,
+                file.asRequestBody("application/octet-stream".toMediaType()),
+            )
+            val request = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/bot$cleanTok/sendDocument")
+                .post(bodyBuilder.build())
+                .build()
+            val client = Injekt.get<NetworkHelper>().client.newBuilder()
+                .writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            client.newCall(request).execute().use { res ->
+                val raw = res.body.string()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful || json == null || !json.optBoolean("ok")) {
+                    val desc = redactSecrets(json?.optString("description").orEmpty().ifBlank { "HTTP ${res.code}" })
+                    return@withContext BotSendDocumentResult(ok = false, errorMessage = desc)
+                }
+                val result = json.optJSONObject("result")
+                val doc = result?.optJSONObject("document")
+                val msgId = result?.optLong("message_id", 0L) ?: 0L
+                val remoteId = doc?.optString("file_id").orEmpty()
+                val docSize = doc?.optLong("file_size", file.length()) ?: file.length()
+                BotSendDocumentResult(
+                    ok = msgId > 0L || remoteId.isNotBlank(),
+                    messageId = msgId,
+                    remoteFileId = remoteId,
+                    fileSize = docSize,
+                )
+            }
+        } catch (e: Exception) {
+            BotSendDocumentResult(ok = false, errorMessage = redactSecrets(e.message ?: "Falha na Bot API"))
+        }
+    }
+
+    private suspend fun ensureTdlibChatPrimed(targetChatId: Long): Boolean {
+        val client = tdClient ?: return false
+        val getChat = suspendCancellableCoroutine<TdApi.Object?> { cont ->
+            client.send(TdApi.GetChat(targetChatId)) { if (cont.isActive) cont.resume(it) }
+        }
+        if (getChat is TdApi.Chat) {
+            client.send(TdApi.OpenChat(targetChatId)) {}
+            return true
+        }
+        val sgStr = targetChatId.toString()
+        if (sgStr.startsWith("-100")) {
+            val sgId = sgStr.removePrefix("-100").toLongOrNull() ?: return false
+            val createRes = suspendCancellableCoroutine<TdApi.Object?> { cont ->
+                client.send(TdApi.CreateSupergroupChat(sgId, true)) { if (cont.isActive) cont.resume(it) }
+            }
+            if (createRes is TdApi.Chat) {
+                client.send(TdApi.OpenChat(targetChatId)) {}
+                return true
+            }
+        }
+        return false
     }
 
     internal fun buildBotSendDocumentRequest(
@@ -820,13 +923,18 @@ class TelegramCloudManager(
     // INDICE LOCAL DE OBRAS SALVAS NA NUVEM
     // ==========================================
 
-    private fun getIndexFile(): File = File(context.filesDir, INDEX_FILENAME)
-    private fun getBackupIndexFile(): File = File(context.filesDir, "$INDEX_FILENAME.bak")
+    private fun getIndexDir(): File? = runCatching { context.filesDir }.getOrNull()?.takeIf { !it.path.isNullOrEmpty() }
+    private fun getIndexFile(): File? = getIndexDir()?.let { File(it, INDEX_FILENAME) }
+    private fun getBackupIndexFile(): File? = getIndexDir()?.let { File(it, "$INDEX_FILENAME.bak") }
 
     fun getCloudIndex(): List<CloudManga> {
         cachedCloudIndex?.let { return it }
 
-        val primaryFile = getIndexFile()
+        val primaryFile = getIndexFile() ?: run {
+            cachedCloudIndex = emptyList()
+            _cloudIndexFlow.value = emptyList()
+            return emptyList()
+        }
         val backupFile = getBackupIndexFile()
 
         val parsed = parseIndexFile(primaryFile)
@@ -835,7 +943,7 @@ class TelegramCloudManager(
             return parsed
         }
 
-        if (backupFile.exists()) {
+        if (backupFile != null && backupFile.exists()) {
             logcat(LogPriority.WARN) { "Índice primário inacessível ou corrompido; recuperando do backup .bak" }
             val backupParsed = parseIndexFile(backupFile)
             if (backupParsed != null) {
@@ -845,6 +953,7 @@ class TelegramCloudManager(
         }
 
         cachedCloudIndex = emptyList()
+        _cloudIndexFlow.value = emptyList()
         return emptyList()
     }
 
@@ -913,8 +1022,8 @@ class TelegramCloudManager(
                 array.put(obj)
             }
 
-            val targetFile = getIndexFile()
-            val backupFile = getBackupIndexFile()
+            val targetFile = getIndexFile() ?: return
+            val backupFile = getBackupIndexFile() ?: return
             val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
 
             tempFile.writeText(array.toString(2))
@@ -931,6 +1040,7 @@ class TelegramCloudManager(
                 }
             }
             cachedCloudIndex = list.toList()
+            _cloudIndexFlow.value = list.toList()
 
             if (syncRemote && list.isNotEmpty()) {
                 scheduleRemoteIndexUpload()
@@ -951,7 +1061,7 @@ class TelegramCloudManager(
     internal suspend fun uploadRemoteIndexSnapshot() = withContext(Dispatchers.IO) {
         val botToken = normalizedBotToken()
         val chatId = preferences.chatId.get().trim()
-        val indexFile = getIndexFile()
+        val indexFile = getIndexFile() ?: return@withContext
         if (!preferences.enableTelegramCloud.get() || botToken.isBlank() || chatId.isBlank() || !indexFile.exists() || indexFile.length() == 0L) {
             return@withContext
         }
@@ -1077,7 +1187,7 @@ class TelegramCloudManager(
         withContext(Dispatchers.IO) {
             try {
                 val file = getIndexFile()
-                if (file.exists()) {
+                if (file != null && file.exists()) {
                     file.delete()
                 }
             } catch (e: Exception) {
@@ -1284,7 +1394,7 @@ class TelegramCloudManager(
     fun getLocalDeferredPrefSizeForTest(): Int = runCatching { deferredPrefs.all.size }.getOrDefault(0)
 
     fun enqueueDeferredPostTranslationUpload(manga: Manga, chapter: Chapter, originalFile: UniFile) {
-        if (!preferences.enableTelegramCloud.get()) return
+        if (!preferences.isWorkAutoSyncEnabled(manga.id)) return
         deferredTranslationUploads[manga.id to chapter.id] = DeferredTranslationUpload(
             manga = manga,
             chapter = chapter,
@@ -1359,7 +1469,7 @@ class TelegramCloudManager(
                 DeferredTranslationUpload(manga = manga, chapter = chapter, originalFile = recovered)
             }
         } ?: return
-        if (!preferences.enableTelegramCloud.get()) return
+        if (!preferences.isWorkAutoSyncEnabled(manga.id)) return
         val mode = TelegramTranslationUploadMode.fromPref(preferences.cloudTranslationUploadMode.get())
         val chapterTag = "${manga.title} - ${chapter.name}"
 
@@ -1630,20 +1740,7 @@ class TelegramCloudManager(
         overrideTopicId: Long? = null,
     ) {
         withContext(Dispatchers.IO) {
-            if (!manualOverride && !preferences.enableTelegramCloud.get()) {
-                cleanupStagedFile(stagedOwnedFile)
-                return@withContext
-            }
-            if (tdClient == null) initializeTdlib()
-
-            val ready = withTimeoutOrNull(10000) {
-                isAuthReady.first { it }
-                true
-            } ?: false
-
-            if (!ready) {
-                logcat(LogPriority.ERROR) { "TDLib nao inicializou a tempo para o upload." }
-                showNotification("Nuvem Telegram", "Erro: Cliente nao inicializado", ongoing = false)
+            if (!manualOverride && !preferences.isWorkAutoSyncEnabled(manga.id)) {
                 cleanupStagedFile(stagedOwnedFile)
                 return@withContext
             }
@@ -1661,6 +1758,7 @@ class TelegramCloudManager(
             }
             val targetChatId = destination.chatId
             val targetTopicId = destination.topicId
+            val botToken = normalizedBotToken()
 
             uploadMutex.withLock {
                 var fileToUpload: File? = null
@@ -1720,10 +1818,177 @@ class TelegramCloudManager(
                     }
 
                     showNotification("Nuvem Telegram", "Enviando: ${manga.title} - ${chapter.name}$suffix...", progress = 0, max = 100, ongoing = true)
-
                     val textCaption = buildUploadCaption(manga.title, chapter.name + suffix)
-                    val caption = TdApi.FormattedText(textCaption, emptyArray())
+                    val expectedSha = computeFileSha256OrEmpty(fileToUpload)
+                    val effectiveChapterName = if (isTranslated) "${chapter.name} [Traduzido]" else chapter.name
 
+                    // Dual transport: fast streaming HTTP Bot API (<= 49.5 MB) works immediately without waiting on TDLib cache.
+                    if (botToken.isNotBlank() && fileToUpload.length() in 1L..49_500_000L) {
+                        val botRes = sendFileViaBotApiStreaming(
+                            chatId = targetChatId,
+                            topicId = targetTopicId,
+                            file = fileToUpload,
+                            cleanFilename = cleanFilename,
+                            caption = textCaption,
+                            botToken = botToken,
+                        )
+                        if (botRes.ok) {
+                            val docSize = fileToUpload.length()
+                            val confirmedRecoverable = botRes.remoteFileId.isNotBlank() &&
+                                docSize <= BOT_API_MAX_GETFILE_BYTES &&
+                                verifyRemoteRecoverabilityAndIntegrity(
+                                    chatId = targetChatId,
+                                    messageId = botRes.messageId,
+                                    remoteFileId = botRes.remoteFileId,
+                                    expectedSize = docSize,
+                                )
+
+                            registerInIndex(
+                                mangaTitle = manga.title,
+                                description = manga.description ?: "",
+                                coverUrl = manga.thumbnailUrl ?: "",
+                                chapterName = effectiveChapterName,
+                                messageId = botRes.messageId,
+                                fileId = botRes.fileId,
+                                remoteFileId = botRes.remoteFileId,
+                            )
+                            recordLocalSyncedHash(
+                                LocalSyncedHashRecord(
+                                    dedupKey = buildLocalDedupKey(manga.title, effectiveChapterName),
+                                    sha256 = expectedSha,
+                                    sizeBytes = docSize,
+                                    seriesTitle = manga.title,
+                                    chapterName = effectiveChapterName,
+                                    messageId = botRes.messageId,
+                                    remoteFileId = botRes.remoteFileId,
+                                    recoverable = confirmedRecoverable,
+                                ),
+                            )
+
+                            val bothKey = manga.id to chapter.id
+                            val bothState = awaitingOriginalForBoth[bothKey]
+                            val canTriggerImmediateDelete = if (allowDeleteLocal && preferences.deleteLocalAfterUpload.get()) {
+                                if (bothState != null && isTranslated) {
+                                    bothState.originalCompleted && !bothState.originalFailed
+                                } else {
+                                    true
+                                }
+                            } else {
+                                false
+                            }
+
+                            var localDeleted = false
+                            if (bothState != null) {
+                                if (!isTranslated) {
+                                    val updatedBoth = if (confirmedRecoverable) {
+                                        bothState.copy(originalCompleted = true)
+                                    } else {
+                                        bothState.copy(originalFailed = true)
+                                    }
+                                    awaitingOriginalForBoth[bothKey] = updatedBoth
+                                    if (updatedBoth.originalCompleted &&
+                                        updatedBoth.translatedCompleted &&
+                                        updatedBoth.pendingDeleteOriginal != null &&
+                                        preferences.deleteLocalAfterUpload.get()
+                                    ) {
+                                        val deletedExtra = runCatching { updatedBoth.pendingDeleteOriginal.delete() }.getOrDefault(false)
+                                        if (deletedExtra) {
+                                            localDeleted = true
+                                            val delManga = updatedBoth.pendingDeleteManga ?: manga
+                                            val delChapter = updatedBoth.pendingDeleteChapter ?: chapter
+                                            runCatching {
+                                                Injekt.get<eu.kanade.tachiyomi.data.download.DownloadCache>()
+                                                    .removeChapter(delChapter, delManga)
+                                            }.onFailure { err ->
+                                                logcat(LogPriority.ERROR, err) { "Erro ao atualizar cache de download (BOTH)" }
+                                            }
+                                        }
+                                        awaitingOriginalForBoth.remove(bothKey)
+                                    } else if (updatedBoth.originalFailed || updatedBoth.translatedCompleted) {
+                                        awaitingOriginalForBoth.remove(bothKey)
+                                    }
+                                } else {
+                                    if (confirmedRecoverable && !bothState.originalCompleted && !bothState.originalFailed) {
+                                        awaitingOriginalForBoth[bothKey] = bothState.copy(
+                                            translatedCompleted = true,
+                                            pendingDeleteOriginal = onVerifiedDeleteExtraFile,
+                                            pendingDeleteManga = manga,
+                                            pendingDeleteChapter = chapter,
+                                        )
+                                    } else {
+                                        awaitingOriginalForBoth.remove(bothKey)
+                                    }
+                                }
+                            }
+
+                            if (canTriggerImmediateDelete &&
+                                canSafelyDeleteLocalOriginal(
+                                    userOptInDelete = allowDeleteLocal && preferences.deleteLocalAfterUpload.get(),
+                                    remoteConfirmed = true,
+                                    recoverableViaBotApi = confirmedRecoverable,
+                                    integrityMatched = confirmedRecoverable,
+                                    sizeBytes = docSize,
+                                )
+                            ) {
+                                val primaryDeleted = runCatching { cbzFile.delete() }.getOrDefault(false)
+                                val extraDeleted = onVerifiedDeleteExtraFile?.let { extra ->
+                                    runCatching { extra.delete() }.getOrDefault(false)
+                                } ?: false
+                                if (primaryDeleted || extraDeleted) {
+                                    localDeleted = true
+                                    runCatching {
+                                        Injekt.get<eu.kanade.tachiyomi.data.download.DownloadCache>()
+                                            .removeChapter(chapter, manga)
+                                    }.onFailure { err ->
+                                        logcat(LogPriority.ERROR, err) { "Erro ao atualizar cache de download" }
+                                    }
+                                }
+                            }
+
+                            recordTransferHistory(
+                                CloudTransferRecord(
+                                    id = "bot_${manga.id}_${chapter.id}_${System.currentTimeMillis()}",
+                                    title = manga.title,
+                                    chapterName = effectiveChapterName,
+                                    status = "COMPLETED",
+                                    sizeBytes = docSize,
+                                    recoverable = confirmedRecoverable,
+                                    localPreserved = !localDeleted,
+                                    errorReason = if (!confirmedRecoverable && docSize > BOT_API_MAX_GETFILE_BYTES) {
+                                        "Arquivo acima do limite HTTP getFile (20 MB); mantido localmente por segurança"
+                                    } else {
+                                        ""
+                                    },
+                                    topicId = targetTopicId,
+                                    chatId = targetChatId.toString(),
+                                    topicTitle = destination.topicTitle.orEmpty(),
+                                    artifactKind = if (isTranslated) "TRANSLATED" else "ORIGINAL",
+                                ),
+                            )
+                            if (isTemp) cleanupStagedFile(fileToUpload)
+                            dispatched = true
+                            showNotification("Nuvem Telegram", "Enviado: ${manga.title} - $effectiveChapterName", autoDismiss = true)
+                            return@withLock
+                        } else if (targetTopicId != null && (tdClient == null || !isAuthReady.value)) {
+                            if (isTemp) cleanupStagedFile(fileToUpload)
+                            showNotification("Nuvem Telegram", "Falha estrita no tópico #$targetTopicId: ${botRes.errorMessage}", autoDismiss = true)
+                            return@withLock
+                        }
+                    }
+
+                    if (tdClient == null) initializeTdlib()
+                    val ready = withTimeoutOrNull(10000) {
+                        isAuthReady.first { it }
+                        true
+                    } ?: false
+                    if (!ready) {
+                        logcat(LogPriority.ERROR) { "TDLib nao inicializou a tempo para o upload." }
+                        showNotification("Nuvem Telegram", "Erro: Cliente nao inicializado", ongoing = false)
+                        return@withLock
+                    }
+                    ensureTdlibChatPrimed(targetChatId)
+
+                    val caption = TdApi.FormattedText(textCaption, emptyArray())
                     val coverCache = Injekt.get<eu.kanade.tachiyomi.data.cache.CoverCache>()
                     val coverFile = coverCache.getCoverFile(manga.thumbnailUrl)
                     val thumbnail = if (coverFile != null && coverFile.exists()) {
@@ -1731,21 +1996,11 @@ class TelegramCloudManager(
                     } else {
                         null
                     }
-
                     val inputFile = TdApi.InputFileLocal(fileToUpload.absolutePath)
                     val document = TdApi.InputMessageDocument(inputFile, thumbnail, false, caption)
                     val tdTopic = targetTopicId?.let { TdApi.MessageTopicForum(it.toInt()) }
+                    val sendMessageRequest = TdApi.SendMessage(targetChatId, tdTopic, null, null, null, document)
 
-                    val sendMessageRequest = TdApi.SendMessage(
-                        targetChatId,
-                        tdTopic,
-                        null,
-                        null,
-                        null,
-                        document
-                    )
-
-                    val expectedSha = computeFileSha256OrEmpty(fileToUpload)
                     tdClient?.send(sendMessageRequest) { result ->
                         if (result is TdApi.Message) {
                             pendingUploads[result.id] = PendingUpload(
@@ -1769,7 +2024,7 @@ class TelegramCloudManager(
                                     mangaTitle = manga.title,
                                     description = manga.description ?: "",
                                     coverUrl = manga.thumbnailUrl ?: "",
-                                    chapterName = if (isTranslated) "${chapter.name} [Traduzido]" else chapter.name,
+                                    chapterName = effectiveChapterName,
                                     messageId = result.id,
                                     fileId = fileId,
                                     remoteFileId = remoteId,
@@ -1789,11 +2044,9 @@ class TelegramCloudManager(
                         }
                     }
                     dispatched = true
-
                     delay(3000)
-
                 } catch (e: Exception) {
-                    logcat(LogPriority.ERROR) { "Erro no fluxo de preparo da TDLib: ${redactSecrets(e.message)}" }
+                    logcat(LogPriority.ERROR) { "Erro no fluxo de preparo do upload: ${redactSecrets(e.message)}" }
                     showNotification("Nuvem Telegram", "Falha interna no upload", autoDismiss = true)
                 } finally {
                     if (!dispatched && isTemp) {
@@ -3937,17 +4190,18 @@ class TelegramCloudManager(
 
     suspend fun scanLocalSourceSeries(): List<LocalScanSeries> = withContext(Dispatchers.IO) {
         val storageManager = Injekt.get<StorageManager>()
-        val baseDir = storageManager.getLocalSourceDirectory() ?: return@withContext emptyList()
         val syncedHashes = loadLocalSyncedHashes()
         val cloudIndex = getCloudIndex()
+        val results = ArrayList<LocalScanSeries>()
 
-        val entries = baseDir.listFiles()
+        val baseDir = storageManager.getLocalSourceDirectory()
+        val entries = baseDir?.listFiles()
             ?.filter { !it.name.orEmpty().startsWith('.') }
             .orEmpty()
 
-        entries.mapNotNull { entry ->
+        entries.mapNotNullTo(results) { entry ->
             val dirName = entry.name.orEmpty()
-            if (dirName.isBlank()) return@mapNotNull null
+            if (dirName.isBlank()) return@mapNotNullTo null
             val chapters = if (entry.isDirectory) {
                 entry.listFiles()
                     ?.filter { ch ->
@@ -3967,7 +4221,7 @@ class TelegramCloudManager(
                     emptyList()
                 }
             }
-            if (chapters.isEmpty()) return@mapNotNull null
+            if (chapters.isEmpty()) return@mapNotNullTo null
             var totalBytes = 0L
             var over20 = 0
             var dupCount = 0
@@ -3988,7 +4242,59 @@ class TelegramCloudManager(
                 over20MbCount = over20,
                 duplicateCount = dupCount,
             )
-        }.sortedWith { a, b -> a.title.compareToCaseInsensitiveNaturalOrder(b.title) }
+        }
+
+        // Also include library works that have downloaded chapters from online sources.
+        val libraryWorks = runCatching { Injekt.get<GetLibraryManga>().await() }.getOrDefault(emptyList())
+        val getChaptersByMangaId = runCatching { Injekt.get<GetChaptersByMangaId>() }.getOrNull()
+        val seenTitles = results.mapTo(HashSet()) { TelegramDocumentClassifier.normalizeSeriesKey(it.title) }
+        if (getChaptersByMangaId != null) {
+            for (lib in libraryWorks) {
+                val manga = lib.manga
+                val normTitle = TelegramDocumentClassifier.normalizeSeriesKey(manga.title)
+                if (normTitle in seenTitles) continue
+                val chapters = runCatching { getChaptersByMangaId.await(manga.id) }.getOrDefault(emptyList())
+                var downloadedCount = 0
+                var totalBytes = 0L
+                var over20 = 0
+                var dupCount = 0
+                for (ch in chapters) {
+                    val uFile = resolveChapterUniFileForManualUpload(
+                        mangaId = manga.id,
+                        mangaTitle = manga.title,
+                        mangaUrl = manga.url,
+                        sourceId = manga.source,
+                        chapterId = ch.id,
+                        chapterName = ch.name,
+                        chapterScanlator = ch.scanlator,
+                        chapterUrl = ch.url,
+                    ) ?: continue
+                    if (!uFile.exists()) continue
+                    downloadedCount++
+                    val (sha, bytes) = runCatching { computeUniFileSha256(uFile) }.getOrDefault("" to 0L)
+                    totalBytes += bytes
+                    if (bytes > BOT_API_MAX_GETFILE_BYTES) over20++
+                    if (isAlreadySyncedInCloud(manga.title, ch.name, sha, bytes, syncedHashes, cloudIndex)) {
+                        dupCount++
+                    }
+                }
+                if (downloadedCount > 0) {
+                    seenTitles += normTitle
+                    results += LocalScanSeries(
+                        dirName = "lib_${manga.id}",
+                        title = manga.title,
+                        chaptersCount = downloadedCount,
+                        totalBytes = totalBytes,
+                        over20MbCount = over20,
+                        duplicateCount = dupCount,
+                        mangaId = manga.id,
+                        sourceId = manga.source,
+                        isLibraryDownload = true,
+                    )
+                }
+            }
+        }
+        results.sortedWith { a, b -> a.title.compareToCaseInsensitiveNaturalOrder(b.title) }
     }
 
     suspend fun previewLocalChaptersUpload(
@@ -4095,6 +4401,16 @@ class TelegramCloudManager(
     }
 
     suspend fun enqueueLocalScanSeries(series: LocalScanSeries): Int = withContext(Dispatchers.IO) {
+        if (series.isLibraryDownload && series.mangaId > 0L) {
+            val lib = runCatching {
+                Injekt.get<GetLibraryManga>().await().firstOrNull { it.manga.id == series.mangaId }
+            }.getOrNull() ?: return@withContext 0
+            val chapters = runCatching {
+                Injekt.get<GetChaptersByMangaId>().await(series.mangaId)
+            }.getOrDefault(emptyList())
+            val queued = enqueueLocalChaptersUpload(lib.manga, chapters, skipDuplicates = true)
+            return@withContext queued.count { it.status == "PENDING" }
+        }
         val storageManager = Injekt.get<StorageManager>()
         val baseDir = storageManager.getLocalSourceDirectory() ?: return@withContext 0
         val entry = baseDir.findFile(series.dirName) ?: return@withContext 0
@@ -4190,9 +4506,18 @@ class TelegramCloudManager(
     }
 
     private suspend fun processSingleLocalQueueItem(item: LocalUploadQueueItem) {
-        if (preferences.botToken.get().isBlank() || preferences.chatId.get().isBlank()) {
-            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Bot/Grupo Telegram não configurado")
+        val botToken = normalizedBotToken()
+        val hasGlobalChat = preferences.chatId.get().isNotBlank()
+        if (botToken.isBlank() && (tdClient == null || !isAuthReady.value)) {
+            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Bot Token do Telegram não configurado")
             return
+        }
+        if (!hasGlobalChat) {
+            val hasWorkDest = TelegramCloudDestination.findWorkDestination(preferences, item.mangaId, item.mangaTitle) != null
+            if (!hasWorkDest && item.overrideTopicId == null) {
+                updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Chat/Grupo Telegram não configurado")
+                return
+            }
         }
         val uFile = resolveChapterUniFileForManualUpload(
             mangaId = item.mangaId,
@@ -4208,150 +4533,308 @@ class TelegramCloudManager(
             updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Arquivo local ausente")
             return
         }
-        if (tdClient == null) initializeTdlib()
-        val ready = withTimeoutOrNull(15_000L) { isAuthReady.first { it }; true } ?: false
-        if (!ready) {
-            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Cliente Telegram Cloud não autenticado")
-            return
-        }
-        val syntheticManga = Manga.create().copy(id = item.mangaId, title = item.mangaTitle, url = item.mangaUrl)
-        val syntheticChapter = Chapter.create().copy(id = item.chapterId, name = item.chapterName, url = item.chapterUrl)
+        val syntheticManga = Manga.create().copy(
+            id = item.mangaId,
+            source = item.sourceId,
+            title = item.mangaTitle,
+            url = item.mangaUrl,
+        )
+        val syntheticChapter = Chapter.create().copy(
+            id = item.chapterId,
+            mangaId = item.mangaId,
+            name = item.chapterName,
+            url = item.chapterUrl,
+            scanlator = item.chapterScanlator,
+        )
         val fallbackExtHint = if (uFile.isDirectory) {
             "cbz"
         } else {
             detectChapterExtension(uFile.name.orEmpty(), item.chapterUrl).trimStart('.')
         }
         val initialIsNovel = fallbackExtHint.equals("epub", true) || fallbackExtHint.equals("txt", true)
-        val destination = resolveOrEnsureDestinationForUpload(
-            manga = syntheticManga,
-            isNovel = initialIsNovel,
-            isTranslated = false,
-            overrideTopicId = item.overrideTopicId,
-        )
-        if (destination == null || destination.chatId == 0L) {
+        val uploadMode = TelegramTranslationUploadMode.fromPref(preferences.cloudTranslationUploadMode.get())
+        val wantTranslated = !initialIsNovel && (
+            uploadMode == TelegramTranslationUploadMode.TRANSLATED ||
+                uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO ||
+                uploadMode == TelegramTranslationUploadMode.BOTH
+            )
+        val builtTranslatedFile = if (wantTranslated) buildMaterializedTranslatedCbz(syntheticManga, syntheticChapter) else null
+        val shouldSendOriginal = uploadMode == TelegramTranslationUploadMode.ORIGINAL ||
+            uploadMode == TelegramTranslationUploadMode.BOTH ||
+            (uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO && builtTranslatedFile == null)
+        val shouldSendTranslated = builtTranslatedFile != null && (
+            uploadMode == TelegramTranslationUploadMode.TRANSLATED ||
+                uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO ||
+                uploadMode == TelegramTranslationUploadMode.BOTH
+            )
+        if (uploadMode == TelegramTranslationUploadMode.TRANSLATED && builtTranslatedFile == null) {
             updateLocalQueueItemStatus(
                 item.id,
                 "FAILED",
-                errorReason = "Destino/tópico inválido ou ambíguo — selecione manualmente sem fallback silencioso",
+                errorReason = "Capítulo ainda não possui páginas traduzidas pré-renderizadas.",
             )
             return
         }
-        val targetChatId = destination.chatId
-        val targetTopicId = destination.topicId
 
-        val (sha, exactSize) = runCatching { computeUniFileSha256(uFile) }.getOrDefault(item.contentHash to item.sizeBytes)
-        updateLocalQueueItemStatus(item.id, "PACKAGING", contentHash = sha, sizeBytes = exactSize)
+        val variantsToSend = buildList<Pair<Boolean, File?>> {
+            if (shouldSendOriginal) add(false to null)
+            if (shouldSendTranslated) add(true to builtTranslatedFile)
+        }.ifEmpty { listOf(false to null) }
 
-        var fileToUpload: File? = null
-        var isTemp = false
-        try {
-            val fallbackExt = if (uFile.isDirectory) {
-                "cbz"
-            } else {
-                detectChapterExtension(uFile.name.orEmpty(), item.chapterUrl).trimStart('.')
-            }
-            val cleanFilename = TelegramUploadNaming.buildCleanFilename(
-                preferences = preferences,
-                originalName = uFile.name,
-                mangaTitle = item.mangaTitle,
-                chapterName = item.chapterName,
-                fallbackExtension = fallbackExt,
+        val syncedHashes = loadLocalSyncedHashes()
+        val cloudIndex = getCloudIndex()
+
+        for ((isTranslatedVariant, prebuiltFile) in variantsToSend) {
+            val destination = resolveOrEnsureDestinationForUpload(
+                manga = syntheticManga,
+                isNovel = initialIsNovel,
+                isTranslated = isTranslatedVariant,
+                overrideTopicId = item.overrideTopicId,
             )
-            fileToUpload = if (uFile.isDirectory) {
-                val tempZip = buildStagingFile(cleanFilename)
-                val sortedFiles = uFile.listFiles()
-                    ?.filter { it.isFile && !it.name.orEmpty().startsWith('.') }
-                    ?.sortedWith { a, b -> a.name.orEmpty().compareToCaseInsensitiveNaturalOrder(b.name.orEmpty()) }
-                    .orEmpty()
-                if (sortedFiles.isEmpty()) {
-                    cleanupStagedFile(tempZip)
-                    updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Pasta sem arquivos suportados")
-                    return
-                }
-                ZipOutputStream(tempZip.outputStream().buffered()).use { zipOut ->
-                    sortedFiles.forEach { file ->
-                        zipOut.putNextEntry(ZipEntry(file.name.orEmpty()))
-                        file.openInputStream().use { it.copyTo(zipOut) }
-                        zipOut.closeEntry()
-                    }
-                }
-                tempZip
-            } else if (uFile.uri.scheme == "file" && uFile.uri.path != null) {
-                val rawFile = File(uFile.uri.path!!)
-                if (rawFile.name == cleanFilename) {
-                    rawFile
-                } else {
-                    val staged = buildStagingFile(cleanFilename)
-                    rawFile.copyTo(staged, overwrite = true)
-                    staged
-                }
-            } else {
-                val temp = buildStagingFile(cleanFilename)
-                uFile.openInputStream().use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
-                temp
-            }
-
-            isTemp = fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)
-            if (fileToUpload.length() <= 0L) {
-                if (isTemp) cleanupStagedFile(fileToUpload)
-                updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Arquivo vazio")
+            if (destination == null || destination.chatId == 0L) {
+                cleanupStagedFile(prebuiltFile)
+                updateLocalQueueItemStatus(
+                    item.id,
+                    "FAILED",
+                    errorReason = "Destino/tópico inválido ou ambíguo — selecione manualmente sem fallback silencioso",
+                )
                 return
             }
+            val targetChatId = destination.chatId
+            val targetTopicId = destination.topicId
+            val effectiveChapterName = if (isTranslatedVariant) "${item.chapterName} [Traduzido]" else item.chapterName
+            val suffix = if (isTranslatedVariant) " [Traduzido]" else ""
 
-            updateLocalQueueItemStatus(item.id, "UPLOADING")
-            val isNovelFile = fileToUpload.extension.equals("epub", true) || fileToUpload.extension.equals("txt", true)
-            val textCaption = buildUploadCaption(item.mangaTitle, item.chapterName)
+            val (baseSha, baseSize) = runCatching {
+                if (prebuiltFile != null) computeFileSha256OrEmpty(prebuiltFile) to prebuiltFile.length()
+                else computeUniFileSha256(uFile)
+            }.getOrDefault(item.contentHash to item.sizeBytes)
 
-            val docInput = TdApi.InputMessageDocument(
-                TdApi.InputFileLocal(fileToUpload.absolutePath),
-                null,
-                false,
-                TdApi.FormattedText(textCaption, emptyArray()),
-            )
-            val tdTopic = targetTopicId?.let { TdApi.MessageTopicForum(it.toInt()) }
-            val sendReq = TdApi.SendMessage(targetChatId, tdTopic, null, null, null, docInput)
-            val sendRes = suspendCancellableCoroutine<TdApi.Object?> { cont ->
-                val client = tdClient
-                if (client == null) {
-                    if (cont.isActive) cont.resume(null)
-                } else {
-                    client.send(sendReq) { obj -> if (cont.isActive) cont.resume(obj) }
-                }
+            if (isAlreadySyncedInCloud(item.mangaTitle, effectiveChapterName, baseSha, baseSize, syncedHashes, cloudIndex)) {
+                cleanupStagedFile(prebuiltFile)
+                continue
             }
 
-            if (sendRes is TdApi.Message) {
-                pendingUploads[sendRes.id] = PendingUpload(
-                    file = uFile,
-                    manga = syntheticManga,
-                    chapter = syntheticChapter,
-                    tempFile = if (isTemp) fileToUpload else null,
-                    isNovel = isNovelFile,
-                    isLocalSourceOriginal = true,
-                    expectedSha256 = sha,
-                    queueItemId = item.id,
-                    topicId = targetTopicId,
-                    chatId = targetChatId,
-                    topicTitle = destination.topicTitle.orEmpty(),
+            updateLocalQueueItemStatus(item.id, "PACKAGING", contentHash = baseSha, sizeBytes = baseSize)
+
+            var fileToUpload: File? = null
+            var isTemp = false
+            try {
+                val fallbackExt = if (uFile.isDirectory || isTranslatedVariant) {
+                    "cbz"
+                } else {
+                    detectChapterExtension(uFile.name.orEmpty(), item.chapterUrl).trimStart('.')
+                }
+                val cleanFilename = buildSuffixedCleanFilename(
+                    originalName = if (isTranslatedVariant) "${item.chapterName}.cbz" else uFile.name,
+                    mangaTitle = item.mangaTitle,
+                    chapterName = item.chapterName,
+                    fallbackExtension = fallbackExt,
+                    suffix = suffix,
                 )
-                updateLocalQueueItemStatus(item.id, "VERIFYING")
-                delay(1_200L)
-            } else {
-                if (isTemp) cleanupStagedFile(fileToUpload)
-                val baseErr = redactSecrets((sendRes as? TdApi.Error)?.message ?: "TDLib send failed")
-                val errMsg = if (targetTopicId != null) {
-                    "Falha estrita ao enviar para o tópico #$targetTopicId ($baseErr) — sem fallback silencioso"
-                } else {
-                    baseErr
+                fileToUpload = when {
+                    prebuiltFile != null -> prebuiltFile
+                    uFile.isDirectory -> {
+                        val tempZip = buildStagingFile(cleanFilename)
+                        val sortedFiles = uFile.listFiles()
+                            ?.filter { it.isFile && !it.name.orEmpty().startsWith('.') }
+                            ?.sortedWith { a, b -> a.name.orEmpty().compareToCaseInsensitiveNaturalOrder(b.name.orEmpty()) }
+                            .orEmpty()
+                        if (sortedFiles.isEmpty()) {
+                            cleanupStagedFile(tempZip)
+                            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Pasta sem arquivos suportados")
+                            return
+                        }
+                        ZipOutputStream(tempZip.outputStream().buffered()).use { zipOut ->
+                            sortedFiles.forEach { file ->
+                                zipOut.putNextEntry(ZipEntry(file.name.orEmpty()))
+                                file.openInputStream().use { it.copyTo(zipOut) }
+                                zipOut.closeEntry()
+                            }
+                        }
+                        tempZip
+                    }
+                    uFile.uri.scheme == "file" && uFile.uri.path != null -> {
+                        val rawFile = File(uFile.uri.path!!)
+                        if (rawFile.name == cleanFilename) rawFile else buildStagingFile(cleanFilename).also { rawFile.copyTo(it, overwrite = true) }
+                    }
+                    else -> buildStagingFile(cleanFilename).also { temp ->
+                        uFile.openInputStream().use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
+                    }
                 }
-                updateLocalQueueItemStatus(item.id, "FAILED", errorReason = errMsg)
+                val delivered = dispatchLocalQueueFile(
+                    item = item,
+                    uFile = uFile,
+                    syntheticManga = syntheticManga,
+                    syntheticChapter = syntheticChapter,
+                    fileToUpload = fileToUpload,
+                    cleanFilename = cleanFilename,
+                    effectiveChapterName = effectiveChapterName,
+                    isTranslatedVariant = isTranslatedVariant,
+                    targetChatId = targetChatId,
+                    targetTopicId = targetTopicId,
+                    topicTitle = destination.topicTitle.orEmpty(),
+                    baseSha = baseSha,
+                    botToken = botToken,
+                )
+                if (!delivered) return
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                if (fileToUpload?.absolutePath?.startsWith(context.cacheDir.absolutePath) == true) cleanupStagedFile(fileToUpload)
+                updateLocalQueueItemStatus(item.id, "CANCELLED")
+                throw ce
+            } catch (e: Exception) {
+                if (fileToUpload?.absolutePath?.startsWith(context.cacheDir.absolutePath) == true) cleanupStagedFile(fileToUpload)
+                updateLocalQueueItemStatus(item.id, "FAILED", errorReason = redactSecrets(e.message))
+                return
             }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
+        }
+        val finalState = _localUploadQueue.value.firstOrNull { it.id == item.id }?.status
+        if (finalState != "VERIFYING" && finalState != "FAILED" && finalState != "CANCELLED") {
+            updateLocalQueueItemStatus(item.id, "COMPLETED", recoverable = true, localPreserved = true)
+        }
+    }
+
+    private suspend fun dispatchLocalQueueFile(
+        item: LocalUploadQueueItem,
+        uFile: UniFile,
+        syntheticManga: Manga,
+        syntheticChapter: Chapter,
+        fileToUpload: File,
+        cleanFilename: String,
+        effectiveChapterName: String,
+        isTranslatedVariant: Boolean,
+        targetChatId: Long,
+        targetTopicId: Long?,
+        topicTitle: String,
+        baseSha: String,
+        botToken: String,
+    ): Boolean {
+        val isTemp = fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)
+        if (fileToUpload.length() <= 0L) {
             if (isTemp) cleanupStagedFile(fileToUpload)
-            updateLocalQueueItemStatus(item.id, "CANCELLED")
-            throw ce
-        } catch (e: Exception) {
+            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Arquivo vazio")
+            return false
+        }
+        val sha = computeFileSha256OrEmpty(fileToUpload).ifBlank { baseSha }
+        updateLocalQueueItemStatus(item.id, "UPLOADING", contentHash = sha, sizeBytes = fileToUpload.length())
+        val isNovelFile = fileToUpload.extension.equals("epub", true) || fileToUpload.extension.equals("txt", true)
+        val textCaption = buildUploadCaption(item.mangaTitle, effectiveChapterName)
+
+        if (botToken.isNotBlank() && fileToUpload.length() <= 49_500_000L) {
+            val botRes = sendFileViaBotApiStreaming(
+                chatId = targetChatId,
+                topicId = targetTopicId,
+                file = fileToUpload,
+                cleanFilename = cleanFilename,
+                caption = textCaption,
+                botToken = botToken,
+            )
+            if (botRes.ok) {
+                registerInIndex(
+                    mangaTitle = item.mangaTitle,
+                    description = "",
+                    coverUrl = "",
+                    chapterName = effectiveChapterName,
+                    messageId = botRes.messageId,
+                    fileId = botRes.fileId,
+                    remoteFileId = botRes.remoteFileId,
+                    isNovel = isNovelFile,
+                )
+                recordLocalSyncedHash(
+                    LocalSyncedHashRecord(
+                        dedupKey = buildLocalDedupKey(item.mangaTitle, effectiveChapterName),
+                        sha256 = sha,
+                        sizeBytes = fileToUpload.length(),
+                        seriesTitle = item.mangaTitle,
+                        chapterName = effectiveChapterName,
+                        messageId = botRes.messageId,
+                        remoteFileId = botRes.remoteFileId,
+                        recoverable = true,
+                    ),
+                )
+                recordTransferHistory(
+                    CloudTransferRecord(
+                        id = "q_${item.id}_${if (isTranslatedVariant) "tr" else "orig"}",
+                        title = item.mangaTitle,
+                        chapterName = effectiveChapterName,
+                        status = "COMPLETED",
+                        sizeBytes = fileToUpload.length(),
+                        recoverable = true,
+                        localPreserved = true,
+                        topicId = targetTopicId,
+                        chatId = targetChatId.toString(),
+                        topicTitle = topicTitle,
+                        artifactKind = if (isTranslatedVariant) "TRANSLATED" else "ORIGINAL",
+                    ),
+                )
+                if (isTemp) cleanupStagedFile(fileToUpload)
+                return true
+            } else if (tdClient == null || !isAuthReady.value) {
+                if (isTemp) cleanupStagedFile(fileToUpload)
+                val msg = if (targetTopicId != null) {
+                    "Falha estrita no tópico #$targetTopicId: ${botRes.errorMessage}"
+                } else {
+                    botRes.errorMessage
+                }
+                updateLocalQueueItemStatus(item.id, "FAILED", errorReason = msg)
+                return false
+            }
+        }
+
+        if (tdClient == null) initializeTdlib()
+        val ready = withTimeoutOrNull(15_000L) { isAuthReady.first { it }; true } ?: false
+        if (!ready) {
             if (isTemp) cleanupStagedFile(fileToUpload)
-            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = redactSecrets(e.message))
+            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Cliente Telegram Cloud não autenticado")
+            return false
+        }
+        ensureTdlibChatPrimed(targetChatId)
+
+        val docInput = TdApi.InputMessageDocument(
+            TdApi.InputFileLocal(fileToUpload.absolutePath),
+            null,
+            false,
+            TdApi.FormattedText(textCaption, emptyArray()),
+        )
+        val tdTopic = targetTopicId?.let { TdApi.MessageTopicForum(it.toInt()) }
+        val sendReq = TdApi.SendMessage(targetChatId, tdTopic, null, null, null, docInput)
+        val sendRes = suspendCancellableCoroutine<TdApi.Object?> { cont ->
+            val client = tdClient
+            if (client == null) {
+                if (cont.isActive) cont.resume(null)
+            } else {
+                client.send(sendReq) { obj -> if (cont.isActive) cont.resume(obj) }
+            }
+        }
+
+        if (sendRes is TdApi.Message) {
+            pendingUploads[sendRes.id] = PendingUpload(
+                file = uFile,
+                manga = syntheticManga,
+                chapter = syntheticChapter,
+                tempFile = if (isTemp) fileToUpload else null,
+                isNovel = isNovelFile,
+                isTranslated = isTranslatedVariant,
+                isLocalSourceOriginal = !isTranslatedVariant,
+                expectedSha256 = sha,
+                queueItemId = item.id,
+                topicId = targetTopicId,
+                chatId = targetChatId,
+                topicTitle = topicTitle,
+            )
+            updateLocalQueueItemStatus(item.id, "VERIFYING")
+            delay(1_200L)
+            return true
+        } else {
+            if (isTemp) cleanupStagedFile(fileToUpload)
+            val baseErr = redactSecrets((sendRes as? TdApi.Error)?.message ?: "TDLib send failed")
+            val errMsg = if (targetTopicId != null) {
+                "Falha estrita no tópico #$targetTopicId ($baseErr) — sem fallback silencioso"
+            } else {
+                baseErr
+            }
+            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = errMsg)
+            return false
         }
     }
 

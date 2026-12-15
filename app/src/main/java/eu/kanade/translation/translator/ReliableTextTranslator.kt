@@ -119,13 +119,14 @@ class ReliableTextTranslator(
 
         var fallbackFinished = false
         if (failed.isNotEmpty() && fallbackFactory != null) {
+            val prevFailedCount = failed.size
             clearFailedBlocks(failed, context)
             val fallbackPages = pagesFor(failed, providerPages)
             val fallbackFailure = translateWithFactory(fallbackFactory, fallbackPages, context.copy(onProgress = null))
             normalizeTranslations(fallbackPages)
             failed = collectFailedBlocks(providerPages)
             if (failed.isEmpty()) return
-            if (fallbackFailure != null) {
+            if (fallbackFailure != null && failed.size >= prevFailedCount) {
                 throw TranslationFallbackException(
                     primaryFailure = primaryFailure ?: fallbackFailure,
                     fallbackFailure = fallbackFailure,

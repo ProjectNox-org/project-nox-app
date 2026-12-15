@@ -8,6 +8,8 @@ import eu.kanade.translation.model.TranslationRecoveryPolicy
 import eu.kanade.translation.presentation.TranslationScriptHelper
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import logcat.LogPriority
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
@@ -396,7 +398,10 @@ class MegaTranslator(
             toTranslateBlocks += i to block
         }
 
-        if (toTranslateBlocks.isEmpty()) return
+        if (toTranslateBlocks.isEmpty()) {
+            disambiguateBareLateInContext(sequentialBlocks, normalizedSources, fromLang, toLang)
+            return
+        }
 
         val preparedGlossaryInputs = toTranslateBlocks.map { (seqIdx, _) ->
             TranslationGlossary.prepare(normalizedSources[seqIdx], scopedContext, prefStore).textForTranslation
@@ -425,7 +430,7 @@ class MegaTranslator(
                 seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
             }
             translateSubsetWithEngine(
-                engine = obtainMlKit(true),
+                engine = obtainMlKit(strictOffline || !isOnlineFn()),
                 items = offlineClones,
                 blockPageKeys = blockPageKeys,
                 pageDimensions = pageDimensions,
@@ -437,6 +442,7 @@ class MegaTranslator(
                 }
             }
             finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mlkit_offline")
+            disambiguateBareLateInContext(sequentialBlocks, normalizedSources, fromLang, toLang)
             return
         }
 
@@ -503,24 +509,8 @@ class MegaTranslator(
                 Triple(idx, seqIdx, clone)
             }
             val myMemory = obtainMyMemory()
-            runCatching {
-                translateSubsetWithEngine(
-                    engine = myMemory,
-                    items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
-                    blockPageKeys = blockPageKeys,
-                    pageDimensions = pageDimensions,
-                    context = scopedContext,
-                )
-            }
-                .onSuccess {
-                    myMemSub.forEach { (origIdx, _, clone) ->
-                        if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
-                    }
-                }
-                .onFailure { if (it is CancellationException) throw it }
-
-            if (mlKitSupported) {
-                val mlItems = escalatedIndices.map { idx ->
+            val mlItems = if (mlKitSupported) {
+                escalatedIndices.map { idx ->
                     val (seqIdx, block) = toTranslateBlocks[idx]
                     val clone = TranslationBlock(
                         text = mtSourceTexts[idx],
@@ -534,23 +524,52 @@ class MegaTranslator(
                     )
                     Triple(idx, seqIdx, clone)
                 }
-                // Online mode permits free on-device ML Kit model download once so rate limits never stall chapters.
-                val mlKit = obtainMlKit(false)
-                runCatching {
-                    translateSubsetWithEngine(
-                        engine = mlKit,
-                        items = mlItems.map { (_, seqIdx, clone) -> seqIdx to clone },
-                        blockPageKeys = blockPageKeys,
-                        pageDimensions = pageDimensions,
-                        context = scopedContext,
-                    )
-                }
-                    .onSuccess {
-                        mlItems.forEach { (origIdx, _, clone) ->
-                            if (clone.translation.isNotBlank()) offlineCandidates[origIdx] = clone.translation
-                        }
+            } else {
+                emptyList()
+            }
+            coroutineScope {
+                val memJob = async {
+                    runCatching {
+                        translateSubsetWithEngine(
+                            engine = myMemory,
+                            items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
+                            blockPageKeys = blockPageKeys,
+                            pageDimensions = pageDimensions,
+                            context = scopedContext,
+                        )
                     }
-                    .onFailure { if (it is CancellationException) throw it }
+                        .onSuccess {
+                            myMemSub.forEach { (origIdx, _, clone) ->
+                                if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
+                            }
+                        }
+                        .onFailure { if (it is CancellationException) throw it }
+                }
+                val mlJob = if (mlKitSupported && mlItems.isNotEmpty()) {
+                    async {
+                        // Online mode permits free on-device ML Kit model download once so rate limits never stall chapters.
+                        val mlKit = obtainMlKit(false)
+                        runCatching {
+                            translateSubsetWithEngine(
+                                engine = mlKit,
+                                items = mlItems.map { (_, seqIdx, clone) -> seqIdx to clone },
+                                blockPageKeys = blockPageKeys,
+                                pageDimensions = pageDimensions,
+                                context = scopedContext,
+                            )
+                        }
+                            .onSuccess {
+                                mlItems.forEach { (origIdx, _, clone) ->
+                                    if (clone.translation.isNotBlank()) offlineCandidates[origIdx] = clone.translation
+                                }
+                            }
+                            .onFailure { if (it is CancellationException) throw it }
+                    }
+                } else {
+                    null
+                }
+                memJob.await()
+                mlJob?.await()
             }
         }
 
@@ -589,6 +608,7 @@ class MegaTranslator(
         }
 
         finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mega_ensemble")
+        disambiguateBareLateInContext(sequentialBlocks, normalizedSources, fromLang, toLang)
         logcat(LogPriority.DEBUG) {
             "[MegaTranslator] translated=${toTranslateBlocks.size} escalated=${escalatedIndices.size} rescued=$rescuedCount"
         }
@@ -687,6 +707,48 @@ class MegaTranslator(
             RegexOption.IGNORE_CASE,
         )
         private val pronounIRegex = Regex("""(?<!\p{L})i(?=(?:'(?:m|ve|ll|d))?(?!\p{L}))""")
+        private val arrivalLateEnRegex = Regex(
+            """^\s*(?:(?:you(?:'re| are)|i(?:'m| am)|we(?:'re| are)|they(?:'re| are)|he(?:'s| is)|she(?:'s| is)|so|a little|pretty)\s+)?late[.!?…]*\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val timeOfDayLateHintRegex = Regex(
+            """\b(?:night|midnight|evening|afternoon|morning|too\s+late|getting\s+late|a\.m\.|p\.m\.|noite|madrugada|tarde\s+demais)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val bareTardeRegex = Regex("""(?<!\p{L})(tarde)(?!\p{L})""", RegexOption.IGNORE_CASE)
+
+        internal fun disambiguateBareLateInContext(
+            blocks: List<TranslationBlock>,
+            normalizedSources: List<String>,
+            fromLang: TextRecognizerLanguage,
+            toLang: TextTranslatorLanguage,
+        ) {
+            if (fromLang != TextRecognizerLanguage.ENGLISH || toLang != TextTranslatorLanguage.PORTUGUESE) return
+            for (i in blocks.indices) {
+                val src = normalizedSources.getOrElse(i) { blocks[i].text }.trim()
+                if (!arrivalLateEnRegex.matches(src)) continue
+                val block = blocks[i]
+                val tr = block.translation.trim()
+                if (tr.isBlank() || !bareTardeRegex.containsMatchIn(tr)) continue
+                if (Regex("""\b(?:à\s+tarde|de\s+tarde|tarde\s+demais|mais\s+tarde)\b""", RegexOption.IGNORE_CASE).containsMatchIn(tr)) {
+                    continue
+                }
+                val startN = (i - 2).coerceAtLeast(0)
+                val endN = (i + 2).coerceAtMost(blocks.lastIndex)
+                val hasTimeOfDayHint = (startN..endN).any { n ->
+                    timeOfDayLateHintRegex.containsMatchIn(normalizedSources.getOrElse(n) { blocks[n].text })
+                }
+                if (hasTimeOfDayHint) continue
+                block.translation = bareTardeRegex.replace(tr) { match ->
+                    val token = match.value
+                    when {
+                        token.all { !it.isLetter() || it.isUpperCase() } -> "ATRASADO"
+                        token.firstOrNull()?.isUpperCase() == true -> "Atrasado"
+                        else -> "atrasado"
+                    }
+                }
+            }
+        }
 
         internal fun normalizeAllCapsEnglishForMt(text: String): String {
             val letters = text.count(Char::isLetter)

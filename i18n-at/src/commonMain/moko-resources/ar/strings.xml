@@ -72,7 +72,8 @@
     <string name="translator_mlkit">ML Kit (على الجهاز)</string>
     <string name="translator_google">ترجمة Google</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="translator_deepl">DeepL API</string>
     <string name="translator_azure">Microsoft Azure Translator (F0)</string>
     <string name="translator_deepseek">DeepSeek API</string>
@@ -139,7 +140,8 @@
     <string name="pref_custom_openai_key">مفتاح API (اختياري لـ Ollama المحلي)</string>
     <string name="pref_deepl_api_key">مفتاح DeepL API</string>
     <string name="pref_sub_deepl_api_key">مفتاح DeepL (مجاني أو احترافي)</string>
-    <string name="pref_groq_models">استعراض نماذج Groq</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="pref_gemini_models">استعراض نماذج Gemini</string>
     <string name="pref_balloon_contour_fitting_sub">يضبط التفاف الأسطر وحجم الخط وفق حدود الفقاعة الفعلية دون تشويه.</string>
     <string name="pref_hybrid_inpainting_sub">يملأ الفقاعات المسطحة بنظافة داخل الحدود المكتشفة مع الحفاظ على التدرجات والرسم.</string>

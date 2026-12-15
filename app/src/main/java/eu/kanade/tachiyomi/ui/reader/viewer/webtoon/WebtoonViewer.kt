@@ -410,6 +410,15 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         val holder = recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder
         if (holder != null) {
             holder.refreshTranslationOverlay(forceOverlay)
+        } else if (recycler.isComputingLayout) {
+            recycler.post {
+                val recheck = recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder
+                if (recheck != null) {
+                    recheck.refreshTranslationOverlay(forceOverlay)
+                } else {
+                    adapter.notifyItemChanged(position)
+                }
+            }
         } else {
             adapter.notifyItemChanged(position)
         }

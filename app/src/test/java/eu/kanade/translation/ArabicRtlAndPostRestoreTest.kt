@@ -38,7 +38,7 @@ class ArabicRtlAndPostRestoreTest {
             ),
         )
         assertEquals(
-            R.font.manga_master_bb,
+            R.font.bangers,
             TranslationTypeFonts.fontResIdFor(
                 regionType = TranslationBlock.REGION_TYPE_SHOUT,
                 dialogueFont = TranslationFont.ANIME_ACE,

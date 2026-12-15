@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Process
 import eu.kanade.translation.detection.DbnetModelStore
 import eu.kanade.translation.detection.createExperimentalDbnetOcrEngine
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.TranslationPreferences
@@ -80,9 +82,18 @@ internal object MegaOcrConsensus {
             return true
         }
         if (language == TextRecognizerLanguage.ENGLISH) {
-            // Stylized/italic comic headers inside English webtoons often get skipped by a single
-            // detector; cross-checking with ML Kit Latin catches them whenever RAM isn't tight.
-            return true
+            if (blocks.size <= 1) return true
+            if (calibrated.any { it < 0.84f }) return true
+            if (blocks.any {
+                    it.symbolHeight < 14f ||
+                        kotlin.math.abs(it.angle) >= 12f ||
+                        it.y < 36f ||
+                        it.text.trim().length <= 4
+                }
+            ) {
+                return true
+            }
+            return false
         }
         if (!isCjkLanguage(language) && blocks.count { it.text.trim().length <= 2 } >= 2) {
             return true
@@ -196,10 +207,16 @@ internal object MegaOcrConsensus {
                 val sLex = sTrim.count { it.isLetterOrDigit() }
                 val sNonWs = sTrim.count { !it.isWhitespace() }.coerceAtLeast(1)
                 val sCal = calibrateConfidence(s, s.sourceEngine ?: "mlkit", language)
+                val extTop = (p.y - s.y).coerceAtLeast(0f)
+                val extBot = ((s.y + s.height) - (p.y + p.height)).coerceAtLeast(0f)
+                val hasExtraVerticalLine = sTrim.contains('\n') &&
+                    max(extTop, extBot) >= max(8f, p.height * 0.28f)
                 isLexicalCandidate(sTrim, language) &&
-                    ((sLex >= pLex * 2 + 4) || (sLex >= pLex + 6 && s.height >= p.height * 1.45f)) &&
-                    (sLex.toFloat() / sNonWs) >= 0.72f &&
-                    sCal >= 0.70f
+                    ((sLex >= pLex * 2 + 4) ||
+                        (sLex >= pLex + 6 && s.height >= p.height * 1.45f) ||
+                        (hasExtraVerticalLine && sLex >= pLex + 4)) &&
+                    (sLex.toFloat() / sNonWs) >= 0.65f &&
+                    sCal >= 0.68f
             }
 
             if (pCal >= HIGH_CONFIDENCE_KEEP && richerMultiLineCandidate == null) {
@@ -212,7 +229,24 @@ internal object MegaOcrConsensus {
                 val chosen = secondary[richerMultiLineCandidate]
                 val sTag = chosen.sourceEngine ?: "mlkit"
                 overlapping.forEach { consumedSecondary[it] = true }
+                // Mark every subsequent primary line overlapping or contained within the richer multiline
+                // block so partial trailing lines (e.g. "END?!") are never appended alongside the full block.
+                for (p2 in (pIdx + 1) until primary.size) {
+                    if (skipPrimary[p2]) continue
+                    val nextP = primary[p2]
+                    val ovW = (min(nextP.x + nextP.width, chosen.x + chosen.width) - max(nextP.x, chosen.x)).coerceAtLeast(0f)
+                    val ovH = (min(nextP.y + nextP.height, chosen.y + chosen.height) - max(nextP.y, chosen.y)).coerceAtLeast(0f)
+                    val nextArea = (nextP.width * nextP.height).coerceAtLeast(1f)
+                    val p2Cx = nextP.x + nextP.width * 0.5f
+                    val p2Cy = nextP.y + nextP.height * 0.5f
+                    val centerInChosen = p2Cx in chosen.x..(chosen.x + chosen.width) && p2Cy in chosen.y..(chosen.y + chosen.height)
+                    if (centerInChosen || (ovW * ovH) / nextArea >= 0.35f || isSameLineRegion(nextP, chosen)) {
+                        skipPrimary[p2] = true
+                    }
+                }
+                val mergedText = mergeCleanPrimaryLine(p.text, chosen.text)
                 out += chosen.copy(
+                    text = mergedText,
                     confidence = calibrateConfidence(chosen, sTag, language),
                     sourceEngine = "${sTag}_multiline_rescue",
                     dbnetCleanupMask = chosen.dbnetCleanupMask ?: p.dbnetCleanupMask,
@@ -285,19 +319,32 @@ internal object MegaOcrConsensus {
         for (candidate in ranked) {
             val normCand = normalizeComparableText(candidate.text)
             val candArea = (candidate.width * candidate.height).coerceAtLeast(1f)
+            val candTokens = normCand.split(' ').filter { it.length >= 2 }.toSet()
             val dup = kept.any { existing ->
-                if (!isSameLineRegion(existing, candidate)) {
+                val overlapW = (min(existing.x + existing.width, candidate.x + candidate.width) - max(existing.x, candidate.x)).coerceAtLeast(0f)
+                val overlapH = (min(existing.y + existing.height, candidate.y + candidate.height) - max(existing.y, candidate.y)).coerceAtLeast(0f)
+                val minArea = min(existing.width * existing.height, candArea).coerceAtLeast(1f)
+                val containment = (overlapW * overlapH) / minArea
+                val sameRegion = isSameLineRegion(existing, candidate)
+                val partialRegion = containment >= 0.22f ||
+                    intersectionOverUnion(existing, candidate) >= 0.14f ||
+                    (overlapW >= min(existing.width, candidate.width) * 0.38f &&
+                        overlapH >= min(existing.height, candidate.height) * 0.35f)
+                if (!sameRegion && !partialRegion) {
                     false
                 } else {
                     val normExist = normalizeComparableText(existing.text)
                     val sameOrContainedText = normExist == normCand ||
-                        (normCand.length >= 2 && normExist.contains(normCand))
-                    val overlapW = (min(existing.x + existing.width, candidate.x + candidate.width) - max(existing.x, candidate.x)).coerceAtLeast(0f)
-                    val overlapH = (min(existing.y + existing.height, candidate.y + candidate.height) - max(existing.y, candidate.y)).coerceAtLeast(0f)
-                    val containment = (overlapW * overlapH) / min(existing.width * existing.height, candArea).coerceAtLeast(1f)
+                        (normCand.length >= 4 && (normExist.contains(normCand) || normExist.endsWith(normCand) || normExist.startsWith(normCand)))
+                    val existTokens = normExist.split(' ').filter { it.length >= 2 }.toSet()
+                    val tokenOverlap = if (candTokens.isNotEmpty() && existTokens.isNotEmpty()) {
+                        candTokens.count { it in existTokens }.toFloat() / candTokens.size.toFloat()
+                    } else 0f
                     sameOrContainedText ||
-                        intersectionOverUnion(existing, candidate) >= IOU_DUPLICATE_THRESHOLD ||
-                        containment >= HIGH_CONTAINMENT_DEDUP
+                        tokenOverlap >= 0.72f ||
+                        (sameRegion && (intersectionOverUnion(existing, candidate) >= IOU_DUPLICATE_THRESHOLD ||
+                            containment >= HIGH_CONTAINMENT_DEDUP ||
+                            (normCand.length >= 2 && normExist.contains(normCand))))
                 }
             }
             if (!dup) kept += candidate
@@ -376,6 +423,29 @@ internal object MegaOcrConsensus {
 
     internal fun containsJapaneseScript(text: String): Boolean = text.any { ch ->
         ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF' || ch in '\u4E00'..'\u9FFF'
+    }
+
+    private fun mergeCleanPrimaryLine(primaryText: String, secondaryText: String): String {
+        val pTrim = primaryText.trim()
+        val sLines = secondaryText.split('\n').toMutableList()
+        if (pTrim.contains('\n') || sLines.size < 2 || pTrim.length < 3) return secondaryText
+        val pNorm = normalizeComparableText(pTrim)
+        if (pNorm.length < 3) return secondaryText
+        val bestIdx = sLines.indices.maxByOrNull { idx ->
+            val sNorm = normalizeComparableText(sLines[idx])
+            if (sNorm.isEmpty()) 0f
+            else {
+                val common = pNorm.count { ch -> ch in sNorm }
+                common.toFloat() / max(pNorm.length, sNorm.length).toFloat()
+            }
+        } ?: return secondaryText
+        val sNorm = normalizeComparableText(sLines[bestIdx])
+        val overlap = if (sNorm.isEmpty()) 0f else pNorm.count { ch -> ch in sNorm }.toFloat() / max(pNorm.length, sNorm.length)
+        if (overlap >= 0.65f && pTrim.all { it.code < 0x0250 }) {
+            sLines[bestIdx] = pTrim
+            return sLines.joinToString("\n")
+        }
+        return secondaryText
     }
 
     private fun isCjkLanguage(language: TextRecognizerLanguage): Boolean =
@@ -511,15 +581,19 @@ class MegaOcrEngine(
         return paddle to tag
     }
 
-    override suspend fun recognize(image: OcrImage): OcrPage {
+    override suspend fun recognize(image: OcrImage): OcrPage = recognizeInternal(image, fastLive = false)
+
+    override suspend fun recognizeFast(image: OcrImage): OcrPage = recognizeInternal(image, fastLive = true)
+
+    private suspend fun recognizeInternal(image: OcrImage, fastLive: Boolean): OcrPage {
         val tier = memoryTier()
         val canUsePaddle = when (language) {
             TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
             else -> true
         }
-        val canUseDbnet = tier != MemoryTier.LOW && canUsePaddle && !isMemoryTightNow() &&
+        val canUseDbnet = !fastLive && tier != MemoryTier.LOW && canUsePaddle && !isMemoryTightNow() &&
             runCatching { isLocalDbnetReady() }.getOrDefault(false)
-        val desiredKey = "${tier.name}:${language.name}:$canUsePaddle:$canUseDbnet"
+        val desiredKey = "${tier.name}:${language.name}:$canUsePaddle:$canUseDbnet:$fastLive"
         val (desiredEngine, primaryTag) = if (primaryDelegate != null && primaryDelegateKey == desiredKey) {
             primaryDelegate!! to primaryDelegateTag
         } else {
@@ -531,9 +605,9 @@ class MegaOcrEngine(
             }
         }
 
-        val primaryRaw = try {
-            desiredEngine.recognize(image)
-        } catch (error: Throwable) {
+        val primaryResult = runCatching { desiredEngine.recognize(image) }
+
+        val primaryRaw = primaryResult.getOrElse { error ->
             if (desiredEngine.type == OcrEngineType.ML_KIT) throw error
             logcat(LogPriority.WARN, error) {
                 "[MegaOCR] Primary ${desiredEngine.type} failed (${error::class.simpleName}); switching to ML Kit"
@@ -601,7 +675,7 @@ class MegaOcrEngine(
             }
         }
 
-        val canRunMangaOcr = language == TextRecognizerLanguage.JAPANESE &&
+        val canRunMangaOcr = !fastLive && language == TextRecognizerLanguage.JAPANESE &&
             tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
             OcrModelManager.isMangaOcrPackInstalled(appContext) &&
@@ -626,7 +700,12 @@ class MegaOcrEngine(
             }
         }
 
-        val needsContrastRescue = tier != MemoryTier.LOW &&
+        val needsUncoveredDarkProbe = !fastLive && tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            workingPage.width >= 300 &&
+            workingPage.height >= 300 &&
+            workingPage.blocks.size in 1..8
+        val needsContrastRescue = !fastLive && tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
             (workingPage.blocks.any { b ->
                 val c = b.confidence ?: 1f
@@ -634,18 +713,25 @@ class MegaOcrEngine(
                     (b.symbolHeight in 1f..15.5f && c < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP) ||
                     (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
             } || (workingPage.blocks.isEmpty() && workingPage.width >= 300 && workingPage.height >= 300))
-        if (needsContrastRescue) {
+        if (needsContrastRescue || needsUncoveredDarkProbe) {
             workingPage = rescueDarkOrLowContrastCrops(
                 image = image,
                 page = workingPage,
                 primary = desiredEngine,
                 allowHeavyProbes = tier == MemoryTier.HIGH,
                 maxCrops = if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
+                probeUncoveredDark = needsUncoveredDarkProbe,
             )
         }
 
         return workingPage
     }
+
+    private fun canUseMlKitDirectly(lang: TextRecognizerLanguage): Boolean =
+        lang == TextRecognizerLanguage.ENGLISH ||
+            lang == TextRecognizerLanguage.JAPANESE ||
+            lang == TextRecognizerLanguage.KOREAN ||
+            lang == TextRecognizerLanguage.CHINESE
 
     private suspend fun rescueDarkOrLowContrastCrops(
         image: OcrImage,
@@ -653,6 +739,7 @@ class MegaOcrEngine(
         primary: OcrEngine,
         allowHeavyProbes: Boolean = false,
         maxCrops: Int = MAX_CONTRAST_RESCUE_CROPS,
+        probeUncoveredDark: Boolean = false,
     ): OcrPage {
         val pageW = page.width
         val pageH = page.height
@@ -714,10 +801,72 @@ class MegaOcrEngine(
             .sortedBy { it.value.confidence ?: 1f }
             .take(maxCrops)
             .map { it.index }
-        if (weakIndices.isEmpty()) return page
 
         val nextBlocks = page.blocks.toMutableList()
         var changed = false
+
+        if (probeUncoveredDark) {
+            val uncoveredRects = OcrContrastRescuer.findUncoveredBrightOnDarkRegions(
+                image = image,
+                pageWidth = pageW,
+                pageHeight = pageH,
+                coveredBlocks = page.blocks,
+                maxRegions = 2,
+            )
+            for (rect in uncoveredRects) {
+                val crop = OcrContrastRescuer.decodeBoundedCrop(
+                    image,
+                    rect.left,
+                    rect.top,
+                    rect.right,
+                    rect.bottom,
+                ) ?: continue
+                try {
+                    val inverted = OcrContrastRescuer.invertBrightInkBitmap(crop) ?: continue
+                    try {
+                        val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+                        val invCandidates = runCatching { mlKit.recognizeCropBitmap(inverted) }.getOrDefault(emptyList())
+                            .map {
+                                it.copy(
+                                    x = it.x + rect.left,
+                                    y = it.y + rect.top,
+                                    sourceEngine = "mega_dark_uncovered_invert",
+                                )
+                            }
+                            .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
+                        for (cand in invCandidates) {
+                            val candArea = (cand.width * cand.height).coerceAtLeast(1f)
+                            val overlapsExisting = nextBlocks.any { existing ->
+                                val iw = (min(cand.x + cand.width, existing.x + existing.width) - max(cand.x, existing.x)).coerceAtLeast(0f)
+                                val ih = (min(cand.y + cand.height, existing.y + existing.height) - max(cand.y, existing.y)).coerceAtLeast(0f)
+                                val inter = iw * ih
+                                val existArea = (existing.width * existing.height).coerceAtLeast(1f)
+                                val union = (candArea + existArea - inter).coerceAtLeast(1f)
+                                (inter / union) >= 0.35f || (inter / min(candArea, existArea)) >= 0.55f
+                            }
+                            if (!overlapsExisting) {
+                                nextBlocks += cand.copy(
+                                    confidence = MegaOcrConsensus.calibrateConfidence(cand, "mega_dark_uncovered_invert", language),
+                                )
+                                changed = true
+                            }
+                        }
+                    } finally {
+                        inverted.recycle()
+                    }
+                } finally {
+                    crop.recycle()
+                }
+            }
+        }
+
+        if (weakIndices.isEmpty()) {
+            return if (changed) {
+                page.copy(blocks = MegaOcrConsensus.deduplicateRegionBlocks(nextBlocks, language))
+            } else {
+                page
+            }
+        }
         for (idx in weakIndices) {
             val b = nextBlocks[idx]
             val pad = maxOf(10, (maxOf(b.symbolWidth, b.symbolHeight) * 0.72f).toInt())

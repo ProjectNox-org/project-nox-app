@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import java.net.URLEncoder
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -81,7 +82,28 @@ object DiscordCoverFraming {
         if (isLocalOrPrivate || !isHttp) {
             return DiscordCoverDecision(DiscordCoverMode.NOX_LOGO_FALLBACK, NOX_LOGO_ASSET_KEY, "local_or_private")
         }
-        return DiscordCoverDecision(DiscordCoverMode.REMOTE_COVER, clean, "public_https_cover")
+        return DiscordCoverDecision(DiscordCoverMode.REMOTE_COVER, framePublicCoverUrlToSquare(clean), "public_https_cover")
+    }
+
+    /**
+     * Wraps public portrait/landscape cover URLs through a 1:1 square letterbox container so
+     * Discord Rich Presence displays crisp uncropped covers instead of slicing top/bottom off.
+     */
+    fun framePublicCoverUrlToSquare(url: String): String {
+        val clean = url.trim()
+        val lower = clean.lowercase()
+        if (clean.isBlank() ||
+            lower.startsWith("mp:") ||
+            lower.contains("wsrv.nl/") ||
+            lower.contains("projectnox-org/project-nox-app") ||
+            lower.contains("127.0.0.1") ||
+            lower.contains("localhost") ||
+            isTelegramPrivateUrl(clean)
+        ) {
+            return clean
+        }
+        val encoded = runCatching { URLEncoder.encode(clean, "UTF-8") }.getOrDefault(clean)
+        return "https://wsrv.nl/?url=$encoded&w=512&h=512&fit=contain&cbg=0F1117&output=webp"
     }
 
     /**

@@ -767,8 +767,10 @@ internal class AotPageInpainter(
             if (block.translation.isBlank()) return false
             if (block.layoutRegion != null && block.cleanupRegion == block.layoutRegion) return false
             val bgColor = block.backgroundColor
-            if (block.balloonDetected && bgColor != null && ((bgColor ushr 24) and 0xFF) >= 240) {
-                return false
+            if (bgColor != null && ((bgColor ushr 24) and 0xFF) >= 240) {
+                if (block.balloonDetected) return false
+                val bgLuma = (((bgColor ushr 16) and 0xFF) * 299 + ((bgColor ushr 8) and 0xFF) * 587 + (bgColor and 0xFF) * 114) / 1000
+                if (bgLuma >= 215 && block.regionType != TranslationBlock.REGION_TYPE_SFX) return false
             }
             return true
         }

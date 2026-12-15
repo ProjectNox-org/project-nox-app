@@ -47,7 +47,7 @@ class PagerTranslationsView : AbstractComposeView {
         defStyleAttr,
     ) {
         translation = PageTranslation.EMPTY
-        font = TranslationFont.ANIME_ACE
+        font = TranslationFont.DEFAULT
         editor = null
         fontFamily = Font(resId = font.res, weight = FontWeight.Bold).toFontFamily()
     }
@@ -61,7 +61,7 @@ class PagerTranslationsView : AbstractComposeView {
         editor: TranslationPageEditor? = null,
     ) : super(context, attrs, defStyleAttr) {
         this.translation = translation
-        this.font = font ?: TranslationFont.ANIME_ACE
+        this.font = font ?: TranslationFont.DEFAULT
         this.editor = editor
         fontFamily = Font(resId = this.font.res, weight = FontWeight.Bold).toFontFamily()
     }
@@ -81,19 +81,24 @@ class PagerTranslationsView : AbstractComposeView {
     }
 
     fun openBlockEditorAt(imageX: Float, imageY: Float): Boolean {
-        if (!isVisible || editor == null || translation.blocks.isEmpty()) return false
+        if (editor == null || translation.blocks.isEmpty()) return false
         val layouts = TranslationLayoutCollisionResolver.computeNonOverlappingLayouts(
             translation.blocks,
             translation.imgWidth,
             translation.imgHeight,
         )
+        fun TranslationRegion.containsPoint(px: Float, py: Float): Boolean =
+            px in x..(x + width) && py in y..(y + height)
+
         val hitIndex = translation.blocks.indices.reversed().firstOrNull { index ->
             val block = translation.blocks[index]
-            val region = layouts.getOrNull(index)
+            val layout = layouts.getOrNull(index)
                 ?: block.layoutRegion
                 ?: TranslationRegion(block.x, block.y, block.width, block.height)
-            imageX in region.x..(region.x + region.width) &&
-                imageY in region.y..(region.y + region.height)
+            val source = TranslationRegion(block.x, block.y, block.width, block.height)
+            layout.containsPoint(imageX, imageY) ||
+                source.containsPoint(imageX, imageY) ||
+                block.sourceRegions.any { it.containsPoint(imageX, imageY) }
         } ?: return false
         editingBlockIndexState = hitIndex
         return true
@@ -153,8 +158,13 @@ class PagerTranslationsView : AbstractComposeView {
                         activeEditor.onPageUpdated?.invoke()
                     },
                     onBlockDeleted = {
-                        if (blockIndex in translation.blocks.indices) {
-                            translation.blocks.removeAt(blockIndex)
+                        val current = translation.blocks.getOrNull(blockIndex)
+                        if (current === block) {
+                            if (current.text.isNotBlank()) {
+                                current.translation = ""
+                            } else {
+                                translation.blocks.removeAt(blockIndex)
+                            }
                         }
                         contentRevision++
                         editingBlockIndexState = null
@@ -162,7 +172,7 @@ class PagerTranslationsView : AbstractComposeView {
                         activeEditor.onPageUpdated?.invoke()
                     },
                     onBlocksSplit = { splitBlocks ->
-                        if (blockIndex in translation.blocks.indices) {
+                        if (blockIndex in translation.blocks.indices && translation.blocks[blockIndex] === block) {
                             translation.blocks.removeAt(blockIndex)
                             translation.blocks.addAll(blockIndex, splitBlocks)
                         }

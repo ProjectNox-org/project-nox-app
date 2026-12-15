@@ -39,7 +39,8 @@
     <string name="translator_mlkit">Çevrimdışı Çevirmen (Cihazda)</string>
     <string name="translator_google">Google Translate</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_ocr_engine">Metin okuyucu</string>
     <string name="ocr_mlkit">Hızlı metin okuma (Cihazda)</string>
     <string name="ocr_paddle_english">Ayrıntılı okuma (İngilizce)</string>
@@ -90,7 +91,8 @@
     <string name="pref_inpainter_aot_summary">Sinir ağı (NCNN) kullanarak metnin arkasındaki arka planı ve çizimi yeniden oluşturur. İlk kullanımda ~11 MB indirir. Devre dışıysa hızlı renk doldurma kullanılır.</string>
     <string name="pref_deepl_api_key">DeepL API Anahtarı</string>
     <string name="pref_sub_deepl_api_key">DeepL API Anahtarı (Ücretsiz veya Pro)</string>
-    <string name="pref_groq_models">Groq modellerine göz at</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Groq modelleri</string>
     <string name="groq_models_search">Ada veya kimliğe göre filtrele</string>
     <string name="groq_models_loading">Groq modelleri yükleniyor…</string>

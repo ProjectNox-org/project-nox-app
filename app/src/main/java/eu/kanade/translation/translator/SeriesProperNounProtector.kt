@@ -219,6 +219,48 @@ internal object SeriesProperNounProtector {
                 }
             }
 
+            // Protect vocative and person-context East Asian surnames before skipping ALL-CAPS blocks
+            // (e.g. "HEY, SONG!", "SUNG IS HERE", while avoiding noun phrases like "the song is").
+            val surnameContextRegex = Regex(
+                """(?i)(?:^|[\s,"'“])([A-Za-z]{3,12})(?=(?:'s\b|\s*[!?,…]+(?:\s|$)|\s+(?:is|was|will|can|has|had|said|told|asked|went|came|left|died|saved|killed|fought|ordered|wants|needs)\b))""",
+            )
+            val blockedPrecedingSongOrVerbWords = setOf(
+                "a", "an", "the", "this", "that", "my", "your", "his", "her", "their", "our",
+                "new", "old", "good", "great", "bad", "sad", "happy", "love", "theme", "favorite",
+                "next", "last", "first", "same", "wrong", "sing", "singing", "sang", "hear", "heard",
+                "play", "playing", "played", "be", "is", "was", "were", "been", "being", "had", "have",
+                "has", "got", "get", "well", "better", "best",
+            )
+            val commonEnglishNonSurnameColliders = setOf(
+                "he", "go", "sun", "ma", "min", "moon", "park", "long", "king", "young", "wood",
+                "stone", "black", "white", "brown", "green", "hall", "hill", "west", "east", "north",
+                "south", "hunt", "star", "wolf", "gray", "rice", "rich", "best", "cash", "day", "fox",
+                "head", "hope", "love", "mark", "page", "price", "ray", "sharp", "short", "small",
+                "smart", "wall", "wise", "do", "no", "so", "yu", "li", "xu", "wu", "hu", "luo",
+            )
+            for (match in surnameContextRegex.findAll(clean)) {
+                val rawTok = match.groupValues[1]
+                val tokLower = rawTok.lowercase(Locale.ROOT)
+                if (tokLower !in eastAsianSurnameSet) continue
+                if (tokLower in commonEnglishNonSurnameColliders) continue
+                val tokenStart = match.groups[1]?.range?.first ?: continue
+                val isAllLowercaseInMixed = rawTok.none(Char::isUpperCase)
+                if (isAllLowercaseInMixed) continue
+                val beforeSnippet = clean.substring(0, tokenStart).trimEnd()
+                val prevWord = beforeSnippet.substringAfterLast(' ')
+                    .trim { !it.isLetter() }
+                    .lowercase(Locale.ROOT)
+                if (prevWord in blockedPrecedingSongOrVerbWords) continue
+                if (tokLower in englishCollidingSurnames && prevWord.isEmpty() &&
+                    clean.substring(tokenStart + rawTok.length).trimStart().startsWith("!")
+                ) {
+                    // Single-word exclamation like "Song!" can still be music/noise unless mixed with person context;
+                    // allow when followed by comma/person-verb/possessive or preceded by vocative comma/greeting.
+                    continue
+                }
+                addProtectedMapping(rawTok, toDisplayName(rawTok))
+            }
+
             // Skip generic capitalized mid-sentence extraction in ALL-CAPS shouting blocks.
             val letters = clean.filter(Char::isLetter)
             if (letters.length >= 4 && letters.all(Char::isUpperCase)) continue

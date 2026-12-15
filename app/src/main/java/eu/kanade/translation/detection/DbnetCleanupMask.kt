@@ -92,6 +92,41 @@ class DbnetCleanupMask private constructor(
         return total
     }
 
+    fun clipToRegion(region: eu.kanade.translation.model.TranslationRegion): DbnetCleanupMask? {
+        if (runs.isEmpty() || region.width <= 0f || region.height <= 0f) return null
+        val minX = kotlin.math.floor(region.x).toInt().coerceIn(0, pageWidth)
+        val minY = kotlin.math.floor(region.y).toInt().coerceIn(0, pageHeight)
+        val maxX = kotlin.math.ceil(region.x + region.width).toInt().coerceIn(minX, pageWidth)
+        val maxY = kotlin.math.ceil(region.y + region.height).toInt().coerceIn(minY, pageHeight)
+        if (maxX <= minX || maxY <= minY) return null
+
+        val out = ArrayList<Int>(runs.size)
+        var index = 0
+        while (index < runs.size) {
+            val y = runs[index]
+            if (y in minY until maxY) {
+                val x = runs[index + 1]
+                val len = runs[index + 2]
+                val cx0 = maxOf(x, minX)
+                val cx1 = minOf(x + len, maxX)
+                if (cx1 > cx0) {
+                    out += y
+                    out += cx0
+                    out += (cx1 - cx0)
+                }
+            }
+            index += RUN_FIELDS
+        }
+        if (out.isEmpty()) return null
+        val clippedRuns = out.toIntArray()
+        return DbnetCleanupMask(
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            runs = clippedRuns,
+            checksum = checksum(pageWidth, pageHeight, clippedRuns),
+        )
+    }
+
     internal object Serializer : KSerializer<DbnetCleanupMask> {
         override val descriptor: SerialDescriptor = JsonObject.serializer().descriptor
 

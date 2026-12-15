@@ -262,7 +262,7 @@ class TranslatedChapterStore(
                 try {
                     tmp.outputStream().use {
                         it.write(payload)
-                        it.fd.sync()
+                        it.flush()
                     }
                     if (!tmp.renameTo(target)) {
                         target.delete()

@@ -62,7 +62,8 @@ class NoxRodada030OcrAndLayoutTest {
         assertEquals(8, TextTranslators.CUSTOM_OPENAI.ordinal)
         assertEquals(9, TextTranslators.MYMEMORY.ordinal)
         assertEquals(10, TextTranslators.MEGA.ordinal)
-        assertEquals(11, TranslatorEngineCatalog.all.size)
+        assertEquals(11, TextTranslators.GROK.ordinal)
+        assertEquals(12, TranslatorEngineCatalog.all.size)
         TranslatorEngineCatalog.all.forEach { entry ->
             assertTrue(entry.supportsNovels)
             assertTrue(entry.supportsManga)

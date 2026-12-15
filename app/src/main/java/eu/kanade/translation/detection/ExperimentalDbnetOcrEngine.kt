@@ -66,6 +66,8 @@ class ExperimentalDbnetOcrEngine internal constructor(
         )
     }
 
+    override suspend fun recognizeFast(image: OcrImage): OcrPage = existing.recognizeFast(image)
+
     private suspend fun recognizeExperimental(
         image: OcrImage,
         attempt: DbnetFullPageMlKitAttempt<OcrImage, OcrPage>,

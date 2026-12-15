@@ -149,6 +149,28 @@ object TranslatorEngineCatalog {
             recommendedFor = "Tradução interativa rápida página a página com qualidade de LLM.",
         ),
         TranslatorEngineRatingInfo(
+            ordinalId = 11,
+            id = "grok",
+            title = "Grok (xAI)",
+            isLocalOffline = false,
+            overallScore = null,
+            qualityNote = "Tradução contextual com modelos Grok (xAI) via api.x.ai.",
+            speedNote = "Baixa latência com grok-3-mini (Não validado sem chave xAI).",
+            pricingSummary = "API Key xAI (console.x.ai)",
+            requiresApiKey = true,
+            requiresAccount = true,
+            supportsNovels = true,
+            supportsManga = true,
+            measurementStatus = "Não validado (requer chave de API xAI)",
+            pros = listOf(
+                "Endpoint oficial api.x.ai separado do Groq Cloud.",
+            ),
+            cons = listOf(
+                "Exige chave da API xAI ('xai-...') independente.",
+            ),
+            recommendedFor = "Usuários com créditos/chave xAI que desejam modelos Grok.",
+        ),
+        TranslatorEngineRatingInfo(
             ordinalId = 4,
             id = "deepl",
             title = "DeepL API",

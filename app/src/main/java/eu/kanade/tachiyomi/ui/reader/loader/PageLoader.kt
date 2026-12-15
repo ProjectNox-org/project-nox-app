@@ -30,6 +30,13 @@ abstract class PageLoader {
     open suspend fun loadPage(page: ReaderPage) {}
 
     /**
+     * Loads a single [page] on demand without cancelling or reshuffling rolling preload chunks.
+     */
+    open suspend fun loadQuietly(page: ReaderPage) {
+        loadPage(page)
+    }
+
+    /**
      * Retries the given [page] in case it failed to load. This method only makes sense when an
      * online source is used.
      */

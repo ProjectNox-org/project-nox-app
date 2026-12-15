@@ -77,12 +77,14 @@ internal object TranslationEditOperations {
         if (candidates.isNotEmpty()) {
             val fresh = candidates.map { it.copy(translation = "") }.toMutableList()
             val pageMap = mutableMapOf("_split_" to PageTranslation(blocks = fresh))
-            val translator = TextTranslators.fromPref(preferences.translationEngine())
-                .build(preferences, fromLang, toLang)
-            try {
-                translator.translate(pageMap, comicContext)
-            } finally {
-                translator.close()
+            runCatching {
+                val translator = TextTranslators.fromPref(preferences.translationEngine())
+                    .build(preferences, fromLang, toLang)
+                try {
+                    translator.translate(pageMap, comicContext)
+                } finally {
+                    translator.close()
+                }
             }
             fresh.forEachIndexed { idx, translated ->
                 if (translated.translation.isNotBlank()) {
@@ -113,16 +115,20 @@ internal object TranslationEditOperations {
         }
         val separatedPage = PageTranslation(blocks = separatedBlocks.toMutableList())
         val pages = mutableMapOf("_split_" to separatedPage)
-        val translator = TextTranslators.fromPref(preferences.translationEngine())
-            .build(preferences, fromLang, toLang)
-        try {
-            translator.translate(pages, comicContext)
-        } finally {
-            translator.close()
+        runCatching {
+            val translator = TextTranslators.fromPref(preferences.translationEngine())
+                .build(preferences, fromLang, toLang)
+            try {
+                translator.translate(pages, comicContext)
+            } finally {
+                translator.close()
+            }
         }
         val translatedBlocks = separatedPage.blocks
-        check(translatedBlocks.size == 2 && translatedBlocks.all { it.translation.isNotBlank() }) {
-            "O tradutor não retornou as duas falas separadamente."
+        if (block.translation.isNotBlank() && translatedBlocks.size == 2 && translatedBlocks.any { it.translation.isBlank() }) {
+            val (headTr, tailTr) = TranslationBlockSplitHelper.splitTextAtMidpoint(block.translation)
+            if (translatedBlocks[0].translation.isBlank()) translatedBlocks[0].translation = headTr
+            if (translatedBlocks[1].translation.isBlank()) translatedBlocks[1].translation = tailTr
         }
         return translatedBlocks
     }

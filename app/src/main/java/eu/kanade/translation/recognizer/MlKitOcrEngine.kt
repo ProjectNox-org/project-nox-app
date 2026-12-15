@@ -14,6 +14,7 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
+import java.text.Normalizer
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -171,7 +172,7 @@ class MlKitOcrEngine(
                             OcrPoint(localBlock.x, localBlock.y + localBlock.height),
                         )
                         if (!PaddleWebtoonTiler.isClippedAtTileSeam(corners, tile, prevTile, nextTile)) {
-                            rawBlocks += localBlock.copy(y = localBlock.y + tile.top)
+                            rawBlocks += shiftBlockY(localBlock, tile.top.toFloat())
                         }
                     }
                 }
@@ -216,14 +217,7 @@ class MlKitOcrEngine(
                             if (tileBitmap !== fullBitmap) tileBitmap.recycle()
                         }
                         extractBlocks(tileResult, offsetY = 0f).forEach { sampledBlock ->
-                            val localBlock = sampledBlock.copy(
-                                x = sampledBlock.x * scaleX,
-                                y = sampledBlock.y * scaleY,
-                                width = sampledBlock.width * scaleX,
-                                height = sampledBlock.height * scaleY,
-                                symbolWidth = sampledBlock.symbolWidth * scaleX,
-                                symbolHeight = sampledBlock.symbolHeight * scaleY,
-                            )
+                            val localBlock = scaleBlock(sampledBlock, scaleX, scaleY)
                             val actualTop = sampledTop * scaleY
                             val corners = listOf(
                                 OcrPoint(localBlock.x, localBlock.y),
@@ -232,7 +226,7 @@ class MlKitOcrEngine(
                                 OcrPoint(localBlock.x, localBlock.y + localBlock.height),
                             )
                             if (!PaddleWebtoonTiler.isClippedAtTileSeam(corners, tile, prevTile, nextTile)) {
-                                rawBlocks += localBlock.copy(y = localBlock.y + actualTop)
+                                rawBlocks += shiftBlockY(localBlock, actualTop)
                             }
                         }
                     }
@@ -273,7 +267,7 @@ class MlKitOcrEngine(
                     .mapNotNull { it.boundingBox }
                     .filter { it.width() > 0 && it.height() > 0 }
                 MlKitLineInput(
-                    text = line.text,
+                    text = cleanEnglishNoise(line.text),
                     x = lineBounds.left.toFloat(),
                     y = lineBounds.top.toFloat(),
                     width = lineBounds.width().toFloat(),
@@ -306,7 +300,7 @@ class MlKitOcrEngine(
 
             listOf(
                 OcrTextBlock(
-                    text = block.text,
+                    text = cleanEnglishNoise(block.text),
                     x = bounds.left.toFloat(),
                     y = bounds.top.toFloat() + offsetY,
                     width = bounds.width().toFloat(),
@@ -318,6 +312,30 @@ class MlKitOcrEngine(
             )
         }
     }
+
+    private fun shiftBlockY(block: OcrTextBlock, dy: Float): OcrTextBlock = block.copy(
+        y = block.y + dy,
+        fragments = block.fragments.map { frag -> frag.copy(y = frag.y + dy) },
+    )
+
+    private fun scaleBlock(block: OcrTextBlock, scaleX: Float, scaleY: Float): OcrTextBlock = block.copy(
+        x = block.x * scaleX,
+        y = block.y * scaleY,
+        width = block.width * scaleX,
+        height = block.height * scaleY,
+        symbolWidth = block.symbolWidth * scaleX,
+        symbolHeight = block.symbolHeight * scaleY,
+        fragments = block.fragments.map { frag ->
+            frag.copy(
+                x = frag.x * scaleX,
+                y = frag.y * scaleY,
+                width = frag.width * scaleX,
+                height = frag.height * scaleY,
+                symbolWidth = frag.symbolWidth * scaleX,
+                symbolHeight = frag.symbolHeight * scaleY,
+            )
+        },
+    )
 
     private fun consumeInitializationTimeMs(): Long {
         val reported = if (initializationReported) 0L else initializationTimeMs
@@ -336,9 +354,21 @@ class MlKitOcrEngine(
 
     private fun elapsedMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / NANOS_PER_MILLISECOND
 
+    private fun cleanEnglishNoise(raw: String): String {
+        if (language != TextRecognizerLanguage.ENGLISH || raw.isBlank()) return raw
+        val splitExt = EXTENDED_LATIN_BEFORE_CAPS_REGEX.replace(raw, " ")
+        val deAccented = Normalizer.normalize(splitExt, Normalizer.Form.NFD)
+            .replace(COMBINING_MARKS_REGEX, "")
+        return HYPHEN_JOINED_SHORT_WORD_REGEX.replace(deAccented, " ")
+    }
+
     private companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MLKIT_TILE_MAX_SIDE = 4096
         const val MLKIT_MIN_TILE_WIDTH = 1024
+        private val EXTENDED_LATIN_BEFORE_CAPS_REGEX = Regex("""(?<=[\u1E00-\u1EFF])(?=[A-Z]{2,})""")
+        private val COMBINING_MARKS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
+        private val HYPHEN_JOINED_SHORT_WORD_REGEX =
+            Regex("""(?<=\b[A-Z]{2,8})-(?=(?:MY|TO|ME|UP|IN|ON|OF|AT|BY|SO|HE|WE|IS|IT|BE|AS|DO)\b)""")
     }
 }

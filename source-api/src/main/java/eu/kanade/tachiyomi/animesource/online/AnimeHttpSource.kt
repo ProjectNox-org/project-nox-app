@@ -105,7 +105,18 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
         val safeName = runCatching { name.lowercase() }.getOrDefault("unknown")
         val key = "$safeName/$lang/$versionId"
         val bytes = MessageDigest.getInstance("MD5").digest(key.toByteArray())
-        return (0..7).map { bytes[it].toLong() and 0xff shl 8 * (7 - it) }.reduce(Long::or) and Long.MAX_VALUE
+        val baseId = (0..7).map { bytes[it].toLong() and 0xff shl 8 * (7 - it) }.reduce(Long::or) and Long.MAX_VALUE
+        // Namespace anime source IDs with bit 63 = 1 so homonymous manga & anime extensions (e.g. Tomato)
+        // never collide on source.id inside SourceManager/ExtensionManager.
+        return toAnimeSourceId(baseId)
+    }
+
+    companion object {
+        const val ANIME_ID_FLAG: Long = Long.MIN_VALUE
+
+        fun toAnimeSourceId(rawId: Long): Long = rawId or ANIME_ID_FLAG
+
+        fun toLegacyPositiveId(animeId: Long): Long = animeId and Long.MAX_VALUE
     }
 
     /**

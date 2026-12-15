@@ -536,13 +536,13 @@ class PlayerActivity : BaseActivity() {
         viewModel.saveCurrentEpisodeWatchingProgress()
 
         // AM (DISCORD) -->
-        updateDiscordRPC(exitingPlayer = true)
-        // <-- AM (DISCORD)
-
         if (isInPictureInPictureMode) {
+            updateDiscordRPC(exitingPlayer = false)
             super.onPause()
             return
         }
+        updateDiscordRPC(exitingPlayer = true)
+        // <-- AM (DISCORD)
 
         player.isExiting = true
         if (isFinishing) {
@@ -816,7 +816,10 @@ class PlayerActivity : BaseActivity() {
             MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
                 viewModel.viewModelScope.launchIO { fileLoaded() }
             }
-            MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> player.isExiting = false
+            MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                player.isExiting = false
+                updateDiscordRPC(exitingPlayer = false)
+            }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
                 val errorNode = node.asMap()?.get("file_error") ?: return
                 var errorMessage = errorNode.asString() ?: "Error: File ended"
@@ -1528,6 +1531,7 @@ class PlayerActivity : BaseActivity() {
         setupPlayerOrientation()
         setupChapters()
         viewModel.checkFileLoaded()
+        updateDiscordRPC(exitingPlayer = false)
 
         // aniSkip stuff
         viewModel.viewModelScope.launchIO {

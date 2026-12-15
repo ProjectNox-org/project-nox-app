@@ -44,7 +44,10 @@ object PaddleTextBlockMapper {
             1f
         }
         val maxAreaPerCharacter = MAX_AREA_PER_CHARACTER * widthScale * widthScale
-        if (areaPerCharacter > maxAreaPerCharacter && characterCount <= SHORT_TEXT_LIMIT) return null
+        val isHighConfLexical = confidence >= 0.65f &&
+            normalizedText.any(Char::isLetter) &&
+            areaPerCharacter <= maxAreaPerCharacter * 1.6f
+        if (!isHighConfLexical && areaPerCharacter > maxAreaPerCharacter && characterCount <= SHORT_TEXT_LIMIT) return null
 
         val topLeft = quad[0]
         val topRight = quad[1]
@@ -167,5 +170,5 @@ object PaddleTextBlockMapper {
     private const val MIN_CONFIDENCE = 0.32f
     private const val SHORT_TEXT_LIMIT = 12
     private const val BASE_REFERENCE_PAGE_WIDTH = 1000
-    private const val MAX_AREA_PER_CHARACTER = 45_000f
+    private const val MAX_AREA_PER_CHARACTER = 180_000f
 }

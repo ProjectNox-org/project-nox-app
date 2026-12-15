@@ -64,4 +64,17 @@ class TelegramPreferences(
     val cloudChatIsForum: Preference<Boolean> = preferenceStore.getBoolean("pref_telegram_cloud_chat_is_forum", false)
 
     val cloudChatTitle: Preference<String> = preferenceStore.getString("pref_telegram_cloud_chat_title", "")
+
+    val autoSyncMangaIds: Preference<Set<String>> = preferenceStore.getStringSet("pref_telegram_auto_sync_manga_ids", emptySet())
+
+    fun isWorkAutoSyncEnabled(mangaId: Long): Boolean {
+        return enableTelegramCloud.get() || mangaId.toString() in autoSyncMangaIds.get()
+    }
+
+    fun setWorkAutoSync(mangaId: Long, enabled: Boolean) {
+        val idStr = mangaId.toString()
+        val updated = autoSyncMangaIds.get().toMutableSet()
+        if (enabled) updated.add(idStr) else updated.remove(idStr)
+        autoSyncMangaIds.set(updated)
+    }
 }

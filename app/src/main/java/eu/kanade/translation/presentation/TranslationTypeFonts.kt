@@ -16,10 +16,11 @@ import eu.kanade.translation.model.TranslationBlock
  * via bundled Noto Sans Arabic Bold (SIL OFL 1.1).
  */
 internal object TranslationTypeFonts {
-    private val shout by lazy { Font(resId = R.font.manga_master_bb, weight = FontWeight.Bold).toFontFamily() }
+    private val shout by lazy { Font(resId = R.font.bangers, weight = FontWeight.Normal).toFontFamily() }
     private val box by lazy { Font(resId = R.font.balsamiq_sans, weight = FontWeight.Bold).toFontFamily() }
     private val effect by lazy { Font(resId = R.font.comic_spice, weight = FontWeight.Bold).toFontFamily() }
-    private val handwritten by lazy { Font(resId = R.font.balsamiq_sans, weight = FontWeight.Normal).toFontFamily() }
+    private val handwritten by lazy { Font(resId = R.font.patrick_hand, weight = FontWeight.Normal).toFontFamily() }
+    private val whisper by lazy { Font(resId = R.font.comic_neue_bold_italic, weight = FontWeight.Bold).toFontFamily() }
     private val arabic by lazy { Font(resId = R.font.noto_sans_arabic_bold, weight = FontWeight.Bold).toFontFamily() }
 
     fun familyFor(
@@ -33,10 +34,12 @@ internal object TranslationTypeFonts {
         }
         return when {
             fontStyle == "manuscrita" -> handwritten
+            fontStyle == "sussurro" || fontStyle == "whisper" || fontStyle == "italico" -> whisper
             fontStyle == "grito" -> shout
             fontStyle == "narracao" -> box
             regionType == TranslationBlock.REGION_TYPE_SHOUT -> shout
             regionType == TranslationBlock.REGION_TYPE_CAPTION -> box
+            regionType == TranslationBlock.REGION_TYPE_THOUGHT -> whisper
             regionType == TranslationBlock.REGION_TYPE_SFX -> effect
             else -> dialogue
         }
@@ -51,11 +54,13 @@ internal object TranslationTypeFonts {
     ): Int = when {
         text.isNotEmpty() && TranslationScriptHelper.containsArabicOrRtl(text) -> R.font.noto_sans_arabic_bold
         !fontPerBalloonType -> dialogueFont.res
-        fontStyle == "manuscrita" -> R.font.balsamiq_sans
-        fontStyle == "grito" -> R.font.manga_master_bb
+        fontStyle == "manuscrita" -> R.font.patrick_hand
+        fontStyle == "sussurro" || fontStyle == "whisper" || fontStyle == "italico" -> R.font.comic_neue_bold_italic
+        fontStyle == "grito" -> R.font.bangers
         fontStyle == "narracao" -> R.font.balsamiq_sans
-        regionType == TranslationBlock.REGION_TYPE_SHOUT -> R.font.manga_master_bb
+        regionType == TranslationBlock.REGION_TYPE_SHOUT -> R.font.bangers
         regionType == TranslationBlock.REGION_TYPE_CAPTION -> R.font.balsamiq_sans
+        regionType == TranslationBlock.REGION_TYPE_THOUGHT -> R.font.comic_neue_bold_italic
         regionType == TranslationBlock.REGION_TYPE_SFX -> R.font.comic_spice
         else -> dialogueFont.res
     }

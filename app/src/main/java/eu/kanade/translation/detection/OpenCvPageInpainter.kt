@@ -33,10 +33,21 @@ object OpenCvPageInpainter {
         if (block.captionOnly || block.eraseOnly) return false
         if (!block.aotPatchBase64.isNullOrBlank()) return false
         if (block.regionType == TranslationBlock.REGION_TYPE_LABEL) return false
+        if (block.balloonDetected && isUniformNearWhiteBalloon(block)) return false
         return !block.balloonDetected ||
             block.backgroundColor == null ||
             block.regionType == TranslationBlock.REGION_TYPE_SFX ||
             midToneBalloon(block)
+    }
+
+    private fun isUniformNearWhiteBalloon(block: TranslationBlock): Boolean {
+        val c = block.backgroundColor ?: return false
+        if (((c ushr 24) and 0xFF) < 240) return false
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        val luma = (r * 299 + g * 587 + b * 114) / 1000
+        return luma >= 220
     }
 
     /**
@@ -142,14 +153,44 @@ object OpenCvPageInpainter {
             val maxRelX = balloonGuard?.let { (((it.x + it.width) * scaleX).roundToInt() - left - 1).coerceIn(minRelX, pw - clipGuardMargin) } ?: (pw - clipGuardMargin)
             val maxRelY = balloonGuard?.let { (((it.y + it.height) * scaleY).roundToInt() - top - 1).coerceIn(minRelY, ph - clipGuardMargin) } ?: (ph - clipGuardMargin)
 
+            val blockRingBg = estimateRingMedianColor(rawPixels, pw, ph, 2, 2, pw - 3, ph - 3)
+            val ringLuma = (Color.red(blockRingBg) * 299 + Color.green(blockRingBg) * 587 + Color.blue(blockRingBg) * 114) / 1000
+            val isKnownLightBubble = block.backgroundColor != null &&
+                ((block.backgroundColor!! ushr 24) and 0xFF) >= 240 &&
+                bgBorderLuma >= 215 &&
+                block.regionType != TranslationBlock.REGION_TYPE_SFX
+            val isUniformLightBlock = isKnownLightBubble ||
+                isUniformLightRing(rawPixels, pw, ph, 2, 2, pw - 3, ph - 3, blockRingBg, minMatchPct = 66)
+            var allRegionsUniformLight = isUniformLightBlock || allRegions.isNotEmpty()
+
             for (r in allRegions) {
                 val rl = ((r.x * scaleX).roundToInt() - left - glyphGuard).coerceIn(minRelX, maxRelX)
                 val rt = ((r.y * scaleY).roundToInt() - top - glyphGuard).coerceIn(minRelY, maxRelY)
                 val rr = (((r.x + r.width) * scaleX).roundToInt() - left + glyphGuard).coerceIn(rl, maxRelX)
                 val rb = (((r.y + r.height) * scaleY).roundToInt() - top + glyphGuard).coerceIn(rt, maxRelY)
-                // Estimate local exterior background color along a 2px ring around this source box
-                val bg = estimateRingMedianColor(rawPixels, pw, ph, rl, rt, rr, rb)
-                val haloDiffThreshold = if (block.balloonDetected) 22 else 28
+                // Estimate local exterior background color along a 2px ring around this source box (or full crop for multi-line uniform bubbles)
+                val rawBg = if (isUniformLightBlock) blockRingBg else estimateRingMedianColor(rawPixels, pw, ph, rl, rt, rr, rb)
+                val rawBgLuma = (Color.red(rawBg) * 299 + Color.green(rawBg) * 587 + Color.blue(rawBg) * 114) / 1000
+                val bg = if (isKnownLightBubble && (rawBgLuma < 200 || (isUniformLightBlock && ringLuma < 200))) {
+                    block.backgroundColor!!
+                } else {
+                    rawBg
+                }
+                val isUniformLightBubble = isUniformLightBlock || isUniformLightRing(rawPixels, pw, ph, rl, rt, rr, rb, bg)
+                if (!isUniformLightBubble) {
+                    allRegionsUniformLight = false
+                }
+                val paperLuma85 = if (isUniformLightBubble) {
+                    estimatePercentileLuma(rawPixels, pw, ph, rl, rt, rr, rb, 85)
+                } else {
+                    255
+                }
+                val lightCutoff = (paperLuma85 - 16).coerceAtLeast(185)
+                val haloDiffThreshold = when {
+                    isUniformLightBubble -> 12
+                    block.balloonDetected -> 22
+                    else -> 28
+                }
                 for (y in rt until rb) {
                     val rowOff = y * pw
                     for (x in rl until rr) {
@@ -160,8 +201,9 @@ object OpenCvPageInpainter {
                         }
                         val px = rawPixels[rowOff + x]
                         val dist = colorDiff(px, bg)
-                        // Inpaint foreground glyph ink + anti-aliasing halo, falling back to full box if solid textured
-                        if (dist > haloDiffThreshold) {
+                        val pxLuma = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
+                        // Inpaint foreground glyph ink + anti-aliasing halo, including subtle gradient fringe inside light bubbles
+                        if (dist > haloDiffThreshold || (isUniformLightBubble && pxLuma < lightCutoff)) {
                             maskBytes[rowOff + x] = 255.toByte()
                         }
                     }
@@ -173,7 +215,7 @@ object OpenCvPageInpainter {
             // patch is flagged (meaning background speedlines/pillars differ from the ring median), restrict the
             // mask to compact foreground glyph ink strokes (dark <92 lum or bright >212 lum) instead of scenery.
             val coarseRatio = maskBytes.count { it != 0.toByte() } / (pw * ph).toFloat().coerceAtLeast(1f)
-            if (!block.balloonDetected && coarseRatio > 0.34f) {
+            if (!block.balloonDetected && !allRegionsUniformLight && coarseRatio > 0.34f) {
                 var darkInkCount = 0
                 var brightInkCount = 0
                 for (r in allRegions) {
@@ -287,7 +329,7 @@ object OpenCvPageInpainter {
             }
 
             maskMat.put(0, 0, maskBytes)
-            val kernelSize = if (symHRaw < 22f) 3.0 else 5.0
+            val kernelSize = if (allRegionsUniformLight) 7.0 else if (symHRaw < 22f) 3.0 else 5.0
             val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(kernelSize, kernelSize))
             try {
                 Imgproc.dilate(maskMat, maskMat, kernel)
@@ -322,95 +364,98 @@ object OpenCvPageInpainter {
             }
             maskMat.put(0, 0, clearedMask)
 
-            val inpaintMethod = chooseInpaintMethod(rawPixels, clearedMask, pw, ph)
-            val teleaRadius = (symHRaw * 0.14).coerceIn(2.5, 6.0)
-            Utils.bitmapToMat(subBmp, srcRgba)
-            Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
-            Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, inpaintMethod)
-
-            val outRgba = Mat()
+            val outPixels = IntArray(pw * ph)
+            val outBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
             try {
-                Imgproc.cvtColor(dstBgr, outRgba, Imgproc.COLOR_BGR2RGBA)
-                val outBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                val inpaintMethod = if (allRegionsUniformLight) {
+                    Photo.INPAINT_TELEA
+                } else {
+                    chooseInpaintMethod(rawPixels, clearedMask, pw, ph)
+                }
+                val teleaRadius = if (allRegionsUniformLight) 7.0 else (symHRaw * 0.14).coerceIn(2.5, 6.0)
+                Utils.bitmapToMat(subBmp, srcRgba)
+                Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
+                Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, inpaintMethod)
+                val outRgba = Mat()
                 try {
+                    Imgproc.cvtColor(dstBgr, outRgba, Imgproc.COLOR_BGR2RGBA)
                     Utils.matToBitmap(outRgba, outBmp)
-                    // Feather 1px boundary ring slightly so inpainted colored/gradient patches blend
-                    // smoothly into surrounding untouched artwork without hard pixel steps.
-                    val outPixels = IntArray(pw * ph)
                     outBmp.getPixels(outPixels, 0, pw, 0, 0, pw, ph)
-                    var lumSum = 0L
-                    var lumCount = 0
-                    var bgLumSum = 0L
-                    var bgLumCount = 0
-                    for (y in 0 until ph) {
-                        val rowOff = y * pw
-                        for (x in 0 until pw) {
-                            val i = rowOff + x
-                            val px = outPixels[i]
-                            val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                            if (clearedMask[i] == 0.toByte()) {
-                                bgLumSum += lum
-                                bgLumCount++
-                                outPixels[i] = Color.TRANSPARENT
-                            } else {
-                                lumSum += lum
-                                lumCount++
-                                val onEdge = (x > 0 && clearedMask[i - 1] == 0.toByte()) ||
-                                    (x + 1 < pw && clearedMask[i + 1] == 0.toByte()) ||
-                                    (y > 0 && clearedMask[i - pw] == 0.toByte()) ||
-                                    (y + 1 < ph && clearedMask[i + pw] == 0.toByte())
-                                if (onEdge) {
-                                    val r = (px ushr 16) and 0xFF
-                                    val g = (px ushr 8) and 0xFF
-                                    val b = px and 0xFF
-                                    val orig = rawPixels[i]
-                                    val mr = (r * 3 + Color.red(orig)) / 4
-                                    val mg = (g * 3 + Color.green(orig)) / 4
-                                    val mb = (b * 3 + Color.blue(orig)) / 4
-                                    outPixels[i] = (0xE0 shl 24) or (mr shl 16) or (mg shl 8) or mb
-                                }
+                } finally {
+                    outRgba.release()
+                }
+                // Feather 1px boundary ring slightly so inpainted colored/gradient patches blend
+                // smoothly into surrounding untouched artwork without hard pixel steps.
+                var lumSum = 0L
+                var lumCount = 0
+                var bgLumSum = 0L
+                var bgLumCount = 0
+                for (y in 0 until ph) {
+                    val rowOff = y * pw
+                    for (x in 0 until pw) {
+                        val i = rowOff + x
+                        val px = outPixels[i]
+                        val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
+                        if (clearedMask[i] == 0.toByte()) {
+                            bgLumSum += lum
+                            bgLumCount++
+                            outPixels[i] = Color.TRANSPARENT
+                        } else {
+                            lumSum += lum
+                            lumCount++
+                            val onEdge = (x > 0 && clearedMask[i - 1] == 0.toByte()) ||
+                                (x + 1 < pw && clearedMask[i + 1] == 0.toByte()) ||
+                                (y > 0 && clearedMask[i - pw] == 0.toByte()) ||
+                                (y + 1 < ph && clearedMask[i + pw] == 0.toByte())
+                            if (onEdge) {
+                                val r = (px ushr 16) and 0xFF
+                                val g = (px ushr 8) and 0xFF
+                                val b = px and 0xFF
+                                val orig = rawPixels[i]
+                                val mr = (r * 3 + Color.red(orig)) / 4
+                                val mg = (g * 3 + Color.green(orig)) / 4
+                                val mb = (b * 3 + Color.blue(orig)) / 4
+                                outPixels[i] = (0xE0 shl 24) or (mr shl 16) or (mg shl 8) or mb
                             }
                         }
                     }
-                    outBmp.setPixels(outPixels, 0, pw, 0, 0, pw, ph)
-                    // Base foreground polarity on the inpainted bubble interior rather than
-                    // dark surrounding artwork so pastel/cream gradient bubbles keep black ink.
-                    val surfaceLum = when {
-                        lumCount > 0 -> lumSum / lumCount
-                        bgLumCount > 0 -> bgLumSum / bgLumCount
-                        else -> 255L
-                    }
-                    if (!block.balloonDetected || block.backgroundColor == null) {
-                        // Never place white foreground text on bright white or pale pastel backgrounds.
-                        val useLightFg = surfaceLum < 155 && (detectedBrightInk || surfaceLum < 140)
-                        block.foregroundColor = if (useLightFg) Color.WHITE else Color.BLACK
-                        if (block.outlineColor == null || block.outlineColor == block.foregroundColor) {
-                            block.outlineColor = if (useLightFg) Color.BLACK else Color.WHITE
-                        }
-                    } else if (block.foregroundColor == null) {
-                        block.foregroundColor = if (surfaceLum < 128) Color.WHITE else Color.BLACK
-                    }
-
-                    val baos = ByteArrayOutputStream()
-                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSLESS
-                    } else {
-                        Bitmap.CompressFormat.PNG
-                    }
-                    outBmp.compress(format, 100, baos)
-                    val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                    val patchRegion = TranslationRegion(
-                        x = left / scaleX,
-                        y = top / scaleY,
-                        width = pw / scaleX,
-                        height = ph / scaleY,
-                    )
-                    return base64 to patchRegion
-                } finally {
-                    outBmp.recycle()
                 }
+                outBmp.setPixels(outPixels, 0, pw, 0, 0, pw, ph)
+                // Base foreground polarity on the inpainted bubble interior rather than
+                // dark surrounding artwork so pastel/cream gradient bubbles keep black ink.
+                val surfaceLum = when {
+                    lumCount > 0 -> lumSum / lumCount
+                    bgLumCount > 0 -> bgLumSum / bgLumCount
+                    else -> 255L
+                }
+                if (!block.balloonDetected || block.backgroundColor == null) {
+                    // Never place white foreground text on bright white or pale pastel backgrounds.
+                    val useLightFg = surfaceLum < 155 && (detectedBrightInk || surfaceLum < 140)
+                    block.foregroundColor = if (useLightFg) Color.WHITE else Color.BLACK
+                    if (block.outlineColor == null || block.outlineColor == block.foregroundColor) {
+                        block.outlineColor = if (useLightFg) Color.BLACK else Color.WHITE
+                    }
+                } else if (block.foregroundColor == null) {
+                    block.foregroundColor = if (surfaceLum < 128) Color.WHITE else Color.BLACK
+                }
+
+                val baos = ByteArrayOutputStream()
+                val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSLESS
+                } else {
+                    Bitmap.CompressFormat.PNG
+                }
+                outBmp.compress(format, 100, baos)
+                val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                val patchRegion = TranslationRegion(
+                    x = left / scaleX,
+                    y = top / scaleY,
+                    width = pw / scaleX,
+                    height = ph / scaleY,
+                )
+                return base64 to patchRegion
             } finally {
-                outRgba.release()
+                outBmp.recycle()
             }
         } finally {
             subBmp.recycle()
@@ -448,6 +493,72 @@ object OpenCvPageInpainter {
         if (rs.isEmpty()) return Color.WHITE
         rs.sort(); gs.sort(); bs.sort()
         return Color.rgb(rs[rs.size / 2], gs[gs.size / 2], bs[bs.size / 2])
+    }
+
+    private fun isUniformLightRing(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        l: Int,
+        t: Int,
+        r: Int,
+        b: Int,
+        bg: Int,
+        minMatchPct: Int = 72,
+    ): Boolean {
+        val bgLuma = (Color.red(bg) * 299 + Color.green(bg) * 587 + Color.blue(bg) * 114) / 1000
+        if (bgLuma < 210) return false
+        val rx0 = (l - 2).coerceIn(0, w - 1)
+        val rx1 = (r + 2).coerceIn(0, w - 1)
+        val ry0 = (t - 2).coerceIn(0, h - 1)
+        val ry1 = (b + 2).coerceIn(0, h - 1)
+        val stepX = maxOf(1, (rx1 - rx0) / 12)
+        val stepY = maxOf(1, (ry1 - ry0) / 12)
+        var total = 0
+        var matching = 0
+        fun check(x: Int, y: Int) {
+            total++
+            if (colorDiff(pixels[y * w + x], bg) <= 22) matching++
+        }
+        for (x in rx0..rx1 step stepX) {
+            check(x, ry0)
+            check(x, ry1)
+        }
+        for (y in ry0..ry1 step stepY) {
+            check(rx0, y)
+            check(rx1, y)
+        }
+        return total > 0 && matching * 100 >= total * minMatchPct
+    }
+
+    private fun estimatePercentileLuma(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        l: Int,
+        t: Int,
+        r: Int,
+        b: Int,
+        percentile: Int,
+    ): Int {
+        val x0 = l.coerceIn(0, w - 1)
+        val x1 = r.coerceIn(x0 + 1, w)
+        val y0 = t.coerceIn(0, h - 1)
+        val y1 = b.coerceIn(y0 + 1, h)
+        val stepX = maxOf(1, (x1 - x0) / 24)
+        val stepY = maxOf(1, (y1 - y0) / 16)
+        val lumas = ArrayList<Int>(400)
+        for (y in y0 until y1 step stepY) {
+            val rowOff = y * w
+            for (x in x0 until x1 step stepX) {
+                val px = pixels[rowOff + x]
+                lumas += (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
+            }
+        }
+        if (lumas.isEmpty()) return 255
+        lumas.sort()
+        val idx = ((lumas.size - 1) * percentile / 100).coerceIn(0, lumas.size - 1)
+        return lumas[idx]
     }
 
     private fun filterOutBackgroundLineComponents(

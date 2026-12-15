@@ -50,7 +50,8 @@
     <string name="translator_mlkit">오프라인 번역기 (기기 내)</string>
     <string name="translator_google">Google 번역</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_ocr_engine">텍스트 인식기</string>
     <string name="ocr_mlkit">빠른 텍스트 인식 (기기 내)</string>
     <string name="ocr_paddle_english">정밀 인식 (영어)</string>
@@ -100,7 +101,8 @@
     <string name="pref_inpainter_aot_summary">신경망(NCNN)으로 텍스트 뒤의 배경과 그림을 복원합니다. 첫 사용 시 약 11 MB를 다운로드합니다. 비활성화하면 빠른 단색 채우기를 사용합니다.</string>
     <string name="pref_deepl_api_key">DeepL API 키</string>
     <string name="pref_sub_deepl_api_key">DeepL API 키 (Free 또는 Pro)</string>
-    <string name="pref_groq_models">Groq 모델 찾아보기</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Groq 모델</string>
     <string name="groq_models_search">이름 또는 ID로 필터링</string>
     <string name="groq_models_loading">Groq 모델 불러오는 중…</string>

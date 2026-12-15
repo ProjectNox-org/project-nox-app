@@ -44,7 +44,24 @@ private fun normalizeLine(line: String): String {
         }
     }.trim()
 
-    return spacesNormalized.replace(Regex(" +(?=\\p{P})"), "")
+    val placeholderTokenRegex = Regex("""^(?:NOXTERM|YOMOTSUTERM)[0-9Oo]+ZXQ$""", RegexOption.IGNORE_CASE)
+    val ocrLookalikeNormalized = Regex("""[A-Za-z0-9']+""").replace(spacesNormalized) { tokenMatch ->
+        val token = tokenMatch.value
+        if (placeholderTokenRegex.matches(token)) {
+            token
+        } else {
+            token
+                .replace(Regex("""^1S$"""), "IS")
+                .replace(Regex("""(?<=[A-Z])4(?=[A-Z])|^4(?=[A-Z]{2,})"""), "A")
+                .replace(Regex("""(?<=[A-Z])0+(?=[A-Z])|(?<=[A-Z]{2})0+$""")) { m ->
+                    "O".repeat(m.value.length)
+                }
+        }
+    }
+
+    return ocrLookalikeNormalized
+        .replace(Regex(" +(?=[\\p{P}~～])"), "")
+        .replace(Regex("""(\p{L})(["“])(?=\p{L})"""), "$1 $2")
 }
 
 private const val NON_BREAKING_SPACE = 0x00A0

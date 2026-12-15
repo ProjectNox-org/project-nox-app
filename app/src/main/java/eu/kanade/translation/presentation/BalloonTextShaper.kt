@@ -125,19 +125,24 @@ object BalloonTextShaper {
             val r = contourRightFractions[i].coerceIn(l, 1f)
             val w = (r - l).coerceAtLeast(0f)
             if (w <= 0.01f) continue
-            val yFrac = i.toFloat() / (n - 1).coerceAtLeast(1)
-            // Weight more strongly by squared span width so wide interior chambers anchor the text.
-            val weight = w * w
-            weightedY += yFrac * weight
-            weightSum += weight
+            val yFrac = (i + 0.5f) / n.toFloat()
+            weightedY += yFrac * w
+            weightSum += w
         }
-        if (weightSum <= 0.0001f) return 0.5f
-        return (weightedY / weightSum).coerceIn(0.28f, 0.72f)
+        val centroidY = if (weightSum > 0.0001f) weightedY / weightSum else 0.5f
+        val rect = inscribedRect(contourLeftFractions, contourRightFractions)
+        val blended = if (rect != null) {
+            val rectMidY = (rect[2] + rect[3]) * 0.5f
+            rectMidY * 0.55f + centroidY * 0.45f
+        } else {
+            centroidY
+        }
+        return blended.coerceIn(0.30f, 0.70f)
     }
 
     /**
-     * Computes the area-weighted horizontal center inside the balloon contour so text sits dead-center
-     * inside the widest interior chamber rather than drifting toward asymmetric tails or raw box edges.
+     * Computes the horizontal center inside the balloon contour using the largest inscribed rectangle
+     * midpoint blended with the linear width centroid.
      */
     fun computeVisualCenterXFraction(
         contourLeftFractions: List<Float>,
@@ -155,12 +160,18 @@ object BalloonTextShaper {
             val w = (r - l).coerceAtLeast(0f)
             if (w <= 0.01f) continue
             val centerX = (l + r) * 0.5f
-            val weight = w * w
-            weightedX += centerX * weight
-            weightSum += weight
+            weightedX += centerX * w
+            weightSum += w
         }
-        if (weightSum <= 0.0001f) return 0.5f
-        return (weightedX / weightSum).coerceIn(0.28f, 0.72f)
+        val centroidX = if (weightSum > 0.0001f) weightedX / weightSum else 0.5f
+        val rect = inscribedRect(contourLeftFractions, contourRightFractions)
+        val blended = if (rect != null) {
+            val rectMidX = (rect[0] + rect[1]) * 0.5f
+            rectMidX * 0.55f + centroidX * 0.45f
+        } else {
+            centroidX
+        }
+        return blended.coerceIn(0.30f, 0.70f)
     }
 
     /**
@@ -558,9 +569,21 @@ object BalloonTextShaper {
     }
 
     private fun tokenizeWords(text: String): List<String> {
-        val spaceTokens = text.split(' ').filter { it.isNotEmpty() }
-        if (spaceTokens.size > 1) return spaceTokens
-        val single = spaceTokens.firstOrNull().orEmpty()
+        val rawTokens = text.split(' ').filter { it.isNotEmpty() }
+        if (rawTokens.size > 1) {
+            // Keep trailing standalone symbols/punctuation ("~", "!", "?", "…", "—") attached to the
+            // preceding word so narrow ovals never wrap "~" onto an orphaned bottom line.
+            val folded = ArrayList<String>(rawTokens.size)
+            for (tok in rawTokens) {
+                if (folded.isNotEmpty() && tok.none(Char::isLetterOrDigit) && tok.any { it in "~～!?.,;…—" }) {
+                    folded[folded.lastIndex] = folded.last() + tok
+                } else {
+                    folded += tok
+                }
+            }
+            return folded
+        }
+        val single = rawTokens.firstOrNull().orEmpty()
         if (single.any { it.code > 0x2E00 } && single.length > 4) {
             // Respect CJK kinsoku line-breaking: never start a new line with closing punctuation
             // or split opening brackets from the following character.
@@ -583,6 +606,6 @@ object BalloonTextShaper {
             }
             return grouped
         }
-        return spaceTokens
+        return rawTokens
     }
 }

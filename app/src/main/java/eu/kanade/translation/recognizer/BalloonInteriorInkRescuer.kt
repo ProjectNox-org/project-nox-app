@@ -71,24 +71,27 @@ internal object BalloonInteriorInkRescuer {
             val minBandW = max(14, (symWPx * 1.6f).roundToInt())
             val minBandH = max(7, (symHPx * 0.42f).roundToInt())
 
-            scanDirectionForBand(
-                pixels = pixels,
-                imgW = bitmap.width,
-                imgH = bitmap.height,
-                bg = bg,
-                srcL = srcL,
-                srcR = srcR,
-                startY = srcT - 2,
-                stepY = -1,
-                maxSteps = max(symHPx * 4.5f, 112f).roundToInt(),
-                minBandW = minBandW,
-                minBandH = minBandH,
-                allSources = allSources,
-            )?.let { (bL, bT, bR, bB) ->
-                val dup = bands.any { existing ->
-                    overlapRatio(existing, bL, bT, bR, bB) >= 0.35f
+            for (stepDir in listOf(-1, 1)) {
+                val startEdge = if (stepDir < 0) srcT - 2 else srcB + 2
+                scanDirectionForBand(
+                    pixels = pixels,
+                    imgW = bitmap.width,
+                    imgH = bitmap.height,
+                    bg = bg,
+                    srcL = srcL,
+                    srcR = srcR,
+                    startY = startEdge,
+                    stepY = stepDir,
+                    maxSteps = max(symHPx * 4.5f, 112f).roundToInt(),
+                    minBandW = minBandW,
+                    minBandH = minBandH,
+                    allSources = allSources,
+                )?.let { (bL, bT, bR, bB) ->
+                    val dup = bands.any { existing ->
+                        overlapRatio(existing, bL, bT, bR, bB) >= 0.35f
+                    }
+                    if (!dup) bands += UncoveredInkBand(bL, bT, bR, bB, bg, idx)
                 }
-                if (!dup) bands += UncoveredInkBand(bL, bT, bR, bB, bg, idx)
             }
         }
         return bands
@@ -145,7 +148,10 @@ internal object BalloonInteriorInkRescuer {
                     val pageW = (localW / scaleX).coerceIn(4f, (pageWidth - pageX).coerceAtLeast(4f))
                     val pageH = (localH / scaleY).coerceIn(4f, (pageHeight - pageY).coerceAtLeast(4f))
                     val newRegion = TranslationRegion(pageX, pageY, pageW, pageH)
-                    val alreadyCovered = blocks.any { existing ->
+                    val normNew = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+                    val hostNorm = host.text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+                    val dupTextInHost = normNew.length >= 3 && hostNorm.contains(normNew)
+                    val alreadyCovered = dupTextInHost || blocks.any { existing ->
                         intersectionArea(existing.sourceRegion(), newRegion) /
                             (newRegion.width * newRegion.height).coerceAtLeast(1f) >= 0.35f
                     }

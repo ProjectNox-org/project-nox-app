@@ -61,7 +61,7 @@ class DiscordRpcService : Service() {
                     dispatchActivityAsync(act, ts)
                 }
             }
-            ACTION_UPDATE -> {
+            ACTION_UPDATE, null -> {
                 initOrRestartClientIfNeeded()
                 pendingActivity?.let { (act, ts) ->
                     dispatchActivityAsync(act, ts)

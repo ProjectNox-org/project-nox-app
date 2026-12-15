@@ -385,4 +385,153 @@ internal object OcrContrastRescuer {
             full.recycle()
         }
     }
+
+    /**
+     * Converts bright ink on a dark or crimson-glow background into black strokes on a crisp
+     * white background so Paddle/MLKit can recognize short shouted or boxed captions (e.g. "YES.",
+     * "SHUT UP!", "BRING IT ON!").
+     */
+    fun invertBrightInkBitmap(crop: Bitmap): Bitmap? {
+        val w = crop.width
+        val h = crop.height
+        if (w < 8 || h < 8) return null
+        val pixels = IntArray(w * h)
+        crop.getPixels(pixels, 0, w, 0, 0, w, h)
+        val stats = computeLuminanceStats(pixels)
+        if (stats.p95 - stats.p5 < 28) return null
+        val inverted = enhanceInvertedBrightInk(pixels, stats)
+        return Bitmap.createBitmap(inverted, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Fast downsampled spatial scan locating uncovered compact bright-ink clusters inside dark or
+     * red-glow regions (e.g. white text in black narration boxes or crimson spike bubbles) when
+     * full-page OCR already found normal white balloons elsewhere on the page.
+     */
+    fun findUncoveredBrightOnDarkRegions(
+        image: OcrImage,
+        pageWidth: Int,
+        pageHeight: Int,
+        coveredBlocks: List<OcrTextBlock>,
+        maxRegions: Int = 3,
+    ): List<Rect> {
+        if (pageWidth < 160 || pageHeight < 160) return emptyList()
+        val sample = if (pageWidth >= 900 || pageHeight >= 1800) 4 else 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val thumb = runCatching {
+            image.openInputStream().use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull() ?: return emptyList()
+        return try {
+            val sw = thumb.width
+            val sh = thumb.height
+            if (sw < 32 || sh < 32) return emptyList()
+            val scaleX = sw / pageWidth.toFloat()
+            val scaleY = sh / pageHeight.toFloat()
+            val px = IntArray(sw * sh)
+            thumb.getPixels(px, 0, sw, 0, 0, sw, sh)
+
+            val cellSize = max(14, min(sw, sh) / 22)
+            val cols = max(1, (sw + cellSize - 1) / cellSize)
+            val rows = max(1, (sh + cellSize - 1) / cellSize)
+            val active = BooleanArray(cols * rows)
+
+            for (gy in 0 until rows) {
+                val y0 = gy * cellSize
+                val y1 = min(sh, y0 + cellSize)
+                for (gx in 0 until cols) {
+                    val x0 = gx * cellSize
+                    val x1 = min(sw, x0 + cellSize)
+                    val cxPage = ((x0 + x1) * 0.5f) / scaleX
+                    val cyPage = ((y0 + y1) * 0.5f) / scaleY
+                    val alreadyCovered = coveredBlocks.any { b ->
+                        cxPage in (b.x - 6f)..(b.x + b.width + 6f) &&
+                            cyPage in (b.y - 6f)..(b.y + b.height + 6f)
+                    }
+                    if (alreadyCovered) continue
+
+                    var bright = 0
+                    var dark = 0
+                    var total = 0
+                    var transitions = 0
+                    for (y in y0 until y1) {
+                        val rowOff = y * sw
+                        var prevBright = false
+                        for (x in x0 until x1) {
+                            val p = px[rowOff + x]
+                            val r = (p ushr 16) and 0xFF
+                            val g = (p ushr 8) and 0xFF
+                            val b = p and 0xFF
+                            val lum = (r * 299 + g * 587 + b * 114) / 1000
+                            val isBright = lum >= 192 || (r >= 205 && g >= 205 && b >= 205)
+                            val isDarkOrGlow = lum <= 78 || (r in 55..205 && g <= 52 && b <= 52 && lum <= 105)
+                            if (isBright) bright++ else if (isDarkOrGlow) dark++
+                            if (x > x0 && isBright != prevBright) transitions++
+                            prevBright = isBright
+                            total++
+                        }
+                    }
+                    if (total < 16) continue
+                    val brightFrac = bright.toFloat() / total
+                    val darkFrac = dark.toFloat() / total
+                    if (brightFrac in 0.035f..0.62f && darkFrac >= 0.42f && transitions >= 6) {
+                        active[gy * cols + gx] = true
+                    }
+                }
+            }
+
+            // Merge 8-connected active cells into tight clusters, then pad generously in page space.
+            val visited = BooleanArray(cols * rows)
+            val clusters = ArrayList<Rect>()
+            val queue = IntArray(cols * rows)
+            for (sy in 0 until rows) {
+                for (sx in 0 until cols) {
+                    val startIdx = sy * cols + sx
+                    if (!active[startIdx] || visited[startIdx]) continue
+                    var head = 0
+                    var tail = 0
+                    queue[tail++] = startIdx
+                    visited[startIdx] = true
+                    var minGx = sx
+                    var maxGx = sx
+                    var minGy = sy
+                    var maxGy = sy
+                    while (head < tail) {
+                        val cur = queue[head++]
+                        val cx = cur % cols
+                        val cy = cur / cols
+                        if (cx < minGx) minGx = cx
+                        if (cx > maxGx) maxGx = cx
+                        if (cy < minGy) minGy = cy
+                        if (cy > maxGy) maxGy = cy
+                        for (dy in -1..1) {
+                            for (dx in -1..1) {
+                                if (dx == 0 && dy == 0) continue
+                                val nx = cx + dx
+                                val ny = cy + dy
+                                if (nx in 0 until cols && ny in 0 until rows) {
+                                    val nIdx = ny * cols + nx
+                                    if (active[nIdx] && !visited[nIdx]) {
+                                        visited[nIdx] = true
+                                        queue[tail++] = nIdx
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val padX = max(28, (pageWidth * 0.038f).roundToInt())
+                    val padY = max(24, (pageHeight * 0.018f).roundToInt())
+                    val left = (((minGx * cellSize) / scaleX) - padX).roundToInt().coerceIn(0, max(0, pageWidth - 32))
+                    val top = (((minGy * cellSize) / scaleY) - padY).roundToInt().coerceIn(0, max(0, pageHeight - 32))
+                    val right = ((((maxGx + 1) * cellSize) / scaleX) + padX).roundToInt().coerceIn(left + 24, pageWidth)
+                    val bottom = ((((maxGy + 1) * cellSize) / scaleY) + padY).roundToInt().coerceIn(top + 24, pageHeight)
+                    if (right - left <= pageWidth * 0.85f && bottom - top <= pageHeight * 0.45f) {
+                        clusters += Rect(left, top, right, bottom)
+                    }
+                }
+            }
+            clusters.take(maxRegions)
+        } finally {
+            thumb.recycle()
+        }
+    }
 }

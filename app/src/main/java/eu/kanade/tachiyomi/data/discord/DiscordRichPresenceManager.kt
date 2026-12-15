@@ -65,6 +65,9 @@ enum class DiscordAppScreen(
     DOWNLOADS("Navegando", "Downloads"),
     SETTINGS("Navegando", "Configurações"),
     MORE("Navegando", "Menu principal"),
+    PROFILE_SHOWCASE("Explorando", "Perfil e Conquistas"),
+    WORK_DETAILS("Explorando", "Detalhes da obra"),
+    BROWSE_SOURCE("Explorando", "Catálogo da fonte"),
 }
 
 data class DiscordActivitySnapshot(
@@ -451,6 +454,55 @@ class DiscordRichPresenceManager(
         )
     }
 
+    fun updateCustomNavigationPresence(
+        actionLabel: String,
+        contextLabel: String,
+        isIncognito: Boolean = false,
+        smallLabel: String = "Project Nox",
+        screen: DiscordAppScreen = DiscordAppScreen.BROWSE_SOURCE,
+    ): DiscordActivitySnapshot {
+        val decision = checkCommonGates(DiscordMediaType.NAVIGATION, isNsfw = false, isIncognito = isIncognito)
+        if (decision != null) return publishSuppressed(decision)
+
+        val currentMs = clockMs()
+        val sessionStart = ensureSessionTimer("app:navigation")
+        val showTimestamp = preferences.showTimestamp().get()
+        val customMessage = preferences.discordCustomMessage().get().trim()
+        val sameKey = lastNavScreen == screen && _state.value.state == contextLabel
+        val elapsed = currentMs - lastNavDispatchMs
+        val shouldDispatchNow = lastNavDispatchMs == 0L || elapsed >= NAV_DEBOUNCE_MS || sameKey
+        val style = DiscordPresenceStyle.fromPref(preferences.presenceStyle().get())
+
+        val rawSnapshot = DiscordActivitySnapshot(
+            active = true,
+            mediaType = DiscordMediaType.NAVIGATION,
+            applicationId = DiscordOAuthClient.resolveRpcApplicationId(preferences.applicationId().get()),
+            details = customMessage.ifBlank { actionLabel },
+            state = contextLabel.ifBlank { smallLabel },
+            largeImageKeyOrUrl = DiscordCoverFraming.NOX_LOGO_ASSET_KEY,
+            largeImageText = smallLabel,
+            smallImageKey = "",
+            startTimestampMs = if (showTimestamp) sessionStart else null,
+            endTimestampMs = null,
+            isPaused = false,
+            coverMode = DiscordCoverMode.NOX_LOGO_FALLBACK,
+            presenceStyle = style,
+        )
+        return if (shouldDispatchNow) {
+            pendingNavDispatchJob?.cancel()
+            pendingNavDispatchJob = null
+            pendingNavSnapshot = null
+            lastNavScreen = screen
+            lastNavDispatchMs = currentMs
+            publishSnapshot(rawSnapshot)
+        } else {
+            val debounced = enrichDispatchStatus(rawSnapshot)
+            pendingNavSnapshot = debounced
+            _state.value = debounced
+            debounced
+        }
+    }
+
     fun updateAppNavigationPresence(
         screen: DiscordAppScreen,
         isIncognito: Boolean = false,
@@ -690,11 +742,11 @@ class DiscordRichPresenceManager(
                 ?: DiscordOAuthClient.resolveRpcApplicationId(configuredAppId)
 
             val activityType = when (snapshot.mediaType) {
-                DiscordMediaType.NAVIGATION, null -> ActivityType.WATCHING.value
-                DiscordMediaType.MANGA, DiscordMediaType.ANIME, DiscordMediaType.NOVEL -> ActivityType.PLAYING.value
+                DiscordMediaType.ANIME -> ActivityType.WATCHING.value
+                DiscordMediaType.MANGA, DiscordMediaType.NOVEL, DiscordMediaType.NAVIGATION, null -> ActivityType.PLAYING.value
             }
 
-            val activityName: String
+            val activityName: String = "Project Nox"
             val activityDetails: String?
             val activityState: String?
             val isGenericPrivate = snapshot.nsfwVerdict?.isNsfw == true &&
@@ -702,25 +754,25 @@ class DiscordRichPresenceManager(
 
             when (snapshot.presenceStyle) {
                 DiscordPresenceStyle.MINIMAL -> {
-                    activityName = "Project Nox"
                     activityDetails = when (snapshot.mediaType) {
-                        DiscordMediaType.MANGA -> if (isGenericPrivate) "Sessão privada" else "Project Nox • Mangá"
-                        DiscordMediaType.ANIME -> if (isGenericPrivate) "Sessão privada" else "Project Nox • Anime"
-                        DiscordMediaType.NOVEL -> if (isGenericPrivate) "Sessão privada" else "Project Nox • Novel"
+                        DiscordMediaType.MANGA -> if (isGenericPrivate) "Sessão privada" else "Lendo no Project Nox"
+                        DiscordMediaType.ANIME -> if (isGenericPrivate) "Sessão privada" else "Assistindo no Project Nox"
+                        DiscordMediaType.NOVEL -> if (isGenericPrivate) "Sessão privada" else "Lendo no Project Nox"
                         DiscordMediaType.NAVIGATION, null -> "Project Nox"
                     }
-                    activityState = if (isGenericPrivate) "Leitura protegida" else "No universo Nox"
+                    activityState = if (isGenericPrivate) "Sessão protegida" else snapshot.state.takeIf { it.isNotBlank() } ?: "No universo Nox"
                 }
                 DiscordPresenceStyle.COMPACT -> {
                     when (snapshot.mediaType) {
                         DiscordMediaType.MANGA, DiscordMediaType.NOVEL, DiscordMediaType.ANIME -> {
-                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
-                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
-                            activityState = "Project Nox"
+                            activityDetails = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
+                            activityState = snapshot.state.takeIf { it.isNotBlank() } ?: when (snapshot.mediaType) {
+                                DiscordMediaType.ANIME -> "Assistindo no Project Nox"
+                                else -> "Lendo no Project Nox"
+                            }
                         }
                         DiscordMediaType.NAVIGATION, null -> {
-                            activityName = "Project Nox"
-                            activityDetails = snapshot.details.ifBlank { "Navegando" }
+                            activityDetails = snapshot.details.ifBlank { "Explorando no Project Nox" }
                             activityState = snapshot.state.takeIf { it.isNotBlank() }
                         }
                     }
@@ -728,23 +780,19 @@ class DiscordRichPresenceManager(
                 DiscordPresenceStyle.NOX_SIGNATURE -> {
                     when (snapshot.mediaType) {
                         DiscordMediaType.MANGA -> {
-                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
-                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
-                            activityState = if (isGenericPrivate) "Project Nox · Modo Privado" else "Project Nox • Mangá"
+                            activityDetails = if (isGenericPrivate) "Sessão privada" else snapshot.details.ifBlank { "Lendo no Project Nox" }
+                            activityState = snapshot.state.takeIf { it.isNotBlank() } ?: "Lendo no Project Nox"
                         }
                         DiscordMediaType.NOVEL -> {
-                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
-                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
-                            activityState = if (isGenericPrivate) "Project Nox · Modo Privado" else "Project Nox • Novel"
+                            activityDetails = if (isGenericPrivate) "Sessão privada" else snapshot.details.ifBlank { "Lendo novel no Project Nox" }
+                            activityState = snapshot.state.takeIf { it.isNotBlank() } ?: "Lendo no Project Nox"
                         }
                         DiscordMediaType.ANIME -> {
-                            activityName = if (isGenericPrivate) "Project Nox" else snapshot.details.ifBlank { "Project Nox" }
-                            activityDetails = snapshot.state.takeIf { it.isNotBlank() }
-                            activityState = if (isGenericPrivate) "Project Nox · Modo Privado" else "Project Nox • Anime"
+                            activityDetails = if (isGenericPrivate) "Sessão privada" else snapshot.details.ifBlank { "Assistindo no Project Nox" }
+                            activityState = snapshot.state.takeIf { it.isNotBlank() } ?: "Assistindo no Project Nox"
                         }
                         DiscordMediaType.NAVIGATION, null -> {
-                            activityName = "Project Nox"
-                            activityDetails = snapshot.details.ifBlank { "Navegando" }
+                            activityDetails = snapshot.details.ifBlank { "Explorando no Project Nox" }
                             activityState = snapshot.state.takeIf { it.isNotBlank() }
                         }
                     }

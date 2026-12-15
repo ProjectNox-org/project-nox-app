@@ -43,6 +43,7 @@ import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.TranslationStage
 import eu.kanade.translation.model.movedBy
 import eu.kanade.translation.model.normalizeTranslationText
+import eu.kanade.translation.model.sourceRegion
 import eu.kanade.translation.model.withReliableSourceMetrics
 import eu.kanade.translation.presentation.TranslatedPageRenderer
 import eu.kanade.translation.recognizer.BlankRowSampler
@@ -1314,7 +1315,7 @@ class ChapterTranslator(
                                         TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
                                         TranslationRecoveryPolicy.isWatermarkOrCredit(it.translation)
                                 }
-                            val combined = translatedBlocks + manualCandidates
+                            val combined = deduplicateSameBalloonBlocks(translatedBlocks) + manualCandidates
                             val orderComparator = TranslationBlockGrouper.resolveOrderComparator(combined, readingOrderMode)
                             page.blocks = combined.sortedWith(orderComparator).toMutableList()
                             TranslationLayoutCollisionResolver.resolveInPlace(page.blocks, page.imgWidth, page.imgHeight)
@@ -2523,18 +2524,15 @@ class ChapterTranslator(
     }
 
     private fun markStylizedCaptions(blocks: List<TranslationBlock>) {
-        if (!translationPreferences.keepStylizedOriginal().get()) return
-        for (block in blocks) {
-            if (block.balloonDetected || block.translation.isBlank() || block.eraseOnly) continue
-            val letters = block.text.count { it.isLetter() }
-            val words = block.text.split(' ', '\n').count { w -> w.any { it.isLetter() } }
-            val speech = block.text.any { it in SPEECH_MARKS } || block.text.contains("..")
-            val stylized = (block.regionType == TranslationBlock.REGION_TYPE_SFX && letters <= 10 && words <= 1) ||
-                (kotlin.math.abs(block.angle) >= 8f && letters <= 10 && words <= 1 && !speech)
-            if (!stylized) continue
-            block.captionOnly = true
-            block.aotPatchBase64 = null
-            block.aotPatchRegion = null
+        if (translationPreferences.keepStylizedOriginal().get()) {
+            for (block in blocks) {
+                if (block.balloonDetected || block.translation.isBlank() || block.eraseOnly) continue
+                if (block.regionType == TranslationBlock.REGION_TYPE_SFX) {
+                    block.captionOnly = true
+                    block.aotPatchBase64 = null
+                    block.aotPatchRegion = null
+                }
+            }
         }
     }
 
@@ -2567,7 +2565,9 @@ class ChapterTranslator(
         val result = ocrOverride ?: if (allowPcServer) {
             pcServerEngine.recognize(image)
         } else {
-            ocrEngineManager.withEngine(effectiveLocalOcr, fromLang) { it.recognize(image) }
+            ocrEngineManager.withEngine(effectiveLocalOcr, fromLang) { engine ->
+                engine.recognizeFast(image)
+            }
         }
         val refine = result.refineId?.takeIf { ocrOverride == null && allowPcServer }
         val units = HashMap<String, String>()
@@ -2678,7 +2678,7 @@ class ChapterTranslator(
                 TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
                 TranslationRecoveryPolicy.isWatermarkOrCredit(it.translation)
         }
-        val combined = translatedBlocks + manualCandidates
+        val combined = deduplicateSameBalloonBlocks(translatedBlocks) + manualCandidates
         page.blocks = combined.sortedWith(TranslationBlockGrouper.resolveOrderComparator(combined, readingOrderMode))
             .toMutableList()
         TranslationLayoutCollisionResolver.resolveInPlace(page.blocks, page.imgWidth, page.imgHeight)
@@ -3170,7 +3170,14 @@ class ChapterTranslator(
             mkdirs()
         }
         val memSnap = TranslationConcurrencyController.captureSnapshot(context)
-        val renderPermits = Semaphore(if (memSnap.totalMemBytes >= 3_600L * 1024 * 1024 && !memSnap.isLowRamDevice) 2 else 1)
+        val availCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val renderPermits = Semaphore(
+            when {
+                memSnap.isLowRamDevice || memSnap.totalMemBytes < 2_400L * 1024 * 1024 -> 1
+                memSnap.totalMemBytes >= 3_600L * 1024 * 1024 -> (availCores / 2).coerceIn(3, 6)
+                else -> 2
+            },
+        )
         val archiveReadMutex = Mutex()
         val manifestMutex = Mutex()
         val completedCount = AtomicInteger(0)
@@ -3523,6 +3530,7 @@ class ChapterTranslator(
         val GLOSSARY_LLM_ENGINES = setOf(
             TextTranslators.GEMINI,
             TextTranslators.GROQ,
+            TextTranslators.GROK,
             TextTranslators.DEEPSEEK,
             TextTranslators.CUSTOM_OPENAI,
         )
@@ -3533,21 +3541,83 @@ class ChapterTranslator(
         internal fun isLikelySoundEffect(block: TranslationBlock, pageWidth: Int, pageHeight: Int): Boolean {
             if (block.balloonDetected) return false
             if (block.regionType == TranslationBlock.REGION_TYPE_SFX) return true
-            val compactText = block.text.filterNot(Char::isWhitespace)
-            if (compactText.length !in 1..14) return false
-            val stripped = block.text.trim().trimEnd('.', '…', '!', '！', '~', '-', 'ー')
-            val words = stripped.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
-            if (words.size >= 2 || block.text.any { it in "?\"'" }) return false
-            val hasTrailingElongation = stripped.length >= 3 &&
-                (stripped.zipWithNext().any { (a, b) -> a.equals(b, ignoreCase = true) && a.isLetter() } ||
-                    block.text.trimEnd().let { it.endsWith("...") || it.endsWith("…") })
-            if (words.size == 1 && (kotlin.math.abs(block.angle) >= 6f || hasTrailingElongation)) {
-                return true
+            if (eu.kanade.translation.recognizer.SpeechBubbleAnalyzer.isTrueLexicalSfx(block.text)) return true
+            val trimmed = block.text.trim()
+            val singleToken = trimmed.isNotEmpty() && !trimmed.any(Char::isWhitespace)
+            if (kotlin.math.abs(block.angle) >= 8f && singleToken && !trimmed.contains('?')) {
+                val letters = trimmed.filter(Char::isLetter)
+                val hasElongatedVowel = Regex("""(?i)([aeiouy])\1""").containsMatchIn(letters)
+                if (trimmed.endsWith("...") || trimmed.endsWith("…") || hasElongatedVowel) {
+                    return true
+                }
             }
-            if (block.text.any { it in ".," }) return false
-            val glyphWidthRatio = block.symWidth / pageWidth.coerceAtLeast(1)
-            val glyphHeightRatio = block.symHeight / pageHeight.coerceAtLeast(1)
-            return glyphWidthRatio >= 0.045f || glyphHeightRatio >= 0.045f
+            return false
+        }
+
+        internal fun deduplicateSameBalloonBlocks(blocks: List<TranslationBlock>): List<TranslationBlock> {
+            if (blocks.size <= 1) return blocks
+            fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            val sorted = blocks.sortedByDescending { b ->
+                val trLen = b.translation.count(Char::isLetterOrDigit)
+                val srcLen = b.text.count(Char::isLetterOrDigit)
+                trLen * 3 + srcLen
+            }
+            val kept = mutableListOf<TranslationBlock>()
+            for (cand in sorted) {
+                val cSrc = norm(cand.text)
+                val cTr = norm(cand.translation)
+                val cLayout = cand.layoutRegion ?: cand.sourceRegion()
+                val dupIdx = kept.indexOfFirst { ex ->
+                    val eLayout = ex.layoutRegion ?: ex.sourceRegion()
+                    val ovW = (minOf(eLayout.x + eLayout.width, cLayout.x + cLayout.width) - maxOf(eLayout.x, cLayout.x)).coerceAtLeast(0f)
+                    val ovH = (minOf(eLayout.y + eLayout.height, cLayout.y + cLayout.height) - maxOf(eLayout.y, cLayout.y)).coerceAtLeast(0f)
+                    val minArea = minOf(eLayout.width * eLayout.height, cLayout.width * cLayout.height).coerceAtLeast(1f)
+                    val layoutOverlap = (ovW * ovH) / minArea
+                    val cSrcBox = cand.sourceRegion()
+                    val eSrcBox = ex.sourceRegion()
+                    val cSrcArea = (cSrcBox.width * cSrcBox.height).coerceAtLeast(1f)
+                    fun boxContainedRatio(box: eu.kanade.translation.model.TranslationRegion): Float {
+                        val sOvW = (minOf(box.x + box.width, cSrcBox.x + cSrcBox.width) - maxOf(box.x, cSrcBox.x)).coerceAtLeast(0f)
+                        val sOvH = (minOf(box.y + box.height, cSrcBox.y + cSrcBox.height) - maxOf(box.y, cSrcBox.y)).coerceAtLeast(0f)
+                        return (sOvW * sOvH) / cSrcArea
+                    }
+                    val eLineBoxes = ex.sourceRegions.ifEmpty { listOf(eSrcBox) }
+                    val unionSrcContained = boxContainedRatio(eSrcBox)
+                    val lineSrcContained = eLineBoxes.maxOf(::boxContainedRatio)
+                    val sumLineSrcContained = eLineBoxes.sumOf { boxContainedRatio(it).toDouble() }
+                        .toFloat()
+                        .coerceAtMost(1f)
+                    val cAlnum = cand.text.count(Char::isLetterOrDigit)
+                    val eAlnum = ex.text.count(Char::isLetterOrDigit)
+                    val isContainedSliceDup = unionSrcContained >= 0.85f &&
+                        sumLineSrcContained >= 0.65f &&
+                        cAlnum > 0 &&
+                        cAlnum < (eAlnum * 0.65f)
+                    val isShorterContainedFrag = (unionSrcContained >= 0.70f && cAlnum > 0 && cAlnum < (eAlnum * 0.65f)) ||
+                        isContainedSliceDup
+                    val sharedInstance = (cand.balloonInstanceKeys.isNotEmpty() && cand.balloonInstanceKeys.any { it in ex.balloonInstanceKeys }) ||
+                        (cand.balloonCompartmentId != null && cand.balloonCompartmentId == ex.balloonCompartmentId)
+                    if (!sharedInstance && layoutOverlap < 0.50f && !isShorterContainedFrag) return@indexOfFirst false
+                    val eSrc = norm(ex.text)
+                    val eTr = norm(ex.translation)
+                    val sameOrSubSrc = cSrc.isNotEmpty() && (eSrc == cSrc || (cSrc.length >= 4 && eSrc.contains(cSrc)))
+                    val sameOrSubTr = cTr.isNotEmpty() && (eTr == cTr || (cTr.length >= 4 && eTr.contains(cTr)))
+                    sameOrSubSrc || sameOrSubTr || isContainedSliceDup ||
+                        (lineSrcContained >= 0.85f && cAlnum > 0 && cAlnum < (eAlnum * 0.65f))
+                }
+                if (dupIdx >= 0) {
+                    val ex = kept[dupIdx]
+                    val mergedSources = (ex.sourceRegions.ifEmpty { listOf(ex.sourceRegion()) } +
+                        cand.sourceRegions.ifEmpty { listOf(cand.sourceRegion()) }).distinct()
+                    kept[dupIdx] = ex.copy(
+                        sourceRegions = mergedSources,
+                        cleanupRegion = ex.cleanupRegion ?: cand.cleanupRegion,
+                    )
+                } else {
+                    kept += cand
+                }
+            }
+            return kept
         }
 
         internal fun resolveEffectiveParallelPages(

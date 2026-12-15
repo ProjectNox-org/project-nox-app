@@ -267,7 +267,13 @@ fun SmartTranslationBlock(
             val sourceFontSizeCeiling = (sourceSymbolHeightSp * SOURCE_FONT_SIZE_MULTIPLIER)
                 .roundToInt()
                 .coerceIn(ABSOLUTE_MIN_FONT_SIZE_SP, MAX_FONT_SIZE_SP)
-            val fontSizeCeiling = TranslationTextFit.maximumFontSize(sourceFontSizeCeiling, block.balloonDetected)
+            val areaCeilingSp = if (block.balloonDetected && outerWidthPx > 24 && outerHeightPx > 24) {
+                val areaPx = kotlin.math.sqrt((outerWidthPx.toFloat() * outerHeightPx.toFloat() * 0.34f) / cleanText.length.coerceAtLeast(1).toFloat())
+                (areaPx / scalePx).roundToInt().coerceIn(sourceFontSizeCeiling, MAX_FONT_SIZE_SP)
+            } else {
+                sourceFontSizeCeiling
+            }
+            val fontSizeCeiling = TranslationTextFit.maximumFontSize(areaCeilingSp, block.balloonDetected)
 
             val canUseShapedLayout = !block.layoutCustomized &&
                 rotation == 0f &&
@@ -392,11 +398,11 @@ fun SmartTranslationBlock(
                 }
 
                 val safeHorizontalPaddingPx = if (hasRealContour) {
-                    maxOf(outerWidthPx * 0.06f, 6f)
+                    maxOf(outerWidthPx * 0.03f, 3f)
                 } else {
                     maxOf(outerWidthPx * 0.04f, 4f)
                 }
-                val anchorYFraction = if (hasRealContour && region.height > 1f) {
+                val anchorYFraction = if (hasRealContour && !block.balloonDetected && region.height > 1f) {
                     ((block.y + block.height * 0.5f - region.y) / region.height).takeIf { it.isFinite() }?.coerceIn(0.25f, 0.75f)
                 } else {
                     null
@@ -950,7 +956,7 @@ private const val MIN_READABLE_FONT_SIZE_SP = 7
 private const val EMERGENCY_MIN_FONT_SIZE_SP = 5
 private const val SMALL_WHOLE_WORD_FONT_SIZE_SP = 4
 private const val TINY_FONT_SIZE_SP = 3
-private const val SHAPED_WIDTH_SAFETY = 1.06f
+private const val SHAPED_WIDTH_SAFETY = 1.02f
 private const val ART_FONT_SIZE_MULTIPLIER = 1.15f
 private const val SOURCE_FONT_SIZE_MULTIPLIER = 1.45f
 

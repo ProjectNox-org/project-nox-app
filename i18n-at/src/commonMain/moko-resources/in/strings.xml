@@ -39,7 +39,8 @@
     <string name="translator_mlkit">Penerjemah Offline (Di perangkat)</string>
     <string name="translator_google">Google Translate</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_ocr_engine">Pembaca teks</string>
     <string name="ocr_mlkit">Pembacaan teks cepat (Di perangkat)</string>
     <string name="ocr_paddle_english">Pembacaan mendetail (Inggris)</string>
@@ -90,7 +91,8 @@
     <string name="pref_inpainter_aot_summary">Merekonstruksi latar belakang dan ilustrasi di balik teks menggunakan jaringan saraf (NCNN). Penggunaan pertama mengunduh ~11 MB. Jika nonaktif, menggunakan pengisian warna cepat.</string>
     <string name="pref_deepl_api_key">Kunci API DeepL</string>
     <string name="pref_sub_deepl_api_key">Kunci API DeepL (Free atau Pro)</string>
-    <string name="pref_groq_models">Jelajahi model Groq</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Model Groq</string>
     <string name="groq_models_search">Filter menurut nama atau ID</string>
     <string name="groq_models_loading">Memuat model Groq…</string>

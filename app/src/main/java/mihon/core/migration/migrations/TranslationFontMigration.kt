@@ -11,17 +11,20 @@ class TranslationFontMigration : Migration {
 
     override suspend fun invoke(migrationContext: MigrationContext): Boolean = withIOContext {
         val preferenceStore = migrationContext.get<PreferenceStore>() ?: return@withIOContext false
-        migrate(preferenceStore.getInt("translation_font", 0))
+        migrate(preferenceStore.getInt("translation_font", DEFAULT_PTBR_FONT_VALUE))
         true
     }
 
     internal fun migrate(preference: Preference<Int>) {
-        if (preference.get() !in SUPPORTED_VALUES) {
-            preference.set(0)
+        val current = preference.get()
+        if (current == LEGACY_ANIME_ACE_VALUE || current !in SUPPORTED_VALUES) {
+            preference.set(DEFAULT_PTBR_FONT_VALUE)
         }
     }
 
     private companion object {
-        val SUPPORTED_VALUES = setOf(0, 1, 3, 4, 5)
+        const val LEGACY_ANIME_ACE_VALUE = 0
+        const val DEFAULT_PTBR_FONT_VALUE = 3
+        val SUPPORTED_VALUES = setOf(1, 3, 4, 5, 6, 7, 8, 9)
     }
 }

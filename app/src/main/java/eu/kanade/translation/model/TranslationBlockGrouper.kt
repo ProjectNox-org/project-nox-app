@@ -80,6 +80,17 @@ object TranslationBlockGrouper {
         val continuousParagraph = visualSizeCompatible && !diagonallySeparated && openEnded && shouldMergeByProximity(a, b, paragraphGlyphGap)
         val connectorContinuation = visualSizeCompatible && !diagonallySeparated && !strict && endsWithConnector(a, b, orderComparator) && shouldMergeByProximity(a, b, MAX_CONNECTOR_GLYPH_GAP)
 
+        val aBgTop = a.backgroundColor
+        val bBgTop = b.backgroundColor
+        val bothDarkTextBoxes = aBgTop != null && bBgTop != null &&
+            ((aBgTop ushr 16 and 0xFF) * 299 + (aBgTop ushr 8 and 0xFF) * 587 + (aBgTop and 0xFF) * 114) <= 70_000 &&
+            ((bBgTop ushr 16 and 0xFF) * 299 + (bBgTop ushr 8 and 0xFF) * 587 + (bBgTop and 0xFF) * 114) <= 70_000
+        val textVerticalGap = maxOf(b.y - (a.y + a.height), a.y - (b.y + b.height))
+        val lineStepH = maxOf(a.symHeight, b.symHeight).coerceAtLeast(10f)
+        if (bothDarkTextBoxes && textVerticalGap > lineStepH * 2.6f) {
+            return false
+        }
+
         if (a.balloonDetected || b.balloonDetected) {
             if (a.balloonDetected && b.balloonDetected) {
                 if (!colorsAreCompatible(a.backgroundColor, b.backgroundColor)) return false
@@ -89,10 +100,35 @@ object TranslationBlockGrouper {
                     val sharedArea = intersectionArea(firstLayout, secondLayout)
                     val smallerArea = minOf(firstLayout.area(), secondLayout.area()).coerceAtLeast(1f)
                     val sharedRatio = sharedArea / smallerArea
+                    val aBg = a.backgroundColor
+                    val bBg = b.backgroundColor
+                    val bothDarkBoxes = aBg != null && bBg != null &&
+                        ((aBg ushr 16 and 0xFF) * 299 + (aBg ushr 8 and 0xFF) * 587 + (aBg and 0xFF) * 114) <= 70_000 &&
+                        ((bBg ushr 16 and 0xFF) * 299 + (bBg ushr 8 and 0xFF) * 587 + (bBg and 0xFF) * 114) <= 70_000
+                    val aTrim = a.text.trimEnd()
+                    val endsClosedSentence = aTrim.lastOrNull()?.let {
+                        it in charArrayOf('.', '!', '?', '"', '\u201d', '\'')
+                    } == true && !aTrim.endsWith("...") && !aTrim.endsWith("..")
+                    val staggeredBoxes = staggeredLobes || areStaggeredRegions(firstLayout, secondLayout)
+                    val horizontalStepRatio = kotlin.math.abs(firstLayout.x - secondLayout.x) /
+                        minOf(firstLayout.width, secondLayout.width).coerceAtLeast(1f)
+                    val minLayW = minOf(firstLayout.width, secondLayout.width).coerceAtLeast(1f)
+                    val edgeStepRatio = maxOf(
+                        abs(firstLayout.x - secondLayout.x) / minLayW,
+                        abs((firstLayout.x + firstLayout.width) - (secondLayout.x + secondLayout.width)) / minLayW,
+                    )
+                    if (bothDarkBoxes && sharedRatio <= 0.03f && edgeStepRatio >= 0.22f) {
+                        return false
+                    }
+                    if (bothDarkBoxes && endsClosedSentence &&
+                        (sharedRatio < 0.25f || ((staggeredBoxes || horizontalStepRatio >= 0.22f) && sharedRatio < 0.50f))
+                    ) {
+                        return false
+                    }
                     val minSharedRatio = if (diagonallySeparated || staggeredFinishedLobes) DIAGONAL_SHARED_BALLOON_RATIO else MIN_SHARED_BALLOON_RATIO
                     if (sharedRatio >= minSharedRatio) return true
                     val layoutsClearlySeparated = detectedLayoutsClearlySeparated(a, b, firstLayout, secondLayout)
-                    if (sharedRatio <= 0.03f && (staggeredLobes || areStaggeredRegions(firstLayout, secondLayout))) {
+                    if (sharedRatio <= 0.03f && staggeredBoxes) {
                         return false
                     }
                     if (a.translation.isNotBlank() && b.translation.isNotBlank()) {

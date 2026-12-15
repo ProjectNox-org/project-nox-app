@@ -9,6 +9,7 @@ enum class TranslationLlmProvider(
 ) {
     GEMINI("gemini", "gemini-3.8-flash"),
     GROQ("groq", "qwen/qwen3.8-27b"),
+    GROK("grok", "grok-3-mini"),
 }
 
 class TranslationPreferences(
@@ -103,7 +104,7 @@ class TranslationPreferences(
         "translate_language_to",
         defaultTargetLanguageFromLocale(),
     )
-    fun translationFont() = preferenceStore.getInt("translation_font", 0)
+    fun translationFont() = preferenceStore.getInt("translation_font", 3)
 
     // Stable OCR values: 0 = ML Kit, 1 = PaddleOCR, 2 = AUTO_SMART.
     fun dbnetExperimental() = preferenceStore.getBoolean("dbnet_experimental", false)
@@ -174,7 +175,7 @@ class TranslationPreferences(
     )
     fun autoTranslateOnlyWifi() = preferenceStore.getBoolean("auto_translate_only_wifi", false)
     fun autoTranslateOnlyCharging() = preferenceStore.getBoolean("auto_translate_only_charging", false)
-    fun autoTranslateMaxParallelPages() = preferenceStore.getInt("auto_translate_max_parallel_pages", 0)
+    fun autoTranslateMaxParallelPages() = preferenceStore.getInt("auto_translate_max_parallel_pages", 12)
     fun autoTranslateSourceRule(sourceId: Long) = preferenceStore.getInt("auto_translate_source_rule_$sourceId", 0) // 0=GLOBAL, 1=ALWAYS, 2=NEVER
     fun autoTranslateMangaRule(mangaId: Long) = preferenceStore.getInt("auto_translate_manga_rule_$mangaId", 0) // 0=GLOBAL, 1=ALWAYS, 2=NEVER
 
@@ -197,8 +198,18 @@ class TranslationPreferences(
                 providerModel.delete()
             }
         } else if (provider == TranslationLlmProvider.GEMINI) {
-            if (providerApiKey.isSet() && providerApiKey.get().trim().startsWith("gsk_")) {
+            if (providerApiKey.isSet() && (providerApiKey.get().trim().startsWith("gsk_") || providerApiKey.get().trim().startsWith("xai-"))) {
                 providerApiKey.delete()
+            }
+        } else if (provider == TranslationLlmProvider.GROK) {
+            if (providerApiKey.isSet() && (providerApiKey.get().trim().startsWith("AIza") || providerApiKey.get().trim().startsWith("gsk_"))) {
+                providerApiKey.delete()
+            }
+            if (providerModel.isSet() && providerModel.get().trim().let {
+                    it.startsWith("gemini-", ignoreCase = true) || it.startsWith("qwen/", ignoreCase = true)
+                }
+            ) {
+                providerModel.delete()
             }
         }
 
@@ -206,8 +217,9 @@ class TranslationPreferences(
         if (!providerApiKey.isSet() && legacyApiKey.isSet()) {
             val rawKey = legacyApiKey.get().trim()
             val compatibleKey = when (provider) {
-                TranslationLlmProvider.GEMINI -> !rawKey.startsWith("gsk_")
-                TranslationLlmProvider.GROQ -> !rawKey.startsWith("AIza")
+                TranslationLlmProvider.GEMINI -> !rawKey.startsWith("gsk_") && !rawKey.startsWith("xai-")
+                TranslationLlmProvider.GROQ -> !rawKey.startsWith("AIza") && !rawKey.startsWith("xai-")
+                TranslationLlmProvider.GROK -> !rawKey.startsWith("AIza") && !rawKey.startsWith("gsk_")
             }
             if (compatibleKey) {
                 providerApiKey.set(legacyApiKey.get())
@@ -218,8 +230,9 @@ class TranslationPreferences(
         if (!providerModel.isSet() && legacyModel.isSet()) {
             val rawModel = legacyModel.get().trim()
             val compatibleModel = when (provider) {
-                TranslationLlmProvider.GEMINI -> !rawModel.contains("/")
-                TranslationLlmProvider.GROQ -> !rawModel.startsWith("gemini-", ignoreCase = true)
+                TranslationLlmProvider.GEMINI -> !rawModel.contains("/") && !rawModel.startsWith("grok", ignoreCase = true)
+                TranslationLlmProvider.GROQ -> !rawModel.startsWith("gemini-", ignoreCase = true) && !rawModel.startsWith("grok", ignoreCase = true)
+                TranslationLlmProvider.GROK -> rawModel.startsWith("grok", ignoreCase = true)
             }
             if (compatibleModel) {
                 providerModel.set(legacyModel.get())

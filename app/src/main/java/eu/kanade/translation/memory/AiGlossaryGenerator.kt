@@ -94,6 +94,15 @@ object AiGlossaryGenerator {
                     userRequest = userRequest,
                     maxOutputTokens = maxTokens.coerceAtMost(4096),
                 )
+                TranslationLlmProvider.GROK -> requestGroqGlossary(
+                    apiKey = apiKey,
+                    modelName = modelName,
+                    systemInstruction = systemInstruction,
+                    userRequest = userRequest,
+                    maxOutputTokens = maxTokens.coerceAtMost(4096),
+                    endpointUrl = eu.kanade.translation.translator.XAI_GROK_CHAT_COMPLETIONS_URL,
+                    isGrokXai = true,
+                )
             }
 
             val entries = parseAiGlossaryEntries(rawResponse)
@@ -106,7 +115,8 @@ object AiGlossaryGenerator {
             TranslationMemory.replaceEntries(context, entries, merge = true)
             val providerLabel = when (activeProvider) {
                 TranslationLlmProvider.GEMINI -> "Gemini"
-                TranslationLlmProvider.GROQ -> "Groq"
+                TranslationLlmProvider.GROQ -> "Groq Cloud"
+                TranslationLlmProvider.GROK -> "Grok (xAI)"
             }
             AiGlossaryResult.Success(
                 addedCount = entries.size,
@@ -168,6 +178,8 @@ object AiGlossaryGenerator {
         systemInstruction: String,
         userRequest: String,
         maxOutputTokens: Int,
+        endpointUrl: String = GROQ_CHAT_COMPLETIONS_URL,
+        isGrokXai: Boolean = false,
     ): String {
         val trimmedModel = modelName.trim()
         val payload = buildJsonObject {
@@ -187,26 +199,27 @@ object AiGlossaryGenerator {
             }
         }.toString()
 
-        val cleanKey = eu.kanade.translation.translator.sanitizeGroqApiKey(apiKey)
+        val cleanKey = if (isGrokXai) apiKey.trim() else eu.kanade.translation.translator.sanitizeGroqApiKey(apiKey)
         val request = Request.Builder()
-            .url(GROQ_CHAT_COMPLETIONS_URL)
+            .url(endpointUrl)
             .header("Authorization", "Bearer $cleanKey")
             .header("Content-Type", "application/json")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
 
         val response = TranslationNetworkHelper.sharedClient.newCall(request).await()
+        val label = if (isGrokXai) "Grok" else "Groq"
         val rawBody = response.use { res ->
             val text = res.body.string()
             if (!res.isSuccessful) {
-                throw IllegalStateException("Groq HTTP ${res.code}")
+                throw IllegalStateException("$label HTTP ${res.code}")
             }
             text
         }
         val json = JSONObject(rawBody)
         val choices = json.optJSONArray("choices")
             ?: throw IllegalStateException(
-                json.optJSONObject("error")?.optString("message") ?: "Resposta inválida do Groq",
+                json.optJSONObject("error")?.optString("message") ?: "Resposta inválida do $label",
             )
         val rawContent = choices.optJSONObject(0)
             ?.optJSONObject("message")

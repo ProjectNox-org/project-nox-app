@@ -77,6 +77,7 @@ class AndroidSourceManager(
 
     private val sourcesMapFlow = MutableStateFlow(newNativeSourcesMap())
     private val temporaryDebugSources = ConcurrentHashMap<Long, Source>()
+    private val legacyAnimeAliasMap = ConcurrentHashMap<Long, Source>()
 
     private val stubSourcesMap = ConcurrentHashMap<Long, StubSource>()
 
@@ -126,16 +127,28 @@ class AndroidSourceManager(
                 val mutableMap = newNativeSourcesMap()
                 val updatedFastMeta = HashMap<Long, FastSourceMeta>(64)
                 val stubsToRegister = ArrayList<StubSource>(64)
+                val nextLegacyAliases = HashMap<Long, Source>(32)
 
                 mangaExtensions.forEach { extension ->
                     extension.sources.forEach {
                         try {
+                            val isAnime = it is eu.kanade.tachiyomi.animesource.AnimeSource
+                            val existing = mutableMap[it.id]
+                            if (existing != null && (existing is eu.kanade.tachiyomi.animesource.AnimeSource) != isAnime) {
+                                logcat(LogPriority.WARN) {
+                                    "Skipped colliding source ${it.name} (${it.id}) to preserve existing ${existing.name}"
+                                }
+                                return@forEach
+                            }
                             mutableMap[it.id] = it
+                            if (isAnime && it.id < 0L) {
+                                nextLegacyAliases[it.id and Long.MAX_VALUE] = it
+                            }
                             val stub = StubSource.from(it)
                             if (stubSourcesMap[it.id] != stub) {
                                 stubsToRegister.add(stub)
                             }
-                            val bucket = if (it is eu.kanade.tachiyomi.animesource.AnimeSource) "Anime" else "Manga"
+                            val bucket = if (isAnime) "Anime" else "Manga"
                             updatedFastMeta[it.id] = FastSourceMeta(bucket, it.lang, it.name)
                         } catch (e: Throwable) {
                             logcat(LogPriority.ERROR, e) { "Failed to register source ${it.name}" }
@@ -159,9 +172,12 @@ class AndroidSourceManager(
                 if (stubsToRegister.isNotEmpty()) {
                     registerStubSourcesBatch(stubsToRegister)
                 }
-                mutableMap to updatedFastMeta
-            }.collectLatest { (mutableMap, updatedFastMeta) ->
+                mutableMap to (updatedFastMeta to nextLegacyAliases)
+            }.collectLatest { (mutableMap, metaPair) ->
+                val (updatedFastMeta, nextLegacyAliases) = metaPair
                 mutableMap.putAll(temporaryDebugSources)
+                legacyAnimeAliasMap.clear()
+                legacyAnimeAliasMap.putAll(nextLegacyAliases)
                 sourcesMapFlow.value = mutableMap
                 if (extensionManager.isInitialized.value) {
                     _isInitialized.value = true
@@ -206,6 +222,7 @@ class AndroidSourceManager(
             LocalSource.ID, TelegramSource.ID -> "Manga"
             LocalAnimeSource.ID -> "Anime"
             else -> fastMetaCache[sourceKey]?.bucket
+                ?: if (sourceKey < 0L) "Anime" else fastMetaCache[sourceKey or Long.MIN_VALUE]?.bucket
         }
     }
 
@@ -214,7 +231,9 @@ class AndroidSourceManager(
     override fun getFastSourceName(sourceKey: Long): String? = fastMetaCache[sourceKey]?.name
 
     override fun get(sourceKey: Long): Source? {
-        return temporaryDebugSources[sourceKey] ?: sourcesMapFlow.value[sourceKey]
+        return temporaryDebugSources[sourceKey]
+            ?: sourcesMapFlow.value[sourceKey]
+            ?: legacyAnimeAliasMap[sourceKey]
     }
 
     internal fun registerTemporaryDebugSource(source: Source) {
@@ -233,6 +252,7 @@ class AndroidSourceManager(
     override fun getOrStub(sourceKey: Long): Source {
         temporaryDebugSources[sourceKey]?.let { return it }
         sourcesMapFlow.value[sourceKey]?.let { return it }
+        legacyAnimeAliasMap[sourceKey]?.let { return it }
         stubSourcesMap[sourceKey]?.let { return it }
         fastMetaCache[sourceKey]?.let { meta ->
             val quickStub = StubSource(id = sourceKey, lang = meta.lang, name = meta.name)

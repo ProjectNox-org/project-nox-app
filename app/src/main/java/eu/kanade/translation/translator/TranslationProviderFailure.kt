@@ -7,7 +7,8 @@ import java.io.IOException
 enum class TranslationProviderId(val label: String) {
     GEMINI("Gemini"),
     DEEPL("DeepL"),
-    GROQ("Groq"),
+    GROQ("Groq Cloud"),
+    GROK("Grok (xAI)"),
     AZURE_TRANSLATOR("Azure Translator"),
     DEEPSEEK("DeepSeek"),
     LIBRE_TRANSLATE("LibreTranslate"),

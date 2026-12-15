@@ -52,7 +52,7 @@ import kotlin.math.sqrt
 object TranslatedPageRenderer {
 
     data class RenderOptions(
-        val font: TranslationFont = TranslationFont.ANIME_ACE,
+        val font: TranslationFont = TranslationFont.DEFAULT,
         val fontPerBalloonType: Boolean = true,
         val contourFitting: Boolean = true,
         val blendLettering: Boolean = false,
@@ -300,8 +300,15 @@ object TranslatedPageRenderer {
         val baseSymH = block.fontSourceSymHeight() * scaleY
         val symH = if (!block.balloonDetected) baseSymH * 1.15f else baseSymH
         val sourceCeiling = (symH * 1.45f).coerceIn(12f, 96f)
-        val maxFontPx = if (block.balloonDetected) sourceCeiling.coerceAtMost(84f) else min(sourceCeiling, 64f)
-        val minFontPx = if (TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())) {
+        val isSmallPreserve = TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())
+        val areaCeiling = if (block.balloonDetected && !isSmallPreserve) {
+            kotlin.math.sqrt((boxW * boxH * 0.34f) / cleanText.length.coerceAtLeast(1).toFloat())
+                .coerceIn(sourceCeiling, min(boxH * 0.40f, 84f).coerceAtLeast(sourceCeiling))
+        } else {
+            sourceCeiling
+        }
+        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(84f) else min(sourceCeiling, 64f)
+        val minFontPx = if (isSmallPreserve) {
             max(10f, boxH.coerceAtMost(24f) * 0.35f)
         } else {
             9f
@@ -317,7 +324,7 @@ object TranslatedPageRenderer {
 
         val effLeft = if (hasContour) leftFracs else listOf(0.05f, 0.05f, 0.05f)
         val effRight = if (hasContour) rightFracs else listOf(0.95f, 0.95f, 0.95f)
-        val padPx = if (hasContour) max(boxW * 0.06f, 6f) else max(boxW * 0.05f, 5f)
+        val padPx = if (hasContour) max(boxW * 0.03f, 3f) else max(boxW * 0.04f, 4f)
         val anchorY = if (block.balloonDetected && hasContour) {
             null
         } else if (hasContour && region.height > 1f) {
@@ -328,7 +335,7 @@ object TranslatedPageRenderer {
             null
         }
 
-        val noBubbleBg = !block.balloonDetected && block.backgroundColor == null
+        val noBubbleBg = !block.balloonDetected && (block.backgroundColor == null || block.regionType != TranslationBlock.REGION_TYPE_CAPTION)
         val isOutlined = block.outlineColor?.takeIf { usefulOutline(block, it) } != null ||
             noBubbleBg ||
             (!block.aotPatchBase64.isNullOrBlank() && !block.balloonDetected)
@@ -627,10 +634,15 @@ object TranslatedPageRenderer {
         } else {
             0.5f
         }
+        val vertPad = if (plan.useContourSlices) (boxH * 0.05f).coerceIn(2f, 12f) else (boxH * 0.025f).coerceIn(1f, 8f)
+        val hasDescenders = plan.lines.any { line -> line.any { it in "gjpqyç," } }
+        val opticalCapNudge = if (!hasDescenders) (fillPaint.fontMetrics.descent * 0.35f).coerceAtLeast(0f) else 0f
+        val maxStartOffset = (boxH - vertPad - actualInkH).coerceAtLeast(0f)
+        val minStartOffset = vertPad.coerceAtMost(maxStartOffset)
         val startY = targetRect.top + if (plan.useContourSlices) {
-            (visualCenterYFraction * boxH - actualInkH * 0.5f).coerceIn(0f, (boxH - actualInkH).coerceAtLeast(0f))
+            (visualCenterYFraction * boxH - actualInkH * 0.5f + opticalCapNudge).coerceIn(minStartOffset, maxStartOffset)
         } else {
-            ((boxH - actualInkH) * 0.5f).coerceAtLeast(0f)
+            ((boxH - actualInkH) * 0.5f + opticalCapNudge).coerceIn(0f, (boxH - actualInkH).coerceAtLeast(0f))
         }
 
         var minLeft = Float.POSITIVE_INFINITY

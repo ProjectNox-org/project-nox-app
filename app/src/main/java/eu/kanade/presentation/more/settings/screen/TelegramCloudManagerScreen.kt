@@ -94,7 +94,7 @@ class TelegramCloudManagerScreen : Screen() {
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
 
-        var mangas by remember { mutableStateOf(cloudManager.getCloudIndex()) }
+        val mangas by cloudManager.cloudIndexFlow.collectAsState()
         var libraryMangaIds by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
         var searchQuery by remember { mutableStateOf<String?>(null) }
         var isSyncing by remember { mutableStateOf(false) }
@@ -122,7 +122,7 @@ class TelegramCloudManagerScreen : Screen() {
 
         LaunchedEffect(Unit) {
             cloudManager.initializeTdlib()
-            mangas = cloudManager.getCloudIndex()
+            cloudManager.getCloudIndex()
             libraryMangaIds = runCatching {
                 Injekt.get<tachiyomi.domain.manga.interactor.GetLibraryManga>().await()
                     .associate {
@@ -157,7 +157,7 @@ class TelegramCloudManagerScreen : Screen() {
                                 scope.launch {
                                     isSyncing = true
                                     try {
-                                        mangas = cloudManager.syncFromTelegram()
+                                        cloudManager.syncFromTelegram()
                                     } catch (_: Exception) {
                                     } finally {
                                         isSyncing = false
@@ -227,6 +227,23 @@ class TelegramCloudManagerScreen : Screen() {
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                            val visibleIssuesOrActive = localQueue
+                                .filter { it.status == "FAILED" || it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING" }
+                                .takeLast(4)
+                            visibleIssuesOrActive.forEach { qItem ->
+                                val detail = qItem.errorReason.takeIf { it.isNotBlank() } ?: qItem.status
+                                Text(
+                                    text = "• ${qItem.mangaTitle} — ${qItem.chapterName}: $detail",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (qItem.status == "FAILED") {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (pendingOrActive > 0 || isLocalQueueRunning) {
                                     TextButton(onClick = { cloudManager.cancelLocalUploadQueue() }) {
@@ -279,7 +296,7 @@ class TelegramCloudManagerScreen : Screen() {
                                 scope.launch {
                                     isSyncing = true
                                     try {
-                                        mangas = cloudManager.syncFromTelegram()
+                                        cloudManager.syncFromTelegram()
                                     } finally {
                                         isSyncing = false
                                     }
@@ -446,7 +463,7 @@ class TelegramCloudManagerScreen : Screen() {
                                                 } finally {
                                                     downloadingManga = null
                                                     downloadProgress = null
-                                                    mangas = cloudManager.getCloudIndex()
+                                                    cloudManager.getCloudIndex()
                                                 }
                                             }
                                         },
@@ -494,7 +511,7 @@ class TelegramCloudManagerScreen : Screen() {
                                                                         }
                                                                     } finally {
                                                                         downloadingChapterKey = null
-                                                                        mangas = cloudManager.getCloudIndex()
+                                                                        cloudManager.getCloudIndex()
                                                                     }
                                                                 }
                                                             }
@@ -507,7 +524,7 @@ class TelegramCloudManagerScreen : Screen() {
                                                                 scope.launch {
                                                                     snackbarHostState.showSnackbar(context.stringResource(MR.strings.telegram_cloud_deleting_chapter, chapter.name))
                                                                     cloudManager.deleteChapter(manga.title, chapter)
-                                                                    mangas = cloudManager.getCloudIndex()
+                                                                    cloudManager.getCloudIndex()
                                                                     snackbarHostState.showSnackbar(context.stringResource(MR.strings.telegram_cloud_chapter_deleted, chapter.name))
                                                                 }
                                                             },
@@ -548,7 +565,7 @@ class TelegramCloudManagerScreen : Screen() {
                                                                             }
                                                                         } finally {
                                                                             downloadingChapterKey = null
-                                                                            mangas = cloudManager.getCloudIndex()
+                                                                            cloudManager.getCloudIndex()
                                                                         }
                                                                     }
                                                                 },
@@ -590,7 +607,6 @@ class TelegramCloudManagerScreen : Screen() {
                             scope.launch {
                                 snackbarHostState.showSnackbar(context.stringResource(MR.strings.telegram_cloud_deleting_manga, title))
                                 val ok = cloudManager.deleteManga(title)
-                                mangas = cloudManager.getCloudIndex()
                                 if (ok) {
                                     snackbarHostState.showSnackbar(context.stringResource(MR.strings.telegram_cloud_manga_deleted, title))
                                 }

@@ -93,11 +93,11 @@ internal object TranslationRecoveryPolicy {
             return false
         }
 
-        val hasSpeechPunct = block.text.any { it in "?!”\"'…" }
+        val hasSpeechPunct = block.text.any { it in ".?!\"'…!”" }
         val hasLatin = compact.any { it in 'a'..'z' || it in 'A'..'Z' }
         val hasKana = compact.any { it in '\u3040'..'\u30FF' }
         // Mixed Latin + Kana fragments (e.g. "vidv. いAん") are screentone/crowd OCR hallucinations.
-        if (hasLatin && hasKana && !hasSpeechPunct && compact.length <= 24) return false
+        if (hasLatin && hasKana && !block.text.any { it in "?!\"" } && compact.length <= 24) return false
         // Strongly tilted small unpunctuated patches (jersey/crowd/stadium signage) are art noise,
         // even when a light jersey stripe triggered perimeter balloon heuristics.
         if (abs(block.angle) >= 10f && !hasSpeechPunct && words.size <= 3 &&
@@ -106,29 +106,35 @@ internal object TranslationRecoveryPolicy {
             return false
         }
 
-        // Suppress isolated art/screentone OCR noise outside confirmed balloons (page numbers, alnum codes, angled hatching glyphs).
+        // Suppress isolated art/screentone OCR noise outside confirmed balloons (page numbers, alnum codes, angled hatching glyphs),
+        // while preserving readable loose/floating dialogue, shouts, narration, and captions over artwork.
         if (!block.balloonDetected) {
             if (compact.all(Char::isDigit)) return false
             val isSingleToken = !block.text.trim().any(Char::isWhitespace)
             val isReadableNumberUnit = Regex("(?i)^\\d{1,5}(?:st|nd|rd|th|km|kg|cm|mg|ml|mm|px|hp|mp|xp|lv|fps|k|m|x|s)$").matches(compact)
             if (digits >= 2 && letters >= 1 && isSingleToken && !isReadableNumberUnit && mixedGibberishNoiseRegex.matches(compact)) return false
             if (digits > letters && compact.length <= 10) return false
-            if (abs(block.angle) >= 12f && letters <= 4 && !hasSpeechPunct) return false
+            if (abs(block.angle) >= 26f && letters <= 2 && !hasSpeechPunct) return false
             val isUnitWord = words.singleOrNull() in setOf(
                 "km", "kg", "cm", "mm", "mg", "ml", "hr", "lb", "ft", "hp", "mp", "xp", "lv", "am", "pm", "no", "ok", "go",
             )
-            if (digits >= 1 && words.size == 1 && letters <= 2 && !hasSpeechPunct && !isUnitWord && block.backgroundColor == null) return false
+            val hasStrongSpeechPunct = block.text.any { it in "?!\"'" }
+            if (digits >= 1 && words.size == 1 && letters <= 2 && !hasStrongSpeechPunct && !isUnitWord && block.backgroundColor == null) return false
             if (words.size == 1 && compact.length <= 3 && !hasSpeechPunct && digits > 0) return false
         }
 
+        val isSoloFirstPersonEllipsisOrExclaim = letters == 1 &&
+            digits == 0 &&
+            compact.firstOrNull()?.let { it == 'I' || it == 'i' } == true &&
+            compact.none { it.isLetter() && it !in "Ii" } &&
+            (hasSpeechPunct || compact.contains("..."))
         if (isSidewaysLine(block, layout)) return true
         if (effectiveWidthToHeight >= 0.38f) {
             if (block.balloonDetected) {
-                return letters >= 2
+                return letters >= 2 || isSoloFirstPersonEllipsisOrExclaim
             }
             if (block.backgroundColor != null) {
-                val hasSpeechPunct = block.text.any { it in "?!”\"'…" } || block.text.contains("..")
-                return letters >= 4 || words.size >= 2 || (hasSpeechPunct && letters >= 2)
+                return letters >= 3 || words.size >= 2 || (hasSpeechPunct && letters >= 2) || isSoloFirstPersonEllipsisOrExclaim
             }
             return letters >= 2
         }

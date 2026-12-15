@@ -24,7 +24,8 @@
     <string name="translator_mlkit">Tradutor offline (no aparelho)</string>
     <string name="translator_google">Google Translate</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_group_ocr">Leitura de texto</string>
     <string name="pref_ocr_engine">Leitor de texto</string>
     <string name="ocr_mlkit">Leitura rápida no aparelho</string>
@@ -42,7 +43,7 @@
     <string name="translation_editor_translate">Traduzir com IA</string>
     <string name="translation_editor_retranslating">Retraduzindo…</string>
     <string name="translation_editor_error">Não foi possível atualizar este balão.</string>
-    <string name="translation_editor_delete">Excluir balão</string>
+    <string name="translation_editor_delete">Apagar tradução</string>
     <string name="translation_editor_background">Fundo</string>
     <string name="translation_editor_text_color">Texto</string>
     <string name="translation_editor_color_white">Branco</string>
@@ -77,7 +78,8 @@
     <string name="pref_inpainter_aot_summary">Reconstrói o fundo e arte atrás dos textos usando rede neural (NCNN). Primeiro uso baixa ~11 MB. Se desativado, usa preenchimento rápido de cor.</string>
     <string name="pref_deepl_api_key">Chave API DeepL</string>
     <string name="pref_sub_deepl_api_key">Chave DeepL API (Free ou Pro)</string>
-    <string name="pref_groq_models">Explorar modelos Groq</string>
+    <string name="pref_groq_models">Explorar modelos Groq Cloud</string>
+    <string name="pref_grok_models">Explorar modelos Grok (xAI)</string>
     <string name="groq_models_title">Modelos do Groq</string>
     <string name="groq_models_search">Filtrar por nome ou ID</string>
     <string name="groq_models_loading">Buscando modelos do Groq…</string>
@@ -415,7 +417,7 @@
     <string name="glossary_learned_empty">Nenhum termo aprendido armazenado para esta obra.</string>
     <string name="translation_editor_ocr_label">OCR detectado (editável)</string>
     <string name="translation_editor_retranslate_ocr">Retraduzir com este OCR</string>
-    <string name="translation_editor_split_balloon">Dividir balão</string>
+    <string name="translation_editor_split_balloon">Separar balões</string>
     <string name="translation_editor_split_horizontal">Esq / Dir</string>
     <string name="translation_editor_split_vertical">Cima / Baixo</string>
     <string name="translation_editor_audit_ref">OCR original: %1$s

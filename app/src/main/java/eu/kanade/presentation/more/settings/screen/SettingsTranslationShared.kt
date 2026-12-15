@@ -34,6 +34,7 @@ internal fun translationEngineSettings(engine: TextTranslators): List<Translatio
     return when (engine) {
         TextTranslators.GEMINI,
         TextTranslators.GROQ,
+        TextTranslators.GROK,
         -> listOf(
             TranslationEngineSetting.LLM_API_KEY,
             TranslationEngineSetting.LLM_MODEL,
@@ -54,6 +55,7 @@ internal fun translationEngineSettings(engine: TextTranslators): List<Translatio
 internal fun translatorToProviderId(translator: TextTranslators): String? = when (translator) {
     TextTranslators.GEMINI -> ApiProviderMetadata.PROVIDER_TRANS_GEMINI
     TextTranslators.GROQ -> ApiProviderMetadata.PROVIDER_TRANS_GROQ
+    TextTranslators.GROK -> ApiProviderMetadata.PROVIDER_TRANS_GROK
     TextTranslators.DEEPL -> ApiProviderMetadata.PROVIDER_TRANS_DEEPL
     TextTranslators.AZURE_TRANSLATOR -> ApiProviderMetadata.PROVIDER_TRANS_AZURE
     TextTranslators.DEEPSEEK -> ApiProviderMetadata.PROVIDER_TRANS_DEEPSEEK
@@ -122,6 +124,7 @@ internal fun localizedTranslatorLabel(translator: TextTranslators): String {
         TextTranslators.GOOGLE -> stringResource(ATMR.strings.translator_google)
         TextTranslators.GEMINI -> stringResource(ATMR.strings.translator_gemini)
         TextTranslators.GROQ -> stringResource(ATMR.strings.translator_groq)
+        TextTranslators.GROK -> stringResource(ATMR.strings.translator_grok)
         TextTranslators.DEEPL -> stringResource(ATMR.strings.translator_deepl)
         TextTranslators.AZURE_TRANSLATOR -> stringResource(ATMR.strings.translator_azure)
         TextTranslators.DEEPSEEK -> stringResource(ATMR.strings.translator_deepseek)
@@ -163,6 +166,7 @@ internal fun localizedOcrEngineLabel(engine: OcrEngineType): String {
 internal fun localizedLlmModelsActionLabel(provider: TranslationLlmProvider): String {
     return when (provider) {
         TranslationLlmProvider.GROQ -> stringResource(ATMR.strings.pref_groq_models)
+        TranslationLlmProvider.GROK -> stringResource(ATMR.strings.pref_grok_models)
         TranslationLlmProvider.GEMINI -> stringResource(ATMR.strings.pref_gemini_models)
     }
 }

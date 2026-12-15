@@ -41,12 +41,34 @@ internal fun postEditMachineTranslation(
     edited = ptBrDialogueCalques.fold(edited) { acc, (regex, ptBrFn) ->
         regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
     }
+    if (source.contains("awakened", ignoreCase = true)) {
+        edited = Regex("""(?iu)(?<!\p{L})(acordad[oa]s?)(?!\p{L})""").replace(edited) { m ->
+            val target = if (m.value.endsWith("a", ignoreCase = true) || m.value.endsWith("as", ignoreCase = true)) {
+                if (m.value.endsWith("s", ignoreCase = true)) "despertadas" else "despertada"
+            } else {
+                if (m.value.endsWith("s", ignoreCase = true)) "despertados" else "despertado"
+            }
+            preserveLeadingCase(m.value, target)
+        }
+    }
+    if (source.contains("hunter", ignoreCase = true)) {
+        edited = Regex("""(?iu)\b(um|uma|o|os|as|como|ser|de)\s+(hunter)(s?)\b""").replace(edited) { m ->
+            val noun = preserveLeadingCase(m.groupValues[2], "caçador") + if (m.groupValues[3].isNotEmpty()) {
+                if (m.groupValues[2] == m.groupValues[2].uppercase()) "ES" else "es"
+            } else {
+                ""
+            }
+            "${m.groupValues[1]} $noun"
+        }
+    }
     edited = fullwidthPunctReplacements.fold(edited) { acc, (regex, target) ->
         regex.replace(acc, target)
     }
     edited = ellipsisNormRegex.replace(edited, "...")
+    edited = Regex("""\.{3,}\s*\.""").replace(edited, "...")
     edited = questionBangRegex.replace(edited, "?!")
     edited = gluedBracketTagRegex.replace(edited, "$1 [$2")
+    edited = Regex("""(\p{L})(["“])(?=\p{L})""").replace(edited, "$1 $2")
     edited = spacedPunctuationRegex.replace(edited, "$1")
     edited = multiSpaceRegex.replace(edited, " ").trim()
     return edited
@@ -169,8 +191,8 @@ private val fullwidthPunctReplacements = listOf(
     Regex("""」|』""") to "”",
     Regex("""[—–]{2,}""") to " — ",
 )
-private val spacedPunctuationRegex = Regex("""\s+([!?.,;:]|\.{3})""")
+private val spacedPunctuationRegex = Regex("""\s+([!?.,;:~～]|\.{3})""")
 private val gluedBracketTagRegex = Regex("""(\p{L})\[(\p{L})""")
 private val questionBangRegex = Regex("""\?\s*!""")
-private val ellipsisNormRegex = Regex("""…|\.\s+\.\s+\.""")
+private val ellipsisNormRegex = Regex("""…|\.\s+\.\s+\.(?:\s*\.)*|(?:\.\s*){4,}""")
 private val multiSpaceRegex = Regex("""\s{2,}""")

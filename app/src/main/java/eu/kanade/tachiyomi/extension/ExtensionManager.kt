@@ -120,10 +120,11 @@ class ExtensionManager(
 
     fun getExtensionPackage(sourceId: Long): String? {
         sourceIdToPkgCache[sourceId]?.let { return it }
+        val altAnimeId = if (sourceId > 0L) sourceId or Long.MIN_VALUE else sourceId
         return installedExtensionsFlow.value.find { extension ->
             extension.sources.any {
                 try {
-                    it.id == sourceId
+                    it.id == sourceId || (altAnimeId != sourceId && it.id == altAnimeId)
                 } catch (_: Throwable) {
                     false
                 }
@@ -151,11 +152,12 @@ class ExtensionManager(
     }
 
     fun getExtensionPackageAsFlow(sourceId: Long): Flow<String?> {
+        val altAnimeId = if (sourceId > 0L) sourceId or Long.MIN_VALUE else sourceId
         return installedExtensionsFlow.map { extensions ->
             extensions.find { extension ->
                 extension.sources.any {
                     try {
-                        it.id == sourceId
+                        it.id == sourceId || (altAnimeId != sourceId && it.id == altAnimeId)
                     } catch (_: Throwable) {
                         false
                     }
@@ -474,7 +476,7 @@ class ExtensionManager(
         ExtensionOriginStore.clearOrigin(context, pkgName)
         installedExtensionMapFlow.value[pkgName]?.sources?.forEach { src ->
             runCatching {
-                sourceIdToPkgCache.remove(src.id)
+                sourceIdToPkgCache.remove(src.id, pkgName)
                 sourceIconBitmapCache.remove(src.id)
             }
         }
@@ -485,6 +487,7 @@ class ExtensionManager(
     private suspend fun handlePrivateExtensionInstalled(pkgName: String): Boolean {
         return when (val result = ExtensionLoader.loadExtensionFromPkgName(context, pkgName)) {
             is LoadResult.Success -> {
+                invalidateExtensionCaches(result.extension.pkgName, result.extension.sources)
                 installedExtensionMapFlow.update { it + result.extension.withUpdateCheck() }
                 untrustedExtensionMapFlow.update { it - pkgName }
                 updatePendingUpdatesCount()

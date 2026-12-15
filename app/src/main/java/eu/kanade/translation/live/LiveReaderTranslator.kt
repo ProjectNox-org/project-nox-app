@@ -131,6 +131,7 @@ class LiveReaderTranslator(
             sourceLangCode = sourceManager.get(manga.source)?.lang,
         )
         val targetLang = TextTranslatorLanguage.fromPref(preferences.translateToLanguage())
+        if (sourceLang.code.equals(targetLang.code, ignoreCase = true)) return
         val (aheadWindow, behindWindow) = detectPrefetchWindow(context)
         val wholeChapter = whole || (!background && preferences.liveTranslateWholeChapter().get())
 
@@ -267,11 +268,6 @@ class LiveReaderTranslator(
                             results[idx] = cached
                             own[idx] = cached
                             pages[idx].translation = cached
-                            val renderedFile = LiveTranslationCache.renderedPageFile(context, chapterId, idx)
-                            if (renderedFile.isFile && renderedFile.length() > 0L) {
-                                pages[idx].translatedStream = { renderedFile.inputStream() }
-                                pages[idx].renderedTranslationReady = true
-                            }
                         }
                     }
                     if (results.containsKey(initialFocus)) {
@@ -316,11 +312,8 @@ class LiveReaderTranslator(
             if (!wholeChapter) {
                 val minKeep = (clamped - effectiveBehind).coerceAtLeast(0)
                 val maxKeep = (clamped + effectiveAhead).coerceAtMost(pages.lastIndex)
-                val focusNeedsWork = !results.containsKey(clamped) && clamped !in failed
                 activePageJobs.entries.toList().forEach { (idx, pageJob) ->
-                    val outOfWindow = idx !in minKeep..maxKeep
-                    val staleNonFocus = focusNeedsWork && idx != clamped && kotlin.math.abs(clamped - prev) >= 1
-                    if (outOfWindow || staleNonFocus) {
+                    if (idx !in minKeep..maxKeep) {
                         pageJob.cancel()
                     }
                 }
@@ -330,10 +323,10 @@ class LiveReaderTranslator(
                 wake()
             }
             if (!background && !waitSkipped) {
-                _waitingPage.value = if (results.containsKey(clamped) || clamped in failed) {
-                    null
+                if (results.containsKey(clamped)) {
+                    _waitingPage.value = null
                 } else {
-                    clamped + 1
+                    _waitingPage.value = clamped + 1
                 }
             } else if (kotlin.math.abs(newIndex - prev) > aheadWindow + 2) {
                 _waitingPage.value = null
@@ -397,7 +390,7 @@ class LiveReaderTranslator(
 
             val workers = List(workerCount) {
                 launch(liveTranslateBgDispatcher) {
-                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT) }
                     while (!allSettled()) {
                         if (paused.get()) {
                             delay(IDLE_RETRY_MS)
@@ -497,6 +490,7 @@ class LiveReaderTranslator(
                         } catch (e: Throwable) {
                             keepRefineFile?.delete()
                             isFailure = true
+                            isTransientTimeout = true
                             logcat(LogPriority.WARN, e) { "Live translation failed for page ${page.index}" }
                         }
                             }
@@ -697,7 +691,7 @@ class LiveReaderTranslator(
             repeat(MAX_IMAGE_LOAD_ATTEMPTS) { attempt ->
                 when (page.status) {
                     is Page.State.Error -> readerChapter.pageLoader?.retryPage(page)
-                    is Page.State.Queue -> readerChapter.pageLoader?.loadPage(page)
+                    is Page.State.Queue -> readerChapter.pageLoader?.loadQuietly(page)
                     else -> Unit
                 }
                 if (page.status !is Page.State.Ready && page.status !is Page.State.Error) {
@@ -708,8 +702,7 @@ class LiveReaderTranslator(
                 if (page.status is Page.State.Ready) {
                     val streamFn = page.stream
                     val readable = streamFn != null && runCatching {
-                        streamFn().use { input -> input.read() }
-                        true
+                        streamFn().use { input -> input.read() >= 0 }
                     }.getOrDefault(false)
                     if (readable) return true
                     page.status = Page.State.Error(IllegalStateException("Cached page stream unavailable"))
@@ -762,35 +755,20 @@ class LiveReaderTranslator(
             translation: PageTranslation,
             overwriteRendered: Boolean = false,
         ) {
-            val hasBlocksRenderable = translation.blocks.any {
-                normalizeTranslationText(it.translation).isNotEmpty() ||
-                    (it.eraseOnly && !it.aotPatchBase64.isNullOrBlank())
-            }
-            val renderedFile = if (hasBlocksRenderable) {
-                if (page.stream != null) {
-                    rasterizeLivePage(page, translation, overwriteRendered)
-                } else {
-                    LiveTranslationCache.renderedPageFile(context, chapterId, page.index)
-                        .takeIf { it.isFile && it.length() > 0L }
-                }
-            } else {
-                null
-            }
-            if (renderedFile != null) {
-                page.translatedStream = { renderedFile.inputStream() }
-                page.renderedTranslationReady = true
-                page.renderedVersion++
-            } else if (page.stream != null && !hasBlocksRenderable && (page.translatedStream != null || page.renderedTranslationReady)) {
+            if (page.renderedTranslationReady || page.translatedStream != null) {
                 page.translatedStream = null
                 page.renderedTranslationReady = false
                 page.renderedVersion++
-                runCatching { LiveTranslationCache.renderedPageFile(context, chapterId, page.index).delete() }
             }
-            // Defer non-blocking UI image swap until scroll settles so active flings stay jitter-free.
-            if (isScrolling.value && _waitingPage.value == null) {
+            // Instant overlay-first display on Main (zero synchronous WebP rasterization stall);
+            // only yield briefly on background prefetch pages while user is actively flinging.
+            if (page.index != focus.value && isScrolling.value && _waitingPage.value == null) {
                 withTimeoutOrNull(UI_SWAP_DEFER_MS) { isScrolling.first { !it } }
             }
             withContext(Dispatchers.Main) {
+                if (page.index == focus.value || _waitingPage.value == page.index + 1) {
+                    _waitingPage.value = null
+                }
                 page.translation = translation
                 onPageTranslated(page)
             }
@@ -890,22 +868,22 @@ class LiveReaderTranslator(
                 priority = Thread.MIN_PRIORITY
             }
         }.asCoroutineDispatcher()
-        private const val SCROLL_YIELD_MS = 80L
-        private const val UI_SWAP_DEFER_MS = 90L
-        private const val INTERACTIVE_PREFETCH_AHEAD = 2
+        private const val SCROLL_YIELD_MS = 60L
+        private const val UI_SWAP_DEFER_MS = 60L
+        private const val INTERACTIVE_PREFETCH_AHEAD = 3
         private const val INTERACTIVE_PREFETCH_BEHIND = 1
         private const val MAX_IMAGE_LOAD_ATTEMPTS = 3
-        private const val IMAGE_RETRY_BACKOFF_MS = 280L
-        private const val FIRST_PAGE_HEAD_START_MS = 4_000L
+        private const val IMAGE_RETRY_BACKOFF_MS = 220L
+        private const val FIRST_PAGE_HEAD_START_MS = 2_500L
         const val PAGES_DIR = "nox_live_pages"
         const val PC_SERVER_WORKERS = 3
         const val WAIT_FOR_IMAGE_MS = 15_000L
-        const val IDLE_RETRY_MS = 120L
+        const val IDLE_RETRY_MS = 100L
         const val PAGES_AHEAD_DEFAULT = 8
         const val PAGES_BEHIND_DEFAULT = 3
         const val PAGES_AHEAD_LOW_RAM = 4
         const val PAGES_BEHIND_LOW_RAM = 2
-        const val NEIGHBOUR_WAIT_MS = 60L
+        const val NEIGHBOUR_WAIT_MS = 20L
         const val SAVE_DEBOUNCE_MS = 1_500L
         private const val LIVE_WEBP_QUALITY = 86
         const val REFINE_KEEP_BEHIND = 5

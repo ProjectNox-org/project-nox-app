@@ -160,6 +160,7 @@ class SpeechBubbleAnalyzer(
         val ownPxX1 = toBitmapX(block.x + block.width)
         val ownPxY1 = toBitmapY(block.y + block.height)
         val symPxH = (toBitmapY(block.symHeight) - toBitmapY(0f)).coerceAtLeast(10).toFloat()
+        val isLexicalTrueSfx = isTrueLexicalSfx(block.text)
         val hasVerticalColumnSibling = textBounds.any { peer ->
             val pX0 = peer[0]
             val pY0 = peer[1]
@@ -172,21 +173,20 @@ class SpeechBubbleAnalyzer(
             val vGap = maxOf(0, maxOf(ownPxY0, pY0) - minOf(ownPxY1, pY1))
             hOv >= minW * 0.35f && vGap <= symPxH * 2.2f
         }
+        val wordsTrimmed = block.text.trim().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
         val smallNonBalloonLabel = !isConfirmedBalloon &&
             !hasVerticalColumnSibling &&
+            !isLexicalTrueSfx &&
             block.sourceRegions.size <= 1 &&
-            !shortExclamationSfx &&
             abs(block.angle) < 12f &&
-            block.text.trim().length <= 16 &&
-            blockArea < pageArea * 0.0085f &&
-            minOf(block.width, block.height) < 92f &&
-            !block.text.any { it in ".!?。！？" }
+            block.text.trim().length <= 12 &&
+            wordsTrimmed.size <= 1 &&
+            blockArea < pageArea * 0.0055f &&
+            minOf(block.width, block.height) < 64f &&
+            !block.text.any { it in ".!?。！？…" }
         val regionType = when {
+            isLexicalTrueSfx && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
             smallNonBalloonLabel -> TranslationBlock.REGION_TYPE_LABEL
-            !isConfirmedBalloon && (abs(block.angle) >= 6f ||
-                shortExclamationSfx ||
-                (block.height > block.width * 1.45f && kotlin.math.abs(block.angle) in 12f..78f) ||
-                block.symHeight >= pageHeight * 0.032f) -> TranslationBlock.REGION_TYPE_SFX
             isCaptionBox -> TranslationBlock.REGION_TYPE_CAPTION
             (contour2d.jaggedShoutRatio >= 0.028f && shoutTextSignal) ||
                 contour2d.jaggedShoutRatio >= 0.075f -> TranslationBlock.REGION_TYPE_SHOUT
@@ -775,7 +775,7 @@ class SpeechBubbleAnalyzer(
                 val spanFrac = rf - lf
                 if (prevSpanFrac > 0f) totalEdgeJitter += abs(spanFrac - prevSpanFrac)
                 prevSpanFrac = spanFrac
-            } else if (sliceIdx > 0) {
+            } else if (sliceIdx > 0 && sliceIdx < CONTOUR_SLICE_COUNT - 2) {
                 leftFracs[sliceIdx] = leftFracs[sliceIdx - 1]
                 rightFracs[sliceIdx] = rightFracs[sliceIdx - 1]
             }
@@ -831,7 +831,10 @@ class SpeechBubbleAnalyzer(
                 ) {
                     return dominantNearby
                 }
-                val brightInterior = sampleBrightInterior(block, nearby, outer.color)
+                // Only reject very dark solid borders (outerLum <= 42) if interior bright evidence is overwhelming (>= 0.74),
+                // otherwise large white letters inside black narration/impact boxes ("YES.", "SHUT UP!") stay BLACK.
+                val reqBrightRatio = if (outerLum <= 42) 0.74f else MIN_INTERIOR_BRIGHT_RATIO
+                val brightInterior = sampleBrightInterior(block, nearby, outer.color, minRatio = reqBrightRatio)
                 if (brightInterior != null) return brightInterior
             } else if (outerLum < BRIGHT_PANEL_CHECK_THRESHOLD) {
                 // Light-grey/pastel outer panels (e.g. #c9d0dc) around tight white bubbles can catch
@@ -989,12 +992,11 @@ class SpeechBubbleAnalyzer(
             bottom = detectedBottom,
             backgroundColor = backgroundColor,
         )
-        val rounded = aspect in ROUNDED_SAFE_LAYOUT_MIN_ASPECT..ROUNDED_SAFE_LAYOUT_MAX_ASPECT || curvedCorners
-        val horizontalRatio = if (rounded) ROUNDED_SAFE_LAYOUT_INSET_RATIO else BALLOON_HORIZONTAL_INSET_RATIO
-        val verticalRatio = if (rounded) ROUNDED_SAFE_LAYOUT_INSET_RATIO else BALLOON_VERTICAL_INSET_RATIO
+        val horizontalRatio = BALLOON_HORIZONTAL_INSET_RATIO
+        val verticalRatio = BALLOON_VERTICAL_INSET_RATIO
         val safeLayout = detected.inset(
-            horizontalInset = max(block.symWidth * 0.65f, detected.width * horizontalRatio),
-            verticalInset = max(block.symHeight * 0.55f, detected.height * verticalRatio),
+            horizontalInset = max(block.symWidth * 0.45f, detected.width * horizontalRatio),
+            verticalInset = max(block.symHeight * 0.38f, detected.height * verticalRatio),
         )
         val minimumWidth = max(block.symWidth * 2.5f, source.width * MIN_SOURCE_DIMENSION_RATIO)
         val minimumHeight = max(block.symHeight * 2f, source.height * MIN_SOURCE_DIMENSION_RATIO)
@@ -1698,19 +1700,31 @@ class SpeechBubbleAnalyzer(
         // otherwise its pixels remain visible to the contour detector.
         // Adjacent OCR lines can share that collar. Validate them together, and
         // recheck dependencies after rejecting a box which crosses a contour.
-        fun clear(x: Int, y: Int) = candidates.any { x in it[0]..it[2] && y in it[1]..it[3] } ||
-            colorsMatch(pixels[y * bitmap.width + x], color)
-        for (margin in 1..2) {
+        val darkBg = luminance(color) <= 50
+        fun clear(x: Int, y: Int): Boolean {
+            if (candidates.any { x in it[0]..it[2] && y in it[1]..it[3] }) return true
+            val px = pixels[y * bitmap.width + x]
+            return colorsMatch(px, color) || (darkBg && argbAlpha(px) >= MIN_ALPHA && luminance(px) <= 95)
+        }
+        val maxMargin = if (darkBg) 4 else 2
+        for (margin in 1..maxMargin) {
             val left = bounds[0] - margin
             val top = bounds[1] - margin
             val right = bounds[2] + margin
             val bottom = bounds[3] + margin
-            if (left < 0 || top < 0 || right >= bitmap.width || bottom >= bitmap.height) return false
+            if (left < 0 || top < 0 || right >= bitmap.width || bottom >= bitmap.height) {
+                if (darkBg && margin > 2) return true
+                return false
+            }
             val clearAll = (left..right).all { clear(it, top) && clear(it, bottom) } &&
                 (top..bottom).all { clear(left, it) && clear(right, it) }
-            if (!clearAll) return false
+            if (clearAll) {
+                if (darkBg) return true
+            } else if (!darkBg) {
+                return false
+            }
         }
-        return true
+        return !darkBg
     }
     private fun argbAlpha(color: Int) = color ushr 24 and 0xff
     private fun argbRed(color: Int) = color ushr 16 and 0xff
@@ -1746,7 +1760,29 @@ class SpeechBubbleAnalyzer(
     private fun luminance(color:Int)=(argbRed(color)*0.299f+argbGreen(color)*0.587f+argbBlue(color)*0.114f).roundToInt()
     private fun List<Int>.median()=sorted()[size/2]; private fun lerp(start:Int,end:Int,fraction:Float)=(start+(end-start)*fraction).roundToInt()
     private data class ScanResult(val lastMatch:Int,val foundBoundary:Boolean); private data class BackgroundSample(val color:Int,val confidence:Float)
-    private companion object {
+    internal companion object {
+        private val PURE_REPEATED_SFX_REGEX = Regex("""(?i)^[\p{L}]*([\p{L}])\1{2,}[\p{L}!?~～ー….]*$""")
+        private val KANA_OR_HANGUL_SFX_REGEX = Regex("""^[\u3040-\u30FF\uAC00-\uD7AFーっッ!?~～…\s]{1,10}$""")
+        private val EXPLICIT_LATIN_SFX = setOf(
+            "bam", "bang", "boom", "bzz", "bzzz", "clank", "clang", "clap", "crack", "crash",
+            "creak", "crunch", "ding", "drip", "fwoosh", "gasp", "glug", "grr", "grrr", "gulp",
+            "hiss", "huff", "ka-boom", "kaboom", "klang", "knock", "pant", "poof", "pop",
+            "pow", "roar", "rumble", "rustle", "shing", "shhh", "sigh", "slam", "slash",
+            "slurp", "smack", "smash", "snap", "sniff", "snort", "splash", "splat", "squeak",
+            "stab", "stomp", "swish", "swoosh", "tap", "thud", "thump", "tick", "tock",
+            "twang", "wham", "whirr", "whoosh", "zap", "zip", "zoom",
+        )
+
+        fun isTrueLexicalSfx(rawText: String): Boolean {
+            val trimmed = rawText.trim()
+            if (trimmed.isEmpty()) return false
+            if (trimmed.any { it in "?\"'" } || trimmed.endsWith('.')) return false
+            val words = trimmed.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+            if (words.isEmpty() || words.size > 2) return false
+            if (KANA_OR_HANGUL_SFX_REGEX.matches(trimmed)) return true
+            if (words.size == 1 && PURE_REPEATED_SFX_REGEX.matches(words[0])) return true
+            return words.all { it in EXPLICIT_LATIN_SFX }
+        }
         const val LINE_SAMPLE_COUNT=13; const val MIN_COLOR_SAMPLES=8; const val MIN_DOMINANT_SAMPLES=4; const val MIN_ALPHA=180; const val REQUIRED_BOUNDARY_LINES=2; const val MIN_REQUIRED_BOUNDARIES=3
         const val MIN_BACKGROUND_RATIO=0.62f; const val MIN_DETECTION_CONFIDENCE=0.42f; const val MIN_OVERLAY_CONFIDENCE=0.42f
         const val BALLOON_HORIZONTAL_INSET_RATIO=0.08f; const val BALLOON_VERTICAL_INSET_RATIO=0.08f

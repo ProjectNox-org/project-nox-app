@@ -82,6 +82,12 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                     apiKey = apiKey,
                     onDismissRequest = { llmModelPickerTarget = null },
                 )
+                TranslationLlmProvider.GROK -> GroqModelsDialog(
+                    preference = targetPreference,
+                    apiKey = apiKey,
+                    isGrokXai = true,
+                    onDismissRequest = { llmModelPickerTarget = null },
+                )
                 TranslationLlmProvider.GEMINI -> GeminiModelsDialog(
                     preference = targetPreference,
                     apiKey = apiKey,

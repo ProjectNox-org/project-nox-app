@@ -34,38 +34,40 @@ class GroqTranslator(
     val modelName: String,
     val maxOutputToken: Int,
     val temp: Float,
+    val endpointUrl: String = GROQ_CHAT_COMPLETIONS_URL,
+    val providerId: TranslationProviderId = TranslationProviderId.GROQ,
 ) : TextTranslator {
     private val okHttpClient by lazy { TranslationNetworkHelper.sharedClient }
     private val continuity = TranslationContext()
     private val cleanApiKey: String
-        get() = sanitizeGroqApiKey(apiKey)
+        get() = if (providerId == TranslationProviderId.GROK) apiKey.trim() else sanitizeGroqApiKey(apiKey)
 
     override suspend fun translate(
         pages: MutableMap<String, PageTranslation>,
         context: ComicTranslationContext,
     ) {
-        if (cleanApiKey.isBlank()) throw TranslationProviderFailureMapper.missingKey(TranslationProviderId.GROQ)
-        if (modelName.isBlank()) throw TranslationProviderFailureMapper.missingModel(TranslationProviderId.GROQ)
+        if (cleanApiKey.isBlank()) throw TranslationProviderFailureMapper.missingKey(providerId)
+        if (modelName.isBlank()) throw TranslationProviderFailureMapper.missingModel(providerId)
         try {
             translateInternal(pages, context)
         } catch (error: CancellationException) {
             throw error
         } catch (error: TranslationProviderException) {
-            logcat(LogPriority.ERROR, error) { "Groq translation failed: ${error.category}" }
+            logcat(LogPriority.ERROR, error) { "${providerId.label} translation failed: ${error.category}" }
             throw error
         } catch (error: Throwable) {
-            val mapped = TranslationProviderFailureMapper.fromThrowable(TranslationProviderId.GROQ, error)
-            logcat(LogPriority.ERROR, error) { "Groq translation failed: ${mapped.category}" }
+            val mapped = TranslationProviderFailureMapper.fromThrowable(providerId, error)
+            logcat(LogPriority.ERROR, error) { "${providerId.label} translation failed: ${mapped.category}" }
             when (mapped.category) {
                 TranslationFailureCategory.CONNECTION -> throw TranslationProviderException(
-                    TranslationProviderId.GROQ,
+                    providerId,
                     TranslationFailureCategory.CONNECTION,
                     true,
                     buildGroqNetworkDiagnostic(error, cleanApiKey),
                     error,
                 )
                 TranslationFailureCategory.UNKNOWN -> throw TranslationProviderException(
-                    TranslationProviderId.GROQ,
+                    providerId,
                     TranslationFailureCategory.UNKNOWN,
                     false,
                     buildGroqUnknownDiagnostic(error, cleanApiKey),
@@ -151,7 +153,7 @@ class GroqTranslator(
                 responseFormatMode = responseFormatMode,
             )
             val request = Request.Builder()
-                .url(GROQ_CHAT_COMPLETIONS_URL)
+                .url(endpointUrl)
                 .header("Authorization", "Bearer $cleanApiKey")
                 .header("Content-Type", "application/json")
                 .post(jsonObject.toRequestBody(mediaType))
@@ -240,13 +242,13 @@ class GroqTranslator(
         fun checkHttpStatus(httpResponse: GroqHttpResponse) {
             if (httpResponse.statusCode !in 200..299) {
                 val mapped = TranslationProviderFailureMapper.fromHttp(
-                    provider = TranslationProviderId.GROQ,
+                    provider = providerId,
                     statusCode = httpResponse.statusCode,
                     responseBody = httpResponse.body,
                 )
                 if (mapped.category == TranslationFailureCategory.SERVER && httpResponse.statusCode in 400..499) {
                     throw TranslationProviderException(
-                        TranslationProviderId.GROQ,
+                        providerId,
                         TranslationFailureCategory.SERVER,
                         false,
                         buildGroqHttpDiagnostic(httpResponse.statusCode, httpResponse.body, cleanApiKey),
@@ -267,11 +269,12 @@ class GroqTranslator(
                 expectedPageKeys = expectedPageKeys,
                 hasTranslatableBlocks = hasTranslatableBlocks,
                 isFinalAttempt = false,
+                providerId = providerId,
             )
         } catch (firstParseFailure: TranslationProviderException) {
             if (!firstParseFailure.retryable) throw firstParseFailure
             logcat(LogPriority.WARN, firstParseFailure) {
-                "Groq returned empty/unparseable JSON; retrying with explicit JSON-keys format reminder"
+                "${providerId.label} returned empty/unparseable JSON; retrying with explicit JSON-keys format reminder"
             }
             response = executeWithCompatibilityAndRateLimit(
                 initialFormatMode = GroqResponseFormatMode.JSON_OBJECT,
@@ -286,6 +289,7 @@ class GroqTranslator(
                 expectedPageKeys = expectedPageKeys,
                 hasTranslatableBlocks = hasTranslatableBlocks,
                 isFinalAttempt = true,
+                providerId = providerId,
             )
         }
 
@@ -506,15 +510,16 @@ internal fun parseGroqTranslationBody(
     expectedPageKeys: Collection<String>,
     hasTranslatableBlocks: Boolean,
     isFinalAttempt: Boolean,
+    providerId: TranslationProviderId = TranslationProviderId.GROQ,
 ): JSONObject {
     val json = JSONObject(responseBody)
     val choices = json.optJSONArray("choices")
     if (choices == null || choices.length() == 0) {
         val errorMsg = json.optJSONObject("error")?.optString("message")
             ?.takeIf { it.isNotBlank() }
-            ?: "Unknown Groq Error"
+            ?: "Unknown ${providerId.label} Error"
         val mappedFromBody = TranslationProviderFailureMapper.fromHttp(
-            provider = TranslationProviderId.GROQ,
+            provider = providerId,
             statusCode = 400,
             responseBody = responseBody,
         )
@@ -522,7 +527,7 @@ internal fun parseGroqTranslationBody(
             throw mappedFromBody
         }
         throw TranslationProviderException(
-            TranslationProviderId.GROQ,
+            providerId,
             TranslationFailureCategory.SERVER,
             false,
             buildGroqHttpDiagnostic(200, responseBody, apiKey, fallbackMessage = errorMsg),
@@ -533,11 +538,16 @@ internal fun parseGroqTranslationBody(
     val refusal = extractGroqRefusal(choice)
     if (refusal.isNotBlank()) {
         val snippet = refusal.take(120).replace('\n', ' ')
+        val hint = if (providerId == TranslationProviderId.GROQ && !isGroqGptOssModel(modelName)) {
+            " Tente openai/gpt-oss-120b."
+        } else {
+            ""
+        }
         throw TranslationProviderException(
-            TranslationProviderId.GROQ,
+            providerId,
             TranslationFailureCategory.MALFORMED_RESPONSE,
             false,
-            "Groq ($modelName) recusou este trecho ($snippet). Tente outro modelo em Modelo de LLM (ex.: openai/gpt-oss-120b).",
+            "${providerId.label} ($modelName) recusou este trecho ($snippet).$hint",
         )
     }
 
@@ -550,17 +560,22 @@ internal fun parseGroqTranslationBody(
             return JSONObject()
         }
         val retryable = !isFinalAttempt
+        val hint = if (providerId == TranslationProviderId.GROQ && !isGroqGptOssModel(modelName)) {
+            " Tente openai/gpt-oss-120b."
+        } else {
+            ""
+        }
         val message = if (cleanedContent.isBlank() || cleanedContent == "\"\"" || cleanedContent == "{}") {
             if (isFinalAttempt) {
-                "Groq ($modelName) retornou resposta vazia ($rawSnippet, finish_reason=$finishReason). Se este capítulo tiver conteúdo sensível ou recusado pelo modelo, tente outro modelo em Modelo de LLM (ex.: openai/gpt-oss-120b)."
+                "${providerId.label} ($modelName) retornou resposta vazia ($rawSnippet, finish_reason=$finishReason).$hint"
             } else {
-                "Groq retornou resposta vazia ($rawSnippet, finish_reason=$finishReason)."
+                "${providerId.label} retornou resposta vazia ($rawSnippet, finish_reason=$finishReason)."
             }
         } else {
-            "Groq JSON inválido (finish_reason=$finishReason): $rawSnippet"
+            "${providerId.label} JSON inválido (finish_reason=$finishReason): $rawSnippet"
         }
         throw TranslationProviderException(
-            TranslationProviderId.GROQ,
+            providerId,
             TranslationFailureCategory.MALFORMED_RESPONSE,
             retryable,
             message,
@@ -743,6 +758,7 @@ internal fun isGroqDailyQuotaExhausted(responseBody: String): Boolean {
 }
 
 internal const val GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
+internal const val XAI_GROK_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions"
 private const val GROQ_MAX_BLOCKS_PER_CHUNK = 20
 private const val GROQ_MAX_AUTO_RETRY_DELAY_MS = 35_000L
 private const val GROQ_DEFAULT_RATE_LIMIT_WAIT_MS = 3_000L

@@ -43,7 +43,7 @@ enum class TextTranslators(
     MLKIT("MlKit (On Device)"),
     GOOGLE("Google Translate"),
     GEMINI("Gemini AI [API KEY]", TranslationLlmProvider.GEMINI),
-    GROQ("Groq [API KEY]", TranslationLlmProvider.GROQ),
+    GROQ("Groq Cloud [API KEY]", TranslationLlmProvider.GROQ),
     DEEPL("DeepL [API KEY]"),
     AZURE_TRANSLATOR("Azure Translator [F0 / API KEY]"),
     DEEPSEEK("DeepSeek [API KEY]"),
@@ -51,6 +51,7 @@ enum class TextTranslators(
     CUSTOM_OPENAI("Custom OpenAI / Ollama [API]"),
     MYMEMORY("MyMemory [Online Gratuito]"),
     MEGA("Mega Tradutor [Recomendado • Híbrido Gratuito]"),
+    GROK("Grok (xAI) [API KEY]", TranslationLlmProvider.GROK),
     ;
 
     val isLocalOffline: Boolean
@@ -154,6 +155,16 @@ enum class TextTranslators(
             GOOGLE -> GoogleTranslator(fromLang, toLang)
             GEMINI -> GeminiTranslator(fromLang, toLang, apiKey, modelName, maxOutputTokens, temperature)
             GROQ -> GroqTranslator(fromLang, toLang, apiKey, modelName, maxOutputTokens, temperature)
+            GROK -> GroqTranslator(
+                fromLang = fromLang,
+                toLang = toLang,
+                apiKey = apiKey,
+                modelName = modelName,
+                maxOutputToken = maxOutputTokens,
+                temp = temperature,
+                endpointUrl = XAI_GROK_CHAT_COMPLETIONS_URL,
+                providerId = TranslationProviderId.GROK,
+            )
             DEEPL -> DeepLTranslator(fromLang, toLang, pref.deepLApiKey().get())
             AZURE_TRANSLATOR -> AzureTextTranslator(fromLang, toLang, pref)
             DEEPSEEK -> DeepSeekTextTranslator(fromLang, toLang, pref)

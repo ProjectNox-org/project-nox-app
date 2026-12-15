@@ -24,7 +24,8 @@
     <string name="translator_mlkit">Tradutor offline (no aparelho)</string>
     <string name="translator_google">Google Translate</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_group_ocr">Leitura de texto</string>
     <string name="pref_ocr_engine">Leitor de texto</string>
     <string name="ocr_mlkit">Leitura rápida no aparelho</string>
@@ -77,7 +78,8 @@
     <string name="pref_inpainter_aot_summary">Reconstrói o fundo e arte atrás dos textos usando rede neural (NCNN). Primeiro uso baixa ~11 MB. Se desativado, usa preenchimento rápido de cor.</string>
     <string name="pref_deepl_api_key">Chave API DeepL</string>
     <string name="pref_sub_deepl_api_key">Chave DeepL API (Free ou Pro)</string>
-    <string name="pref_groq_models">Explorar modelos Groq</string>
+    <string name="pref_groq_models">Explorar modelos Groq Cloud</string>
+    <string name="pref_grok_models">Explorar modelos Grok (xAI)</string>
     <string name="groq_models_title">Modelos do Groq</string>
     <string name="groq_models_search">Filtrar por nome ou ID</string>
     <string name="groq_models_loading">A carregar modelos do Groq…</string>

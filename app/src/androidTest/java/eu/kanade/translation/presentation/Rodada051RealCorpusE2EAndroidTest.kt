@@ -188,15 +188,26 @@ class Rodada051RealCorpusE2EAndroidTest {
     }
 
     private fun saveSideBySideComposite(
+        context: Context,
         destFile: File,
         label: String,
         originalFile: File,
+        flowAPage: PageTranslation?,
         flowAStream: (() -> java.io.InputStream)?,
         flowBStream: (() -> java.io.InputStream)?,
     ) {
         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
         val orig = BitmapFactory.decodeFile(originalFile.absolutePath, opts) ?: return
         val live = flowAStream?.let { s -> runCatching { s().use { BitmapFactory.decodeStream(it, null, opts) } }.getOrNull() }
+            ?: flowAPage?.takeIf { p -> p.blocks.any { it.translation.isNotBlank() } }?.let { p ->
+                runCatching {
+                    eu.kanade.translation.presentation.TranslatedPageRenderer.renderPage(
+                        context = context,
+                        openSourceStream = { originalFile.inputStream() },
+                        page = p,
+                    )?.bitmap
+                }.getOrNull()
+            }
         val down = flowBStream?.let { s -> runCatching { s().use { BitmapFactory.decodeStream(it, null, opts) } }.getOrNull() }
 
         val panelW = 540
@@ -460,7 +471,7 @@ class Rodada051RealCorpusE2EAndroidTest {
                                 flowAPageSnapshots[pIdx] = pt
                                 flowABlocks += pt.blocks.size
                                 flowAUntrans += countUntranslatedEnglish(pt)
-                                if (pt.blocks.isEmpty() || rp.translatedStream != null) {
+                                if (pt.blocks.isEmpty() || rp.translatedStream != null || pt.blocks.any { it.translation.isNotBlank() }) {
                                     flowARendered++
                                 }
                                 if (rp.translatedStream != null) {
@@ -619,14 +630,18 @@ class Rodada051RealCorpusE2EAndroidTest {
                             idx to cnt
                         }.sortedByDescending { it.second }
 
-                        val chosenForComposite = buildSet {
-                            addAll(scoredIndices.take(2).map { it.first })
-                            if (wIdx == 0 && cIdx == 0) {
-                                if (24 in pageFiles.indices) add(24)
-                                if (27 in pageFiles.indices) add(27)
+                        val chosenForComposite = if (targetPagesArg != null) {
+                            pageFiles.indices.toSet()
+                        } else {
+                            buildSet {
+                                addAll(scoredIndices.take(2).map { it.first })
+                                if (wIdx == 0 && cIdx == 0) {
+                                    if (24 in pageFiles.indices) add(24)
+                                    if (27 in pageFiles.indices) add(27)
+                                }
                             }
                         }
-                        val workCompositeCap = if (wIdx == 0) 4 else 3
+                        val workCompositeCap = if (targetPagesArg != null) chosenForComposite.size.coerceAtLeast(1) else if (wIdx == 0) 4 else 3
 
                         for ((pIdx, pf) in pageFiles.withIndex()) {
                             val bKeys = flowBKeysForPage(pIdx, pf.name)
@@ -658,9 +673,11 @@ class Rodada051RealCorpusE2EAndroidTest {
                                 val streamA: (() -> java.io.InputStream)? = flowAWebpCopies[pIdx]?.let { f -> { f.inputStream() } }
                                 val outPng = File(sideBySideDir, "${slug}_ch${cIdx + 1}_p${realPageNum}.png")
                                 saveSideBySideComposite(
+                                    context = context,
                                     destFile = outPng,
                                     label = "$category c${cIdx + 1} p${realPageNum}",
                                     originalFile = pf,
+                                    flowAPage = flowAPageSnapshots[pIdx],
                                     flowAStream = streamA,
                                     flowBStream = streamB,
                                 )

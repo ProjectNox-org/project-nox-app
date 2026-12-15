@@ -505,13 +505,14 @@ class Downloader(
             download.status = Download.State.DOWNLOADED
 
             val chapterFile = mangaDir.findFile("$chapterDirname.cbz") ?: mangaDir.findFile(chapterDirname)
+            val autoUploadEnabled = telegramPreferences.isWorkAutoSyncEnabled(download.manga.id)
             val deferCloudUntilTranslated = chapterFile != null &&
-                telegramPreferences.enableTelegramCloud.get() &&
+                autoUploadEnabled &&
                 translationManager.willAutoTranslateOnDownload(download.manga)
 
             if (deferCloudUntilTranslated && chapterFile != null) {
                 telegramCloudManager.enqueueDeferredPostTranslationUpload(download.manga, download.chapter, chapterFile)
-            } else if (chapterFile != null && telegramPreferences.enableTelegramCloud.get()) {
+            } else if (chapterFile != null && autoUploadEnabled) {
                 scope.launch {
                     telegramCloudManager.uploadChapter(download.manga, download.chapter, chapterFile)
                 }

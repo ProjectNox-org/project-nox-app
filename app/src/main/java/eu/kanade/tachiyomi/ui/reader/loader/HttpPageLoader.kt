@@ -128,6 +128,19 @@ internal class HttpPageLoader(
         }
     }
 
+    override suspend fun loadQuietly(page: ReaderPage) {
+        withContext(Dispatchers.IO) {
+            val imageUrl = page.imageUrl
+            if (page.status == Page.State.Ready && imageUrl != null && !chapterCache.isImageInCache(imageUrl)) {
+                page.status = Page.State.Queue
+            }
+            if (page.status is Page.State.Error) {
+                page.status = Page.State.Queue
+            }
+            launchLoadOnce(page)
+        }
+    }
+
     /**
      * Retries a page. This method is only called from user interaction on the viewer.
      */

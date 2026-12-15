@@ -39,7 +39,8 @@
     <string name="translator_mlkit">Офлайн-перекладач (на пристрої)</string>
     <string name="translator_google">Google Перекладач</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_ocr_engine">Зчитувач тексту</string>
     <string name="ocr_mlkit">Швидке зчитування тексту (на пристрої)</string>
     <string name="ocr_paddle_english">Детальне зчитування (англійська)</string>
@@ -90,7 +91,8 @@
     <string name="pref_inpainter_aot_summary">Відновлює фон і малюнок за текстом за допомогою нейромережі (NCNN). Перше використання завантажує ~11 МБ. Якщо вимкнено, використовує швидке заповнення кольором.</string>
     <string name="pref_deepl_api_key">API-ключ DeepL</string>
     <string name="pref_sub_deepl_api_key">API-ключ DeepL (Free або Pro)</string>
-    <string name="pref_groq_models">Огляд моделей Groq</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Моделі Groq</string>
     <string name="groq_models_search">Фільтр за назвою або ID</string>
     <string name="groq_models_loading">Завантаження моделей Groq…</string>

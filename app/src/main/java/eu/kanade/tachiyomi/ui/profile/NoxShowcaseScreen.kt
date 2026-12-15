@@ -113,6 +113,17 @@ class NoxShowcaseScreen : Screen() {
         val gamificationEnabled by manager.enabledPref.collectAsState()
         val noxSession by noxSiteManager.session.collectAsState()
 
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            val incognito = runCatching {
+                Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
+            }.getOrDefault(false)
+            Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+                .updateAppNavigationPresence(
+                    eu.kanade.tachiyomi.data.discord.DiscordAppScreen.PROFILE_SHOWCASE,
+                    isIncognito = incognito,
+                )
+        }
+
         var selectedCategory by remember { mutableStateOf<AchievementCategory?>(null) }
         var detailAchievement by remember { mutableStateOf<AchievementDef?>(null) }
         var showMenu by remember { mutableStateOf(false) }

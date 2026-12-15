@@ -173,7 +173,7 @@ class DiscordNsfwAndIdentityTest {
         )
         assertTrue(snapOff.active)
         assertEquals(DiscordCoverMode.REMOTE_COVER, snapOff.coverMode)
-        assertEquals(adultCover, snapOff.largeImageKeyOrUrl)
+        assertEquals(DiscordCoverFraming.framePublicCoverUrlToSquare(adultCover), snapOff.largeImageKeyOrUrl)
     }
 
     @Test
@@ -194,9 +194,9 @@ class DiscordNsfwAndIdentityTest {
             coverUrl = "https://example.org/sl.jpg",
         )
         val sigGw = DiscordRichPresenceManager.buildGatewayActivity(sigSnap)
-        assertEquals("Solo Leveling", sigGw.name)
-        assertEquals("Capítulo 45 · Pág. 7/20", sigGw.details)
-        assertEquals("Project Nox • Mangá", sigGw.state)
+        assertEquals("Project Nox", sigGw.name)
+        assertEquals("Solo Leveling", sigGw.details)
+        assertEquals("Capítulo 45 · Pág. 7/20", sigGw.state)
 
         prefs.presenceStyle().set(DiscordPresenceStyle.COMPACT.name)
         val compactSnap = DiscordRichPresenceManager(prefs).updateMangaPresence(
@@ -207,8 +207,9 @@ class DiscordNsfwAndIdentityTest {
             coverUrl = "https://example.org/sl.jpg",
         )
         val compactGw = DiscordRichPresenceManager.buildGatewayActivity(compactSnap)
-        assertEquals("Solo Leveling", compactGw.name)
-        assertEquals("Project Nox", compactGw.state)
+        assertEquals("Project Nox", compactGw.name)
+        assertEquals("Solo Leveling", compactGw.details)
+        assertEquals("Capítulo 45 · Pág. 7/20", compactGw.state)
 
         prefs.presenceStyle().set(DiscordPresenceStyle.MINIMAL.name)
         val minSnap = DiscordRichPresenceManager(prefs).updateMangaPresence(
@@ -220,8 +221,8 @@ class DiscordNsfwAndIdentityTest {
         )
         val minGw = DiscordRichPresenceManager.buildGatewayActivity(minSnap)
         assertEquals("Project Nox", minGw.name)
-        assertEquals("Project Nox • Mangá", minGw.details)
-        assertEquals("No universo Nox", minGw.state)
+        assertEquals("Lendo no Project Nox", minGw.details)
+        assertEquals("Capítulo 45 · Pág. 7/20", minGw.state)
     }
 
     @Test

@@ -77,7 +77,8 @@
     <string name="pref_discord_show_navigation">アプリの操作状況を表示</string>
     <string name="pref_discord_show_timestamp">経過時間を表示</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="translator_deepl">DeepL API</string>
     <string name="translator_deepseek">DeepSeek API</string>
     <string name="pref_ocr_active_subtitle">%1$s • スコア: %2$s
@@ -240,7 +241,8 @@
     <string name="pref_inpainter_aot_summary">ニューラルネットワーク (NCNN) で文字の背後の背景や絵を再構成します。初回使用時に約 11 MB ダウンロードします。無効時は高速な単色塗りつぶしを使用します。</string>
     <string name="pref_deepl_api_key">DeepL API キー</string>
     <string name="pref_sub_deepl_api_key">DeepL API キー（Free または Pro）</string>
-    <string name="pref_groq_models">Groq モデル一覧</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Groq モデル</string>
     <string name="groq_models_search">名前または ID で絞り込み</string>
     <string name="groq_models_loading">Groq モデルを読み込み中…</string>

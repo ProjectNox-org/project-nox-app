@@ -150,6 +150,24 @@ class MangaScreen(
             it.chapter.url.substringBefore('#').endsWith(".pdf", ignoreCase = true)
         }
         val isAnime = (successState.source is eu.kanade.tachiyomi.animesource.AnimeSource) || successState.isAnime || viewModel.isAnime
+        LaunchedEffect(successState.manga.id, successState.manga.title) {
+            val incognito = runCatching {
+                Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
+            }.getOrDefault(false)
+            val kindLabel = when {
+                isAnime -> "Explorando anime"
+                isNovel -> "Explorando novel"
+                else -> "Explorando mangá"
+            }
+            Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+                .updateCustomNavigationPresence(
+                    actionLabel = kindLabel,
+                    contextLabel = successState.manga.title,
+                    isIncognito = incognito,
+                    smallLabel = successState.source.name,
+                    screen = eu.kanade.tachiyomi.data.discord.DiscordAppScreen.WORK_DETAILS,
+                )
+        }
 
         val uiPreferences = remember { Injekt.get<UiPreferences>() }
         val themeCoverBased by uiPreferences.themeCoverBased.collectAsState()

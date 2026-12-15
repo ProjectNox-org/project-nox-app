@@ -587,6 +587,25 @@ fun MangaScreen(
                             color = androidx.compose.material3.MaterialTheme.colorScheme.tertiary,
                         )
                     }
+                    val previewAutoSync = remember(state.manga.id) {
+                        mutableStateOf(telegramPrefs.isWorkAutoSyncEnabled(state.manga.id))
+                    }
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = previewAutoSync.value,
+                            onCheckedChange = { checked ->
+                                previewAutoSync.value = checked
+                                telegramPrefs.setWorkAutoSync(state.manga.id, checked)
+                            },
+                        )
+                        androidx.compose.material3.Text(
+                            text = "Sincronizar novos capítulos desta obra automaticamente",
+                            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     androidx.compose.material3.Text(
                         text = stringResource(MR.strings.telegram_cloud_local_safety_promise),
                         style = androidx.compose.material3.MaterialTheme.typography.bodySmall,

@@ -192,7 +192,7 @@ class NoxRodada034SpeedAndDefaultsTest {
             assertFalse(prefs.onlineTranslationConsentGranted().get())
             assertFalse(prefs.onlineTranslationConsentPrompted().get())
             assertTrue(prefs.inpainterAot().get())
-            assertEquals(TranslationConcurrencyController.AUTO_PARALLEL_VALUE, prefs.autoTranslateMaxParallelPages().get())
+            assertEquals(12, prefs.autoTranslateMaxParallelPages().get())
             assertEquals(TranslationPreferences.AUTO_TARGET_LANGUAGE, prefs.novelTranslateToLanguage().get())
             // Unattended background downloads stay local on ML Kit until user grants online consent.
             assertEquals(

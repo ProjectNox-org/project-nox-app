@@ -152,6 +152,22 @@ data class BrowseSourceScreen(
         var renameTarget by remember { mutableStateOf<SavedSearch?>(null) }
         val noxManager = remember { Injekt.get<NoxSiteAccountManager>() }
         val isOfficialNox = remember(sourceId) { noxManager.isOfficialProjectNoxSource(sourceId) }
+        LaunchedEffect(sourceId) {
+            val sourceName = runCatching {
+                Injekt.get<tachiyomi.domain.source.service.SourceManager>().get(sourceId)?.name
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Fonte"
+            val incognito = runCatching {
+                Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
+            }.getOrDefault(false)
+            Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+                .updateCustomNavigationPresence(
+                    actionLabel = "Explorando $sourceName",
+                    contextLabel = "Catálogo • Project Nox",
+                    isIncognito = incognito,
+                    smallLabel = sourceName,
+                    screen = eu.kanade.tachiyomi.data.discord.DiscordAppScreen.BROWSE_SOURCE,
+                )
+        }
         val noxSession by noxManager.session.collectAsState()
         val noxAdultEnabled by noxManager.adultCatalogEnabled.collectAsState()
         val noxAdultMode by noxManager.adultCatalogMode.collectAsState()

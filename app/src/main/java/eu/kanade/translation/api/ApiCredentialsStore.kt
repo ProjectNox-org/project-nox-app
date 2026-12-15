@@ -274,6 +274,13 @@ object ApiCredentialsStore {
                         .get()
                         .build()
                 }
+                ApiProviderMetadata.PROVIDER_TRANS_GROK -> {
+                    Request.Builder()
+                        .url("https://api.x.ai/v1/models")
+                        .header("Authorization", "Bearer $key")
+                        .get()
+                        .build()
+                }
                 ApiProviderMetadata.PROVIDER_TRANS_DEEPSEEK -> {
                     Request.Builder()
                         .url("https://api.deepseek.com/models")

@@ -39,7 +39,8 @@
     <string name="translator_mlkit">Trình dịch ngoại tuyến (Trên thiết bị)</string>
     <string name="translator_google">Google Dịch</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_ocr_engine">Trình đọc văn bản</string>
     <string name="ocr_mlkit">Đọc văn bản nhanh (Trên thiết bị)</string>
     <string name="ocr_paddle_english">Đọc chi tiết (Tiếng Anh)</string>
@@ -90,7 +91,8 @@
     <string name="pref_inpainter_aot_summary">Tái tạo nền và nét vẽ phía sau chữ bằng mạng nơ-ron (NCNN). Lần đầu sử dụng tải ~11 MB. Nếu tắt, sẽ dùng tô màu nhanh.</string>
     <string name="pref_deepl_api_key">Khóa API DeepL</string>
     <string name="pref_sub_deepl_api_key">Khóa API DeepL (Free hoặc Pro)</string>
-    <string name="pref_groq_models">Duyệt mô hình Groq</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Mô hình Groq</string>
     <string name="groq_models_search">Lọc theo tên hoặc ID</string>
     <string name="groq_models_loading">Đang tải mô hình Groq…</string>

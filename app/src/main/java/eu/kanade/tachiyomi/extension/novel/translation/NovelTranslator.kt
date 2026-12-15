@@ -839,6 +839,7 @@ object NovelTranslator {
             TextTranslators.MYMEMORY -> translateWithMyMemory(text, sl, tl, defaultClient)
             TextTranslators.GEMINI -> translateWithGemini(text, tl, defaultClient)
             TextTranslators.GROQ -> translateWithGroq(text, tl, defaultClient)
+            TextTranslators.GROK -> translateWithGrok(text, tl, defaultClient)
             TextTranslators.DEEPL -> translateWithDeepL(text, sl, tl, previousContext, defaultClient)
             TextTranslators.AZURE_TRANSLATOR -> translateWithAzure(text, tl, defaultClient)
             TextTranslators.DEEPSEEK -> translateWithDeepSeek(text, tl, defaultClient)
@@ -1214,6 +1215,28 @@ object NovelTranslator {
             tl = tl,
             config = NovelHttpProviderConfig(
                 endpoint = eu.kanade.translation.translator.GROQ_CHAT_COMPLETIONS_URL,
+                apiKey = apiKey,
+                model = modelName,
+            ),
+            httpClient = httpClient,
+        )
+    }
+
+    private suspend fun translateWithGrok(text: String, tl: String, httpClient: OkHttpClient): String {
+        translationPreferences.migrateLegacyLlmSettings(TranslationLlmProvider.GROK)
+        val apiKey = translationPreferences.llmApiKey(TranslationLlmProvider.GROK).get().trim()
+        val modelName = translationPreferences.novelLlmModel(TranslationLlmProvider.GROK).get().trim()
+            .ifBlank { translationPreferences.llmModel(TranslationLlmProvider.GROK).get().trim() }
+        if (apiKey.isBlank() || modelName.isBlank()) {
+            throw NovelTranslationAttemptException(
+                NovelTranslationFailure(NovelTranslationFailureKind.CONFIGURATION, "Missing xAI Grok API key or model"),
+            )
+        }
+        return translateWithGroqEndpoint(
+            text = text,
+            tl = tl,
+            config = NovelHttpProviderConfig(
+                endpoint = eu.kanade.translation.translator.XAI_GROK_CHAT_COMPLETIONS_URL,
                 apiKey = apiKey,
                 model = modelName,
             ),

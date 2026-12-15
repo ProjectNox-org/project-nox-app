@@ -10,8 +10,8 @@ class TranslationFontMigrationTest {
 
     @Test
     fun `supported font values remain unchanged`() {
-        listOf(0, 1, 3, 4, 5).forEach { value ->
-            val preference = InMemoryPreferenceStore().getInt("translation_font", 0)
+        listOf(1, 3, 4, 5, 6, 7, 8, 9).forEach { value ->
+            val preference = InMemoryPreferenceStore().getInt("translation_font", 3)
             preference.set(value)
 
             TranslationFontMigration().migrate(preference)
@@ -22,34 +22,36 @@ class TranslationFontMigrationTest {
     }
 
     @Test
-    fun `legacy comic font value migrates to Anime Ace`() {
-        val preference = InMemoryPreferenceStore().getInt("translation_font", 0)
-        preference.set(2)
-
-        TranslationFontMigration().migrate(preference)
-
-        assertEquals(0, preference.get())
-    }
-
-    @Test
-    fun `unknown font values migrate to Anime Ace`() {
-        listOf(-1, 6, 99).forEach { value ->
-            val preference = InMemoryPreferenceStore().getInt("translation_font", 0)
-            preference.set(value)
+    fun `legacy anime ace and comic font values migrate to Bubble Sans`() {
+        listOf(0, 2).forEach { legacy ->
+            val preference = InMemoryPreferenceStore().getInt("translation_font", 3)
+            preference.set(legacy)
 
             TranslationFontMigration().migrate(preference)
 
-            assertEquals(0, preference.get())
+            assertEquals(3, preference.get())
         }
     }
 
     @Test
-    fun `unset preference remains at Anime Ace default`() {
-        val preference = InMemoryPreferenceStore().getInt("translation_font", 0)
+    fun `unknown font values migrate to Bubble Sans`() {
+        listOf(-1, 99).forEach { value ->
+            val preference = InMemoryPreferenceStore().getInt("translation_font", 3)
+            preference.set(value)
+
+            TranslationFontMigration().migrate(preference)
+
+            assertEquals(3, preference.get())
+        }
+    }
+
+    @Test
+    fun `unset preference remains at Bubble Sans default`() {
+        val preference = InMemoryPreferenceStore().getInt("translation_font", 3)
 
         TranslationFontMigration().migrate(preference)
 
-        assertEquals(0, preference.get())
+        assertEquals(3, preference.get())
         assertFalse(preference.isSet())
     }
 }

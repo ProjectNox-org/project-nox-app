@@ -425,6 +425,7 @@ class PagerPageHolder(
         }
         if (!showTranslations) translationsView?.hide()
         addView(translationsView, MATCH_PARENT, MATCH_PARENT)
+        (pageView as? SubsamplingScaleImageView)?.let(::updateTranslationCoords)
     }
 
     fun refreshTranslationOverlay(forceOverlay: Boolean = false) {
@@ -452,11 +453,13 @@ class PagerPageHolder(
             translationsView?.refreshContent(page.translation)
         }
         (pageView as? SubsamplingScaleImageView)?.let(::updateTranslationCoords)
+        post { (pageView as? SubsamplingScaleImageView)?.let(::updateTranslationCoords) }
         if (showTranslations) translationsView?.show()
     }
 
     // TachiyomiAT
     private fun updateTranslationCoords(vi: SubsamplingScaleImageView) {
+        if (!vi.isReady || vi.scale <= 0f) return
         if (page.translation == null || (page.renderedTranslationReady && showTranslations)) return
         val coords = vi.sourceToViewCoord(0f, 0f, reusableTranslationCoord)
         if (coords != null) {

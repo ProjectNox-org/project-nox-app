@@ -50,7 +50,8 @@
     <string name="translator_mlkit">离线翻译器（设备端）</string>
     <string name="translator_google">Google 翻译</string>
     <string name="translator_gemini">Gemini AI</string>
-    <string name="translator_groq">Groq</string>
+    <string name="translator_groq">Groq Cloud (Llama/Qwen)</string>
+    <string name="translator_grok">Grok (xAI)</string>
     <string name="pref_ocr_engine">文本识别引擎</string>
     <string name="ocr_mlkit">快速文本识别（设备端）</string>
     <string name="ocr_paddle_english">精细识别（英语）</string>
@@ -100,7 +101,8 @@
     <string name="pref_inpainter_aot_summary">使用神经网络 (NCNN) 重建文字背后的背景与画面。首次使用需下载约 11 MB。禁用时使用快速纯色填充。</string>
     <string name="pref_deepl_api_key">DeepL API 密钥</string>
     <string name="pref_sub_deepl_api_key">DeepL API 密钥（Free 或 Pro）</string>
-    <string name="pref_groq_models">浏览 Groq 模型</string>
+    <string name="pref_groq_models">Browse Groq Cloud models</string>
+    <string name="pref_grok_models">Browse Grok (xAI) models</string>
     <string name="groq_models_title">Groq 模型</string>
     <string name="groq_models_search">按名称或 ID 筛选</string>
     <string name="groq_models_loading">正在加载 Groq 模型…</string>

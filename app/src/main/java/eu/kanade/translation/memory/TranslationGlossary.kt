@@ -127,7 +127,7 @@ object TranslationGlossary {
                         val matched = it.value
                         val copyMode = entry.source.trim().equals(entry.target.trim(), ignoreCase = true)
                         val resolvedTarget = if (copyMode) {
-                            preserveSourceCasing(matched, entry.target)
+                            preserveSourceCasing(matched, entry.target, entry.type)
                         } else {
                             entry.target
                         }
@@ -207,7 +207,8 @@ object TranslationGlossary {
         }
         if (restored.contains("oxterm", ignoreCase = true) || restored.contains("yomotsu", ignoreCase = true)) {
             restored = ANY_NOXTERM_TOKEN_REGEX.replace(restored) { match ->
-                val idx = match.groupValues[1].toIntOrNull()
+                val rawDigits = match.groupValues[1].replace('O', '0').replace('o', '0')
+                val idx = rawDigits.toIntOrNull()
                 val direct = idx?.let { prepared.protectedTerms.getOrNull(it)?.target }
                 direct ?: prepared.protectedTerms.singleOrNull()?.target ?: ""
             }.replace(Regex("\\s{2,}"), " ").trim()
@@ -350,12 +351,13 @@ object TranslationGlossary {
     private fun tolerantTokenRegex(token: String): Regex {
         val sep = "[\\s._·\\-]*"
         val exactPattern = token.map { character ->
-            Regex.escape(character.toString())
+            if (character == '0') "[0Oo]" else Regex.escape(character.toString())
         }.joinToString(sep)
         val indexMatch = Regex("""(\d{4})""").find(token)?.groupValues?.getOrNull(1)
         val combined = if (indexMatch != null) {
             val idxNum = indexMatch.toInt()
-            "(?:$exactPattern|n${sep}o${sep}x${sep}t${sep}e${sep}r${sep}m${sep}0*$idxNum(?!\\d)(?:${sep}z${sep}x${sep}q)?|n${sep}o${sep}x${sep}[a-z]{0,8}${sep}0*$idxNum(?!\\d)${sep}z${sep}x${sep}q|y${sep}o?${sep}m${sep}o${sep}t${sep}s${sep}u${sep}t${sep}e${sep}r${sep}m${sep}0*$idxNum(?!\\d)(?:${sep}z${sep}x${sep}q)?)"
+            val idxPattern = if (idxNum == 0) "[0Oo]+" else "[0Oo]*${idxNum.toString().map { if (it == '0') "[0Oo]" else it.toString() }.joinToString("")}"
+            "(?:$exactPattern|n${sep}o${sep}x${sep}t${sep}e${sep}r${sep}m${sep}$idxPattern(?![0-9Oo])(?:${sep}z${sep}x${sep}q)?|n${sep}o${sep}x${sep}[a-z]{0,8}${sep}$idxPattern(?![0-9Oo])${sep}z${sep}x${sep}q|y${sep}o?${sep}m${sep}o${sep}t${sep}s${sep}u${sep}t${sep}e${sep}r${sep}m${sep}$idxPattern(?![0-9Oo])(?:${sep}z${sep}x${sep}q)?)"
         } else {
             exactPattern
         }
@@ -363,7 +365,7 @@ object TranslationGlossary {
     }
 
     private val ANY_NOXTERM_TOKEN_REGEX = Regex(
-        """n[\s._·-]*o[\s._·-]*x[\s._·-]*t[\s._·-]*e[\s._·-]*r[\s._·-]*m[\s._·-]*0*(\d+)(?:[\s._·-]*z[\s._·-]*x[\s._·-]*q)?""",
+        """n[\s._·-]*o[\s._·-]*x[\s._·-]*t[\s._·-]*e[\s._·-]*r[\s._·-]*m[\s._·-]*([0-9Oo]{1,6})(?:[\s._·-]*z[\s._·-]*x[\s._·-]*q)?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -411,11 +413,17 @@ object TranslationGlossary {
         return if (extra.isEmpty()) manual else manual + extra
     }
 
-    private fun preserveSourceCasing(matched: String, canonicalTarget: String): String {
+    private fun preserveSourceCasing(
+        matched: String,
+        canonicalTarget: String,
+        entryType: TranslationMemoryEntryType = TranslationMemoryEntryType.TERM,
+    ): String {
         val letters = matched.filter(Char::isLetter)
+        val isProperEntity = entryType == TranslationMemoryEntryType.NAME || entryType == TranslationMemoryEntryType.TITLE
         return when {
             letters.length >= 2 && letters.all(Char::isUpperCase) -> canonicalTarget.uppercase(Locale.ROOT)
-            letters.length >= 2 && letters.all(Char::isLowerCase) -> canonicalTarget.lowercase(Locale.ROOT)
+            !isProperEntity && letters.length >= 2 && letters.all(Char::isLowerCase) -> canonicalTarget.lowercase(Locale.ROOT)
+            isProperEntity -> canonicalTarget
             matched.equals(canonicalTarget, ignoreCase = true) -> matched
             else -> canonicalTarget
         }

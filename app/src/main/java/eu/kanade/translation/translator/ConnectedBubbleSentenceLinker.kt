@@ -165,8 +165,20 @@ internal object ConnectedBubbleSentenceLinker {
             val translatedFull = joined.translation.trim()
             if (translatedFull.isBlank() || sortedBlocks.size < 2) continue
             val parts = splitTranslatedSentenceAcrossBubbles(translatedFull, sortedBlocks)
+            val anchorStyle = sortedBlocks.firstOrNull()?.fontStyle
+            val anchorType = sortedBlocks.firstOrNull()?.regionType
+            val wantAllCaps = parts.firstOrNull()?.let { first ->
+                val lets = first.filter(Char::isLetter)
+                lets.length >= 3 && lets.all(Char::isUpperCase)
+            } ?: false
             sortedBlocks.forEachIndexed { idx, blk ->
-                blk.translation = parts.getOrElse(idx) { "" }.trim()
+                var part = parts.getOrElse(idx) { "" }.trim()
+                if (wantAllCaps && part.any(Char::isLowerCase)) {
+                    part = part.uppercase()
+                }
+                blk.translation = part
+                if (anchorStyle != null && blk.fontStyle == null) blk.fontStyle = anchorStyle
+                if (anchorType != null && idx > 0) blk.regionType = anchorType
             }
         }
     }

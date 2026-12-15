@@ -113,6 +113,25 @@ object NovelTranslatorEngineCatalog {
             ),
         ),
         NovelTranslatorEngineInfo(
+            engine = TextTranslators.GROK,
+            title = "Grok (xAI — LLM via API Key)",
+            category = "LLM via API Key",
+            isOffline = false,
+            supportsHtmlPreservation = true,
+            supportsGlossary = true,
+            supportsBatchQueue = true,
+            recommendedConcurrency = 2,
+            maxFragmentChars = 4_000,
+            validationStatus = "Endpoint oficial xAI (api.x.ai) dedicado, credenciais isoladas do Groq Cloud e catálogo de modelos Grok",
+            pricingSummary = "API xAI (api.x.ai — créditos ou pagamento por uso)",
+            pros = listOf(
+                "Interpretação natural de diálogos e gírias com modelos Grok (ex.: grok-3-mini).",
+            ),
+            cons = listOf(
+                "Requer chave própria da xAI e conexão com a internet.",
+            ),
+        ),
+        NovelTranslatorEngineInfo(
             engine = TextTranslators.DEEPL,
             title = "DeepL API (Alta Fluência)",
             category = "NMT via API Key",

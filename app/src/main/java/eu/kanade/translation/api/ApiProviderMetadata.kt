@@ -37,6 +37,7 @@ object ApiProviderMetadata {
 
     const val PROVIDER_TRANS_GEMINI = "trans_gemini"
     const val PROVIDER_TRANS_GROQ = "trans_groq"
+    const val PROVIDER_TRANS_GROK = "trans_grok"
     const val PROVIDER_TRANS_DEEPL = "trans_deepl"
     const val PROVIDER_TRANS_AZURE = "trans_azure"
     const val PROVIDER_TRANS_DEEPSEEK = "trans_deepseek"
@@ -174,6 +175,24 @@ object ApiProviderMetadata {
             ),
             troubleshootingTips = listOf(
                 "HTTP 402/429: add a second fallback key or configure Google Translate as fallback.",
+            ),
+        ),
+        ApiProviderGuide(
+            providerId = PROVIDER_TRANS_GROK,
+            title = "Grok (xAI)",
+            kind = ApiProviderKind.TRANSLATOR,
+            portalUrl = "https://console.x.ai",
+            freeTierSummary = "Requires an xAI API key (credits/free promo depending on account).",
+            privacyAndCostNote = "Sends OCR/novel text directly to api.x.ai.",
+            supportsModelSelection = true,
+            defaultEndpoint = "https://api.x.ai/v1/chat/completions",
+            defaultModel = "grok-3-mini",
+            tutorialSteps = listOf(
+                "Create or open your API key in the xAI Console (console.x.ai).",
+                "Paste the xAI key (starts with 'xai-...') and pick a model such as grok-3-mini or grok-3.",
+            ),
+            troubleshootingTips = listOf(
+                "Do not confuse Groq Cloud keys ('gsk_...') with xAI Grok keys ('xai-...').",
             ),
         ),
         ApiProviderGuide(

@@ -190,23 +190,38 @@ class PanelBarrierDetector(
         var strokeRows = 0
         var borderBandDarkRows = 0
         val bothLightBalloons = isLightColor(a.backgroundColor) && isLightColor(b.backgroundColor)
+        val bothDarkBalloons = isMatchingDarkBalloonPair(a.backgroundColor, b.backgroundColor)
         var darkGutterRows = 0
+        var brightBorderRows = 0
         var checkedRows = 0
 
         for (y in y0..y1) {
             var total = 0
             var darkCount = 0
             var midDarkCount = 0
+            var brightBorderCount = 0
             var lumSum = 0L
             for (x in x0..x1 step stepX) {
-                val lum = luminance(bitmap.getPixel(x, y))
+                val pixel = bitmap.getPixel(x, y)
+                val lum = luminance(pixel)
                 total++
                 lumSum += lum
                 if (lum < DARK_FRAME_LUMA) darkCount++
                 if (lum < BUBBLE_OUTLINE_LUMA) midDarkCount++
+                if (bothDarkBalloons && lum >= BRIGHT_BORDER_LUMA &&
+                    !nearColor(pixel, a.backgroundColor!!) && !nearColor(pixel, b.backgroundColor!!)
+                ) {
+                    brightBorderCount++
+                }
             }
             if (total == 0) continue
             checkedRows++
+            if (bothDarkBalloons) {
+                val brightRatio = brightBorderCount.toFloat() / total
+                if (brightRatio >= PANEL_LINE_COVERAGE) return true
+                if (brightRatio >= BUBBLE_WALL_COVERAGE) brightBorderRows++
+                continue
+            }
             val darkRatio = darkCount.toFloat() / total
             val outlineRatio = midDarkCount.toFloat() / total
             val avgLum = lumSum.toFloat() / total
@@ -217,6 +232,11 @@ class PanelBarrierDetector(
             if (bothLightBalloons && avgLum < SCENERY_GUTTER_LUMA) darkGutterRows++
         }
 
+        if (bothDarkBalloons) {
+            if (brightBorderRows >= 2) return true
+            return a.balloonDetected && b.balloonDetected && disjointLayouts(a.layoutRegion, b.layoutRegion) &&
+                hasRayBarrierBetweenCenters(a.sourceRegion(), b.sourceRegion(), a, b)
+        }
         if (strokeRows >= 1 && (a.balloonDetected && b.balloonDetected && disjointLayouts(a.layoutRegion, b.layoutRegion))) {
             return true
         }
@@ -246,23 +266,38 @@ class PanelBarrierDetector(
         var strokeCols = 0
         var borderBandDarkCols = 0
         val bothLightBalloons = isLightColor(a.backgroundColor) && isLightColor(b.backgroundColor)
+        val bothDarkBalloons = isMatchingDarkBalloonPair(a.backgroundColor, b.backgroundColor)
         var darkGutterCols = 0
+        var brightBorderCols = 0
         var checkedCols = 0
 
         for (x in x0..x1) {
             var total = 0
             var darkCount = 0
             var midDarkCount = 0
+            var brightBorderCount = 0
             var lumSum = 0L
             for (y in y0..y1 step stepY) {
-                val lum = luminance(bitmap.getPixel(x, y))
+                val pixel = bitmap.getPixel(x, y)
+                val lum = luminance(pixel)
                 total++
                 lumSum += lum
                 if (lum < DARK_FRAME_LUMA) darkCount++
                 if (lum < BUBBLE_OUTLINE_LUMA) midDarkCount++
+                if (bothDarkBalloons && lum >= BRIGHT_BORDER_LUMA &&
+                    !nearColor(pixel, a.backgroundColor!!) && !nearColor(pixel, b.backgroundColor!!)
+                ) {
+                    brightBorderCount++
+                }
             }
             if (total == 0) continue
             checkedCols++
+            if (bothDarkBalloons) {
+                val brightRatio = brightBorderCount.toFloat() / total
+                if (brightRatio >= PANEL_LINE_COVERAGE) return true
+                if (brightRatio >= BUBBLE_WALL_COVERAGE) brightBorderCols++
+                continue
+            }
             val darkRatio = darkCount.toFloat() / total
             val outlineRatio = midDarkCount.toFloat() / total
             val avgLum = lumSum.toFloat() / total
@@ -273,6 +308,11 @@ class PanelBarrierDetector(
             if (bothLightBalloons && avgLum < SCENERY_GUTTER_LUMA) darkGutterCols++
         }
 
+        if (bothDarkBalloons) {
+            if (brightBorderCols >= 2) return true
+            return a.balloonDetected && b.balloonDetected && disjointLayouts(a.layoutRegion, b.layoutRegion) &&
+                hasRayBarrierBetweenCenters(a.sourceRegion(), b.sourceRegion(), a, b)
+        }
         if (strokeCols >= 1 && (a.balloonDetected && b.balloonDetected && disjointLayouts(a.layoutRegion, b.layoutRegion))) {
             return true
         }
@@ -295,6 +335,7 @@ class PanelBarrierDetector(
 
         val bgA = a.backgroundColor
         val bgB = b.backgroundColor
+        val bothDarkBalloons = isMatchingDarkBalloonPair(bgA, bgB)
         val samples = 24
         var hitRays = 0
         val offsets = floatArrayOf(-0.22f, 0f, 0.22f)
@@ -316,7 +357,11 @@ class PanelBarrierDetector(
                 ) continue
                 val color = bitmap.getPixel(px, py)
                 val lum = luminance(color)
-                if (lum < BUBBLE_OUTLINE_LUMA) {
+                if (bothDarkBalloons) {
+                    if (lum >= BRIGHT_BORDER_LUMA && !nearColor(color, bgA!!) && !nearColor(color, bgB!!)) {
+                        darkBarrierSteps++
+                    }
+                } else if (lum < BUBBLE_OUTLINE_LUMA) {
                     darkBarrierSteps++
                 } else if (bgA != null && bgB != null &&
                     !nearColor(color, bgA) && !nearColor(color, bgB)
@@ -350,6 +395,12 @@ class PanelBarrierDetector(
 
     private fun isLightColor(color: Int?): Boolean = color != null && luminance(color) >= 175
 
+    private fun isMatchingDarkBalloonPair(bgA: Int?, bgB: Int?): Boolean =
+        bgA != null && bgB != null &&
+            luminance(bgA) <= DARK_BALLOON_BG_LUMA &&
+            luminance(bgB) <= DARK_BALLOON_BG_LUMA &&
+            nearColor(bgA, bgB)
+
     private fun toBitmapX(pageX: Float): Int =
         (pageX * scaleX).roundToInt().coerceIn(0, bitmap.width - 1)
 
@@ -361,7 +412,9 @@ class PanelBarrierDetector(
 
     companion object {
         private const val DARK_FRAME_LUMA = 85
+        private const val DARK_BALLOON_BG_LUMA = 70
         private const val BUBBLE_OUTLINE_LUMA = 120
+        private const val BRIGHT_BORDER_LUMA = 135
         private const val SCENERY_GUTTER_LUMA = 148
         private const val PANEL_LINE_COVERAGE = 0.55f
         private const val BUBBLE_WALL_COVERAGE = 0.45f

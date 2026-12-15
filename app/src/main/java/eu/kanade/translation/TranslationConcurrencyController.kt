@@ -83,16 +83,15 @@ internal object TranslationConcurrencyController {
         cpuCores: Int,
         isLowRamDevice: Boolean,
     ): Int {
-        if (isLowRamDevice || totalMemBytes <= 4_300L * 1024L * 1024L || cpuCores <= 4) {
+        if (isLowRamDevice || totalMemBytes <= 4_200L * 1024L * 1024L || cpuCores <= 2) {
             return 3
         }
-        if (totalMemBytes <= 6_500L * 1024L * 1024L || cpuCores <= 6) {
-            return 5
+        val gb = 1024L * 1024L * 1024L
+        return when {
+            totalMemBytes <= 6_500L * 1024L * 1024L -> 5
+            totalMemBytes <= 9 * gb -> 8
+            else -> 10
         }
-        if (totalMemBytes <= 10_500L * 1024L * 1024L) {
-            return 8
-        }
-        return 10
     }
 
     fun captureSnapshot(context: Context): DevicePressureSnapshot {
@@ -155,15 +154,14 @@ internal object TranslationConcurrencyController {
                 snapshot.heapUsedRatio >= 0.88f ||
                 trim >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> 1
             snapshot.availMemBytes < 420L * 1024L * 1024L ||
-                snapshot.heapUsedRatio >= 0.80f ||
+                snapshot.heapUsedRatio >= 0.84f ||
                 trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
                 trim >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> 2
-            snapshot.availMemBytes < 700L * 1024L * 1024L ||
-                snapshot.heapUsedRatio >= 0.72f ||
-                trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> 3
-            snapshot.availMemBytes < 1_050L * 1024L * 1024L ||
-                trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> 5
-            snapshot.availMemBytes < 1_500L * 1024L * 1024L -> 8
+            snapshot.availMemBytes < 650L * 1024L * 1024L ||
+                snapshot.heapUsedRatio >= 0.78f ||
+                trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> 4
+            snapshot.availMemBytes < 850L * 1024L * 1024L ||
+                trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> 6
             else -> MAX_PARALLEL_PAGES
         }
 

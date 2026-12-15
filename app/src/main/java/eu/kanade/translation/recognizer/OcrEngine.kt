@@ -6,6 +6,8 @@ interface OcrEngine {
 
     suspend fun recognize(image: OcrImage): OcrPage
 
+    suspend fun recognizeFast(image: OcrImage): OcrPage = recognize(image)
+
     suspend fun releaseRescueCaches() = Unit
 
     suspend fun release()
