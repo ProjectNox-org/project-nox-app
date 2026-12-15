@@ -43,10 +43,20 @@ internal fun selectWritableNovelCacheDir(
 ): File {
     if (!novelsRootPath.isNullOrBlank()) {
         val external = File(novelsRootPath, cacheDirName)
-        if (!external.isDirectory) {
-            external.mkdirs()
-        }
-        if (external.isDirectory && external.canWrite()) {
+        val probeOk = runCatching {
+            if (!external.isDirectory) {
+                external.mkdirs()
+            }
+            if (!external.isDirectory || !external.canWrite()) return@runCatching false
+            // Android 11+ Scoped Storage FUSE can report canWrite() == true on directories while
+            // rejecting O_CREAT for non-media `.txt` files with EPERM. Probe a nested `.txt` write.
+            val probeFile = File(external, ".write_probe_${java.util.UUID.randomUUID()}.txt")
+            probeFile.writeText("1")
+            val exists = probeFile.isFile
+            probeFile.delete()
+            exists
+        }.getOrDefault(false)
+        if (probeOk) {
             return external
         }
         onExternalFallback?.invoke(
@@ -180,7 +190,7 @@ object NovelDownloadManager {
     fun isChapterDownloading(chapterId: Long): Boolean = _downloadingChapters.value.contains(chapterId)
 
     private fun getMangaDir(mangaId: Long): File = File(baseDir, mangaId.toString()).apply { mkdirs() }
-    private fun getChapterFile(mangaId: Long, chapterId: Long): File = File(getMangaDir(mangaId), "$chapterId.txt")
+    internal fun getChapterFile(mangaId: Long, chapterId: Long): File = File(getMangaDir(mangaId), "$chapterId.txt")
 
     fun readDownloadedChapterRaw(mangaId: Long, chapterId: Long): String? {
         val f = getChapterFile(mangaId, chapterId)

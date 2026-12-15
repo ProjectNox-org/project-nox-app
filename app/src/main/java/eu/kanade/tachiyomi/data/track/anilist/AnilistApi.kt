@@ -135,51 +135,63 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
         }
     }
 
+    private fun mediaSelection(mediaType: ContentType): Pair<String, String> {
+        val isAnime = mediaType == ContentType.ANIME
+        val typeParam = when (mediaType) {
+            ContentType.ANIME -> "type: ANIME"
+            // Novels are manga entries on AniList, so only the format filter excludes them
+            ContentType.NOVEL -> "type: MANGA"
+            else -> "type: MANGA, format_not_in: [NOVEL]"
+        }
+        val countField = if (isAnime) "episodes" else "chapters"
+        val fields = $$"""
+            |id
+            |staff {
+                |edges {
+                    |role
+                    |id
+                    |node {
+                        |name {
+                            |full
+                            |userPreferred
+                            |native
+                        |}
+                    |}
+                |}
+            |}
+            |title {
+                |userPreferred
+                |romaji
+                |english
+                |native
+            |}
+            |synonyms
+            |coverImage {
+                |large
+            |}
+            |format
+            |countryOfOrigin
+            |status
+            |$$countField
+            |description
+            |startDate {
+                |year
+                |month
+                |day
+            |}
+            |averageScore
+        """.trimMargin()
+        return typeParam to fields
+    }
+
     suspend fun search(search: String, mediaType: ContentType = ContentType.MANGA): List<TrackSearch> {
         return withIOContext {
-            val isAnime = mediaType == ContentType.ANIME
-            val typeParam = when (mediaType) {
-                ContentType.ANIME -> "type: ANIME"
-                // Novels are manga entries on AniList, so only the format filter excludes them
-                ContentType.NOVEL -> "type: MANGA"
-                else -> "type: MANGA, format_not_in: [NOVEL]"
-            }
-            val countField = if (isAnime) "episodes" else "chapters"
+            val (typeParam, selectionFields) = mediaSelection(mediaType)
             val query = $$"""
             |query Search($query: String) {
                 |Page (perPage: 50) {
                     |media(search: $query, $$typeParam) {
-                        |id
-                        |staff {
-                            |edges {
-                                |role
-                                |id
-                                |node {
-                                    |name {
-                                        |full
-                                        |userPreferred
-                                        |native
-                                    |}
-                                |}
-                            |}
-                        |}
-                        |title {
-                            |userPreferred
-                        |}
-                        |coverImage {
-                            |large
-                        |}
-                        |format
-                        |countryOfOrigin
-                        |status
-                        |$$countField
-                        |description
-                        |startDate {
-                            |year
-                            |month
-                            |day
-                        |}
-                        |averageScore
+                        |$$selectionFields
                     |}
                 |}
             |}
@@ -196,6 +208,36 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
                     .parseAs<ALSearchResult>()
                     .data.page.media
                     .map { it.toALManga().toTrack() }
+            }
+        }
+    }
+
+    suspend fun searchById(mediaId: Long, mediaType: ContentType = ContentType.MANGA): TrackSearch? {
+        return withIOContext {
+            val (typeParam, selectionFields) = mediaSelection(mediaType)
+            val query = $$"""
+            |query SearchById($id: Int) {
+                |Page (perPage: 1) {
+                    |media(id: $id, $$typeParam) {
+                        |$$selectionFields
+                    |}
+                |}
+            |}
+            |
+            """.trimMargin()
+            val payload = buildJsonObject {
+                put("query", query)
+                putJsonObject("variables") {
+                    put("id", mediaId)
+                }
+            }
+            with(json) {
+                executeGraphQL("SearchById", payload)
+                    .parseAs<ALSearchResult>()
+                    .data.page.media
+                    .firstOrNull()
+                    ?.toALManga()
+                    ?.toTrack()
             }
         }
     }

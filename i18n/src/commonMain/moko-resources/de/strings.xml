@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">Gruppe „%1$s“ zusammengeführt.</string>
     <string name="duplicates_merged_failed">Zusammenführen fehlgeschlagen: %1$s</string>
     <string name="duplicates_removed_success">„%1$s“ aus der Bibliothek entfernt.</string>
+    <string name="tg_cloud_save_dest_for_work">Ziel für dieses Werk speichern</string>
+    <string name="tg_cloud_one_time_send">Nur dieser Upload</string>
+    <string name="tg_cloud_work_dests_title">Ziele pro Werk (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Ziele pro Werk</string>
+    <string name="tg_cloud_work_dests_empty">Noch keine einzelnen Werke verknüpft. Nutzen Sie „An Telegram senden“ im Werkmenü, um ein Thema zuzuweisen.</string>
+    <string name="tg_cloud_forum_need_topic_error">Wählen oder geben Sie vor dem Senden ein Thema an (kein stilles Ausweichen auf Allgemein).</string>
+    <string name="tg_cloud_need_config_error">Konfigurieren Sie Bot-Token und Chat-ID in den Telegram-Cloud-Einstellungen vor dem Senden.</string>
+    <string name="tg_cloud_download_one_first">Laden Sie mindestens ein Kapitel herunter, um es an Telegram zu senden.</string>
 </resources>

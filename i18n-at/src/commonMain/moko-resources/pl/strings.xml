@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">Wyczyść dla tego tytułu</string>
     <string name="glossary_learned_clear_all">Wyczyść całą bibliotekę</string>
     <string name="glossary_learned_empty">Brak automatycznie zapamiętanych terminów dla tego tytułu.</string>
+    <string name="translation_editor_ocr_label">Wykryty OCR (edytowalny)</string>
+    <string name="translation_editor_retranslate_ocr">Przetłumacz ponownie z tym OCR</string>
+    <string name="translation_editor_split_balloon">Podziel dymek</string>
+    <string name="translation_editor_split_horizontal">Lewo / Prawo</string>
+    <string name="translation_editor_split_vertical">Góra / Dół</string>
+    <string name="translation_editor_audit_ref">Oryginalny OCR: %1$s
+Auto: %2$s</string>
 </resources>

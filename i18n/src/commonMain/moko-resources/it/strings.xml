@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">Gruppo \"%1$s\" unito.</string>
     <string name="duplicates_merged_failed">Impossibile unire: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\" rimosso dalla libreria.</string>
+    <string name="tg_cloud_save_dest_for_work">Salva destinazione per quest\'opera</string>
+    <string name="tg_cloud_one_time_send">Solo questo invio</string>
+    <string name="tg_cloud_work_dests_title">Destinazioni per opera (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Destinazioni per opera</string>
+    <string name="tg_cloud_work_dests_empty">Nessuna opera collegata singolarmente. Usa \"Invia su Telegram\" dal menu dell\'opera per associare un argomento.</string>
+    <string name="tg_cloud_forum_need_topic_error">Seleziona o inserisci un argomento prima dell\'invio (nessun invio silenzioso in Generale).</string>
+    <string name="tg_cloud_need_config_error">Configura Bot Token e Chat ID nelle impostazioni Telegram Cloud prima di inviare.</string>
+    <string name="tg_cloud_download_one_first">Scarica almeno un capitolo da inviare su Telegram.</string>
 </resources>

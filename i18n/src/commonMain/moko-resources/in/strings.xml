@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">Grup \"%1$s\" digabungkan.</string>
     <string name="duplicates_merged_failed">Gagal menggabungkan: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\" dihapus dari perpustakaan.</string>
+    <string name="tg_cloud_save_dest_for_work">Simpan tujuan untuk judul ini</string>
+    <string name="tg_cloud_one_time_send">Hanya unggahan ini</string>
+    <string name="tg_cloud_work_dests_title">Tujuan per judul (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Tujuan per judul</string>
+    <string name="tg_cloud_work_dests_empty">Belum ada judul yang ditautkan. Gunakan \"Kirim ke Telegram\" di menu judul untuk mengaitkan topik.</string>
+    <string name="tg_cloud_forum_need_topic_error">Pilih atau masukkan topik untuk judul ini sebelum mengirim (tanpa pengalihan diam ke Umum).</string>
+    <string name="tg_cloud_need_config_error">Atur Bot Token dan Chat ID di pengaturan Telegram Cloud sebelum mengirim.</string>
+    <string name="tg_cloud_download_one_first">Unduh minimal satu bab untuk dikirim ke Telegram.</string>
 </resources>

@@ -54,7 +54,12 @@ class SpeechBubbleAnalyzer(
         val overlayColor = backgroundSample?.takeIf { it.confidence >= MIN_OVERLAY_CONFIDENCE }?.color
         val originalSources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
         val resolvedFallbackLayout = if (detectedLayout == null && overlayColor != null) {
-            constrainToVisibleBoundary(fallbackLayout, block.sourceRegion(), overlayColor, originalSources)
+            val constrained = constrainToVisibleBoundary(fallbackLayout, block.sourceRegion(), overlayColor, originalSources)
+            if (constrained.width >= block.width * 0.85f && constrained.height >= block.height * 0.85f) {
+                constrained
+            } else {
+                fallbackLayout
+            }
         } else {
             fallbackLayout
         }
@@ -260,14 +265,23 @@ class SpeechBubbleAnalyzer(
             allTextBounds = textBounds,
             symHeightPx = symHeightPx,
         )
+        val pinchedPeerClusters = ConnectedBubblePartitioner.filterPinchedPeerClusters(
+            connected = connected,
+            w = w,
+            h = h,
+            left = left,
+            top = top,
+            ownBounds = originalBounds,
+            peerClusters = peerClusters,
+        )
         var segmentedByPinch = false
-        if (peerClusters.isNotEmpty()) {
+        if (pinchedPeerClusters.isNotEmpty()) {
             segmentedByPinch = ConnectedBubblePartitioner.partitionByDistanceWatershed(
                 connected = connected,
                 w = w,
                 h = h,
                 ownBounds = originalBounds,
-                peerClusters = peerClusters,
+                peerClusters = pinchedPeerClusters,
                 left = left,
                 top = top,
             )
@@ -1028,12 +1042,21 @@ class SpeechBubbleAnalyzer(
                     allTextBounds = textBounds,
                     symHeightPx = (source.height * scaleY).coerceAtLeast(12f),
                 )
-                val watershedCut = peerClusters.isNotEmpty() && ConnectedBubblePartitioner.partitionByDistanceWatershed(
+                val pinchedPeerClusters = ConnectedBubblePartitioner.filterPinchedPeerClusters(
+                    connected = visited,
+                    w = width,
+                    h = height,
+                    left = left,
+                    top = top,
+                    ownBounds = originalBounds,
+                    peerClusters = peerClusters,
+                )
+                val watershedCut = pinchedPeerClusters.isNotEmpty() && ConnectedBubblePartitioner.partitionByDistanceWatershed(
                     connected = visited,
                     w = width,
                     h = height,
                     ownBounds = originalBounds,
-                    peerClusters = peerClusters,
+                    peerClusters = pinchedPeerClusters,
                     left = left,
                     top = top,
                 )

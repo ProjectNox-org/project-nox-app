@@ -511,7 +511,7 @@ class Downloader(
 
             if (deferCloudUntilTranslated && chapterFile != null) {
                 telegramCloudManager.enqueueDeferredPostTranslationUpload(download.manga, download.chapter, chapterFile)
-            } else if (chapterFile != null) {
+            } else if (chapterFile != null && telegramPreferences.enableTelegramCloud.get()) {
                 scope.launch {
                     telegramCloudManager.uploadChapter(download.manga, download.chapter, chapterFile)
                 }

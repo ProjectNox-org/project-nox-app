@@ -92,7 +92,7 @@ internal object ConnectedBubbleSentenceLinker {
         context: ComicTranslationContext,
         translateDelegate: suspend (MutableMap<String, PageTranslation>, ComicTranslationContext) -> Unit,
     ) {
-        val linkedGroups = LinkedHashMap<Int, MutableList<Pair<String, TranslationBlock>>>()
+        val linkedGroups = LinkedHashMap<Pair<String, Int>, MutableList<TranslationBlock>>()
         val unlinkedPages = LinkedHashMap<String, PageTranslation>()
 
         for ((pageKey, page) in pages) {
@@ -100,7 +100,7 @@ internal object ConnectedBubbleSentenceLinker {
             for (b in page.blocks) {
                 val gid = b.linkedGroupId
                 if (gid != null) {
-                    linkedGroups.getOrPut(gid) { mutableListOf() }.add(pageKey to b)
+                    linkedGroups.getOrPut(pageKey to gid) { mutableListOf() }.add(b)
                 } else {
                     solo += b
                 }
@@ -115,23 +115,24 @@ internal object ConnectedBubbleSentenceLinker {
             return
         }
 
-        // Build temporary joined blocks (one per linked group) so the translator translates the full sentence
-        val tempJoinedBlocks = LinkedHashMap<Int, TranslationBlock>()
+        // Build temporary joined blocks (one per linked group scoped by pageKey) so the translator translates the full sentence
+        val tempJoinedBlocks = LinkedHashMap<Pair<String, Int>, TranslationBlock>()
         val syntheticMap = LinkedHashMap<String, PageTranslation>(unlinkedPages)
         val joinedPageKey = "__NOX_LINKED_PAIRS__"
         val joinedList = mutableListOf<TranslationBlock>()
-        for ((gid, items) in linkedGroups) {
-            val sortedItems = items.sortedBy { it.second.linkedGroupOrder }.map { it.second }
+        for ((groupKey, items) in linkedGroups) {
+            val (pk, _) = groupKey
+            val sortedItems = items.sortedBy { it.linkedGroupOrder }
             if (sortedItems.size < 2) {
                 // Single leftover -> translate normally
-                val (pk, blk) = items.first()
+                val blk = sortedItems.first()
                 syntheticMap.getOrPut(pk) { PageTranslation(mutableListOf(), pages[pk]?.imgWidth ?: 1000f, pages[pk]?.imgHeight ?: 1000f) }
                     .blocks.add(blk)
                 continue
             }
             val joinedSource = joinSegmentsNaturally(sortedItems.map { it.text.trim() })
             val template = sortedItems.first().copy(text = joinedSource, translation = "")
-            tempJoinedBlocks[gid] = template
+            tempJoinedBlocks[groupKey] = template
             joinedList += template
         }
         if (joinedList.isNotEmpty()) {
@@ -141,9 +142,9 @@ internal object ConnectedBubbleSentenceLinker {
         translateDelegate(syntheticMap, context)
 
         // Distribute translated sentences back across the individual geometric blocks
-        for ((gid, items) in linkedGroups) {
-            val joined = tempJoinedBlocks[gid] ?: continue
-            val sortedBlocks = items.sortedBy { it.second.linkedGroupOrder }.map { it.second }
+        for ((groupKey, items) in linkedGroups) {
+            val joined = tempJoinedBlocks[groupKey] ?: continue
+            val sortedBlocks = items.sortedBy { it.linkedGroupOrder }
             val translatedFull = joined.translation.trim()
             if (translatedFull.isBlank() || sortedBlocks.size < 2) continue
             val parts = splitTranslatedSentenceAcrossBubbles(translatedFull, sortedBlocks)

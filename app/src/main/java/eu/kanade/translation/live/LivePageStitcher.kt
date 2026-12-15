@@ -42,7 +42,7 @@ object LivePageStitcher {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val width = bounds.outWidth
         val height = bounds.outHeight
-        if (width <= 0 || height <= 0 || height > MAX_STITCH_PAGE_HEIGHT || (previous == null && next == null)) {
+        if (width <= 0 || height <= 0 || height < width * 1.85f || height > MAX_STITCH_PAGE_HEIGHT || (previous == null && next == null)) {
             out.writeBytes(bytes)
             return null
         }

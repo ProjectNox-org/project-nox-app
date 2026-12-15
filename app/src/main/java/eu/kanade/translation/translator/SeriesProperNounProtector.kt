@@ -31,6 +31,22 @@ internal object SeriesProperNounProtector {
         "nothing", "everything", "something", "anything", "monday", "tuesday", "wednesday",
         "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april",
         "june", "july", "august", "september", "october", "november", "december", "i'm", "it's",
+        "skill", "skills", "daddy", "dad", "mom", "mommy", "father", "mother", "brother",
+        "sister", "son", "daughter", "prince", "princess", "king", "queen", "emperor",
+        "empress", "duke", "duchess", "knight", "hero", "demon", "saint", "mage", "wizard",
+        "passive", "bonus", "level", "status", "system", "health", "speed", "strength",
+        "magic", "mana", "attack", "defense", "quest", "rank", "class", "title", "dungeon",
+        "guild", "made", "make", "take", "give", "come", "know", "think", "want", "need",
+        "feel", "seem", "only", "just", "even", "still", "also", "very", "much", "more",
+        "most", "some", "many", "such", "first", "second", "third", "last", "next", "new",
+        "old", "big", "small", "long", "little", "high", "low", "young", "true", "false",
+        "real", "free", "full", "sure", "fine", "okay", "left", "back", "down", "over",
+        "into", "from", "with", "about", "through", "under", "again", "away", "once", "ever",
+        "done", "been", "were", "have", "will", "would", "could", "should", "must", "might",
+        "shall", "novel", "comic", "chapter", "episode", "story", "world", "kingdom",
+        "empire", "city", "school", "room", "house", "home", "power", "sword", "blood",
+        "death", "life", "time", "night", "day", "year", "years", "freedom", "wealth",
+        "steadiness", "insight", "swordsmanship", "original",
     )
 
     private val bracketTitlePattern = Regex("""\[([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s'-]{2,28})\]""")

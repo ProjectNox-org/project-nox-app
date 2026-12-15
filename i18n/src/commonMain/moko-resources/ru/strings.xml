@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">Группа «%1$s» объединена.</string>
     <string name="duplicates_merged_failed">Не удалось объединить: %1$s</string>
     <string name="duplicates_removed_success">«%1$s» удалено из библиотеки.</string>
+    <string name="tg_cloud_save_dest_for_work">Сохранить назначение для этого произведения</string>
+    <string name="tg_cloud_one_time_send">Только эта отправка</string>
+    <string name="tg_cloud_work_dests_title">Назначения по произведениям (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Назначения по произведениям</string>
+    <string name="tg_cloud_work_dests_empty">Индивидуальные привязки отсутствуют. Используйте «Отправить в Telegram» в меню произведения.</string>
+    <string name="tg_cloud_forum_need_topic_error">Выберите или укажите тему для этого произведения перед отправкой (без скрытого перехода в Общий чат).</string>
+    <string name="tg_cloud_need_config_error">Настройте Bot Token и Chat ID в параметрах Telegram Cloud перед отправкой.</string>
+    <string name="tg_cloud_download_one_first">Скачайте хотя бы одну главу для отправки в Telegram.</string>
 </resources>

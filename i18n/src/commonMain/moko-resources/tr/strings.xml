@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">\"%1$s\" grubu birleştirildi.</string>
     <string name="duplicates_merged_failed">Birleştirilemedi: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\" kitaplıktan kaldırıldı.</string>
+    <string name="tg_cloud_save_dest_for_work">Bu eser için hedefi kaydet</string>
+    <string name="tg_cloud_one_time_send">Yalnızca bu gönderim</string>
+    <string name="tg_cloud_work_dests_title">Eser başına hedefler (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Eser başına hedefler</string>
+    <string name="tg_cloud_work_dests_empty">Henüz tekil eser bağlantısı yok. Bir konu bağlamak için eser menüsünden \"Telegram\'a Gönder\"i kullanın.</string>
+    <string name="tg_cloud_forum_need_topic_error">Göndermeden önce bu eser için bir konu seçin veya girin (Genel\'e sessiz geri dönüş yok).</string>
+    <string name="tg_cloud_need_config_error">Göndermeden önce Telegram Cloud ayarlarından Bot Token ve Chat ID yapılandırın.</string>
+    <string name="tg_cloud_download_one_first">Telegram\'a göndermek için en az bir bölüm indirin.</string>
 </resources>

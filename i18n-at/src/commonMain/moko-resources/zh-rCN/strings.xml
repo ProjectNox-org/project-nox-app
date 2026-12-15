@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">清除此作品</string>
     <string name="glossary_learned_clear_all">清除整个书库</string>
     <string name="glossary_learned_empty">此作品尚无自动学习的术语。</string>
+    <string name="translation_editor_ocr_label">识别的 OCR（可编辑）</string>
+    <string name="translation_editor_retranslate_ocr">使用此 OCR 重新翻译</string>
+    <string name="translation_editor_split_balloon">拆分气泡</string>
+    <string name="translation_editor_split_horizontal">左 / 右</string>
+    <string name="translation_editor_split_vertical">上 / 下</string>
+    <string name="translation_editor_audit_ref">原始 OCR: %1$s
+自动: %2$s</string>
 </resources>

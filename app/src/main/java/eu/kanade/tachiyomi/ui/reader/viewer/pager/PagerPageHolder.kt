@@ -149,6 +149,14 @@ class PagerPageHolder(
                         setImage()
                         // TachiyomiAT
                         addTranslationsView()
+                        if (page.translation == null && page.lazyTranslationLoader != null && page.translationEditor != null) {
+                            launchIO {
+                                kotlinx.coroutines.delay(120)
+                                if (page.translation == null) {
+                                    page.translation = page.lazyTranslationLoader?.invoke()
+                                }
+                            }
+                        }
                     }
                     is Page.State.Error -> setError(state.error)
                 }
@@ -333,13 +341,56 @@ class PagerPageHolder(
     fun openTranslationBlockEditorAt(viewX: Float, viewY: Float): Boolean {
         if (!showTranslations || page.translationEditor == null) return false
         val pos = manualTranslationPosition(viewX, viewY) ?: return false
-        if (page.translation == null) {
-            page.translation = page.lazyTranslationLoader?.invoke()
+        val existing = page.translation
+        if (existing == null) {
+            val loader = page.lazyTranslationLoader ?: return false
+            scope.launch {
+                val loaded = withIOContext { loader() } ?: return@launch
+                page.translation = loaded
+                val usePreRendered = page.renderedTranslationReady && page.translatedStream != null
+                if (translationsView == null) {
+                    addTranslationsView(force = true, renderOverlay = !usePreRendered)
+                }
+                val (sx, sy) = scaledEditorCoords(pos, loaded)
+                translationsView?.openBlockEditorAt(sx, sy)
+            }
+            return false
         }
-        if (translationsView == null && page.translation != null) {
-            addTranslationsView(force = true)
+        val usePreRendered = page.renderedTranslationReady && page.translatedStream != null
+        if (translationsView == null) {
+            addTranslationsView(force = true, renderOverlay = !usePreRendered)
+        } else {
+            translationsView?.renderOverlay = !usePreRendered
         }
-        return translationsView?.openBlockEditorAt(pos.x, pos.y) == true
+        val (sx, sy) = scaledEditorCoords(pos, existing)
+        return translationsView?.openBlockEditorAt(sx, sy) == true
+    }
+
+    private fun scaledEditorCoords(
+        pos: eu.kanade.translation.model.ManualTranslationPosition,
+        tr: eu.kanade.translation.model.PageTranslation,
+    ): Pair<Float, Float> {
+        val sx = if (pos.pageWidth > 0f && tr.imgWidth > 0f) pos.x * (tr.imgWidth / pos.pageWidth) else pos.x
+        val sy = if (pos.pageHeight > 0f && tr.imgHeight > 0f) pos.y * (tr.imgHeight / pos.pageHeight) else pos.y
+        return sx to sy
+    }
+
+    private fun triggerEditedWebpRefresh() {
+        val rerender = page.translationEditor?.rerenderPage ?: return
+        val tr = page.translation ?: return
+        val streamFn = page.stream ?: return
+        if (!page.renderedTranslationReady) return
+        scope.launch {
+            val updatedStream = withIOContext { rerender(page.index, tr, streamFn) }
+            if (updatedStream != null) {
+                page.translatedStream = updatedStream
+                page.renderedTranslationReady = true
+                page.renderedVersion++
+                removeView(translationsView)
+                translationsView = null
+                setImage()
+            }
+        }
     }
 
     fun isTouchOnTranslationBlock(viewX: Float, viewY: Float): Boolean {
@@ -355,7 +406,10 @@ class PagerPageHolder(
     }
 
     // TachiyomiAT
-    private fun addTranslationsView(force: Boolean = false) {
+    private fun addTranslationsView(
+        force: Boolean = false,
+        renderOverlay: Boolean = !(page.renderedTranslationReady && page.translatedStream != null),
+    ) {
         if (page.translation == null) return
         if (!force && showTranslations && page.translatedStream != null) {
             removeView(translationsView)
@@ -368,29 +422,36 @@ class PagerPageHolder(
             translation = page.translation!!,
             font = font,
             editor = page.translationEditor,
-        )
+        ).apply {
+            this.renderOverlay = renderOverlay
+            this.onPageBlocksMutated = { triggerEditedWebpRefresh() }
+        }
         if (!showTranslations) translationsView?.hide()
         addView(translationsView, MATCH_PARENT, MATCH_PARENT)
     }
 
     fun refreshTranslationOverlay(forceOverlay: Boolean = false) {
-        if (!forceOverlay && page.renderedTranslationReady && page.translatedStream != null) {
+        if (page.renderedTranslationReady && page.translatedStream != null) {
             removeView(translationsView)
             translationsView = null
             scope.launch { setImage() }
             return
         }
-        if (page.renderedTranslationReady) {
-            page.translatedStream = null
-            page.renderedTranslationReady = false
-            scope.launch { setImage() }
+        if (page.translation == null && page.lazyTranslationLoader != null) {
+            scope.launch {
+                page.translation = withIOContext { page.lazyTranslationLoader?.invoke() }
+                applyPagerOverlayRefresh()
+            }
+            return
         }
-        if (page.translation == null) {
-            page.translation = page.lazyTranslationLoader?.invoke()
-        }
+        applyPagerOverlayRefresh()
+    }
+
+    private fun applyPagerOverlayRefresh() {
         if (translationsView == null) {
-            addTranslationsView(force = true)
+            addTranslationsView(force = true, renderOverlay = true)
         } else {
+            translationsView?.renderOverlay = true
             translationsView?.refreshContent(page.translation)
         }
         (pageView as? SubsamplingScaleImageView)?.let(::updateTranslationCoords)

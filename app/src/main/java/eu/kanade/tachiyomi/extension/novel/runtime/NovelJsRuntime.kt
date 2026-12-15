@@ -316,7 +316,7 @@ class NovelJsRuntime(
             }
         }.getOrNull()
 
-        private val bootstrapScript = listOf(
+        internal val bootstrapScript = listOf(
             NovelJsPromiseShim.script,
             """
                 (function(global) {
@@ -326,13 +326,34 @@ class NovelJsRuntime(
                     __moduleFactories[name] = factory;
                   };
                   global.require = function(name) {
-                    if (__modules[name]) return __modules[name].exports;
-                    var factory = __moduleFactories[name];
-                    if (!factory) throw new Error("Module not found: " + name);
-                    var module = { exports: {} };
-                    __modules[name] = module;
-                    factory(module, module.exports);
-                    return module.exports;
+                    var key = String(name || "");
+                    if (__modules[key]) return __modules[key].exports;
+                    var candidates = [key];
+                    var stripped = key.replace(/\.(?:[cm]?js|ts)$/i, "");
+                    if (stripped !== key) candidates.push(stripped);
+                    var baseCount = candidates.length;
+                    for (var i = 0; i < baseCount; i++) {
+                      var c = candidates[i];
+                      if (c.indexOf("@/lib/") === 0) candidates.push("@libs/" + c.substring(6));
+                      else if (c.indexOf("@/libs/") === 0) candidates.push("@libs/" + c.substring(7));
+                      else if (c.indexOf("@libs/") === 0) candidates.push("@/lib/" + c.substring(6));
+                    }
+                    for (var j = 0; j < candidates.length; j++) {
+                      var cand = candidates[j];
+                      if (__modules[cand]) {
+                        __modules[key] = __modules[cand];
+                        return __modules[cand].exports;
+                      }
+                      var factory = __moduleFactories[cand];
+                      if (factory) {
+                        var module = { exports: {} };
+                        __modules[cand] = module;
+                        __modules[key] = module;
+                        factory(module, module.exports);
+                        return module.exports;
+                      }
+                    }
+                    throw new Error("Module not found: " + name);
                   };
                   function FormData() { this.__formDataEntries = []; }
                   FormData.prototype.append = function(key, value) {
@@ -830,6 +851,7 @@ class NovelJsModuleRegistry(
             NovelJsModule("proseMirrorToHtml.js", proseMirrorToHtmlModule),
             NovelJsModule("fetch.js", fetchModule),
             NovelJsModule("isAbsoluteUrl.js", isAbsoluteUrlModule),
+            NovelJsModule("pluginError.js", pluginErrorModule),
             NovelJsModule("typesConstants.js", typesConstantsModule),
             NovelJsModule("aes.js", aesModule),
             NovelJsModule("utils.js", utilsModule),
@@ -855,7 +877,9 @@ class NovelJsModuleRegistry(
               Licensed: "Licensed",
               PublishingFinished: "Publishing Finished",
               Cancelled: "Cancelled",
-              OnHiatus: "On Hiatus"
+              OnHiatus: "On Hiatus",
+              STUB: "Stub",
+              Inactive: "Inactive"
             }
           };
         });
@@ -1264,16 +1288,28 @@ class NovelJsModuleRegistry(
             var response = __native.fetchProto(String(input.url), configPayload, optionsPayload);
             return Promise.resolve(response ? JSON.parse(response) : null);
           }
+          function fetchViaWebview(url, options) {
+            var merged = {};
+            if (options && typeof options === "object") {
+              for (var k in options) {
+                if (Object.prototype.hasOwnProperty.call(options, k)) merged[k] = options[k];
+              }
+            }
+            merged.useWebview = true;
+            return fetchApi(url, merged);
+          }
           fetchApi.fetchApi = fetchApi;
           fetchApi.fetchText = fetchText;
           fetchApi.fetchProto = fetchProto;
           fetchApi.fetchFile = fetchFile;
+          fetchApi.fetchViaWebview = fetchViaWebview;
           fetchApi.default = fetchApi;
           module.exports = fetchApi;
           exports.fetchApi = fetchApi;
           exports.fetchText = fetchText;
           exports.fetchProto = fetchProto;
           exports.fetchFile = fetchFile;
+          exports.fetchViaWebview = fetchViaWebview;
           exports.default = fetchApi;
         });
     """.trimIndent()
@@ -1297,13 +1333,159 @@ class NovelJsModuleRegistry(
         });
     """.trimIndent()
 
+    private val pluginErrorModule = """
+        __defineModule("@libs/pluginError", function(module, exports) {
+          function PluginError(message, options) {
+            var opts = (options && typeof options === "object") ? options : {};
+            var msg = message != null ? String(message) : (opts.message != null ? String(opts.message) : "PluginError");
+            var err = new Error(msg);
+            if (Object.setPrototypeOf) Object.setPrototypeOf(err, PluginError.prototype);
+            err.name = "PluginError";
+            err.message = msg;
+            err.code = opts.code != null ? String(opts.code) : "UNKNOWN";
+            err.status = opts.status !== undefined ? opts.status : null;
+            err.url = opts.url !== undefined ? opts.url : null;
+            err.details = opts.details !== undefined ? opts.details : null;
+            if (opts.recoverable !== undefined) {
+              err.recoverable = Boolean(opts.recoverable);
+            } else {
+              var st = typeof err.status === "number" ? err.status : -1;
+              err.recoverable = (st === 429 || st === 408 || (st >= 500 && st < 600));
+            }
+            return err;
+          }
+          PluginError.prototype = Object.create(Error.prototype);
+          PluginError.prototype.constructor = PluginError;
+          PluginError.prototype.name = "PluginError";
+          PluginError.Unknown = "UNKNOWN";
+          PluginError.NetworkError = "NETWORK_ERROR";
+          PluginError.Timeout = "TIMEOUT";
+          PluginError.Cloudflare = "CLOUDFLARE";
+          PluginError.Captcha = "CAPTCHA";
+          PluginError.RateLimited = "RATE_LIMITED";
+          PluginError.AuthRequired = "AUTH_REQUIRED";
+          PluginError.NotFound = "NOT_FOUND";
+          PluginError.NovelNotFound = "NOVEL_NOT_FOUND";
+          PluginError.ChapterNotFound = "CHAPTER_NOT_FOUND";
+          PluginError.InvalidResponse = "INVALID_RESPONSE";
+          PluginError.EmptyContent = "EMPTY_CONTENT";
+          PluginError.ParseError = "PARSE_ERROR";
+
+          function createPluginError(codeOrMessage, options) {
+            var opts = (options && typeof options === "object") ? Object.assign({}, options) : {};
+            if (opts.code != null) {
+              return new PluginError(codeOrMessage, opts);
+            }
+            if (typeof codeOrMessage === "string" && /^[A-Z][A-Z0-9_]+$/.test(codeOrMessage)) {
+              opts.code = codeOrMessage;
+              return new PluginError(opts.message || codeOrMessage, opts);
+            }
+            return new PluginError(codeOrMessage, opts);
+          }
+
+          function httpError(statusOrRes, codeOrMsg, msgOrUrl, extraUrl) {
+            var status = null;
+            var code = null;
+            var message = null;
+            var resolvedUrl = extraUrl != null ? extraUrl : null;
+            var resolvedDetails = null;
+            if (statusOrRes && typeof statusOrRes === "object") {
+              if (statusOrRes.status !== undefined) status = statusOrRes.status;
+              if (statusOrRes.url != null) resolvedUrl = statusOrRes.url;
+              if (statusOrRes.details !== undefined) resolvedDetails = statusOrRes.details;
+              if (statusOrRes.message != null) message = statusOrRes.message;
+              if (statusOrRes.code != null) code = statusOrRes.code;
+            } else if (typeof statusOrRes === "number") {
+              status = statusOrRes;
+            }
+            if (typeof codeOrMsg === "string") {
+              if (/^[A-Z][A-Z0-9_]+$/.test(codeOrMsg) && code == null) code = codeOrMsg;
+              else if (message == null) message = codeOrMsg;
+            }
+            if (typeof msgOrUrl === "string") {
+              if (/^https?:\/\//i.test(msgOrUrl) && resolvedUrl == null) resolvedUrl = msgOrUrl;
+              else if (message == null) message = msgOrUrl;
+            } else if (msgOrUrl && typeof msgOrUrl === "object") {
+              if (msgOrUrl.url != null && resolvedUrl == null) resolvedUrl = msgOrUrl.url;
+              if (msgOrUrl.message != null && message == null) message = msgOrUrl.message;
+              if (msgOrUrl.code != null && code == null) code = msgOrUrl.code;
+              if (msgOrUrl.details !== undefined && resolvedDetails == null) resolvedDetails = msgOrUrl.details;
+            }
+            var finalMsg = message != null ? String(message) : ("HTTP " + (status != null ? status : "error"));
+            var finalCode = code || (status === 429 ? PluginError.RateLimited : (status != null ? ("HTTP_" + status) : "HTTP_ERROR"));
+            return new PluginError(finalMsg, { code: finalCode, status: status, url: resolvedUrl, details: resolvedDetails });
+          }
+
+          function isChallengeHtml(html, headers) {
+            if (!html || typeof html !== "string") return false;
+            var lower = html.toLowerCase();
+            if (
+              lower.indexOf("just a moment...") !== -1 ||
+              lower.indexOf("cf-browser-verification") !== -1 ||
+              lower.indexOf("cf_chl_") !== -1 ||
+              lower.indexOf("attention required! | cloudflare") !== -1 ||
+              lower.indexOf("ddos-guard") !== -1 ||
+              lower.indexOf("checking your browser before accessing") !== -1
+            ) {
+              return true;
+            }
+            if (headers && typeof headers === "object") {
+              var mitigated = headers["cf-mitigated"] || headers["Cf-Mitigated"];
+              if (mitigated && String(mitigated).toLowerCase().indexOf("challenge") !== -1) return true;
+            }
+            return false;
+          }
+
+          function assertNoChallenge(html, url, status) {
+            if (isChallengeHtml(html)) {
+              throw new PluginError("Anti-bot challenge detected", {
+                code: "CHALLENGE",
+                status: status !== undefined ? status : 403,
+                url: url || null,
+                recoverable: true
+              });
+            }
+            return html;
+          }
+
+          function checkResponse(response, options) {
+            var opts = (options && typeof options === "object") ? options : {};
+            if (!response) {
+              throw new PluginError("Empty HTTP response", { code: "EMPTY_RESPONSE", url: opts.url || null, recoverable: true });
+            }
+            if (response.ok === false || (typeof response.status === "number" && response.status >= 400)) {
+              throw httpError(response, opts.message || ("HTTP " + response.status), opts.url || response.url || null, opts.details);
+            }
+            return response;
+          }
+
+          function isPluginError(err) {
+            return Boolean(err && (err instanceof PluginError || err.name === "PluginError"));
+          }
+
+          var exported = {
+            PluginError: PluginError,
+            createPluginError: createPluginError,
+            httpError: httpError,
+            checkResponse: checkResponse,
+            isChallengeHtml: isChallengeHtml,
+            assertNoChallenge: assertNoChallenge,
+            isPluginError: isPluginError
+          };
+          exported.default = exported;
+          module.exports = exported;
+        });
+    """.trimIndent()
+
     private val typesConstantsModule = """
         __defineModule("@/types/constants", function(module, exports) {
           var statusModule = require("@libs/novelStatus");
           var coverModule = require("@libs/defaultCover");
+          var errorModule = require("@libs/pluginError");
           module.exports = {
             NovelStatus: statusModule.NovelStatus,
-            defaultCover: coverModule.defaultCover
+            defaultCover: coverModule.defaultCover,
+            PluginError: errorModule.PluginError
           };
         });
     """.trimIndent()
@@ -1467,7 +1649,25 @@ class NovelJsModuleRegistry(
                 $bundleJs
                 __defineModule("htmlparser2", function(module, exports) {
                   var hp2 = typeof __htmlparser2 !== "undefined" ? __htmlparser2 : {};
-                  module.exports = hp2.default || hp2;
+                  var resolved = hp2.default || hp2;
+                  var VOID_TAGS = {
+                    area: true, base: true, basefont: true, br: true, col: true,
+                    command: true, embed: true, frame: true, hr: true, img: true,
+                    input: true, isindex: true, keygen: true, link: true, meta: true,
+                    param: true, source: true, track: true, wbr: true
+                  };
+                  function fallbackIsVoid(name) {
+                    return Boolean(name && VOID_TAGS[String(name).toLowerCase()]);
+                  }
+                  if (resolved && resolved.Parser) {
+                    if (resolved.Parser.prototype && typeof resolved.Parser.prototype.isVoidElement !== "function") {
+                      resolved.Parser.prototype.isVoidElement = fallbackIsVoid;
+                    }
+                    if (typeof resolved.Parser.isVoidElement !== "function") {
+                      resolved.Parser.isVoidElement = fallbackIsVoid;
+                    }
+                  }
+                  module.exports = resolved;
                 });
             """.trimIndent()
         }
@@ -1485,11 +1685,19 @@ class NovelJsModuleRegistry(
               function Parser(handler) {
                 this._handler = handler || {};
                 this._buffer = "";
+                this._paused = false;
               }
               Parser.prototype.isVoidElement = isVoidElement;
               Parser.isVoidElement = isVoidElement;
+              Parser.prototype.pause = function() {
+                this._paused = true;
+              };
+              Parser.prototype.resume = function() {
+                this._paused = false;
+              };
               Parser.prototype.reset = function() {
                 this._buffer = "";
+                this._paused = false;
                 if (this._handler && this._handler.onreset) this._handler.onreset();
               };
               Parser.prototype.write = function(chunk) {
@@ -1503,6 +1711,7 @@ class NovelJsModuleRegistry(
                 if (chunk) this.write(chunk);
                 var html = this._buffer;
                 this._buffer = "";
+                this._paused = false;
                 if (!html) {
                   if (this._handler && this._handler.onend) this._handler.onend();
                   return;
@@ -1512,10 +1721,12 @@ class NovelJsModuleRegistry(
                 var lastIndex = 0;
                 var match;
                 while ((match = regex.exec(html)) !== null) {
+                  if (this._paused) return;
                   var index = match.index;
                   if (index > lastIndex) {
                     var text = html.slice(lastIndex, index);
                     if (handler.ontext) handler.ontext(text);
+                    if (this._paused) return;
                   }
                   var token = match[0];
                   if (token.startsWith("<!--")) {
@@ -1528,6 +1739,7 @@ class NovelJsModuleRegistry(
                   var tagName = parts[0] || "";
                   if (isClose) {
                     if (handler.onclosetag) handler.onclosetag(tagName);
+                    if (this._paused) return;
                     lastIndex = regex.lastIndex;
                     continue;
                   }
@@ -1541,15 +1753,18 @@ class NovelJsModuleRegistry(
                     attrs[attrName] = attrValue;
                   }
                   if (handler.onopentag) handler.onopentag(tagName, attrs);
+                  if (this._paused) return;
                   if (token.endsWith("/>") || isVoidElement(tagName)) {
                     if (handler.onclosetag) handler.onclosetag(tagName);
+                    if (this._paused) return;
                   }
                   lastIndex = regex.lastIndex;
                 }
+                if (this._paused) return;
                 if (lastIndex < html.length && handler.ontext) {
                   handler.ontext(html.slice(lastIndex));
                 }
-                if (handler.onend) {
+                if (!this._paused && handler.onend) {
                   handler.onend();
                 }
               };

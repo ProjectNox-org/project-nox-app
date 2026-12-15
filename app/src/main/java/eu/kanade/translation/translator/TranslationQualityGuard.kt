@@ -24,6 +24,11 @@ object TranslationQualityGuard {
         if (source.isEmpty()) return false
         if (TranslationRecoveryPolicy.isWatermarkOrCredit(sourceText)) return false
         if (target.isEmpty()) return true
+        if (LEAKED_PLACEHOLDER_REGEX.containsMatchIn(translatedText) &&
+            !LEAKED_PLACEHOLDER_REGEX.containsMatchIn(sourceText)
+        ) {
+            return true
+        }
         if (fromLang.code.equals(toLang.code, ignoreCase = true)) return false
         if (source.equals(target, ignoreCase = true)) {
             return !isLikelyInvariantTokenOrName(sourceText, source)
@@ -43,17 +48,26 @@ object TranslationQualityGuard {
         val overlapRatio = sharedWords / targetWords.size.toFloat()
         val englishMarkers = targetWords.count(ENGLISH_MARKERS::contains)
         val portugueseMarkers = targetWords.count(PORTUGUESE_MARKERS::contains)
+        val unchangedEnglishMarkerCount = targetWords.count { w ->
+            w in ENGLISH_MARKERS && sourceWords.any { it == w }
+        }
 
-        return overlapRatio >= MIN_SOURCE_OVERLAP &&
+        if (unchangedEnglishMarkerCount >= 2 && overlapRatio >= 0.30f) {
+            return true
+        }
+        return (overlapRatio >= MIN_SOURCE_OVERLAP &&
             englishMarkers >= MIN_ENGLISH_MARKERS &&
-            portugueseMarkers == 0
+            portugueseMarkers == 0) ||
+            (overlapRatio >= 0.45f && englishMarkers >= MIN_ENGLISH_MARKERS)
     }
 
     private fun isLikelyInvariantTokenOrName(rawSource: String, normalizedSource: String): Boolean {
         if (normalizedSource.contains("noxterm")) return true
         if (rawSource.any(::isCjkOrKanaOrHangul)) return false
         val rawTokens = normalizedSource.split(' ').filter(String::isNotEmpty)
-        if (rawTokens.isEmpty() || rawTokens.any(ENGLISH_MARKERS::contains)) return false
+        if (rawTokens.isEmpty() || rawTokens.any { it in ENGLISH_MARKERS || it in SHORT_ENGLISH_DIALOGUE_WORDS }) {
+            return false
+        }
         if (rawTokens.size <= 2) return true
         return rawTokens.size == 3 && rawSource.contains('-')
     }
@@ -84,6 +98,15 @@ object TranslationQualityGuard {
         .map(String::trim)
         .filter { it.length >= 2 }
 
+    private val LEAKED_PLACEHOLDER_REGEX = Regex("""\bnox[a-z]{0,8}[\s_-]*\d{1,4}[\s_-]*zxq\b""", RegexOption.IGNORE_CASE)
+
+    private val SHORT_ENGLISH_DIALOGUE_WORDS = setOf(
+        "hey", "bro", "yes", "no", "wait", "stop", "sorry", "thanks", "please", "look",
+        "come", "run", "help", "really", "well", "right", "good", "bad", "fine", "sure",
+        "okay", "got", "it", "yeah", "nope", "wow", "huh", "only", "me", "but", "nod",
+        "freedom", "steadiness", "wealth", "daddy", "skill", "base", "relaxed", "eek",
+    )
+
     private const val MIN_WORDS_FOR_LANGUAGE_CHECK = 4
     private const val MIN_SOURCE_OVERLAP = 0.65f
     private const val MIN_ENGLISH_MARKERS = 2
@@ -92,6 +115,7 @@ object TranslationQualityGuard {
         "the", "and", "you", "your", "this", "that", "with", "from", "for", "are", "was", "were",
         "have", "has", "not", "but", "what", "when", "where", "who", "why", "how", "can", "will",
         "would", "should", "could", "there", "here", "they", "them", "their", "our", "his", "her",
+        "need", "goal", "make", "things", "easier", "future", "concrete", "all",
     )
 
     private val PORTUGUESE_MARKERS = setOf(

@@ -2419,4 +2419,12 @@
     <string name="duplicates_merged_success">已合併分組「%1$s」。</string>
     <string name="duplicates_merged_failed">無法合併：%1$s</string>
     <string name="duplicates_removed_success">已從書櫃移除「%1$s」。</string>
+    <string name="tg_cloud_save_dest_for_work">儲存此作品的目標</string>
+    <string name="tg_cloud_one_time_send">僅此次傳送</string>
+    <string name="tg_cloud_work_dests_title">依作品設定目標 (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">依作品設定目標</string>
+    <string name="tg_cloud_work_dests_empty">尚無單獨綁定的作品。請在作品選單中使用「傳送到 Telegram」關聯話題。</string>
+    <string name="tg_cloud_forum_need_topic_error">傳送前請為此作品選擇或輸入話題（不會靜默回退到 General）。</string>
+    <string name="tg_cloud_need_config_error">傳送前請在 Telegram 雲端設定中配置 Bot Token 和 Chat ID。</string>
+    <string name="tg_cloud_download_one_first">請至少下載一章後再傳送到 Telegram。</string>
 </resources>

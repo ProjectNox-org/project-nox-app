@@ -379,6 +379,14 @@ class MegaTranslator(
         val preparedGlossaryInputs = toTranslateBlocks.map { (seqIdx, _) ->
             TranslationGlossary.prepare(normalizedSources[seqIdx], scopedContext, prefStore).textForTranslation
         }
+        val mtSourceTexts = toTranslateBlocks.map { (seqIdx, _) ->
+            val src = normalizedSources[seqIdx]
+            if (fromLang == TextRecognizerLanguage.ENGLISH) {
+                normalizeAllCapsEnglishForMt(src)
+            } else {
+                src
+            }
+        }
 
         val useOnline = !strictOffline && onlineConsentGranted && isOnlineFn()
         val mlKitSupported = toLang in TextTranslatorLanguage.mlkitSupportedLanguages()
@@ -391,13 +399,21 @@ class MegaTranslator(
                     "Par ${fromLang.code}->${toLang.code} requer download do pacote offline ou consentimento para tradução online gratuita em Configurações -> Tradução."
                 }
             }
+            val offlineClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
+                seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
+            }
             translateSubsetWithEngine(
                 engine = mlKitFactory(fromLang, toLang, true),
-                items = toTranslateBlocks,
+                items = offlineClones,
                 blockPageKeys = blockPageKeys,
                 pageDimensions = pageDimensions,
                 context = scopedContext,
             )
+            offlineClones.forEachIndexed { idx, (_, clone) ->
+                if (clone.translation.isNotBlank()) {
+                    toTranslateBlocks[idx].second.translation = clone.translation
+                }
+            }
             finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mlkit_offline")
             return
         }
@@ -405,11 +421,16 @@ class MegaTranslator(
         // Primary free online pass (without polluting shared TranslationCache so escalated engines run cleanly)
         val primaryCandidates = Array<String?>(toTranslateBlocks.size) { null }
         var primaryError: Throwable? = null
+        val primaryClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
+            seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
+        }
         val google = googleFactory(fromLang, toLang)
         try {
-            translateSubsetWithEngine(google, toTranslateBlocks, blockPageKeys, pageDimensions, scopedContext)
-            for (idx in toTranslateBlocks.indices) {
-                primaryCandidates[idx] = toTranslateBlocks[idx].second.translation
+            translateSubsetWithEngine(google, primaryClones, blockPageKeys, pageDimensions, scopedContext)
+            for (idx in primaryClones.indices) {
+                val cand = primaryClones[idx].second.translation
+                primaryCandidates[idx] = cand
+                toTranslateBlocks[idx].second.translation = cand
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -450,7 +471,7 @@ class MegaTranslator(
             val myMemSub = escalatedIndices.map { idx ->
                 val (seqIdx, block) = toTranslateBlocks[idx]
                 val clone = TranslationBlock(
-                    text = block.text,
+                    text = mtSourceTexts[idx],
                     x = block.x,
                     y = block.y,
                     width = block.width,
@@ -486,7 +507,7 @@ class MegaTranslator(
                 val mlItems = escalatedIndices.map { idx ->
                     val (seqIdx, block) = toTranslateBlocks[idx]
                     val clone = TranslationBlock(
-                        text = block.text,
+                        text = mtSourceTexts[idx],
                         x = block.x,
                         y = block.y,
                         width = block.width,
@@ -497,8 +518,8 @@ class MegaTranslator(
                     )
                     Triple(idx, seqIdx, clone)
                 }
-                // Check strict offline cache first so we don't force huge downloads unexpectedly during online run
-                val mlKit = mlKitFactory(fromLang, toLang, true)
+                // Online mode permits free on-device ML Kit model download once so rate limits never stall chapters.
+                val mlKit = mlKitFactory(fromLang, toLang, false)
                 try {
                     runCatching {
                         translateSubsetWithEngine(
@@ -604,6 +625,9 @@ class MegaTranslator(
                 preferenceStore = prefStore,
             )
             block.translation = finalText
+            if (TranslationQualityGuard.shouldRetry(normalizedSources[seqIdx], finalText, fromLang, toLang)) {
+                return@forEach
+            }
             if (prefStore != null) {
                 TranslationCache.put(
                     context = context,
@@ -634,4 +658,36 @@ class MegaTranslator(
     }
 
     override fun close() = Unit
+
+    internal companion object {
+        private val acronymRegex = Regex(
+            """\b(?:HP|MP|XP|RPG|NPC|OK|ID|VIP|AI|DNA|CEO|USA|UK|TV|KO|MVP|SS|SSS|NOXTERM\d{4}ZXQ)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val pronounIRegex = Regex("""(?<!\p{L})i(?=(?:'(?:m|ve|ll|d))?(?!\p{L}))""")
+
+        internal fun normalizeAllCapsEnglishForMt(text: String): String {
+            val letters = text.count(Char::isLetter)
+            if (letters < 3) return text
+            val upperLetters = text.count { it.isLetter() && it.isUpperCase() }
+            if (upperLetters.toFloat() / letters.toFloat() < 0.80f) return text
+
+            val lower = StringBuilder(text.length)
+            var capNext = true
+            for (ch in text) {
+                if (ch.isLetter()) {
+                    lower.append(if (capNext) ch.uppercaseChar() else ch.lowercaseChar())
+                    capNext = false
+                } else {
+                    lower.append(ch)
+                    if (ch == '.' || ch == '!' || ch == '?' || ch == '…') {
+                        capNext = true
+                    }
+                }
+            }
+            var result = pronounIRegex.replace(lower.toString(), "I")
+            result = acronymRegex.replace(result) { it.value.uppercase(Locale.ROOT) }
+            return result
+        }
+    }
 }

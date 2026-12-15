@@ -53,6 +53,8 @@ internal object TranslationRecoveryPolicy {
         if (isWatermarkOrCredit(block.text)) return false
         val layout = block.layoutRegion ?: block.defaultLayoutRegion()
         val widthToHeight = layout.width / layout.height.coerceAtLeast(1f)
+        val sourceWidthToHeight = block.width / block.height.coerceAtLeast(1f)
+        val effectiveWidthToHeight = if (block.balloonDetected) maxOf(widthToHeight, sourceWidthToHeight) else widthToHeight
         val compact = block.text.filterNot(Char::isWhitespace)
         val letters = compact.count(Char::isLetter)
         val words = block.text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
@@ -64,12 +66,13 @@ internal object TranslationRecoveryPolicy {
         }
 
         if (isSidewaysLine(block, layout)) return true
-        if (widthToHeight >= 0.38f) {
+        if (effectiveWidthToHeight >= 0.38f) {
             if (block.balloonDetected) {
                 return letters >= 2
             }
             if (block.backgroundColor != null) {
-                return letters >= 4 || words.size >= 2
+                val hasSpeechPunct = block.text.any { it in "?!”\"'…" } || block.text.contains("..")
+                return letters >= 4 || words.size >= 2 || (hasSpeechPunct && letters >= 2)
             }
             return letters >= 2
         }

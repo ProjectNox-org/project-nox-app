@@ -2417,4 +2417,12 @@
     <string name="duplicates_merged_success">Đã gộp nhóm \"%1$s\".</string>
     <string name="duplicates_merged_failed">Không thể gộp: %1$s</string>
     <string name="duplicates_removed_success">Đã xóa \"%1$s\" khỏi thư viện.</string>
+    <string name="tg_cloud_save_dest_for_work">Lưu đích đến cho tác phẩm này</string>
+    <string name="tg_cloud_one_time_send">Chỉ lần gửi này</string>
+    <string name="tg_cloud_work_dests_title">Đích theo tác phẩm (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Đích theo tác phẩm</string>
+    <string name="tg_cloud_work_dests_empty">Chưa có liên kết tác phẩm nào. Hãy dùng \"Gửi lên Telegram\" trong menu tác phẩm để gán chủ đề.</string>
+    <string name="tg_cloud_forum_need_topic_error">Hãy chọn hoặc nhập chủ đề cho tác phẩm này trước khi gửi (không tự chuyển về Chung).</string>
+    <string name="tg_cloud_need_config_error">Hãy cấu hình Bot Token và Chat ID trong cài đặt Telegram Cloud trước khi gửi.</string>
+    <string name="tg_cloud_download_one_first">Hãy tải ít nhất một chương để gửi lên Telegram.</string>
 </resources>

@@ -223,6 +223,10 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
         return api.search(query, mediaType)
     }
 
+    suspend fun searchById(mediaId: Long, mediaType: ContentType): TrackSearch? {
+        return api.searchById(mediaId, mediaType)
+    }
+
     override suspend fun refresh(track: Track): Track {
         val remoteTrack = api.getLibManga(track, getUsername().toInt())
         track.copyPersonalFrom(remoteTrack)

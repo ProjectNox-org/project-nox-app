@@ -2441,4 +2441,12 @@
     <string name="duplicates_merged_success">Grupo \"%1$s\" mesclado.</string>
     <string name="duplicates_merged_failed">Não foi possível mesclar: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\" removido da biblioteca.</string>
+    <string name="tg_cloud_save_dest_for_work">Salvar destino para esta obra</string>
+    <string name="tg_cloud_one_time_send">Apenas este envio</string>
+    <string name="tg_cloud_work_dests_title">Destinos por obra (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Destinos por obra</string>
+    <string name="tg_cloud_work_dests_empty">Nenhuma obra vinculada individualmente ainda. Use \"Enviar para o Telegram\" no menu da obra para associar um tópico.</string>
+    <string name="tg_cloud_forum_need_topic_error">Selecione ou informe um tópico para esta obra antes de enviar (sem envio silencioso para Geral).</string>
+    <string name="tg_cloud_need_config_error">Configure Bot Token e Chat ID nas configurações do Telegram Cloud antes de enviar.</string>
+    <string name="tg_cloud_download_one_first">Baixe pelo menos um capítulo para enviar ao Telegram.</string>
 </resources>

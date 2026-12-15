@@ -180,6 +180,50 @@ class SpeechBubbleBackgroundRegressionTest {
         assertEquals(BLACK, result.foregroundColor)
     }
 
+    @Test
+    fun `splitHorizontallyBridgedOcrBlocks never splits ordinary inter-word gaps flanked by dark lines`() {
+        // White speech box containing a line "FOR HER TO MAKE THINGS" where dark pixels sit above & below the space between FOR and HER
+        val page = bitmap { x, y ->
+            val inWordGapColumn = x in 158..164
+            val adjacentTextLines = (y in 182..192 || y in 228..238) && x in 120..280
+            val darkInk = !inWordGapColumn && adjacentTextLines
+            val darkFlankAboveBelowSpace = inWordGapColumn && (y in 182..192 || y in 228..238)
+            if (darkInk || darkFlankAboveBelowSpace) BLACK else WHITE
+        }
+        val ocrLine = OcrTextBlock(
+            text = "FOR HER TO MAKE THINGS",
+            width = 160f,
+            height = 22f,
+            x = 120f,
+            y = 198f,
+            symbolWidth = 10f,
+            symbolHeight = 22f,
+            angle = 0f,
+        )
+        val out = ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+            blocks = listOf(ocrLine),
+            bitmap = page,
+            pageWidth = 400,
+            pageHeight = 400,
+        )
+        assertEquals(1, out.size, "Inter-word gap inside single bubble must remain a single block")
+        assertEquals("FOR HER TO MAKE THINGS", out.first().text)
+    }
+
+    @Test
+    fun `non-balloon fallback layout never collapses smaller than 85 percent of source bounds`() {
+        // Simulates jagged/dark panel surround where constrainToVisibleBoundary sees tiny white island around glyph center
+        val jaggedDarkPage = bitmap { x, y ->
+            if (x in 196..202 && y in 196..202) WHITE else BLACK
+        }
+        val blk = line("THE FUTURE.", 150f, 190f, 100f, 22f)
+        val result = SpeechBubbleAnalyzer(jaggedDarkPage, 400, 400, listOf(blk.sourceRegion())).analyze(blk)
+        org.junit.jupiter.api.Assertions.assertTrue(
+            result.layoutRegion.width >= blk.width * 0.85f && result.layoutRegion.height >= blk.height * 0.85f,
+            "Fallback layout must never collapse to tiny strip: ${result.layoutRegion}",
+        )
+    }
+
     private fun lines() = listOf(
         line("THE FIRST PRINTED LINE", 90f, 158f, 220f, 18f),
         line("A WIDER MIDDLE PRINTED LINE", 80f, 180f, 240f, 16f),

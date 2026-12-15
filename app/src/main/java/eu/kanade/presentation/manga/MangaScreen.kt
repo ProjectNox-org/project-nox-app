@@ -184,14 +184,31 @@ fun MangaScreen(
     var cloudDestVersion by remember { mutableStateOf(0) }
     var showWorkTopicInput by remember { mutableStateOf(false) }
 
-    val triggerLocalCloudUpload: (() -> Unit)? = if (state.manga.isLocal()) {
+    val triggerLocalCloudUpload: (() -> Unit)? = if (!state.isAnime) {
         {
-            val selected = state.processedChapters.filter { it.selected }.map { it.chapter }
-            val targets = if (selected.isNotEmpty()) selected else state.processedChapters.map { it.chapter }
+            val targets = if (state.manga.isLocal()) {
+                val selected = state.processedChapters.filter { it.selected }.map { it.chapter }
+                if (selected.isNotEmpty()) selected else state.processedChapters.map { it.chapter }
+            } else {
+                val selected = state.processedChapters
+                    .filter { it.selected && it.downloadState == Download.State.DOWNLOADED }
+                    .map { it.chapter }
+                if (selected.isNotEmpty()) {
+                    selected
+                } else {
+                    state.processedChapters
+                        .filter { it.downloadState == Download.State.DOWNLOADED }
+                        .map { it.chapter }
+                }
+            }
             if (targets.isNotEmpty()) {
                 scope.launch {
                     pendingCloudChapters = targets
                     pendingCloudPreview = cloudManager.previewLocalChaptersUpload(state.manga, targets)
+                }
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.ctxStringResource(MR.strings.tg_cloud_download_one_first))
                 }
             }
         }
@@ -216,7 +233,28 @@ fun MangaScreen(
         var topicField by remember(state.manga.id, cloudDestVersion) {
             mutableStateOf(effectiveDest?.topicId?.toString().orEmpty())
         }
+        var saveDestinationForWork by remember(state.manga.id) { mutableStateOf(true) }
         var topicErr by remember(state.manga.id) { mutableStateOf<String?>(null) }
+        val knownTopics = remember(effectiveDest?.chatId, cloudDestVersion) {
+            effectiveDest?.chatId?.let {
+                eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopicsForChat(telegramPrefs, it.toString())
+            }.orEmpty()
+        }
+        val parsedTopicInput = remember(topicField) {
+            topicField.trim().takeIf { it.isNotEmpty() }?.let { raw ->
+                eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.parseTopicInput(raw)?.topicId
+            }
+        }
+        val orgMode = remember(telegramPrefs) {
+            eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.fromPref(telegramPrefs.cloudTopicOrganizeMode.get())
+        }
+        val forumNeedsTopic = remember(effectiveDest, parsedTopicInput, telegramPrefs, orgMode) {
+            effectiveDest == null || (
+                telegramPrefs.cloudChatIsForum.get() &&
+                    orgMode == eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL &&
+                    (parsedTopicInput ?: effectiveDest.topicId) == null
+                )
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
                 pendingCloudChapters = null
@@ -282,6 +320,54 @@ fun MangaScreen(
                                     MR.strings.tg_cloud_change_work_topic
                                 },
                             ),
+                        )
+                    }
+                    if (knownTopics.isNotEmpty()) {
+                        androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(knownTopics.size) { i ->
+                                val t = knownTopics[i]
+                                val selectedTopic = (parsedTopicInput ?: effectiveDest?.topicId) == t.topicId
+                                androidx.compose.material3.FilterChip(
+                                    selected = selectedTopic,
+                                    onClick = {
+                                        topicErr = null
+                                        topicField = t.topicId.toString()
+                                    },
+                                    label = {
+                                        androidx.compose.material3.Text(
+                                            text = t.title.ifBlank { "#${t.topicId}" },
+                                            maxLines = 1,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    androidx.compose.foundation.layout.Row(
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.FilterChip(
+                            selected = saveDestinationForWork,
+                            onClick = { saveDestinationForWork = true },
+                            label = { androidx.compose.material3.Text(stringResource(MR.strings.tg_cloud_save_dest_for_work)) },
+                        )
+                        androidx.compose.material3.FilterChip(
+                            selected = !saveDestinationForWork,
+                            onClick = { saveDestinationForWork = false },
+                            label = { androidx.compose.material3.Text(stringResource(MR.strings.tg_cloud_one_time_send)) },
+                        )
+                    }
+                    if (forumNeedsTopic) {
+                        androidx.compose.material3.Text(
+                            text = if (effectiveDest == null) {
+                                stringResource(MR.strings.tg_cloud_need_config_error)
+                            } else {
+                                stringResource(MR.strings.tg_cloud_forum_need_topic_error)
+                            },
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.error,
                         )
                     }
                     if (showWorkTopicInput) {
@@ -373,15 +459,33 @@ fun MangaScreen(
             },
             confirmButton = {
                 androidx.compose.material3.Button(
-                    enabled = preview.uploadableCount > 0,
+                    enabled = preview.uploadableCount > 0 && !forumNeedsTopic,
                     onClick = {
+                        val targetChat = effectiveDest?.chatId?.toString().orEmpty()
+                        val chosenTopicId = parsedTopicInput ?: effectiveDest?.topicId
+                        if (saveDestinationForWork && chosenTopicId != null && targetChat.isNotBlank()) {
+                            val knownTitle = knownTopics.firstOrNull { it.topicId == chosenTopicId }?.title
+                            eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.upsertWorkDestination(
+                                telegramPrefs,
+                                eu.kanade.tachiyomi.data.telegram.TelegramWorkDestination(
+                                    mangaId = state.manga.id,
+                                    mangaTitle = state.manga.title,
+                                    chatId = targetChat,
+                                    topicId = chosenTopicId,
+                                    topicTitle = knownTitle,
+                                ),
+                            )
+                        }
+                        val oneTimeOverride = if (!saveDestinationForWork) chosenTopicId else null
                         pendingCloudChapters = null
                         pendingCloudPreview = null
+                        showWorkTopicInput = false
                         scope.launch {
                             val queued = cloudManager.enqueueLocalChaptersUpload(
-                                state.manga,
-                                targets,
+                                manga = state.manga,
+                                chapters = targets,
                                 skipDuplicates = true,
+                                overrideTopicId = oneTimeOverride,
                             )
                             val count = queued.count { it.status == "PENDING" }
                             onAllChapterSelected(false)

@@ -2414,4 +2414,12 @@
     <string name="duplicates_merged_success">تم دمج المجموعة \"%1$s\".</string>
     <string name="duplicates_merged_failed">تعذر الدمج: %1$s</string>
     <string name="duplicates_removed_success">تمت إزالة \"%1$s\" من المكتبة.</string>
+    <string name="tg_cloud_save_dest_for_work">حفظ الوجهة لهذا العمل</string>
+    <string name="tg_cloud_one_time_send">هذا الإرسال فقط</string>
+    <string name="tg_cloud_work_dests_title">الوجهات حسب العمل (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">الوجهات حسب العمل</string>
+    <string name="tg_cloud_work_dests_empty">لا توجد أعمال مرتبطة بعد. استخدم «إرسال إلى تيليجرام» في قائمة العمل لربط موضوع.</string>
+    <string name="tg_cloud_forum_need_topic_error">اختر أو أدخل موضوعًا لهذا العمل قبل الإرسال (دون الرجوع الصامت إلى العام).</string>
+    <string name="tg_cloud_need_config_error">قم بإعداد رمز البوت ومعرف الدردشة في إعدادات سحابة تيليجرام قبل الإرسال.</string>
+    <string name="tg_cloud_download_one_first">قم بتنزيل فصل واحد على الأقل لإرساله إلى تيليجرام.</string>
 </resources>

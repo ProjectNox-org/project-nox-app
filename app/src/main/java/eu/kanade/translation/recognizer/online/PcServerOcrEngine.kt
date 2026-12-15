@@ -2,12 +2,12 @@ package eu.kanade.translation.recognizer.online
 
 import android.content.Context
 import eu.kanade.tachiyomi.network.await
+import eu.kanade.translation.recognizer.MegaOcrEngine
 import eu.kanade.translation.recognizer.OcrEngine
 import eu.kanade.translation.recognizer.OcrEngineType
 import eu.kanade.translation.recognizer.OcrImage
 import eu.kanade.translation.recognizer.OcrPage
 import eu.kanade.translation.recognizer.OcrPerformanceMetrics
-import eu.kanade.translation.recognizer.SmartOcrEngine
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.translator.TranslationNetworkHelper
 import kotlinx.coroutines.CancellationException
@@ -37,7 +37,7 @@ class PcServerOcrEngine(
     private val context: Context,
     override val language: TextRecognizerLanguage,
     private val preferences: TranslationPreferences,
-    private val fallbackFactory: () -> OcrEngine = { SmartOcrEngine(context, language, preferences) },
+    private val fallbackFactory: () -> OcrEngine = { MegaOcrEngine(context, language, preferences) },
 ) : OcrEngine {
     override val type = OcrEngineType.PC_SERVER
 

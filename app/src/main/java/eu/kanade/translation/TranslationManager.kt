@@ -6,7 +6,9 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.source.INovelSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.translation.data.RenderedPageState
+import eu.kanade.translation.data.TranslatedChapterManifest
 import eu.kanade.translation.data.TranslatedChapterStore
+import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.data.TranslationProvider
 import eu.kanade.translation.memory.TranslationCache
 import eu.kanade.translation.memory.TranslationMemory
@@ -18,10 +20,12 @@ import eu.kanade.translation.model.Translation
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationPageEditor
 import eu.kanade.translation.model.TranslationProgress
+import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.TranslationStage
 import eu.kanade.translation.model.applyCustomizationGeometry
 import eu.kanade.translation.model.defaultCleanupRegion
 import eu.kanade.translation.model.defaultLayoutRegion
+import eu.kanade.translation.presentation.TranslatedPageRenderer
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.translator.ComicTranslationContext
 import eu.kanade.translation.translator.TextTranslatorLanguage
@@ -440,6 +444,42 @@ class TranslationManager(
                 onResult = onResult,
             )
         },
+        retranslateWithOcr = { blockIndex, ocrText, onResult ->
+            retranslateBlockWithOcr(
+                chapterName = chapterName,
+                scanlator = scanlator,
+                mangaTitle = mangaTitle,
+                source = source,
+                pageKey = pageKey,
+                blockIndex = blockIndex,
+                ocrText = ocrText,
+                onResult = onResult,
+            )
+        },
+        splitBlock = { blockIndex, horizontal, onResult ->
+            splitBlockTranslation(
+                chapterName = chapterName,
+                scanlator = scanlator,
+                mangaTitle = mangaTitle,
+                source = source,
+                pageKey = pageKey,
+                blockIndex = blockIndex,
+                horizontal = horizontal,
+                onResult = onResult,
+            )
+        },
+        rerenderPage = { pageIndex, pageTranslation, openSourceStream ->
+            rerenderEditedPageForReader(
+                chapterName = chapterName,
+                scanlator = scanlator,
+                mangaTitle = mangaTitle,
+                source = source,
+                pageKey = pageKey,
+                pageIndex = pageIndex,
+                pageTranslation = pageTranslation,
+                openSourceStream = openSourceStream,
+            )
+        },
     )
 
     private fun addManualTranslation(
@@ -587,7 +627,9 @@ class TranslationManager(
                         pageKey = pageKey,
                         blockIndex = blockIndex,
                     ) { block ->
+                        preserveBlockAuditBaseline(block)
                         block.translation = cleanTranslation
+                        block.manuallyEdited = true
                         block.text
                     }
                 }
@@ -657,12 +699,146 @@ class TranslationManager(
                         pageKey = pageKey,
                         blockIndex = blockIndex,
                     ) { block ->
+                        preserveBlockAuditBaseline(block)
                         block.translation = translatedText
+                        block.manuallyEdited = true
                     }
                 }
                 translatedText
             }
             withContext(Dispatchers.Main.immediate) { onResult(result) }
+        }
+    }
+
+    private fun retranslateBlockWithOcr(
+        chapterName: String,
+        scanlator: String?,
+        mangaTitle: String,
+        source: Source,
+        pageKey: String,
+        blockIndex: Int,
+        ocrText: String,
+        onResult: (Result<String>) -> Unit,
+    ) {
+        editorScope.launch {
+            val result = runCatching {
+                val cleanOcr = ocrText.trim()
+                require(cleanOcr.isNotEmpty()) { "O texto OCR não pode ficar vazio." }
+                val sourceBlock = translationFileMutex.withLock {
+                    readStoredBlock(chapterName, scanlator, mangaTitle, source, pageKey, blockIndex)
+                }
+                val fromLang = TextRecognizerLanguage.fromPref(
+                    translationPreferences.translateFromLanguage(),
+                    sourceLangCode = source.lang,
+                )
+                val toLang = TextTranslatorLanguage.fromPref(translationPreferences.translateToLanguage())
+                val translated = TranslationEditOperations.translateSingleBlock(
+                    preferences = translationPreferences,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    mangaTitle = mangaTitle,
+                    chapterName = chapterName,
+                    sourceBlock = sourceBlock.copy(text = cleanOcr),
+                    previousSourceText = sourceBlock.text,
+                )
+                translationFileMutex.withLock {
+                    updateStoredBlock(chapterName, scanlator, mangaTitle, source, pageKey, blockIndex) { blk ->
+                        preserveBlockAuditBaseline(blk)
+                        blk.text = cleanOcr
+                        blk.translation = translated
+                        blk.manuallyEdited = true
+                    }
+                }
+                translated
+            }
+            withContext(Dispatchers.Main.immediate) { onResult(result) }
+        }
+    }
+
+    private fun splitBlockTranslation(
+        chapterName: String,
+        scanlator: String?,
+        mangaTitle: String,
+        source: Source,
+        pageKey: String,
+        blockIndex: Int,
+        horizontal: Boolean,
+        onResult: (Result<List<TranslationBlock>>) -> Unit,
+    ) {
+        editorScope.launch {
+            val result = runCatching {
+                val targetBlock = translationFileMutex.withLock {
+                    readStoredBlock(chapterName, scanlator, mangaTitle, source, pageKey, blockIndex)
+                }
+                val fromLang = TextRecognizerLanguage.fromPref(
+                    translationPreferences.translateFromLanguage(),
+                    sourceLangCode = source.lang,
+                )
+                val toLang = TextTranslatorLanguage.fromPref(translationPreferences.translateToLanguage())
+                val (first, second) = TranslationEditOperations.splitAndRetranslateBlock(
+                    preferences = translationPreferences,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    mangaTitle = mangaTitle,
+                    chapterName = chapterName,
+                    block = targetBlock,
+                    horizontal = horizontal,
+                )
+                val pair = listOf(first, second)
+                translationFileMutex.withLock {
+                    val file = provider.findTranslationFile(chapterName, scanlator, mangaTitle, source)
+                        ?: error("O arquivo de tradução deste capítulo não foi encontrado.")
+                    val pages = readStoredPages(file).toMutableMap()
+                    val page = pages[pageKey] ?: error("A página traduzida não foi encontrada.")
+                    require(blockIndex in page.blocks.indices) { "O balão traduzido não foi encontrado." }
+                    page.blocks.removeAt(blockIndex)
+                    page.blocks.addAll(blockIndex, pair)
+                    writeStoredPages(file, pages)
+                    markRenderedPageEditedLocked(chapterName, scanlator, mangaTitle, source, pageKey)
+                }
+                pair
+            }
+            withContext(Dispatchers.Main.immediate) { onResult(result) }
+        }
+    }
+
+    suspend fun rerenderEditedPageForReader(
+        chapterName: String,
+        scanlator: String?,
+        mangaTitle: String,
+        source: Source,
+        pageKey: String,
+        pageIndex: Int,
+        pageTranslation: PageTranslation,
+        openSourceStream: () -> java.io.InputStream,
+    ): (() -> java.io.InputStream)? = translationFileMutex.withLock {
+        val mangaDir = provider.findMangaDir(mangaTitle, source) ?: return@withLock null
+        val chapterDir = renderedStore.getOrCreateChapterDir(mangaDir, chapterName, scanlator) ?: return@withLock null
+        val fromLang = TextRecognizerLanguage.fromPref(
+            translationPreferences.translateFromLanguage(),
+            sourceLangCode = source.lang,
+        )
+        val toLang = TextTranslatorLanguage.fromPref(translationPreferences.translateToLanguage())
+        TranslationEditOperations.rerenderChapterPage(
+            context = context,
+            preferences = translationPreferences,
+            renderedStore = renderedStore,
+            chapterDir = chapterDir,
+            fromLangCode = fromLang.code,
+            toLangCode = toLang.code,
+            pageKey = pageKey,
+            pageIndex = pageIndex,
+            pageTranslation = pageTranslation,
+            openSourceStream = openSourceStream,
+        )
+    }
+
+    private fun preserveBlockAuditBaseline(block: TranslationBlock) {
+        if (block.originalOcrText == null) {
+            block.originalOcrText = block.text
+        }
+        if (block.autoTranslation == null && block.translation.isNotBlank()) {
+            block.autoTranslation = block.translation
         }
     }
 
@@ -726,6 +902,7 @@ class TranslationManager(
                         pageKey = pageKey,
                         blockIndex = blockIndex,
                     ) { block ->
+                        preserveBlockAuditBaseline(block)
                         val bgChanged = backgroundColor != block.backgroundColor
                         if (bgChanged) {
                             block.aotPatchBase64 = null
@@ -735,6 +912,7 @@ class TranslationManager(
                         block.backgroundColor = backgroundColor
                         block.foregroundColor = foregroundColor
                         block.applyCustomizationGeometry(widthScale, heightScale, offsetX, offsetY)
+                        block.manuallyEdited = true
                         block.text
                     }
                 }
@@ -770,7 +948,17 @@ class TranslationManager(
             toLang = toLang,
             source = sourceText,
             target = translation,
+            engineTier = "std",
         )
+        TranslationCache.put(
+            context = comicContext,
+            fromLang = fromLang,
+            toLang = toLang,
+            source = sourceText,
+            target = translation,
+            engineTier = "mega",
+        )
+        TranslationCache.flush()
     }
 
     private fun readStoredBlock(

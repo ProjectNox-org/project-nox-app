@@ -1,5 +1,6 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,12 +17,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -109,30 +117,55 @@ fun TelegramSharedAccountCard(
         currentAuth is TelegramUserAuthState.WaitRegistration
     val accountLabel = connectedAccount?.formattedLabel().orEmpty()
 
+    val isConnecting = currentAuth is TelegramUserAuthState.LoggingOut || isPendingAuth
+    val isError = currentAuth is TelegramUserAuthState.Error
+    val isReady = currentAuth == TelegramUserAuthState.Ready
+    val obsidianPurple = Color(0xFF7C4DFF)
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            when {
+                isReady -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Icon(
+                    imageVector = when {
+                        isReady -> Icons.Outlined.VerifiedUser
+                        isError -> Icons.Outlined.ErrorOutline
+                        else -> Icons.Outlined.AccountCircle
+                    },
+                    contentDescription = null,
+                    tint = when {
+                        isReady -> MaterialTheme.colorScheme.primary
+                        isError -> MaterialTheme.colorScheme.error
+                        else -> obsidianPurple
+                    },
+                    modifier = Modifier.size(28.dp),
+                )
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = stringResource(MR.strings.tg_auth_title),
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     val subtitleText = when (currentAuth) {
                         TelegramUserAuthState.Ready -> {
@@ -155,30 +188,86 @@ fun TelegramSharedAccountCard(
                     Text(
                         text = subtitleText,
                         style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         color = when {
-                            currentAuth is TelegramUserAuthState.Error -> MaterialTheme.colorScheme.error
-                            currentAuth == TelegramUserAuthState.Ready -> MaterialTheme.colorScheme.primary
+                            isError -> MaterialTheme.colorScheme.error
+                            isReady -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
                 }
-                if (currentAuth == TelegramUserAuthState.Ready) {
-                    OutlinedButton(onClick = { showDisconnectConfirm = true }) {
-                        Text(stringResource(MR.strings.tg_auth_disconnect))
-                    }
-                } else {
-                    Button(
-                        enabled = currentAuth !is TelegramUserAuthState.LoggingOut,
-                        onClick = onOpenAuthDialog,
-                    ) {
-                        Text(
-                            if (isPendingAuth) {
-                                stringResource(MR.strings.tg_auth_continue)
-                            } else {
-                                stringResource(MR.strings.tg_auth_connect)
-                            },
+            }
+
+            if (isReady) {
+                OutlinedButton(
+                    onClick = { showDisconnectConfirm = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(MR.strings.tg_auth_disconnect),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Button(
+                    enabled = currentAuth !is TelegramUserAuthState.LoggingOut,
+                    onClick = {
+                        if (isError) {
+                            scope.launch {
+                                manager.restartAuthToPhoneNumber()
+                                onOpenAuthDialog()
+                            }
+                        } else {
+                            onOpenAuthDialog()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isError) MaterialTheme.colorScheme.error else obsidianPurple,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    if (isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isError) Icons.Outlined.Refresh else Icons.Outlined.AccountCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            isError -> stringResource(MR.strings.action_retry)
+                            isPendingAuth -> stringResource(MR.strings.tg_auth_continue)
+                            else -> stringResource(MR.strings.tg_auth_connect)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

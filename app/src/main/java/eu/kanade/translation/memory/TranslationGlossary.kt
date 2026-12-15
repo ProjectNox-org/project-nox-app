@@ -279,7 +279,8 @@ object TranslationGlossary {
         }.joinToString("[\\s_-]*")
         val indexMatch = Regex("""(\d{4})""").find(token)?.groupValues?.getOrNull(1)
         val combined = if (indexMatch != null) {
-            "(?:$exactPattern|n\\s*o\\s*x\\s*t\\s*e\\s*r\\s*m[\\s_-]*0*${indexMatch.toInt()}(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?|y\\s*o?\\s*m\\s*o\\s*t\\s*s\\s*u[\\s_-]*t\\s*e\\s*r\\s*m[\\s_-]*0*${indexMatch.toInt()}(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?)"
+            val idxNum = indexMatch.toInt()
+            "(?:$exactPattern|n\\s*o\\s*x\\s*t\\s*e\\s*r\\s*m[\\s_-]*0*$idxNum(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?|n\\s*o\\s*x\\s*[a-z]{0,8}[\\s_-]*0*$idxNum(?!\\d)[\\s_-]*z\\s*x\\s*q|y\\s*o?\\s*m\\s*o\\s*t\\s*s\\s*u[\\s_-]*t\\s*e\\s*r\\s*m[\\s_-]*0*$idxNum(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?)"
         } else {
             exactPattern
         }

@@ -123,11 +123,11 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     val mangaId = savedState.get<Long>("manga") ?: -1L
     private val initialChapterId = savedState.get<Long>("chapter") ?: -1L
-    private val liveTranslate = savedState.get<Boolean>("live_translate") ?: false
+    private var liveTranslateSticky = savedState.get<Boolean>("live_translate") ?: false
 
     val hasValidArgs = mangaId != -1L && initialChapterId != -1L
 
-    private val eventChannel = Channel<Event>()
+    private val eventChannel = Channel<Event>(Channel.BUFFERED)
     val eventFlow = eventChannel.receiveAsFlow()
 
     private val liveTranslator = eu.kanade.translation.live.LiveReaderTranslator(
@@ -150,7 +150,10 @@ class ReaderViewModel @JvmOverloads constructor(
     fun toggleLiveTranslation(): Boolean? {
         val curr = state.value.viewerChapters?.currChapter ?: return null
         val activeManga = mergedGroup.mangaById[curr.chapter.manga_id] ?: manga ?: return null
-        return liveTranslator.toggle(curr, activeManga)
+        val enabled = liveTranslator.toggle(curr, activeManga)
+        liveTranslateSticky = enabled
+        savedState["live_translate"] = enabled
+        return enabled
     }
 
     /**
@@ -411,7 +414,7 @@ class ReaderViewModel @JvmOverloads constructor(
             }
             val activeManga = mergedGroup.mangaById[chapter.chapter.manga_id] ?: manga
             if (activeManga != null) {
-                liveTranslator.attach(newChapters.currChapter, activeManga, forced = liveTranslate)
+                liveTranslator.attach(newChapters.currChapter, activeManga, forced = liveTranslateSticky)
             }
         }
         runCatching {
@@ -1011,23 +1014,53 @@ class ReaderViewModel @JvmOverloads constructor(
             return
         }
 
+        val existingPreAdd = page.translation
+        val hydrateLoader = if (existingPreAdd == null) page.lazyTranslationLoader else null
+
         editor.addManualTranslation(position, sourceText, translation) { result ->
             result.onSuccess { added ->
-                val pageTranslation = page.translation ?: PageTranslation(
-                    imgWidth = added.pageWidth,
-                    imgHeight = added.pageHeight,
-                ).also { page.translation = it }
-                pageTranslation.imgWidth = added.pageWidth
-                pageTranslation.imgHeight = added.pageHeight
-                pageTranslation.blocks.add(
-                    index = added.blockIndex.coerceIn(0, pageTranslation.blocks.size),
-                    element = added.block,
-                )
-                // Let Compose close both dialogs before notifying the attached viewer.
-                // Rebuilding the overlay while the dialog hierarchy was being dismissed
-                // could tear down the reader activity on some devices.
-                onResult(Result.success(Unit))
-                viewModelScope.launch { eventChannel.send(Event.RefreshTranslations(page, forceOverlay = true)) }
+                viewModelScope.launch {
+                    val hydrated = if (existingPreAdd == null && hydrateLoader != null) {
+                        withIOContext { runCatching { hydrateLoader() }.getOrNull() }
+                    } else {
+                        null
+                    }
+                    val pageTranslation = page.translation ?: hydrated ?: PageTranslation(
+                        imgWidth = added.pageWidth,
+                        imgHeight = added.pageHeight,
+                    ).also { page.translation = it }
+                    page.translation = pageTranslation
+                    pageTranslation.imgWidth = added.pageWidth
+                    pageTranslation.imgHeight = added.pageHeight
+                    if (pageTranslation.blocks.none {
+                            it.x == added.block.x &&
+                                it.y == added.block.y &&
+                                it.translation == added.block.translation
+                        }
+                    ) {
+                        pageTranslation.blocks.add(
+                            index = added.blockIndex.coerceIn(0, pageTranslation.blocks.size),
+                            element = added.block,
+                        )
+                    }
+                    if (page.renderedTranslationReady && page.stream != null && editor.rerenderPage != null) {
+                        val updatedStream = withIOContext {
+                            runCatching { editor.rerenderPage.invoke(page.index, pageTranslation, page.stream!!) }.getOrNull()
+                        }
+                        if (updatedStream != null) {
+                            page.translatedStream = updatedStream
+                            page.renderedTranslationReady = true
+                            page.renderedVersion++
+                        }
+                    }
+                    onResult(Result.success(Unit))
+                    eventChannel.send(
+                        Event.RefreshTranslations(
+                            page,
+                            forceOverlay = !(page.renderedTranslationReady && page.translatedStream != null),
+                        ),
+                    )
+                }
             }.onFailure { error ->
                 onResult(Result.failure(error))
             }

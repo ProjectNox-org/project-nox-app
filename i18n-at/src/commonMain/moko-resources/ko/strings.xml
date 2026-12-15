@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">이 작품 지우기</string>
     <string name="glossary_learned_clear_all">전체 라이브러리 지우기</string>
     <string name="glossary_learned_empty">이 작품에 저장된 자동 학습 용어가 아직 없습니다.</string>
+    <string name="translation_editor_ocr_label">감지된 OCR(편집 가능)</string>
+    <string name="translation_editor_retranslate_ocr">이 OCR로 다시 번역</string>
+    <string name="translation_editor_split_balloon">말풍선 분할</string>
+    <string name="translation_editor_split_horizontal">좌 / 우</string>
+    <string name="translation_editor_split_vertical">위 / 아래</string>
+    <string name="translation_editor_audit_ref">원본 OCR: %1$s
+자동: %2$s</string>
 </resources>

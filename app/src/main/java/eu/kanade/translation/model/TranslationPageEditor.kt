@@ -1,5 +1,7 @@
 package eu.kanade.translation.model
 
+import java.io.InputStream
+
 /**
  * Reader-only actions for one persisted translated page.
  *
@@ -30,6 +32,24 @@ class TranslationPageEditor(
         offsetY: Float,
         onResult: (Result<String>) -> Unit,
     ) -> Unit = { _, translation, _, _, _, _, _, _, onResult -> onResult(Result.success(translation)) },
+    val retranslateWithOcr: (
+        blockIndex: Int,
+        ocrText: String,
+        onResult: (Result<String>) -> Unit,
+    ) -> Unit = { idx, _, cb -> retranslate(idx, cb) },
+    val splitBlock: (
+        blockIndex: Int,
+        horizontal: Boolean,
+        onResult: (Result<List<TranslationBlock>>) -> Unit,
+    ) -> Unit = { _, _, cb -> cb(Result.failure(UnsupportedOperationException("Divisão de balão indisponível."))) },
+    val rerenderPage: (
+        suspend (
+            pageIndex: Int,
+            pageTranslation: PageTranslation,
+            openSourceStream: () -> InputStream,
+        ) -> (() -> InputStream)?
+    )? = null,
+    val onPageUpdated: (() -> Unit)? = null,
 )
 
 /**

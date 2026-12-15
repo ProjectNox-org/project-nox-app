@@ -193,12 +193,12 @@ object TranslatedPageRenderer {
                 options = options,
             )
 
-            if (plan == null || (!plan.fitsInsideBubble && !block.layoutCustomized)) {
+            if (plan == null) {
                 metrics += RenderedBlockMetrics(
                     blockIndex = index,
                     text = cleanText,
                     isRtl = TranslationScriptHelper.containsArabicOrRtl(cleanText),
-                    fontSizePx = plan?.fontSizePx ?: 0f,
+                    fontSizePx = 0f,
                     bounds = boxRect,
                     textBounds = boxRect,
                     fitsInsideBubble = false,
@@ -422,8 +422,8 @@ object TranslatedPageRenderer {
         )
         var wallFits = TranslationBlockFitGuard.verifyResultFitsWithoutClipping(wallShaped, wallH)
         var finalShaped = wallShaped
-        if (!wallFits && block.balloonDetected) {
-            // Genuine speech bubbles should never stay untranslated when a tight safe legible floor fits.
+        if (!wallFits && block.regionType != TranslationBlock.REGION_TYPE_SFX) {
+            // Speech and narration boxes should shrink safely rather than truncating tail lines.
             val emergencyBalloonFloor = max(6.5f, boxH * 0.035f).coerceAtMost(readableFloorPx)
             val rescue = BalloonTextShaper.solve(
                 text = cleanText,
@@ -714,6 +714,7 @@ object TranslatedPageRenderer {
                 val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
                 val boundaryMeasured = block.geometryVersion >= eu.kanade.translation.model.CURRENT_TRANSLATION_GEOMETRY_VERSION &&
                     block.backgroundColor != null
+                val minSafePad = if (block.balloonDetected && !block.layoutCustomized) max(2.5f, block.symHeight * 0.10f) else 0f
                 val patchRects = cleanup.patches.mapIndexed { idx, patch ->
                     val r = patch.region
                     val src = sources.getOrNull(idx)
@@ -724,10 +725,10 @@ object TranslatedPageRenderer {
                         block.balloonDetected -> max(block.symWidth * 0.35f, (pageW * 0.006f).coerceAtLeast(4f))
                         else -> (pageW * 0.003f).coerceAtLeast(2f)
                     }
-                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 1.5f) 0f else basePad
-                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 1.5f) 0f else basePad
-                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 1.5f) 0f else basePad
-                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 1.5f) 0f else basePad
+                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 1.5f) minSafePad else max(basePad, minSafePad)
+                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 1.5f) minSafePad else max(basePad, minSafePad)
+                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 1.5f) minSafePad else max(basePad, minSafePad)
+                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 1.5f) minSafePad else max(basePad, minSafePad)
                     RectF(
                         (r.x - padL).coerceAtLeast(0f) * scaleX,
                         (r.y - padT).coerceAtLeast(0f) * scaleY,
@@ -1034,6 +1035,37 @@ object TranslatedPageRenderer {
                 val midB = (lB + rB) / 2
                 if (midB - colBottom[rx] <= 14) bridgedBottom[rx] = midB
             }
+        }
+
+        var totalPatchPx = 0L
+        var coveredPatchPx = 0L
+        for (rect in patchRects) {
+            val pL = (floor(rect.left - 3f).toInt() - bx0).coerceIn(0, bw - 1)
+            val pT = (floor(rect.top - 2f).toInt() - by0).coerceIn(0, bh - 1)
+            val pR = (ceil(rect.right + 3f).toInt() - 1 - bx0).coerceIn(pL, bw - 1)
+            val pB = (ceil(rect.bottom + 2f).toInt() - 1 - by0).coerceIn(pT, bh - 1)
+            for (ry in pT..pB) {
+                val rl = bridgedLeft[ry]
+                val rr = bridgedRight[ry]
+                totalPatchPx += (pR - pL + 1)
+                if (rl < 0 || rr - rl < 3) continue
+                val fillL = max(pL, rl)
+                val fillR = min(pR, rr)
+                if (fillL <= fillR) {
+                    for (rx in fillL..fillR) {
+                        val ct = bridgedTop[rx]
+                        val cb = bridgedBottom[rx]
+                        if (ct >= 0 && ry in ct..cb) {
+                            coveredPatchPx++
+                        }
+                    }
+                }
+            }
+        }
+        // If interior BFS left >28% of text patches un-erased (e.g. dark bubbles broken by white lettering),
+        // fall back cleanly to solid round-rect + contour cleanup so zero original glyphs bleed through.
+        if (totalPatchPx > 0L && coveredPatchPx.toFloat() / totalPatchPx.toFloat() < 0.72f) {
+            return false
         }
 
         for (rect in patchRects) {

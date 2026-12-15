@@ -294,23 +294,6 @@ internal fun TelegramCloudAssistantCard(
                         label = { Text(stringResource(MR.strings.tg_cloud_discover_topics), maxLines = 1) },
                     )
                 }
-
-                FilterChip(
-                    selected = authState == TelegramUserAuthState.Ready,
-                    onClick = { showAccountAuthDialog = true },
-                    leadingIcon = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = {
-                        val accLabel = if (authState == TelegramUserAuthState.Ready) {
-                            stringResource(
-                                MR.strings.tg_auth_connected_as,
-                                connectedAccount?.formattedLabel()?.ifBlank { "Telegram" } ?: "Telegram",
-                            )
-                        } else {
-                            stringResource(MR.strings.tg_auth_connect)
-                        }
-                        Text(accLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                )
             }
 
             if (!discoveryStatusNote.isNullOrBlank()) {
@@ -568,7 +551,6 @@ private fun TelegramCloudGuidedWizardDialog(
                                             botResult = res
                                             if (res.ok) {
                                                 preferences.botToken.set(clean)
-                                                preferences.enableTelegramCloud.set(true)
                                             }
                                             validatingBot = false
                                         }
@@ -880,7 +862,6 @@ private fun TelegramCloudGuidedWizardDialog(
                                         runningDiag = true
                                         preferences.botToken.set(tokenInput.trim())
                                         preferences.chatId.set(chatIdInput.trim())
-                                        preferences.enableTelegramCloud.set(true)
                                         val chosenTopic = eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination
                                             .parseTopicInput(testTopicInput)
                                             ?.topicId

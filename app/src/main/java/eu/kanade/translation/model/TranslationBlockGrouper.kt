@@ -57,7 +57,8 @@ object TranslationBlockGrouper {
         if (a.translation.isBlank() != b.translation.isBlank()) return false
         if (differentLetteringCase(a.text, b.text)) return false
         sameBalloon?.invoke(a, b)?.let { return it }
-        if (abs(a.angle - b.angle) > MAX_ANGLE_DIFFERENCE) return false
+        val hasTinyFragment = minOf(a.text.trim().length, b.text.trim().length) <= 4
+        if (abs(a.angle - b.angle) > MAX_ANGLE_DIFFERENCE && !hasTinyFragment) return false
         // Never merge across detected panel frames, gutters, or separate speech-balloon walls.
         if (panelBarrier?.invoke(a, b) == true) return false
         if (stackedWithoutSharedColumn(a, b)) return false
@@ -122,6 +123,19 @@ object TranslationBlockGrouper {
                 if (centerIsInside || (!diagonallySeparated && overlapsDetected)) return true
                 // A line near a spiky/jagged balloon tail can sit just outside the inset safeLayout
                 // and pick up dark border pixels on its outer ring while belonging to the same bubble.
+                // Also merge lines sitting tightly stacked in the same column right above/below a detected oval
+                // when no panel/outline wall separates them.
+                val verticalGapPx = maxOf(a.y - (b.y + b.height), b.y - (a.y + a.height), 0f)
+                val horizOverlap = (minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)).coerceAtLeast(0f)
+                val horizRatio = horizOverlap / minOf(a.width, b.width).coerceAtLeast(1f)
+                val maxLineGap = maxOf(a.symHeight, b.symHeight, 12f) * 0.95f
+                if (!diagonallySeparated &&
+                    horizRatio >= 0.40f &&
+                    verticalGapPx <= maxLineGap &&
+                    colorsAreCompatible(a.backgroundColor, b.backgroundColor)
+                ) {
+                    return true
+                }
                 if (a.translation.isBlank() && b.translation.isBlank() &&
                     !diagonallySeparated &&
                     isAdjacentToDetectedBalloon(candidate, detected, detectedLayout, paragraphGlyphGap) &&

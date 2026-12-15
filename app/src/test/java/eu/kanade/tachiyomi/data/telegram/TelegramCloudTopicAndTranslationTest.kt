@@ -195,9 +195,13 @@ class TelegramCloudTopicAndTranslationTest {
         assertEquals(401L, mediaDest!!.topicId)
 
         prefs.cloudTopicOrganizeMode.set(TelegramTopicOrganizeMode.MANUAL.name)
-        val manualDest = mgr.resolveOrEnsureDestinationForUpload(manga, isNovel = false, isTranslated = true)
-        assertNotNull(manualDest)
-        assertNull(manualDest!!.topicId)
+        val blockedManualForum = mgr.resolveOrEnsureDestinationForUpload(manga, isNovel = false, isTranslated = true)
+        assertNull(blockedManualForum)
+
+        prefs.cloudChatIsForum.set(false)
+        val nonForumManual = mgr.resolveOrEnsureDestinationForUpload(manga, isNovel = false, isTranslated = true)
+        assertNotNull(nonForumManual)
+        assertNull(nonForumManual!!.topicId)
     }
 
     @Test

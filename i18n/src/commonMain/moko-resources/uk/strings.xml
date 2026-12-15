@@ -2416,4 +2416,12 @@
     <string name="duplicates_merged_success">Групу «%1$s» об\'єднано.</string>
     <string name="duplicates_merged_failed">Не вдалося об\'єднати: %1$s</string>
     <string name="duplicates_removed_success">«%1$s» вилучено з бібліотеки.</string>
+    <string name="tg_cloud_save_dest_for_work">Зберегти призначення для цього твору</string>
+    <string name="tg_cloud_one_time_send">Лише ця відправка</string>
+    <string name="tg_cloud_work_dests_title">Призначення за творами (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Призначення за творами</string>
+    <string name="tg_cloud_work_dests_empty">Ще немає прив\'язаних творів. Використайте «Надіслати в Telegram» у меню твору.</string>
+    <string name="tg_cloud_forum_need_topic_error">Виберіть або вкажіть тему для цього твору перед відправкою (без прихованого переходу в Загальний).</string>
+    <string name="tg_cloud_need_config_error">Налаштуйте Bot Token і Chat ID у параметрах Telegram Cloud перед відправкою.</string>
+    <string name="tg_cloud_download_one_first">Завантажте принаймні один розділ для надсилання в Telegram.</string>
 </resources>

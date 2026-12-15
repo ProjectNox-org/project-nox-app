@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">Очистить для этого тайтла</string>
     <string name="glossary_learned_clear_all">Очистить всю библиотеку</string>
     <string name="glossary_learned_empty">Для этого тайтла пока нет автоматически изученных терминов.</string>
+    <string name="translation_editor_ocr_label">Распознанный OCR (можно изменить)</string>
+    <string name="translation_editor_retranslate_ocr">Перевести заново с этим OCR</string>
+    <string name="translation_editor_split_balloon">Разделить облако</string>
+    <string name="translation_editor_split_horizontal">Лево / Право</string>
+    <string name="translation_editor_split_vertical">Верх / Низ</string>
+    <string name="translation_editor_audit_ref">Исходный OCR: %1$s
+Авто: %2$s</string>
 </resources>

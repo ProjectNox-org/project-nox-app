@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">Xóa của bộ này</string>
     <string name="glossary_learned_clear_all">Xóa toàn bộ thư viện</string>
     <string name="glossary_learned_empty">Chưa có thuật ngữ tự học nào cho bộ truyện này.</string>
+    <string name="translation_editor_ocr_label">OCR đã nhận diện (có thể sửa)</string>
+    <string name="translation_editor_retranslate_ocr">Dịch lại với OCR này</string>
+    <string name="translation_editor_split_balloon">Tách khung thoại</string>
+    <string name="translation_editor_split_horizontal">Trái / Phải</string>
+    <string name="translation_editor_split_vertical">Trên / Dưới</string>
+    <string name="translation_editor_audit_ref">OCR gốc: %1$s
+Tự động: %2$s</string>
 </resources>

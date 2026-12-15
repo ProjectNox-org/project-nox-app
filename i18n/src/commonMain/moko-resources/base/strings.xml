@@ -2587,4 +2587,12 @@
     <string name="duplicates_merged_success">Group \"%1$s\" merged.</string>
     <string name="duplicates_merged_failed">Could not merge: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\" removed from library.</string>
+    <string name="tg_cloud_save_dest_for_work">Save destination for this title</string>
+    <string name="tg_cloud_one_time_send">This upload only</string>
+    <string name="tg_cloud_work_dests_title">Per-title destinations (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Per-title destinations</string>
+    <string name="tg_cloud_work_dests_empty">No individual title links yet. Use \"Send to Telegram\" from a title\'s menu to bind a topic.</string>
+    <string name="tg_cloud_forum_need_topic_error">Select or enter a topic for this title before sending (no silent fallback to General).</string>
+    <string name="tg_cloud_need_config_error">Configure Bot Token and Chat ID in Telegram Cloud settings before sending.</string>
+    <string name="tg_cloud_download_one_first">Download at least one chapter to send to Telegram.</string>
 </resources>

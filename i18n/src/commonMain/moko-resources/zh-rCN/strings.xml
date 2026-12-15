@@ -2427,4 +2427,12 @@
     <string name="duplicates_merged_success">已合并分组“%1$s”。</string>
     <string name="duplicates_merged_failed">无法合并：%1$s</string>
     <string name="duplicates_removed_success">已从书架移除“%1$s”。</string>
+    <string name="tg_cloud_save_dest_for_work">保存此作品的目标</string>
+    <string name="tg_cloud_one_time_send">仅此次发送</string>
+    <string name="tg_cloud_work_dests_title">按作品设置目标 (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">按作品设置目标</string>
+    <string name="tg_cloud_work_dests_empty">尚无单独绑定的作品。请在作品菜单中使用“发送到 Telegram”关联话题。</string>
+    <string name="tg_cloud_forum_need_topic_error">发送前请为此作品选择或输入话题（不会静默回退到 General）。</string>
+    <string name="tg_cloud_need_config_error">发送前请在 Telegram 云设置中配置 Bot Token 和 Chat ID。</string>
+    <string name="tg_cloud_download_one_first">请至少下载一章后再发送到 Telegram。</string>
 </resources>

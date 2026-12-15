@@ -415,4 +415,11 @@
     <string name="translation_glossary_add_multiple_hint"> للأسماء المحمية، يمكنك أيضاً كتابة الاسم فقط.</string>
     <string name="translation_glossary_terms_list">قائمة المصطلحات</string>
     <string name="translation_glossary_save_list">حفظ القائمة</string>
+    <string name="translation_editor_ocr_label">النص الملتقط (قابل للتعديل)</string>
+    <string name="translation_editor_retranslate_ocr">إعادة الترجمة بهذا النص</string>
+    <string name="translation_editor_split_balloon">تقسيم الفقاعة</string>
+    <string name="translation_editor_split_horizontal">يسار / يمين</string>
+    <string name="translation_editor_split_vertical">أعلى / أسفل</string>
+    <string name="translation_editor_audit_ref">النص الأصلي: %1$s
+تلقائي: %2$s</string>
 </resources>

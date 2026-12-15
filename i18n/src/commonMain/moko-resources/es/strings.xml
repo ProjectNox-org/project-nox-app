@@ -2422,4 +2422,12 @@
     <string name="duplicates_merged_success">Grupo \"%1$s\" combinado.</string>
     <string name="duplicates_merged_failed">No se pudo combinar: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\" eliminado de la biblioteca.</string>
+    <string name="tg_cloud_save_dest_for_work">Guardar destino para esta obra</string>
+    <string name="tg_cloud_one_time_send">Solo este envío</string>
+    <string name="tg_cloud_work_dests_title">Destinos por obra (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Destinos por obra</string>
+    <string name="tg_cloud_work_dests_empty">Aún no hay obras vinculadas individualmente. Usa \"Enviar a Telegram\" en el menú de la obra para asociar un tema.</string>
+    <string name="tg_cloud_forum_need_topic_error">Selecciona o indica un tema para esta obra antes de enviar (sin envío silencioso a General).</string>
+    <string name="tg_cloud_need_config_error">Configura el Bot Token y el Chat ID en Telegram Cloud antes de enviar.</string>
+    <string name="tg_cloud_download_one_first">Descarga al menos un capítulo para enviarlo a Telegram.</string>
 </resources>

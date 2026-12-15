@@ -16,6 +16,7 @@ data class ALSearchItem(
     val averageScore: Int?,
     val staff: ALStaff,
     val countryOfOrigin: String = "",
+    val synonyms: List<String> = emptyList(),
 ) {
     fun toALManga(): ALManga = ALManga(
         remoteId = id,
@@ -36,12 +37,24 @@ data class ALSearchItem(
         totalChapters = (episodes ?: chapters) ?: 0,
         averageScore = averageScore ?: -1,
         staff = staff,
+        alternativeTitles = listOfNotNull(
+            title.english,
+            title.romaji,
+            title.native,
+            title.userPreferred,
+        ).plus(synonyms)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct(),
     )
 }
 
 @Serializable
 data class ALItemTitle(
     val userPreferred: String,
+    val romaji: String? = null,
+    val english: String? = null,
+    val native: String? = null,
 )
 
 @Serializable

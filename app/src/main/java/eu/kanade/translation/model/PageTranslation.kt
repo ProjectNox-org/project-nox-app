@@ -10,6 +10,8 @@ data class PageTranslation(
     var imgHeight: Float = 0f,
     /** Server-erased background patches (adapted from Cronos, Thierry); cleared once materialized into blocks. */
     var serverPatches: List<ServerPatch> = emptyList(),
+    var imageSha256: String? = null,
+    var pipelineVersion: Int = 1,
 ) {
     companion object {
         val EMPTY = PageTranslation()
@@ -60,6 +62,10 @@ data class TranslationBlock(
     var balloonCompartmentId: Int? = null,
     var linkedGroupId: Int? = null,
     var linkedGroupOrder: Int = 0,
+    var originalOcrText: String? = null,
+    var autoTranslation: String? = null,
+    var manuallyEdited: Boolean = false,
+    var needsManualReview: Boolean = false,
 ) {
     companion object {
         const val REGION_TYPE_DIALOGUE = "DIALOGUE"

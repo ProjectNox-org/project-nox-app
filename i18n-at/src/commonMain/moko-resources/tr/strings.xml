@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">Bu başlığı temizle</string>
     <string name="glossary_learned_clear_all">Tüm kitaplığı temizle</string>
     <string name="glossary_learned_empty">Bu başlık için henüz otomatik öğrenilen terim kaydedilmedi.</string>
+    <string name="translation_editor_ocr_label">Algılanan OCR (düzenlenebilir)</string>
+    <string name="translation_editor_retranslate_ocr">Bu OCR ile yeniden çevir</string>
+    <string name="translation_editor_split_balloon">Balonu böl</string>
+    <string name="translation_editor_split_horizontal">Sol / Sağ</string>
+    <string name="translation_editor_split_vertical">Üst / Alt</string>
+    <string name="translation_editor_audit_ref">Orijinal OCR: %1$s
+Otomatik: %2$s</string>
 </resources>

@@ -200,6 +200,7 @@ class LiveReaderTranslator(
         private val fileLock = Any()
         private val claimed = HashSet<Int>()
         private val failed = HashSet<Int>()
+        private val transientTimedOut = HashSet<Int>()
         private val results = ConcurrentHashMap<Int, PageTranslation>()
         private val own = ConcurrentHashMap<Int, PageTranslation>()
         private val incoming = ConcurrentHashMap<Int, List<Spill>>()
@@ -218,6 +219,26 @@ class LiveReaderTranslator(
                 _waitingPage.value = initialFocus + 1
             }
             _isActive.value = true
+            for (page in pages) {
+                page.translationEditor = LiveTranslationEditorHelper.createEditor(
+                    scope = scope,
+                    preferences = preferences,
+                    mangaTitle = manga.title,
+                    chapterName = readerChapter.chapter.name,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    page = page,
+                ) { updated ->
+                    updated.pipelineVersion = LiveTranslationCache.CURRENT_PIPELINE_VERSION
+                    if (updated.imageSha256.isNullOrBlank()) {
+                        updated.imageSha256 = page.stream?.let { s -> LiveTranslationCache.computeSha256Hex(s) }
+                    }
+                    results[page.index] = updated
+                    own[page.index] = updated
+                    save(cacheFile)
+                    show(page, updated, overwriteRendered = true)
+                }
+            }
 
             job = scope.launch(Dispatchers.IO) {
                 try {
@@ -268,7 +289,22 @@ class LiveReaderTranslator(
 
         fun onFocusChanged(newIndex: Int) {
             val prev = focus.value
-            focus.value = newIndex.coerceIn(0, pages.lastIndex)
+            val clamped = newIndex.coerceIn(0, pages.lastIndex)
+            focus.value = clamped
+            var clearedRetryable = false
+            synchronized(lock) {
+                val minIdx = (clamped - behindWindow).coerceAtLeast(0)
+                val maxIdx = (clamped + aheadWindow).coerceAtMost(pages.lastIndex)
+                val toRetry = transientTimedOut.filter { it in minIdx..maxIdx }
+                if (toRetry.isNotEmpty()) {
+                    failed.removeAll(toRetry.toSet())
+                    transientTimedOut.removeAll(toRetry.toSet())
+                    clearedRetryable = true
+                }
+            }
+            if (clearedRetryable) {
+                wake()
+            }
             if (kotlin.math.abs(newIndex - prev) > aheadWindow + 2) {
                 // On large manual page jumps, drop stale waiting overlay immediately.
                 _waitingPage.value = null
@@ -355,21 +391,29 @@ class LiveReaderTranslator(
                             continue
                         }
                         var isFailure = false
+                        var isTransientTimeout = false
                         var keepRefineFile: File? = null
                         try {
-                            if (page.status !in setOf(Page.State.Ready, Page.State.DownloadImage)) {
+                            if (page.status is Page.State.Queue) {
+                                readerChapter.pageLoader?.loadPage(page)
+                            }
+                            if (page.status !is Page.State.Ready && page.status !is Page.State.Error) {
                                 withTimeoutOrNull(WAIT_FOR_IMAGE_MS) {
-                                    page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                                    page.statusFlow.first { it is Page.State.Ready || it is Page.State.Error }
                                 }
                             }
                             if (page.status !is Page.State.Ready || page.stream == null) {
                                 isFailure = true
+                                isTransientTimeout = page.status !is Page.State.Error
                                 continue
                             }
                             val translated = translate(page, fromLang, toLang, pcServer)
                             keepRefineFile = translated.keptFile
                             val basePage = translated.result.page
                             if (basePage != null) {
+                                val pageSha = page.stream?.let { s -> LiveTranslationCache.computeSha256Hex(s) }
+                                basePage.imageSha256 = pageSha
+                                basePage.pipelineVersion = LiveTranslationCache.CURRENT_PIPELINE_VERSION
                                 own[page.index] = basePage
                                 val stitched = translated.stitch
                                 val spills = if (stitched != null) spillsOf(page.index, basePage, stitched) else emptyMap()
@@ -398,7 +442,7 @@ class LiveReaderTranslator(
                                 updatedIndices += page.index
 
                                 for (idx in updatedIndices) {
-                                    results[idx]?.let { show(pages[idx], it) }
+                                    results[idx]?.let { show(pages[idx], it, overwriteRendered = true) }
                                 }
                                 scheduleSave(cacheFile)
 
@@ -416,6 +460,11 @@ class LiveReaderTranslator(
                                     }
                                     keepRefineFile = null
                                 }
+                            } else {
+                                // Textless or watermark-only page: mark settled and publish empty translation so readers never stall.
+                                val emptyPage = PageTranslation()
+                                results[page.index] = emptyPage
+                                show(page, emptyPage)
                             }
                             if (_waitingPage.value == page.index + 1 || _waitingPage.value == initialFocus + 1 && results.containsKey(initialFocus)) {
                                 _waitingPage.value = null
@@ -428,7 +477,7 @@ class LiveReaderTranslator(
                             isFailure = true
                             logcat(LogPriority.WARN, e) { "Live translation failed for page ${page.index}" }
                         } finally {
-                            release(page.index, isFailure)
+                            release(page.index, isFailure, isTransientTimeout)
                             _progress.value = LiveProgress(
                                 done = results.size,
                                 failed = failed.size,
@@ -482,6 +531,9 @@ class LiveReaderTranslator(
                 )
                 val baseNew = secondPass.page ?: return
                 val previousShown = results[page.index]
+                baseNew.pipelineVersion = LiveTranslationCache.CURRENT_PIPELINE_VERSION
+                baseNew.imageSha256 = previousShown?.imageSha256
+                    ?: page.stream?.let { s -> LiveTranslationCache.computeSha256Hex(s) }
                 val incomingForOwn = incoming[page.index].orEmpty()
                 val mergedOwn = incomingForOwn.fold(baseNew) { acc, sp -> withSpill(acc, sp) }
                 if (!LiveRefinement.meaningfullyChanged(previousShown, mergedOwn)) return
@@ -623,10 +675,13 @@ class LiveReaderTranslator(
             pages.indices.all { it in failed || results.containsKey(it) }
         }
 
-        private fun release(index: Int, failed: Boolean) {
+        private fun release(index: Int, failed: Boolean, transientTimeout: Boolean = false) {
             synchronized(lock) {
                 claimed.remove(index)
-                if (failed) this.failed.add(index)
+                if (failed) {
+                    this.failed.add(index)
+                    if (transientTimeout) this.transientTimedOut.add(index)
+                }
             }
         }
 
@@ -644,7 +699,13 @@ class LiveReaderTranslator(
                 if (renderedFile != null) {
                     page.translatedStream = { renderedFile.inputStream() }
                     page.renderedTranslationReady = true
+                    page.renderedVersion++
                 }
+            } else if (page.translatedStream != null || page.renderedTranslationReady) {
+                page.translatedStream = null
+                page.renderedTranslationReady = false
+                page.renderedVersion++
+                runCatching { LiveTranslationCache.renderedPageFile(context, chapterId, page.index).delete() }
             }
             // Defer non-blocking UI image swap until scroll settles so active flings stay jitter-free.
             if (isScrolling.value && _waitingPage.value == null) {
@@ -723,7 +784,9 @@ class LiveReaderTranslator(
 
         private fun save(cacheFile: File) {
             synchronized(fileLock) {
-                val snapshot: Map<String, PageTranslation> = results.mapKeys { it.key.toString() }
+                val snapshot: Map<String, PageTranslation> = results
+                    .filterValues { it.blocks.isNotEmpty() }
+                    .mapKeys { it.key.toString() }
                 LiveTranslationCache.writeAtomic(cacheFile, snapshot, pages.size)
             }
         }
@@ -742,7 +805,7 @@ class LiveReaderTranslator(
     )
 
     internal companion object {
-        private val liveTranslateBgDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        private val liveTranslateBgDispatcher = Executors.newFixedThreadPool(2) { runnable ->
             Thread(runnable, "NoxLiveTranslateBg").apply {
                 isDaemon = true
                 priority = Thread.MIN_PRIORITY
@@ -753,7 +816,7 @@ class LiveReaderTranslator(
         private const val FIRST_PAGE_HEAD_START_MS = 4_000L
         const val PAGES_DIR = "nox_live_pages"
         const val PC_SERVER_WORKERS = 3
-        const val WAIT_FOR_IMAGE_MS = 5_000L
+        const val WAIT_FOR_IMAGE_MS = 15_000L
         const val IDLE_RETRY_MS = 500L
         const val PAGES_AHEAD_DEFAULT = 8
         const val PAGES_BEHIND_DEFAULT = 3

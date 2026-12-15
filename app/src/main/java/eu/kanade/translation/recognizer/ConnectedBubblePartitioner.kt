@@ -384,6 +384,90 @@ internal object ConnectedBubblePartitioner {
     }
 
     /**
+     * Keeps only peer clusters separated from [ownBounds] by a real dark interior wall OR a
+     * verified narrow figure-8 pinch waist. Prevents stacked lines inside a single convex
+     * speech oval from triggering Chamfer watershed splits against each other.
+     */
+    fun filterPinchedPeerClusters(
+        connected: BooleanArray,
+        w: Int,
+        h: Int,
+        left: Int,
+        top: Int,
+        ownBounds: List<IntArray>,
+        peerClusters: List<List<IntArray>>,
+    ): List<List<IntArray>> {
+        if (peerClusters.isEmpty() || ownBounds.isEmpty() || w < 6 || h < 6) return emptyList()
+        val ownEnvelope = intArrayOf(
+            ownBounds.minOf { it[0] },
+            ownBounds.minOf { it[1] },
+            ownBounds.maxOf { it[2] },
+            ownBounds.maxOf { it[3] },
+        )
+        val ownCx = ((ownEnvelope[0] + ownEnvelope[2]) * 0.5f - left).coerceIn(0f, (w - 1).toFloat())
+        val ownCy = ((ownEnvelope[1] + ownEnvelope[3]) * 0.5f - top).coerceIn(0f, (h - 1).toFloat())
+        val maxReach = max(w, h)
+
+        return peerClusters.filter { cluster ->
+            if (cluster.isEmpty()) return@filter false
+            val clusterEnvelope = intArrayOf(
+                cluster.minOf { it[0] },
+                cluster.minOf { it[1] },
+                cluster.maxOf { it[2] },
+                cluster.maxOf { it[3] },
+            )
+            if (hasInteriorDividerOrPinch(connected, w, h, left, top, ownEnvelope, clusterEnvelope)) {
+                return@filter true
+            }
+            val peerCx = ((clusterEnvelope[0] + clusterEnvelope[2]) * 0.5f - left).coerceIn(0f, (w - 1).toFloat())
+            val peerCy = ((clusterEnvelope[1] + clusterEnvelope[3]) * 0.5f - top).coerceIn(0f, (h - 1).toFloat())
+            val dx = peerCx - ownCx
+            val dy = peerCy - ownCy
+            val dist = kotlin.math.hypot(dx, dy)
+            if (dist < 12f) return@filter false
+            val ux = dx / dist
+            val uy = dy / dist
+            val nx = -uy
+            val ny = ux
+            val steps = 24
+            val chords = IntArray(steps + 1)
+            for (i in 0..steps) {
+                val mx = ownCx + dx * (i.toFloat() / steps)
+                val my = ownCy + dy * (i.toFloat() / steps)
+                val cx = mx.roundToInt().coerceIn(0, w - 1)
+                val cy = my.roundToInt().coerceIn(0, h - 1)
+                if (!connected[cy * w + cx]) {
+                    chords[i] = 0
+                    continue
+                }
+                var pos = 0
+                for (k in 1..maxReach) {
+                    val sx = (mx + nx * k).roundToInt()
+                    val sy = (my + ny * k).roundToInt()
+                    if (sx !in 0 until w || sy !in 0 until h || !connected[sy * w + sx]) break
+                    pos++
+                }
+                var neg = 0
+                for (k in 1..maxReach) {
+                    val sx = (mx - nx * k).roundToInt()
+                    val sy = (my - ny * k).roundToInt()
+                    if (sx !in 0 until w || sy !in 0 until h || !connected[sy * w + sx]) break
+                    neg++
+                }
+                chords[i] = pos + neg + 1
+            }
+            val ownLobe = (0..5).maxOf { chords[it] }
+            val peerLobe = (19..24).maxOf { chords[it] }
+            val minChord = (3..21).minOf { chords[it] }
+            val minLobe = min(ownLobe, peerLobe)
+            minLobe >= 14 &&
+                minChord <= minLobe * 0.72f &&
+                ownLobe >= minChord * 1.28f &&
+                peerLobe >= minChord * 1.28f
+        }
+    }
+
+    /**
      * Splits an OCR line that visually bridges across a dark outline divider or pinch gap
      * between two side-by-side speech bubbles (Cronos `partir_linhas_de_dois_baloes`), so each
      * bubble compartment owns its own portion of the phrase.
@@ -403,7 +487,7 @@ internal object ConnectedBubblePartitioner {
             val clean = blk.text.trim()
             val words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
             val cjkUnspaced = words.size == 1 && clean.length >= 4 && clean.any(::isCjkOrHangul)
-            if ((words.size < 2 && !cjkUnspaced) || blk.width < blk.height * 1.4f || kotlin.math.abs(blk.angle) >= 20f) {
+            if ((words.size < 2 && !cjkUnspaced) || blk.width < blk.height * 2.4f || kotlin.math.abs(blk.angle) >= 20f) {
                 out += blk
                 continue
             }
@@ -422,7 +506,7 @@ internal object ConnectedBubblePartitioner {
             // that ALSO continues outside the OCR box vertically (above by0 and below by1) and
             // contrasts with background fill — preventing vertical letter stems ('l', 'I', '!', Hangul 'ㅣ')
             // or word spaces in dark bubbles from ever triggering a false split.
-            val extPadY = max(6, (bh * 0.25f).roundToInt())
+            val extPadY = max(12, bh)
             val extTop = (by0 - extPadY).coerceAtLeast(0)
             val extBot = (by1 + extPadY).coerceAtMost(bitmap.height)
             val extH = extBot - extTop
@@ -476,39 +560,17 @@ internal object ConnectedBubblePartitioner {
             var bestCutX = -1
             var bestScore = 0f
             for (x in searchL..searchR) {
-                if (colDarkRatio[x] < 0.72f) continue
-                val continuesOutside = (topExtLen < 3 || colTopExtDark[x] >= 0.45f) &&
-                    (botExtLen < 3 || colBotExtDark[x] >= 0.45f)
+                if (colDarkRatio[x] < 0.88f) continue
+                val continuesOutside = (topExtLen >= 6 && colTopExtDark[x] >= 0.72f) &&
+                    (botExtLen >= 6 && colBotExtDark[x] >= 0.72f)
                 if (!continuesOutside) continue
-                val leftClear = (max(0, x - 4) until x).any { colDarkRatio[it] < 0.25f }
-                val rightClear = ((x + 1)..min(bw - 1, x + 4)).any { colDarkRatio[it] < 0.25f }
+                val leftClear = x >= 2 && (0 until 2).all { d -> colDarkRatio[x - 1 - d] < 0.20f }
+                val rightClear = x + 2 < bw && (0 until 2).all { d -> colDarkRatio[x + 1 + d] < 0.20f }
                 if (leftClear && rightClear) {
                     val score = colDarkRatio[x] + 0.5f
                     if (score > bestScore) {
                         bestScore = score
                         bestCutX = x
-                    }
-                }
-            }
-            // Also detect a white pinched figure-8 waist between two adjacent bright chambers
-            // (no interior ink stroke, just dark outer bubble walls closing in above & below an inter-word gap)
-            if (bestCutX < 0 && words.size >= 2 && topExtLen >= 4 && botExtLen >= 4) {
-                var pinchX = -1
-                var pinchExtDark = 0f
-                for (x in searchL..searchR) {
-                    if (colDarkRatio[x] > 0.14f) continue
-                    val leftDark = (max(0, x - 4)..x).maxOf { colTopExtDark[it] + colBotExtDark[it] }
-                    val extPinch = colTopExtDark[x] + colBotExtDark[x]
-                    if (colTopExtDark[x] >= 0.50f && colBotExtDark[x] >= 0.50f && leftDark > pinchExtDark) {
-                        pinchExtDark = extPinch
-                        pinchX = x
-                    }
-                }
-                if (pinchX >= 0) {
-                    val leftChamberOpen = (0 until pinchX - 2).any { colTopExtDark[it] < 0.25f && colBotExtDark[it] < 0.25f }
-                    val rightChamberOpen = ((pinchX + 3) until bw).any { colTopExtDark[it] < 0.25f && colBotExtDark[it] < 0.25f }
-                    if (leftChamberOpen && rightChamberOpen) {
-                        bestCutX = pinchX
                     }
                 }
             }
@@ -521,7 +583,7 @@ internal object ConnectedBubblePartitioner {
             // Split words or unspaced CJK characters proportionally at cutFrac
             val cutFrac = (bestCutX.toFloat() / bw).coerceIn(0.20f, 0.80f)
             val (leftText, rightText) = splitTextAtFraction(words, clean, cutFrac)
-            if (leftText.isBlank() || rightText.isBlank()) {
+            if (leftText.count(Char::isLetter) < 3 || rightText.count(Char::isLetter) < 3) {
                 out += blk
                 continue
             }
@@ -566,13 +628,13 @@ internal object ConnectedBubblePartitioner {
             val by1 = ((blk.y + blk.height) * scaleY).roundToInt().coerceIn(by0 + 1, bitmap.height)
             val bw = bx1 - bx0
             val bh = by1 - by0
-            val minBridgeHeightPx = max(24, (blk.symbolHeight * scaleY * 1.9f).roundToInt())
+            val minBridgeHeightPx = max(40, (blk.symbolHeight * scaleY * 2.8f).roundToInt())
             if (bw < 16 || bh < minBridgeHeightPx) {
                 out += blk
                 continue
             }
 
-            val extPadX = max(6, (bw * 0.15f).roundToInt())
+            val extPadX = max(12, (bw * 0.30f).roundToInt())
             val extLeft = (bx0 - extPadX).coerceAtLeast(0)
             val extRight = (bx1 + extPadX).coerceAtMost(bitmap.width)
             val extW = extRight - extLeft
@@ -623,36 +685,17 @@ internal object ConnectedBubblePartitioner {
             var bestCutY = -1
             var bestScore = 0f
             for (y in searchTop..searchBot) {
-                if (rowDarkRatio[y] < 0.72f) continue
-                val continuesOutside = (leftExtLen < 3 || rowLeftExtDark[y] >= 0.42f) &&
-                    (rightExtLen < 3 || rowRightExtDark[y] >= 0.42f)
+                if (rowDarkRatio[y] < 0.88f) continue
+                val continuesOutside = (leftExtLen >= 6 && rowLeftExtDark[y] >= 0.72f) &&
+                    (rightExtLen >= 6 && rowRightExtDark[y] >= 0.72f)
                 if (!continuesOutside) continue
-                val topClear = (max(0, y - 4) until y).any { rowDarkRatio[it] < 0.25f }
-                val botClear = ((y + 1)..min(bh - 1, y + 4)).any { rowDarkRatio[it] < 0.25f }
+                val topClear = y >= 2 && (0 until 2).all { d -> rowDarkRatio[y - 1 - d] < 0.20f }
+                val botClear = y + 2 < bh && (0 until 2).all { d -> rowDarkRatio[y + 1 + d] < 0.20f }
                 if (topClear && botClear) {
                     val score = rowDarkRatio[y] + 0.5f
                     if (score > bestScore) {
                         bestScore = score
                         bestCutY = y
-                    }
-                }
-            }
-            if (bestCutY < 0 && (lines.size >= 2 || words.size >= 2) && leftExtLen >= 4 && rightExtLen >= 4) {
-                var pinchY = -1
-                var pinchExtDark = 0f
-                for (y in searchTop..searchBot) {
-                    if (rowDarkRatio[y] > 0.14f) continue
-                    val extPinch = rowLeftExtDark[y] + rowRightExtDark[y]
-                    if (rowLeftExtDark[y] >= 0.50f && rowRightExtDark[y] >= 0.50f && extPinch > pinchExtDark) {
-                        pinchExtDark = extPinch
-                        pinchY = y
-                    }
-                }
-                if (pinchY >= 0) {
-                    val topChamberOpen = (0 until pinchY - 2).any { rowLeftExtDark[it] < 0.25f && rowRightExtDark[it] < 0.25f }
-                    val botChamberOpen = ((pinchY + 3) until bh).any { rowLeftExtDark[it] < 0.25f && rowRightExtDark[it] < 0.25f }
-                    if (topChamberOpen && botChamberOpen) {
-                        bestCutY = pinchY
                     }
                 }
             }
@@ -669,7 +712,7 @@ internal object ConnectedBubblePartitioner {
             } else {
                 splitTextAtFraction(words, clean, cutFrac)
             }
-            if (topText.isBlank() || botText.isBlank()) {
+            if (topText.count(Char::isLetter) < 3 || botText.count(Char::isLetter) < 3) {
                 out += blk
                 continue
             }

@@ -44,8 +44,8 @@ class PanelBarrierDetector(
         val verticalGap = maxOf(regA.y - (regB.y + regB.height), regB.y - (regA.y + regA.height), 0f)
         val horizontalGap = maxOf(regA.x - (regB.x + regB.width), regB.x - (regA.x + regA.width), 0f)
 
-        // Stacked blocks sharing horizontal span: scan horizontal divider strokes in the vertical gap.
-        if (verticalGap >= 1f && overlapX1 - overlapX0 > 0f) {
+        // Stacked blocks sharing horizontal span: scan strictly inside the open gap when gap >= 4px.
+        if (verticalGap >= maxOf(4f, glyH * 0.18f) && overlapX1 - overlapX0 > 0f) {
             val topBlock = if (regA.y <= regB.y) regA else regB
             val bottomBlock = if (regA.y <= regB.y) regB else regA
             val gapStartY = topBlock.y + topBlock.height
@@ -57,8 +57,8 @@ class PanelBarrierDetector(
             }
         }
 
-        // Side-by-side blocks sharing vertical span (or diagonal neighbors): scan vertical divider strokes.
-        if (horizontalGap >= 1f && overlapY1 - overlapY0 > 0f) {
+        // Side-by-side blocks sharing vertical span: scan strictly inside the open gap when gap >= 4px.
+        if (horizontalGap >= maxOf(4f, glyH * 0.18f) && overlapY1 - overlapY0 > 0f) {
             val leftBlock = if (regA.x <= regB.x) regA else regB
             val rightBlock = if (regA.x <= regB.x) regB else regA
             val gapStartX = leftBlock.x + leftBlock.width
@@ -92,9 +92,6 @@ class PanelBarrierDetector(
         val bgA = a.backgroundColor ?: return false
         val bgB = b.backgroundColor ?: return false
         if (!nearColor(bgA, bgB) && !(isLightColor(bgA) && isLightColor(bgB))) return false
-        if (a.balloonDetected && b.balloonDetected && disjointLayouts(a.layoutRegion, b.layoutRegion)) {
-            return true
-        }
 
         val cxA = (regA.x + regA.width * 0.5f) * scaleX
         val cyA = (regA.y + regA.height * 0.5f) * scaleY
@@ -175,10 +172,9 @@ class PanelBarrierDetector(
         val x0 = toBitmapX(pageX0)
         val x1 = toBitmapX(pageX1)
         if (x1 - x0 < 6) return false
-        val yPad = maxOf(2, toBitmapY(3f))
-        val y0 = (toBitmapY(gapTopPage) - 2).coerceIn(0, bitmap.height - 1)
-        val y1 = (toBitmapY(gapBottomPage) + 2).coerceIn(y0, bitmap.height - 1)
-        if (y1 < y0) return false
+        val y0 = (toBitmapY(gapTopPage) + 1).coerceIn(0, bitmap.height - 1)
+        val y1 = (toBitmapY(gapBottomPage) - 1).coerceIn(0, bitmap.height - 1)
+        if (y1 <= y0) return false
 
         val stepX = maxOf(1, (x1 - x0) / 28)
         var strokeRows = 0
@@ -232,9 +228,9 @@ class PanelBarrierDetector(
         val y0 = toBitmapY(pageY0)
         val y1 = toBitmapY(pageY1)
         if (y1 - y0 < 6) return false
-        val x0 = (toBitmapX(gapLeftPage) - 2).coerceIn(0, bitmap.width - 1)
-        val x1 = (toBitmapX(gapRightPage) + 2).coerceIn(x0, bitmap.width - 1)
-        if (x1 < x0) return false
+        val x0 = (toBitmapX(gapLeftPage) + 1).coerceIn(0, bitmap.width - 1)
+        val x1 = (toBitmapX(gapRightPage) - 1).coerceIn(0, bitmap.width - 1)
+        if (x1 <= x0) return false
 
         val stepY = maxOf(1, (y1 - y0) / 28)
         var strokeCols = 0

@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">Очистити цей твір</string>
     <string name="glossary_learned_clear_all">Очистити всю бібліотеку</string>
     <string name="glossary_learned_empty">Для цього твору ще немає автовивчених термінів.</string>
+    <string name="translation_editor_ocr_label">Розпізнаний OCR (можна редагувати)</string>
+    <string name="translation_editor_retranslate_ocr">Перекласти знову з цим OCR</string>
+    <string name="translation_editor_split_balloon">Розділити хмарку</string>
+    <string name="translation_editor_split_horizontal">Ліво / Право</string>
+    <string name="translation_editor_split_vertical">Верх / Низ</string>
+    <string name="translation_editor_audit_ref">Початковий OCR: %1$s
+Авто: %2$s</string>
 </resources>

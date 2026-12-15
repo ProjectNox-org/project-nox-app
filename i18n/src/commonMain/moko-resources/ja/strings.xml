@@ -2413,4 +2413,12 @@
     <string name="duplicates_merged_success">グループ「%1$s」を統合しました。</string>
     <string name="duplicates_merged_failed">統合できませんでした: %1$s</string>
     <string name="duplicates_removed_success">「%1$s」をライブラリから削除しました。</string>
+    <string name="tg_cloud_save_dest_for_work">この作品の送信先を保存</string>
+    <string name="tg_cloud_one_time_send">今回のみ送信</string>
+    <string name="tg_cloud_work_dests_title">作品別の送信先 (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">作品別の送信先</string>
+    <string name="tg_cloud_work_dests_empty">まだ個別設定された作品はありません。作品メニューの「Telegramに送信」からトピックを割り当ててください。</string>
+    <string name="tg_cloud_forum_need_topic_error">送信前にこの作品のトピックを選択または入力してください（Generalへの自動フォールバックなし）。</string>
+    <string name="tg_cloud_need_config_error">送信前にTelegram Cloud設定でBotトークンとチャットIDを設定してください。</string>
+    <string name="tg_cloud_download_one_first">Telegramに送信するには、少なくとも1話をダウンロードしてください。</string>
 </resources>

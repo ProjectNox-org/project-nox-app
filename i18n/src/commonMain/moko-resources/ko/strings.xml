@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">\"%1$s\" 그룹을 병합했습니다.</string>
     <string name="duplicates_merged_failed">병합할 수 없습니다: %1$s</string>
     <string name="duplicates_removed_success">\"%1$s\"을(를) 라이브러리에서 제거했습니다.</string>
+    <string name="tg_cloud_save_dest_for_work">이 작품의 대상 저장</string>
+    <string name="tg_cloud_one_time_send">이번 전송만</string>
+    <string name="tg_cloud_work_dests_title">작품별 대상 (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">작품별 대상</string>
+    <string name="tg_cloud_work_dests_empty">개별 연결된 작품이 아직 없습니다. 작품 메뉴의 \'Telegram으로 보내기\'로 토픽을 연결하세요.</string>
+    <string name="tg_cloud_forum_need_topic_error">전송하기 전에 이 작품의 토픽을 선택하거나 입력하세요(일반 채널로 자동 대체 안 함).</string>
+    <string name="tg_cloud_need_config_error">보내기 전에 Telegram Cloud 설정에서 봇 토큰과 채팅 ID를 구성하세요.</string>
+    <string name="tg_cloud_download_one_first">Telegram으로 보내려면 최소 한 화 이상 다운로드하세요.</string>
 </resources>

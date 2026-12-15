@@ -149,6 +149,9 @@ data class LocalUploadQueueItem(
     val chapterId: Long,
     val chapterName: String,
     val chapterUrl: String,
+    val sourceId: Long = 0L,
+    val chapterScanlator: String? = null,
+    val overrideTopicId: Long? = null,
     val contentHash: String = "",
     val sizeBytes: Long = 0L,
     val status: String = "PENDING", // PENDING, PACKAGING, UPLOADING, VERIFYING, COMPLETED, FAILED, SKIPPED_DUPLICATE, CANCELLED
@@ -1493,8 +1496,20 @@ class TelegramCloudManager(
         manga: Manga,
         isNovel: Boolean,
         isTranslated: Boolean,
+        overrideTopicId: Long? = null,
     ): ResolvedTelegramDestination? {
-        val base = TelegramCloudDestination.resolveDestination(preferences, manga.id, manga.title) ?: return null
+        val rawBase = TelegramCloudDestination.resolveDestination(preferences, manga.id, manga.title) ?: return null
+        val base = if (overrideTopicId != null && overrideTopicId > 0L) {
+            rawBase.copy(
+                topicId = overrideTopicId,
+                topicTitle = TelegramCloudDestination.loadKnownTopicsForChat(preferences, rawBase.chatId.toString())
+                    .firstOrNull { it.topicId == overrideTopicId }
+                    ?.title ?: rawBase.topicTitle,
+                isWorkOverride = true,
+            )
+        } else {
+            rawBase
+        }
         val chatStr = base.chatId.toString()
         if (base.topicId != null || base.isWorkOverride) {
             if (TelegramCloudDestination.isTopicClosed(preferences, chatStr, base.topicId)) {
@@ -1507,8 +1522,14 @@ class TelegramCloudManager(
         }
 
         val mode = TelegramTopicOrganizeMode.fromPref(preferences.cloudTopicOrganizeMode.get())
-        if (mode == TelegramTopicOrganizeMode.MANUAL || !preferences.cloudChatIsForum.get()) {
+        if (!preferences.cloudChatIsForum.get()) {
             return base
+        }
+        if (mode == TelegramTopicOrganizeMode.MANUAL) {
+            logcat(LogPriority.WARN) {
+                "Grupo fórum requer tópico associado para '${manga.title}' no modo manual; envio suspenso sem fallback para Geral."
+            }
+            return null
         }
 
         val desiredTitle = when (mode) {
@@ -1605,9 +1626,11 @@ class TelegramCloudManager(
         isTranslated: Boolean = false,
         stagedOwnedFile: File? = null,
         onVerifiedDeleteExtraFile: UniFile? = null,
+        manualOverride: Boolean = false,
+        overrideTopicId: Long? = null,
     ) {
         withContext(Dispatchers.IO) {
-            if (!preferences.enableTelegramCloud.get()) {
+            if (!manualOverride && !preferences.enableTelegramCloud.get()) {
                 cleanupStagedFile(stagedOwnedFile)
                 return@withContext
             }
@@ -1625,7 +1648,12 @@ class TelegramCloudManager(
                 return@withContext
             }
 
-            val destination = resolveOrEnsureDestinationForUpload(manga, isNovel = false, isTranslated = isTranslated)
+            val destination = resolveOrEnsureDestinationForUpload(
+                manga = manga,
+                isNovel = false,
+                isTranslated = isTranslated,
+                overrideTopicId = overrideTopicId,
+            )
             if (destination == null) {
                 logcat(LogPriority.ERROR) { "Chat ID vazio." }
                 cleanupStagedFile(stagedOwnedFile)
@@ -2709,9 +2737,11 @@ class TelegramCloudManager(
         allowDeleteLocal: Boolean = true,
         isTranslated: Boolean = false,
         onVerifiedDeleteExtraFile: UniFile? = null,
+        manualOverride: Boolean = false,
+        overrideTopicId: Long? = null,
     ) {
         withContext(Dispatchers.IO) {
-            if (!preferences.enableTelegramCloud.get() || txtFile.length() == 0L) return@withContext
+            if ((!manualOverride && !preferences.enableTelegramCloud.get()) || txtFile.length() == 0L) return@withContext
             if (tdClient == null) initializeTdlib()
 
             val ready = withTimeoutOrNull(10000) {
@@ -2721,7 +2751,12 @@ class TelegramCloudManager(
 
             if (!ready) return@withContext
 
-            val destination = resolveOrEnsureDestinationForUpload(manga, isNovel = true, isTranslated = isTranslated)
+            val destination = resolveOrEnsureDestinationForUpload(
+                manga = manga,
+                isNovel = true,
+                isTranslated = isTranslated,
+                overrideTopicId = overrideTopicId,
+            )
                 ?: return@withContext
             val targetChatId = destination.chatId
             val targetTopicId = destination.topicId
@@ -3645,6 +3680,9 @@ class TelegramCloudManager(
                 chapterId = o.optLong("chapterId", 0L),
                 chapterName = o.optString("chapterName"),
                 chapterUrl = o.optString("chapterUrl"),
+                sourceId = o.optLong("sourceId", 0L),
+                chapterScanlator = o.optString("chapterScanlator").takeIf { it.isNotBlank() },
+                overrideTopicId = o.optLong("overrideTopicId", -1L).takeIf { it > 0L },
                 contentHash = o.optString("contentHash"),
                 sizeBytes = o.optLong("sizeBytes", 0L),
                 status = o.optString("status", "PENDING").let {
@@ -3671,6 +3709,9 @@ class TelegramCloudManager(
                         put("chapterId", item.chapterId)
                         put("chapterName", item.chapterName)
                         put("chapterUrl", item.chapterUrl)
+                        put("sourceId", item.sourceId)
+                        item.chapterScanlator?.let { put("chapterScanlator", it) }
+                        item.overrideTopicId?.let { put("overrideTopicId", it) }
                         put("contentHash", item.contentHash)
                         put("sizeBytes", item.sizeBytes)
                         put("status", item.status)
@@ -3805,6 +3846,35 @@ class TelegramCloudManager(
         return current
     }
 
+    fun resolveChapterUniFileForManualUpload(
+        mangaId: Long,
+        mangaTitle: String,
+        mangaUrl: String,
+        sourceId: Long,
+        chapterId: Long,
+        chapterName: String,
+        chapterScanlator: String?,
+        chapterUrl: String,
+    ): UniFile? {
+        resolveLocalChapterUniFile(mangaUrl, chapterUrl)?.let { if (it.exists()) return it }
+        if (sourceId != 0L) {
+            runCatching {
+                val novelFile = Injekt.get<eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager>()
+                    .getChapterFile(mangaId, chapterId)
+                if (novelFile.isFile && novelFile.length() > 0L) {
+                    return UniFile.fromFile(novelFile)
+                }
+            }
+            runCatching {
+                val provider = Injekt.get<eu.kanade.tachiyomi.data.download.DownloadProvider>()
+                val source = Injekt.get<tachiyomi.domain.source.service.SourceManager>().getOrStub(sourceId)
+                provider.findChapterDir(chapterName, chapterScanlator, chapterUrl, mangaTitle, source)
+                    ?.let { if (it.exists()) return it }
+            }
+        }
+        return null
+    }
+
     fun computeUniFileSha256(target: UniFile): Pair<String, Long> {
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(65_536)
@@ -3911,7 +3981,16 @@ class TelegramCloudManager(
         var uploadableBytes = 0L
 
         for (ch in chapters) {
-            val uFile = resolveLocalChapterUniFile(manga.url, ch.url)
+            val uFile = resolveChapterUniFileForManualUpload(
+                mangaId = manga.id,
+                mangaTitle = manga.title,
+                mangaUrl = manga.url,
+                sourceId = manga.source,
+                chapterId = ch.id,
+                chapterName = ch.name,
+                chapterScanlator = ch.scanlator,
+                chapterUrl = ch.url,
+            )
             if (uFile == null || !uFile.exists()) {
                 missing++
                 continue
@@ -3943,12 +4022,22 @@ class TelegramCloudManager(
         manga: Manga,
         chapters: List<Chapter>,
         skipDuplicates: Boolean = true,
+        overrideTopicId: Long? = null,
     ): List<LocalUploadQueueItem> = withContext(Dispatchers.IO) {
         val syncedHashes = loadLocalSyncedHashes()
         val cloudIndex = getCloudIndex()
         val newItems = mutableListOf<LocalUploadQueueItem>()
         for (ch in chapters) {
-            val uFile = resolveLocalChapterUniFile(manga.url, ch.url)
+            val uFile = resolveChapterUniFileForManualUpload(
+                mangaId = manga.id,
+                mangaTitle = manga.title,
+                mangaUrl = manga.url,
+                sourceId = manga.source,
+                chapterId = ch.id,
+                chapterName = ch.name,
+                chapterScanlator = ch.scanlator,
+                chapterUrl = ch.url,
+            )
             if (uFile == null || !uFile.exists()) continue
             val (sha, bytes) = runCatching { computeUniFileSha256(uFile) }.getOrDefault("" to 0L)
             val isDup = skipDuplicates && isAlreadySyncedInCloud(manga.title, ch.name, sha, bytes, syncedHashes, cloudIndex)
@@ -3961,6 +4050,9 @@ class TelegramCloudManager(
                     chapterId = ch.id,
                     chapterName = ch.name,
                     chapterUrl = ch.url,
+                    sourceId = manga.source,
+                    chapterScanlator = ch.scanlator,
+                    overrideTopicId = overrideTopicId,
                     contentHash = sha,
                     sizeBytes = bytes,
                     status = if (isDup) "SKIPPED_DUPLICATE" else "PENDING",
@@ -4073,11 +4165,20 @@ class TelegramCloudManager(
     }
 
     private suspend fun processSingleLocalQueueItem(item: LocalUploadQueueItem) {
-        if (!preferences.enableTelegramCloud.get() || preferences.botToken.get().isBlank() || preferences.chatId.get().isBlank()) {
-            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Nuvem Telegram não configurada")
+        if (preferences.botToken.get().isBlank() || preferences.chatId.get().isBlank()) {
+            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Bot/Grupo Telegram não configurado")
             return
         }
-        val uFile = resolveLocalChapterUniFile(item.mangaUrl, item.chapterUrl)
+        val uFile = resolveChapterUniFileForManualUpload(
+            mangaId = item.mangaId,
+            mangaTitle = item.mangaTitle,
+            mangaUrl = item.mangaUrl,
+            sourceId = item.sourceId,
+            chapterId = item.chapterId,
+            chapterName = item.chapterName,
+            chapterScanlator = item.chapterScanlator,
+            chapterUrl = item.chapterUrl,
+        )
         if (uFile == null || !uFile.exists()) {
             updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Arquivo local ausente")
             return
@@ -4100,6 +4201,7 @@ class TelegramCloudManager(
             manga = syntheticManga,
             isNovel = initialIsNovel,
             isTranslated = false,
+            overrideTopicId = item.overrideTopicId,
         )
         if (destination == null || destination.chatId == 0L) {
             updateLocalQueueItemStatus(

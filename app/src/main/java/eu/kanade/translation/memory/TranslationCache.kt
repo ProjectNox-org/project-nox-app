@@ -117,17 +117,33 @@ object TranslationCache {
         toLang: TextTranslatorLanguage,
         source: String,
         preferenceStore: PreferenceStore = Injekt.get(),
+        engineTier: String? = null,
     ) {
-        val scope = scope(context, fromLang.code, toLang.code) ?: return
         val sourceKey = normalizeSource(source)
         if (sourceKey.isEmpty()) return
+        val mangaKey = TranslationMemory.normalizeMangaKey(context.mangaTitle)
+        if (mangaKey.isEmpty()) return
 
-        val memory = memoryFor(scope.first, preferenceStore)
-        val removed = synchronized(memory) {
-            memory.remove(sourceKey) != null
+        val fromCode = fromLang.code.lowercase()
+        val toCode = toLang.code.lowercase()
+        val targetTiers = if (engineTier != null) {
+            listOf(engineTier)
+        } else {
+            val discovered = registeredScopes(preferenceStore)
+                .filter { it.mangaKey == mangaKey && it.sourceLanguage == fromCode && it.targetLanguage == toCode }
+                .map { it.engineTier }
+            (listOf(DEFAULT_ENGINE_TIER, "mega") + discovered).distinct()
         }
-        if (removed) {
-            markDirty(scope.first, preferenceStore)
+
+        for (tier in targetTiers) {
+            val scope = scope(context, fromLang.code, toLang.code, tier) ?: continue
+            val memory = memoryFor(scope.first, preferenceStore)
+            val removed = synchronized(memory) {
+                memory.remove(sourceKey) != null
+            }
+            if (removed) {
+                markDirty(scope.first, preferenceStore)
+            }
         }
     }
 

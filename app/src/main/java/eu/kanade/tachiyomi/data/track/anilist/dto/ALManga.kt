@@ -20,6 +20,7 @@ data class ALManga(
     val totalChapters: Long,
     val averageScore: Int,
     val staff: ALStaff,
+    val alternativeTitles: List<String> = emptyList(),
 ) {
     fun toTrack() = TrackSearch.create(TrackerManager.ANILIST).apply {
         remote_id = remoteId
@@ -27,6 +28,7 @@ data class ALManga(
         total_chapters = totalChapters
         cover_url = imageUrl
         summary = description?.htmlDecode() ?: ""
+        alternativeTitles = this@ALManga.alternativeTitles
         score = averageScore.toDouble()
         tracking_url = if (format in listOf("TV", "TV_SHORT", "TV-SHORT", "MOVIE", "SPECIAL", "OVA", "ONA", "MUSIC")) {
             AnilistApi.animeUrl(remote_id)

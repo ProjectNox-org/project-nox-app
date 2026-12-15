@@ -37,6 +37,8 @@ class WebtoonTranslationsView : AbstractComposeView {
     private val editor: TranslationPageEditor?
     private var refreshRevision by mutableStateOf(0)
     private var editingBlockIndexState by mutableStateOf<Int?>(null)
+    var renderOverlay by mutableStateOf(true)
+    var onPageBlocksMutated: (() -> Unit)? = null
 
     fun refreshContent(updated: PageTranslation? = null) {
         if (updated != null) {
@@ -105,15 +107,17 @@ class WebtoonTranslationsView : AbstractComposeView {
                 if (size == IntSize.Zero || translation.imgWidth <= 0f) return@Box
                 val scaleFactor = size.width / translation.imgWidth
                 val visibleRevision = contentRevision + refreshRevision
-                key(visibleRevision) {
-                    TextBlockBackground(scaleFactor)
-                    TextBlockContent(
-                        scaleFactor = scaleFactor,
-                        contentRevision = visibleRevision,
-                        onEdit = editor?.let {
-                            { index -> editingBlockIndexState = index }
-                        },
-                    )
+                if (renderOverlay) {
+                    key(visibleRevision) {
+                        TextBlockBackground(scaleFactor)
+                        TextBlockContent(
+                            scaleFactor = scaleFactor,
+                            contentRevision = visibleRevision,
+                            onEdit = editor?.let {
+                                { index -> editingBlockIndexState = index }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -129,6 +133,8 @@ class WebtoonTranslationsView : AbstractComposeView {
                     onTranslationChanged = { translatedText ->
                         block.translation = translatedText
                         contentRevision++
+                        onPageBlocksMutated?.invoke()
+                        activeEditor.onPageUpdated?.invoke()
                     },
                     onBlockDeleted = {
                         if (blockIndex in translation.blocks.indices) {
@@ -136,6 +142,18 @@ class WebtoonTranslationsView : AbstractComposeView {
                         }
                         contentRevision++
                         editingBlockIndexState = null
+                        onPageBlocksMutated?.invoke()
+                        activeEditor.onPageUpdated?.invoke()
+                    },
+                    onBlocksSplit = { splitBlocks ->
+                        if (blockIndex in translation.blocks.indices) {
+                            translation.blocks.removeAt(blockIndex)
+                            translation.blocks.addAll(blockIndex, splitBlocks)
+                        }
+                        contentRevision++
+                        editingBlockIndexState = null
+                        onPageBlocksMutated?.invoke()
+                        activeEditor.onPageUpdated?.invoke()
                     },
                     onDismissRequest = { editingBlockIndexState = null },
                 )

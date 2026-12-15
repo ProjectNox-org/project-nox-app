@@ -104,6 +104,38 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                     showTechnicalActions = showAdvanced,
                 )
             },
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_auth_title),
+            ) {
+                TelegramSharedAccountCard(
+                    manager = extManager,
+                    contextMode = TelegramAuthUiContext.CLOUD,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    onOpenAuthDialog = { showSharedAuthDialog = true },
+                    onAuthenticated = {
+                        val configuredChat = preferences.chatId.get().trim()
+                        if (configuredChat.isNotBlank()) {
+                            scope.launch {
+                                cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                            }
+                        }
+                    },
+                )
+                if (showSharedAuthDialog) {
+                    TelegramSharedAuthDialog(
+                        manager = extManager,
+                        onDismiss = { showSharedAuthDialog = false },
+                        onAuthenticated = {
+                            val configuredChat = preferences.chatId.get().trim()
+                            if (configuredChat.isNotBlank()) {
+                                scope.launch {
+                                    cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
+                                }
+                            }
+                        },
+                    )
+                }
+            },
             Preference.PreferenceItem.SwitchPreference(
                 preference = preferences.enableTelegramCloud,
                 title = stringResource(MR.strings.pref_enable_telegram_cloud),
@@ -151,6 +183,11 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_cloud_work_dests_title_plain),
+            ) {
+                TelegramWorkDestinationsCard(preferences = preferences)
+            },
+            Preference.PreferenceItem.CustomPreference(
                 title = stringResource(MR.strings.tg_cloud_advanced_settings),
             ) {
                 OutlinedButton(
@@ -181,38 +218,6 @@ object SettingsTelegramCloudScreen : SearchableSettings {
         if (!showAdvanced) return coreItems
 
         return coreItems + listOf(
-            Preference.PreferenceItem.CustomPreference(
-                title = stringResource(MR.strings.tg_auth_title),
-            ) {
-                TelegramSharedAccountCard(
-                    manager = extManager,
-                    contextMode = TelegramAuthUiContext.CLOUD,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    onOpenAuthDialog = { showSharedAuthDialog = true },
-                    onAuthenticated = {
-                        val configuredChat = preferences.chatId.get().trim()
-                        if (configuredChat.isNotBlank()) {
-                            scope.launch {
-                                cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
-                            }
-                        }
-                    },
-                )
-                if (showSharedAuthDialog) {
-                    TelegramSharedAuthDialog(
-                        manager = extManager,
-                        onDismiss = { showSharedAuthDialog = false },
-                        onAuthenticated = {
-                            val configuredChat = preferences.chatId.get().trim()
-                            if (configuredChat.isNotBlank()) {
-                                scope.launch {
-                                    cloudManager.discoverForumTopicsWithStatus(rawChatId = configuredChat)
-                                }
-                            }
-                        },
-                    )
-                }
-            },
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.tg_cloud_advanced_settings),
                 preferenceItems = persistentListOf(

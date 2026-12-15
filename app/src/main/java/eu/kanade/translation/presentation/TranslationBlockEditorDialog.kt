@@ -18,6 +18,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,8 +72,10 @@ fun TranslationBlockEditorDialog(
     editor: TranslationPageEditor,
     onTranslationChanged: (String) -> Unit,
     onBlockDeleted: () -> Unit = {},
+    onBlocksSplit: (List<TranslationBlock>) -> Unit = {},
     onDismissRequest: () -> Unit,
 ) {
+    var ocrText by remember(blockIndex) { mutableStateOf(block.text) }
     var translation by remember(blockIndex) { mutableStateOf(block.translation) }
     var isWorking by remember(blockIndex) { mutableStateOf(false) }
     var errorMessage by remember(blockIndex) { mutableStateOf<String?>(null) }
@@ -177,14 +180,40 @@ fun TranslationBlockEditorDialog(
     }
 
     fun handleRetranslate() {
+        val cleanOcr = ocrText.trim()
         isWorking = true
         errorMessage = null
-        editor.retranslate(blockIndex) { result ->
+        val onDone: (Result<String>) -> Unit = { result ->
             isWorking = false
             result.onSuccess { storedTranslation ->
+                if (block.originalOcrText == null) block.originalOcrText = block.text
+                if (block.autoTranslation == null && block.translation.isNotBlank()) {
+                    block.autoTranslation = block.translation
+                }
+                if (cleanOcr.isNotEmpty()) block.text = cleanOcr
+                block.manuallyEdited = true
                 translation = storedTranslation
                 block.translation = storedTranslation
                 onTranslationChanged(storedTranslation)
+            }.onFailure { error ->
+                errorMessage = error.localizedMessage?.takeIf(String::isNotBlank) ?: ""
+            }
+        }
+        if (cleanOcr.isNotEmpty() && cleanOcr != block.text.trim()) {
+            editor.retranslateWithOcr(blockIndex, cleanOcr, onDone)
+        } else {
+            editor.retranslate(blockIndex, onDone)
+        }
+    }
+
+    fun handleSplit(horizontal: Boolean) {
+        isWorking = true
+        errorMessage = null
+        editor.splitBlock(blockIndex, horizontal) { result ->
+            isWorking = false
+            result.onSuccess { splitBlocks ->
+                onBlocksSplit(splitBlocks)
+                onDismissRequest()
             }.onFailure { error ->
                 errorMessage = error.localizedMessage?.takeIf(String::isNotBlank) ?: ""
             }
@@ -219,16 +248,41 @@ fun TranslationBlockEditorDialog(
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
-                if (block.text.isNotBlank()) {
+                OutlinedTextField(
+                    value = ocrText,
+                    onValueChange = {
+                        ocrText = it
+                        errorMessage = null
+                    },
+                    enabled = !isWorking,
+                    label = { Text(stringResource(ATMR.strings.translation_editor_ocr_label)) },
+                    minLines = 1,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (ocrText.trim() != block.text.trim() && ocrText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        enabled = !isWorking,
+                        onClick = ::handleRetranslate,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(ATMR.strings.translation_editor_retranslate_ocr))
+                    }
+                }
+                if (block.manuallyEdited && (!block.originalOcrText.isNullOrBlank() || !block.autoTranslation.isNullOrBlank())) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val orig = block.originalOcrText?.takeIf { it.isNotBlank() } ?: "-"
+                    val autoTr = block.autoTranslation?.takeIf { it.isNotBlank() } ?: "-"
                     Text(
-                        text = stringResource(ATMR.strings.translation_editor_original, block.text),
-                        maxLines = 4,
+                        text = stringResource(ATMR.strings.translation_editor_audit_ref, orig, autoTr),
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                 }
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = translation,
                     onValueChange = {
@@ -474,6 +528,31 @@ fun TranslationBlockEditorDialog(
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = "↓")
                         }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(ATMR.strings.translation_editor_split_balloon),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    OutlinedButton(
+                        enabled = !isWorking,
+                        onClick = { handleSplit(horizontal = true) },
+                    ) {
+                        Text(stringResource(ATMR.strings.translation_editor_split_horizontal), maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        enabled = !isWorking,
+                        onClick = { handleSplit(horizontal = false) },
+                    ) {
+                        Text(stringResource(ATMR.strings.translation_editor_split_vertical), maxLines = 1, softWrap = false)
                     }
                 }
             }

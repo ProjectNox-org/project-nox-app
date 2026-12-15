@@ -415,4 +415,11 @@
     <string name="pref_discord_app_detected">公式 Discord アプリを検出 (%1$s)</string>
     <string name="pref_discord_app_missing">端末に公式 Discord アプリがインストールされていません</string>
     <string name="pref_discord_oauth_not_configured">このローカルビルドには公式 OAuth2 アプリケーション ID が含まれていません。ローカルプレビューが引き続き有効です。</string>
+    <string name="translation_editor_ocr_label">検出されたOCR（編集可能）</string>
+    <string name="translation_editor_retranslate_ocr">このOCRで再翻訳</string>
+    <string name="translation_editor_split_balloon">吹き出しを分割</string>
+    <string name="translation_editor_split_horizontal">左 / 右</string>
+    <string name="translation_editor_split_vertical">上 / 下</string>
+    <string name="translation_editor_audit_ref">元のOCR: %1$s
+自動: %2$s</string>
 </resources>

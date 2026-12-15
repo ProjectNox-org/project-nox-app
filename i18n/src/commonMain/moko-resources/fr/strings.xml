@@ -2420,4 +2420,12 @@
     <string name="duplicates_merged_success">Groupe « %1$s » fusionné.</string>
     <string name="duplicates_merged_failed">Impossible de fusionner : %1$s</string>
     <string name="duplicates_removed_success">« %1$s » retiré de la bibliothèque.</string>
+    <string name="tg_cloud_save_dest_for_work">Enregistrer la destination pour cette œuvre</string>
+    <string name="tg_cloud_one_time_send">Cet envoi uniquement</string>
+    <string name="tg_cloud_work_dests_title">Destinations par œuvre (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Destinations par œuvre</string>
+    <string name="tg_cloud_work_dests_empty">Aucune œuvre liée individuellement pour l\'instant. Utilisez « Envoyer vers Telegram » dans le menu de l\'œuvre.</string>
+    <string name="tg_cloud_forum_need_topic_error">Sélectionnez ou saisissez un sujet pour cette œuvre avant l\'envoi (aucun repli silencieux vers Général).</string>
+    <string name="tg_cloud_need_config_error">Configurez le Bot Token et le Chat ID dans les paramètres Telegram Cloud avant d\'envoyer.</string>
+    <string name="tg_cloud_download_one_first">Téléchargez au moins un chapitre pour l\'envoyer sur Telegram.</string>
 </resources>

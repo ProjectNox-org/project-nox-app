@@ -107,7 +107,7 @@ fun MangaToolbar(
             AppBarActions(
                 actions = buildList {
                     if (isActionMode) {
-                        if (isLocalSource && telegramPrefs.enableTelegramCloud.get() && onClickUploadToTelegramCloud != null) {
+                        if (onClickUploadToTelegramCloud != null) {
                             add(
                                 AppBar.Action(
                                     title = stringResource(MR.strings.telegram_cloud_send_action),
@@ -246,8 +246,8 @@ fun MangaToolbar(
                             ),
                         )
                     }
-                    if (!isAnime && telegramPrefs.enableTelegramCloud.get()) {
-                        if (isLocalSource && onClickUploadToTelegramCloud != null) {
+                    if (!isAnime) {
+                        if (onClickUploadToTelegramCloud != null) {
                             add(
                                 AppBar.OverflowAction(
                                     title = stringResource(MR.strings.telegram_cloud_send_action),
@@ -255,37 +255,39 @@ fun MangaToolbar(
                                 ),
                             )
                         }
-                        add(
-                            AppBar.OverflowAction(
-                                title = stringResource(MR.strings.telegram_cloud_pull_action),
-                                onClick = {
-                                    scope.launch {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            context.stringResource(MR.strings.telegram_cloud_checking_toast, title),
-                                            android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
-                                        val success = cloudManager.downloadMangaToLocalSource(title)
-                                        if (success) {
+                        if (telegramPrefs.enableTelegramCloud.get() || telegramPrefs.chatId.get().isNotBlank()) {
+                            add(
+                                AppBar.OverflowAction(
+                                    title = stringResource(MR.strings.telegram_cloud_pull_action),
+                                    onClick = {
+                                        scope.launch {
                                             android.widget.Toast.makeText(
                                                 context,
-                                                context.stringResource(MR.strings.telegram_cloud_download_saved, title),
-                                                android.widget.Toast.LENGTH_LONG,
+                                                context.stringResource(MR.strings.telegram_cloud_checking_toast, title),
+                                                android.widget.Toast.LENGTH_SHORT,
                                             ).show()
-                                        } else {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                context.stringResource(
-                                                    MR.strings.telegram_cloud_no_chapters_found,
-                                                    title,
-                                                ),
-                                                android.widget.Toast.LENGTH_LONG,
-                                            ).show()
+                                            val success = cloudManager.downloadMangaToLocalSource(title)
+                                            if (success) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    context.stringResource(MR.strings.telegram_cloud_download_saved, title),
+                                                    android.widget.Toast.LENGTH_LONG,
+                                                ).show()
+                                            } else {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    context.stringResource(
+                                                        MR.strings.telegram_cloud_no_chapters_found,
+                                                        title,
+                                                    ),
+                                                    android.widget.Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
                                         }
-                                    }
-                                },
-                            ),
-                        )
+                                    },
+                                ),
+                            )
+                        }
                     }
                 },
             )

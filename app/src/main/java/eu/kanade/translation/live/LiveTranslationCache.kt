@@ -7,17 +7,34 @@ import eu.kanade.translation.translator.TextTranslatorLanguage
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
 
 /**
  * Private on-device cache for real-time ("live") chapter translations (adapted from Cronos,
  * Copyright (C) 2026 Thierry, AGPL-3.0-only; CloudPacks removed for Project Nox privacy/scope).
  *
  * Also allows downloaded-chapter translation pipelines to reuse already-translated live pages
- * matching by page index and image dimensions, avoiding duplicated OCR and translator work.
+ * matching by SHA-256 image digest, pipeline version, and page dimensions, avoiding duplicated
+ * OCR and stale cache reuse.
  */
 internal object LiveTranslationCache {
     const val DIR = "nox_live_translations"
+    const val CURRENT_PIPELINE_VERSION = 2
     private const val CHAPTER_DIR_PREFIX = "ch_"
+
+    fun computeSha256Hex(openStream: () -> InputStream): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        openStream().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 
     private val jsonFormat = Json {
         ignoreUnknownKeys = true
@@ -65,13 +82,19 @@ internal object LiveTranslationCache {
         chapterId: Long,
         from: TextRecognizerLanguage,
         to: TextTranslatorLanguage,
+        minPipelineVersion: Int = CURRENT_PIPELINE_VERSION,
     ): Map<Int, PageTranslation> {
         val cacheFile = file(context, chapterId, from, to)
         val raw = read(cacheFile) ?: return emptyMap()
         return buildMap {
             for ((key, page) in raw) {
                 val idx = key.toIntOrNull() ?: continue
-                if (page.imgWidth > 0f && page.imgHeight > 0f && page.blocks.isNotEmpty()) {
+                if (page.imgWidth > 0f &&
+                    page.imgHeight > 0f &&
+                    page.blocks.isNotEmpty() &&
+                    page.pipelineVersion >= minPipelineVersion &&
+                    !page.imageSha256.isNullOrBlank()
+                ) {
                     put(idx, page)
                 }
             }

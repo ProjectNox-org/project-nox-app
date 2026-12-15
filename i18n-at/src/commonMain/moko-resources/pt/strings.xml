@@ -413,4 +413,11 @@
     <string name="glossary_learned_clear_manga">Limpar desta obra</string>
     <string name="glossary_learned_clear_all">Limpar toda a biblioteca</string>
     <string name="glossary_learned_empty">Sem termos aprendidos para esta obra.</string>
+    <string name="translation_editor_ocr_label">OCR detetado (editável)</string>
+    <string name="translation_editor_retranslate_ocr">Retraduzir com este OCR</string>
+    <string name="translation_editor_split_balloon">Dividir balão</string>
+    <string name="translation_editor_split_horizontal">Esq / Dir</string>
+    <string name="translation_editor_split_vertical">Cima / Baixo</string>
+    <string name="translation_editor_audit_ref">OCR original: %1$s
+Auto: %2$s</string>
 </resources>

@@ -475,12 +475,46 @@ class Issue47LivePipelineAndroidTest {
             )
             guardLocal.delete()
 
+            // Verify manual upload works when auto-upload (enableTelegramCloud) is OFF, routing strictly to topic #2
+            telegramPrefs.enableTelegramCloud.set(false)
+            val manualCbz = File(targetContext.cacheDir, "issue47_manual_${runTag}.cbz").apply {
+                java.util.zip.ZipOutputStream(outputStream()).use { zos ->
+                    zos.putNextEntry(java.util.zip.ZipEntry("0001.txt"))
+                    zos.write("Rodada 05.1 manual upload verification with auto OFF ($runTag)".toByteArray())
+                    zos.closeEntry()
+                }
+            }
+            val beforeManualIds = cloudManager.transferHistory.value.map { it.id }.toSet()
+            val chManual = Chapter.create().copy(
+                mangaId = manga!!.id,
+                url = "/issue47/ch_manual_$runTag",
+                name = "Live47 ManualAutoOff $runTag",
+                chapterNumber = 5.0,
+                sourceOrder = 4,
+            )
+            cloudManager.uploadChapter(
+                manga = manga!!,
+                chapter = chManual,
+                cbzFile = com.hippo.unifile.UniFile.fromFile(manualCbz)!!,
+                allowDeleteLocal = false,
+                isTranslated = false,
+                manualOverride = true,
+                overrideTopicId = TEST_TOPIC_ID,
+            )
+            val manualRecords = cloudManager.transferHistory.value.filter {
+                it.id !in beforeManualIds && it.chapterName == chManual.name && it.status == "COMPLETED"
+            }
+            assertTrue("Manual upload must succeed with enableTelegramCloud == false", manualRecords.isNotEmpty())
+            assertTrue("Manual upload must route strictly to topic #$TEST_TOPIC_ID", manualRecords.all { it.topicId == TEST_TOPIC_ID })
+            manualCbz.delete()
+
             summary
                 .put("runTag", runTag)
                 .put("chatId", TEST_CHAT_ID)
                 .put("topicId", TEST_TOPIC_ID)
                 .put("diagnosticOk", preDiag.overallOk)
                 .put("diagnosticSha256Verified", preDiag.sha256Verified)
+                .put("manualAutoOffOk", manualRecords.isNotEmpty() && manualRecords.all { it.topicId == TEST_TOPIC_ID })
                 .put("modes", modeResults)
                 .put("bothIndexEntries", JSONArray(idxChapters))
 

@@ -407,8 +407,12 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
     override fun refreshTranslations(page: ReaderPage, forceOverlay: Boolean) {
         val position = adapter.items.indexOfFirst { it === page }
         if (position < 0) return
-        (recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder)
-            ?.refreshTranslationOverlay(forceOverlay)
+        val holder = recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder
+        if (holder != null) {
+            holder.refreshTranslationOverlay(forceOverlay)
+        } else {
+            adapter.notifyItemChanged(position)
+        }
     }
 }
 

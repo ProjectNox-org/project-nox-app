@@ -2424,4 +2424,12 @@
     <string name="duplicates_merged_success">Połączono grupę „%1$s”.</string>
     <string name="duplicates_merged_failed">Nie udało się połączyć: %1$s</string>
     <string name="duplicates_removed_success">Usunięto „%1$s” z biblioteki.</string>
+    <string name="tg_cloud_save_dest_for_work">Zapisz miejsce docelowe dla tego tytułu</string>
+    <string name="tg_cloud_one_time_send">Tylko to wysłanie</string>
+    <string name="tg_cloud_work_dests_title">Miejsca docelowe na tytuł (%1$d)</string>
+    <string name="tg_cloud_work_dests_title_plain">Miejsca docelowe na tytuł</string>
+    <string name="tg_cloud_work_dests_empty">Brak przypisanych tytułów. Użyj „Wyślij do Telegrama” w menu tytułu, aby powiązać wątek.</string>
+    <string name="tg_cloud_forum_need_topic_error">Wybierz lub wpisz wątek dla tego tytułu przed wysłaniem (bez cichego powrotu do Ogólnego).</string>
+    <string name="tg_cloud_need_config_error">Skonfiguruj token bota i ID czatu w ustawieniach Telegram Cloud przed wysłaniem.</string>
+    <string name="tg_cloud_download_one_first">Pobierz co najmniej jeden rozdział, aby wysłać na Telegram.</string>
 </resources>

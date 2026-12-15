@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ButtonDefaults
@@ -21,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,8 @@ import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.anilist.Anilist
+import eu.kanade.tachiyomi.data.track.anilist.AnilistSmartSearch
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.util.lang.convertEpochMillisZone
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -787,6 +791,12 @@ data class TrackerSearchScreen(
         val state by viewModel.state.collectAsState()
 
         val textFieldState = rememberTextFieldState(initialQuery)
+        LaunchedEffect(state.resolvedQuery) {
+            val resolved = state.resolvedQuery
+            if (!resolved.isNullOrBlank() && resolved != textFieldState.text.toString()) {
+                textFieldState.setTextAndPlaceCursorAtEnd(resolved)
+            }
+        }
         TrackerSearch(
             state = textFieldState,
             onDispatchQuery = { viewModel.trackingSearch(textFieldState.text.toString()) },
@@ -832,19 +842,61 @@ data class TrackerSearchScreen(
             }
         }
 
+        private val getManga: GetManga = Injekt.get()
+        private var searchJob: kotlinx.coroutines.Job? = null
+
         val supportsPrivateTracking = tracker.supportsPrivateTracking
 
         init {
-            // Run search on first launch
-            if (initialQuery.isNotBlank()) {
+            // Run smart search on first launch for unlinked AniList works; normal search otherwise
+            if (tracker is Anilist && currentUrl.isNullOrBlank()) {
+                smartAnilistSearch(initialQuery)
+            } else if (initialQuery.isNotBlank()) {
                 trackingSearch(initialQuery)
             }
         }
 
+        private fun smartAnilistSearch(fallbackQuery: String) {
+            if (tracker !is Anilist) {
+                if (fallbackQuery.isNotBlank()) trackingSearch(fallbackQuery)
+                return
+            }
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch {
+                mutableState.update { it.copy(queryResult = null, selected = null, resolvedQuery = null) }
+                val outcomeResult = withIOContext {
+                    runCatching {
+                        val manga = getManga.await(mangaId)
+                        val title = manga?.title?.takeIf { it.isNotBlank() } ?: fallbackQuery
+                        val profile = AnilistSmartSearch.extractSearchProfile(
+                            title = title,
+                            description = manga?.description,
+                            url = manga?.url,
+                            notes = manga?.notes,
+                        )
+                        AnilistSmartSearch.search(
+                            profile = profile,
+                            searchByIdFn = { mediaId -> tracker.searchById(mediaId, mediaType) },
+                            searchByQueryFn = { query -> tracker.search(query, mediaType) },
+                        )
+                    }
+                }
+                mutableState.update { oldState ->
+                    val outcome = outcomeResult.getOrNull()
+                    oldState.copy(
+                        queryResult = outcomeResult.map { it.results },
+                        selected = outcome?.preselected,
+                        resolvedQuery = outcome?.effectiveQuery?.takeIf { it.isNotBlank() && outcome.results.isNotEmpty() },
+                    )
+                }
+            }
+        }
+
         fun trackingSearch(query: String) {
-            viewModelScope.launch {
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch {
                 // To show loading state
-                mutableState.update { it.copy(queryResult = null, selected = null) }
+                mutableState.update { it.copy(queryResult = null, selected = null, resolvedQuery = null) }
 
                 val result = withIOContext {
                     try {
@@ -876,6 +928,7 @@ data class TrackerSearchScreen(
         data class State(
             val queryResult: Result<List<TrackSearch>>? = null,
             val selected: TrackSearch? = null,
+            val resolvedQuery: String? = null,
         )
     }
 }
