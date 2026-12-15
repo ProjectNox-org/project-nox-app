@@ -1,13 +1,21 @@
 package eu.kanade.translation.detection
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 data class DbnetModelAsset(val name: String, val url: String, val size: Long, val sha256: String)
+
+data class DbnetModelDownloadResponse(
+    val input: InputStream,
+    /** True when the stream starts exactly at the requested byte offset. */
+    val rangeAccepted: Boolean,
+)
 
 /** Detector-only distribution pins from Houri-engine 85351aa/models.json (GPL-3.0 weights).
  * See docs/yakuyomi-dbnet-upstream.md. No weights are packaged with the app.
@@ -15,6 +23,7 @@ data class DbnetModelAsset(val name: String, val url: String, val size: Long, va
 class DbnetModelStore(
     private val directory: File,
     private val assets: List<DbnetModelAsset> = ASSETS,
+    private val openRangeStream: ((String, Long) -> DbnetModelDownloadResponse)? = null,
     private val openStream: (String) -> InputStream,
 ) {
     fun ensureAvailable(
@@ -30,60 +39,118 @@ class DbnetModelStore(
         var downloadReported = false
         for (asset in assets) {
             checkCancelled()
-            val target = File(directory, asset.name)
-            val canonicalPath = runCatching { target.canonicalPath }.getOrElse { target.absolutePath }
-            if (target.isFile && target.length() == asset.size) {
-                val currentStamp = VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
-                if (verifiedStamps[canonicalPath] == currentStamp) {
-                    continue
-                }
-                if (target.inputStream().use { digest(it, asset.size, checkCancelled) } == asset.sha256) {
-                    verifiedStamps[canonicalPath] =
-                        VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
-                    continue
-                }
-                verifiedStamps.remove(canonicalPath)
-            }
-            val partial = File.createTempFile(asset.name, ".part", directory)
-            try {
-                if (!downloadReported) {
-                    onDownloadRequired()
-                    downloadReported = true
-                }
-                val digest = MessageDigest.getInstance("SHA-256")
-                var count = 0L
-                openStream(asset.url).use { input ->
-                    partial.outputStream().use { output ->
-                        val buffer = ByteArray(BUFFER_SIZE)
-                        while (true) {
-                            checkCancelled()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            if (read == 0) continue
-                            count += read
-                            if (count > asset.size) throw IOException("Modelo DBNet maior que o tamanho esperado")
-                            digest.update(buffer, 0, read)
-                            output.write(buffer, 0, read)
-                        }
-                        output.fd.sync()
+            withAssetLock(directory, asset.name) {
+                ensureAssetAvailable(asset, checkCancelled) {
+                    if (!downloadReported) {
+                        onDownloadRequired()
+                        downloadReported = true
                     }
                 }
-                checkCancelled()
-                if (count != asset.size || digest.digest().hex() != asset.sha256) {
-                    throw IOException("Falha na verificação SHA-256/tamanho do modelo DBNet")
-                }
-                Files.move(
-                    partial.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-                verifiedStamps[canonicalPath] = VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
-            } finally {
-                partial.delete()
             }
         }
         directory
+    }
+
+    private fun ensureAssetAvailable(
+        asset: DbnetModelAsset,
+        checkCancelled: () -> Unit,
+        onDownloadRequired: () -> Unit,
+    ) {
+        val target = File(directory, asset.name)
+        val canonicalPath = runCatching { target.canonicalPath }.getOrElse { target.absolutePath }
+        if (target.isFile && target.length() == asset.size) {
+            val currentStamp = VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
+            if (verifiedStamps[canonicalPath] == currentStamp) return
+            if (target.inputStream().use { digest(it, asset.size, checkCancelled) } == asset.sha256) {
+                verifiedStamps[canonicalPath] = VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
+                return
+            }
+            verifiedStamps.remove(canonicalPath)
+        }
+
+        val partial = File(directory, "${asset.name}.part")
+        var written = partial.length().takeIf { partial.isFile } ?: 0L
+        if (written > asset.size) {
+            partial.delete()
+            written = 0L
+        }
+        if (written == asset.size) {
+            val partialHash = partial.inputStream().use { digest(it, asset.size, checkCancelled) }
+            if (partialHash == asset.sha256) {
+                Files.move(partial.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                verifiedStamps[canonicalPath] = VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
+                return
+            }
+            partial.delete()
+            written = 0L
+        }
+
+        checkCancelled()
+        onDownloadRequired()
+        val rangeResponse = if (written > 0L) openRangeStream?.invoke(asset.url, written) else null
+        val append = written > 0L && rangeResponse?.rangeAccepted == true
+        if (written > 0L && !append) {
+            partial.delete()
+            written = 0L
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        var count = if (append) written else 0L
+        val input = rangeResponse?.input ?: openStream(asset.url)
+        try {
+            input.use { source ->
+                if (append) {
+                    partial.inputStream().use { existing ->
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        while (true) {
+                            checkCancelled()
+                            val read = existing.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            digest.update(buffer, 0, read)
+                        }
+                    }
+                }
+                FileOutputStream(partial, append).use { output ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        checkCancelled()
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        count += read
+                        if (count > asset.size) {
+                            partial.delete()
+                            throw IOException("Modelo DBNet maior que o tamanho esperado")
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                    }
+                    output.fd.sync()
+                }
+            }
+            checkCancelled()
+            if (count != asset.size) {
+                if (openRangeStream == null) partial.delete()
+                throw IOException("Download incompleto do modelo DBNet; tente retomar.")
+            }
+            if (digest.digest().hex() != asset.sha256) {
+                partial.delete()
+                throw IOException("Falha na verificação SHA-256 do modelo DBNet")
+            }
+        } catch (t: Throwable) {
+            if (openRangeStream == null) {
+                partial.delete()
+            }
+            throw t
+        }
+        Files.move(
+            partial.toPath(),
+            target.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+        verifiedStamps[canonicalPath] = VerifiedModelStamp(target.length(), target.lastModified(), asset.sha256)
     }
 
     private fun digest(input: InputStream, expectedSize: Long, checkCancelled: () -> Unit): String {
@@ -113,7 +180,16 @@ class DbnetModelStore(
     companion object {
         private const val BUFFER_SIZE = 64 * 1024
         private val downloadLock = Any()
-        private val verifiedStamps = java.util.concurrent.ConcurrentHashMap<String, VerifiedModelStamp>()
+        private val assetLocks = ConcurrentHashMap<String, Any>()
+        private val verifiedStamps = ConcurrentHashMap<String, VerifiedModelStamp>()
+
+        internal fun <T> withAssetLock(directory: File, assetName: String, action: () -> T): T {
+            val partial = File(directory, "${assetName}.part")
+            val key = runCatching { partial.canonicalPath }.getOrElse { partial.absolutePath }
+            val lock = assetLocks.computeIfAbsent(key) { Any() }
+            return synchronized(lock) { action() }
+        }
+
         val ASSETS = listOf(
             DbnetModelAsset(
                 "dbnet_detect.ncnn.param",

@@ -253,14 +253,10 @@ class WebtoonPageHolder(
                     }
                     Page.State.Ready -> {
                         setImage(page)
-                        addTranslationsView(page)
-                        if (page.translation == null && page.lazyTranslationLoader != null && page.translationEditor != null) {
-                            launchIO {
-                                kotlinx.coroutines.delay(120)
-                                if (this@WebtoonPageHolder.page === page && page.translation == null) {
-                                    page.translation = page.lazyTranslationLoader?.invoke()
-                                }
-                            }
+                        if (showTranslations && page.renderedTranslationReady && page.translatedStream != null) {
+                            clearTranslationsView()
+                        } else {
+                            addTranslationsView(page)
                         }
                     }
                     is Page.State.Error -> setError(state.error)
@@ -301,7 +297,7 @@ class WebtoonPageHolder(
         try {
             val (source, isAnimated) = withIOContext {
                 val source = streamFn().use { process(Buffer().readFrom(it)) }
-                Pair(source, ImageUtil.isAnimatedAndSupported(source))
+                Pair(source, if (usePreRendered) false else ImageUtil.isAnimatedAndSupported(source))
             }
             withUIContext {
                 // The holder may have been rebound while image decoding was running.

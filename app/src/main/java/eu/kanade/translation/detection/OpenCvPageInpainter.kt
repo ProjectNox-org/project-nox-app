@@ -373,14 +373,16 @@ object OpenCvPageInpainter {
                         }
                     }
                     outBmp.setPixels(outPixels, 0, pw, 0, 0, pw, ph)
+                    // Base foreground polarity on the inpainted bubble interior rather than
+                    // dark surrounding artwork so pastel/cream gradient bubbles keep black ink.
                     val surfaceLum = when {
-                        lumCount > 0 && bgLumCount > 0 -> ((lumSum / lumCount) + (bgLumSum / bgLumCount)) / 2
                         lumCount > 0 -> lumSum / lumCount
                         bgLumCount > 0 -> bgLumSum / bgLumCount
                         else -> 255L
                     }
                     if (!block.balloonDetected || block.backgroundColor == null) {
-                        val useLightFg = detectedBrightInk || surfaceLum < 140
+                        // Never place white foreground text on bright white or pale pastel backgrounds.
+                        val useLightFg = surfaceLum < 155 && (detectedBrightInk || surfaceLum < 140)
                         block.foregroundColor = if (useLightFg) Color.WHITE else Color.BLACK
                         if (block.outlineColor == null || block.outlineColor == block.foregroundColor) {
                             block.outlineColor = if (useLightFg) Color.BLACK else Color.WHITE

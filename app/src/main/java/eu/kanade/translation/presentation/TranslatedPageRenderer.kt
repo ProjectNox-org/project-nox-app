@@ -153,6 +153,9 @@ object TranslatedPageRenderer {
                 }
                 return@forEachIndexed
             }
+            if (shouldSkipIdenticalNonSpeechRender(block, cleanText)) {
+                return@forEachIndexed
+            }
 
             if (block.captionOnly && !block.layoutCustomized) {
                 val rect = drawCaptionPill(context, canvas, block, cleanText, pageW, pageH, scaleX, scaleY, options)
@@ -188,6 +191,14 @@ object TranslatedPageRenderer {
                 region = region,
                 leftFracs = leftFracs,
                 rightFracs = rightFracs,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                options = options,
+            ) ?: emergencyPlanBlockText(
+                context = context,
+                block = block,
+                cleanText = cleanText,
+                region = region,
                 scaleX = scaleX,
                 scaleY = scaleY,
                 options = options,
@@ -464,6 +475,71 @@ object TranslatedPageRenderer {
         )
     }
 
+    private fun emergencyPlanBlockText(
+        context: Context,
+        block: TranslationBlock,
+        cleanText: String,
+        region: TranslationRegion,
+        scaleX: Float,
+        scaleY: Float,
+        options: RenderOptions,
+    ): PlannedText? {
+        if (cleanText.isBlank() || block.eraseOnly) return null
+        val boxW = (region.width * scaleX).coerceAtLeast(18f)
+        val boxH = (region.height * scaleY).coerceAtLeast(14f)
+        val isRtl = TranslationScriptHelper.containsArabicOrRtl(cleanText)
+        val typeface = TranslationTypeFonts.typefaceFor(
+            context = context,
+            regionType = block.regionType,
+            dialogueFont = options.font,
+            fontStyle = block.fontStyle,
+            text = cleanText,
+            fontPerBalloonType = options.fontPerBalloonType,
+        )
+        val rectLeftFracs = listOf(0.03f, 0.03f, 0.03f)
+        val rectRightFracs = listOf(0.97f, 0.97f, 0.97f)
+        val minEmergencyPx = 5.5f
+        val maxEmergencyPx = max(minEmergencyPx, min(boxH * 0.55f, 16f))
+        val probePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            if (isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
+        }
+        val shaped = BalloonTextShaper.solve(
+            text = cleanText,
+            boxWidthPx = boxW,
+            boxHeightPx = boxH,
+            contourLeftFractions = rectLeftFracs,
+            contourRightFractions = rectRightFracs,
+            minFontSizePx = minEmergencyPx,
+            maxFontSizePx = maxEmergencyPx,
+            lineHeightMultiplier = if (isRtl) 1.20f else 1.10f,
+            horizontalPaddingPx = 2f,
+            allowWordSplit = true,
+            measureLineHeight = { px, nom ->
+                probePaint.textSize = px
+                val fm = probePaint.fontMetrics
+                max(nom, fm.descent - fm.ascent)
+            },
+            measureWidth = { s, px ->
+                probePaint.textSize = px
+                probePaint.measureText(s) * 1.04f
+            },
+        )
+        return PlannedText(
+            lines = shaped.lines,
+            fontSizePx = shaped.fontSizePx,
+            lineHeightPx = shaped.lineHeightPx,
+            yOffsetPx = shaped.yOffsetPx,
+            isRtl = isRtl,
+            useContourSlices = false,
+            leftFracs = rectLeftFracs,
+            rightFracs = rectRightFracs,
+            typeface = typeface,
+            fitsInsideBubble = shaped.fitsInside,
+            rotationDeg = block.angle.takeIf { abs(it) in 12f..78f } ?: 0f,
+        )
+    }
+
     private fun drawPlannedText(
         canvas: Canvas,
         block: TranslationBlock,
@@ -475,8 +551,12 @@ object TranslatedPageRenderer {
         val fgInt = block.foregroundColor ?: if (noBubbleBg) Color.WHITE else Color.BLACK
         val fgLum = (Color.red(fgInt) * 299 + Color.green(fgInt) * 587 + Color.blue(fgInt) * 114) / 1000
         val defaultContrastOutline = if (fgLum < 128) Color.WHITE else Color.BLACK
+        val needsDarkBrushCaptionOutline = fgLum >= 170 &&
+            (!block.balloonDetected ||
+                block.regionType == TranslationBlock.REGION_TYPE_CAPTION ||
+                !block.aotPatchBase64.isNullOrBlank())
         val outlineInt = block.outlineColor?.takeIf { usefulOutline(block, it) }
-            ?: if (noBubbleBg) defaultContrastOutline else null
+            ?: if (noBubbleBg || needsDarkBrushCaptionOutline) defaultContrastOutline else null
         val isOutlined = outlineInt != null || (!block.aotPatchBase64.isNullOrBlank() && !block.balloonDetected)
 
         val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -539,11 +619,18 @@ object TranslatedPageRenderer {
         )
         val boxW = targetRect.width().coerceAtLeast(4f)
         val boxH = targetRect.height().coerceAtLeast(4f)
-        val totalTextH = plan.lines.size * plan.lineHeightPx
-        val startY = targetRect.top + if (plan.useContourSlices) {
-            plan.yOffsetPx.coerceIn(0f, (boxH - totalTextH).coerceAtLeast(0f))
+        val singleLineInkH = fillPaint.fontMetrics.let { (it.descent - it.ascent).coerceAtLeast(plan.fontSizePx * 0.9f) }
+        val actualInkH = (((plan.lines.size - 1).coerceAtLeast(0) * plan.lineHeightPx) + singleLineInkH)
+            .coerceAtLeast(1f)
+        val visualCenterYFraction = if (plan.useContourSlices) {
+            BalloonTextShaper.computeVisualCenterYFraction(plan.leftFracs, plan.rightFracs)
         } else {
-            ((boxH - totalTextH) * 0.5f).coerceAtLeast(0f)
+            0.5f
+        }
+        val startY = targetRect.top + if (plan.useContourSlices) {
+            (visualCenterYFraction * boxH - actualInkH * 0.5f).coerceIn(0f, (boxH - actualInkH).coerceAtLeast(0f))
+        } else {
+            ((boxH - actualInkH) * 0.5f).coerceAtLeast(0f)
         }
 
         var minLeft = Float.POSITIVE_INFINITY
@@ -581,7 +668,12 @@ object TranslatedPageRenderer {
                 safeCenterMax = min(safeCenterMax, sRight - lw * 0.5f)
             }
         }
-        val desiredCenterX = targetRect.centerX()
+        val visualCenterXFraction = if (plan.useContourSlices) {
+            BalloonTextShaper.computeVisualCenterXFraction(plan.leftFracs, plan.rightFracs)
+        } else {
+            0.5f
+        }
+        val desiredCenterX = targetRect.left + boxW * visualCenterXFraction
         val commonCenterX = if (safeCenterMin <= safeCenterMax) {
             desiredCenterX.coerceIn(safeCenterMin, safeCenterMax)
         } else {
@@ -1019,6 +1111,18 @@ object TranslatedPageRenderer {
                 colBottom[rx] = b
             }
         }
+        // Extend top/bottom bounds cleanly to the image edge when a split-slice seam cuts
+        // mid-letter inside an open balloon interior (so seam characters are never stranded).
+        if (by0 == 0 && bridgedLeft[0] >= 0) {
+            for (rx in bridgedLeft[0]..bridgedRight[0]) {
+                if (colTop[rx] > 0) colTop[rx] = 0
+            }
+        }
+        if (by1 == bitmap.height && bridgedLeft[bh - 1] >= 0) {
+            for (rx in bridgedLeft[bh - 1]..bridgedRight[bh - 1]) {
+                if (colTop[rx] >= 0 && colBottom[rx] < bh - 1) colBottom[rx] = bh - 1
+            }
+        }
         val bridgedTop = colTop.copyOf()
         val bridgedBottom = colBottom.copyOf()
         for (rx in 1 until bw - 1) {
@@ -1203,4 +1307,25 @@ object TranslatedPageRenderer {
 
     private fun bitmapWidth(canvas: Canvas): Float = canvas.width.toFloat()
     private fun bitmapHeight(canvas: Canvas): Float = canvas.height.toFloat()
+
+    internal fun shouldSkipIdenticalNonSpeechRender(
+        block: TranslationBlock,
+        cleanTranslation: String,
+    ): Boolean {
+        if (block.manuallyEdited || block.eraseOnly) return false
+        val isPreservableKind = !block.balloonDetected ||
+            block.regionType == TranslationBlock.REGION_TYPE_LABEL ||
+            block.regionType == TranslationBlock.REGION_TYPE_SFX ||
+            (abs(block.angle) >= 6f && block.text.trim().length <= 12)
+        if (!isPreservableKind) return false
+        val srcNorm = normalizeIdenticalCompare(block.text)
+        val trNorm = normalizeIdenticalCompare(cleanTranslation)
+        return srcNorm.isNotEmpty() && srcNorm.equals(trNorm, ignoreCase = true)
+    }
+
+    private fun normalizeIdenticalCompare(raw: String): String {
+        val decomposed = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKD)
+            .replace(Regex("\\p{M}+"), "")
+        return decomposed.lowercase().filter { it.isLetterOrDigit() }
+    }
 }

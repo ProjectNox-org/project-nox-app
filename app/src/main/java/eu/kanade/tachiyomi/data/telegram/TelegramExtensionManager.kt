@@ -3138,7 +3138,7 @@ class TelegramExtensionManager(
             prevOffsetDate: Int,
             prevOffsetMsgId: Long,
             prevOffsetTopicId: Int,
-        ): Boolean = pageCount < 100 ||
+        ): Boolean = pageCount <= 0 ||
             nextOffsetTopicId == 0 ||
             (
                 nextOffsetTopicId == prevOffsetTopicId &&

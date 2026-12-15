@@ -17,9 +17,9 @@ import kotlin.math.min
  */
 object GoogleTranslateRateLimiter {
 
-    private const val BASE_MIN_INTERVAL_MS = 650L
-    private const val ELEVATED_MIN_INTERVAL_MS = 1_500L
-    private const val DEFAULT_COOLDOWN_MS = 20_000L
+    private const val BASE_MIN_INTERVAL_MS = 220L
+    private const val ELEVATED_MIN_INTERVAL_MS = 750L
+    private const val DEFAULT_COOLDOWN_MS = 8_000L
     private const val MAX_COOLDOWN_MS = 60_000L
 
     private val mutex = Mutex()

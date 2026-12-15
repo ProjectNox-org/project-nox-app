@@ -776,39 +776,46 @@ private fun TelegramCloudGuidedWizardDialog(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (knownWizardTopics.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp)
+                                    .verticalScroll(rememberScrollState()),
                             ) {
-                                knownWizardTopics.take(8).forEach { kt ->
-                                    FilterChip(
-                                        selected = testTopicInput.trim() == kt.topicId.toString(),
-                                        enabled = !kt.isClosed,
-                                        onClick = {
-                                            testTopicInput = kt.topicId.toString()
-                                            allowGeneralTest = kt.topicId == 1L
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { fullWizardTopicTitle = "#${kt.topicId} • ${kt.title}" },
-                                                modifier = Modifier.size(18.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Info,
-                                                    contentDescription = stringResource(MR.strings.tg_topic_full_title_dialog),
-                                                    modifier = Modifier.size(14.dp),
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    knownWizardTopics.forEach { kt ->
+                                        FilterChip(
+                                            selected = testTopicInput.trim() == kt.topicId.toString(),
+                                            enabled = !kt.isClosed,
+                                            onClick = {
+                                                testTopicInput = kt.topicId.toString()
+                                                allowGeneralTest = kt.topicId == 1L
+                                            },
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = { fullWizardTopicTitle = "#${kt.topicId} • ${kt.title}" },
+                                                    modifier = Modifier.size(18.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Info,
+                                                        contentDescription = stringResource(MR.strings.tg_topic_full_title_dialog),
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
+                                            },
+                                            label = {
+                                                val chipText = if (kt.topicId == 1L) "#1 General" else "#${kt.topicId} ${kt.title}"
+                                                Text(
+                                                    text = if (kt.isClosed) "🔒 $chipText" else chipText,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
-                                            }
-                                        },
-                                        label = {
-                                            val chipText = if (kt.topicId == 1L) "#1 Geral" else "#${kt.topicId} ${kt.title}"
-                                            Text(
-                                                text = if (kt.isClosed) "🔒 $chipText" else chipText,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

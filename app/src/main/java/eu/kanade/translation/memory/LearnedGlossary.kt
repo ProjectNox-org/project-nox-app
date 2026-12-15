@@ -71,7 +71,25 @@ internal object LearnedGlossary {
         if (src.contains("NOXTERM", ignoreCase = true) || dst.contains("NOXTERM", ignoreCase = true)) return null
         if (src.none(Char::isLetter) || dst.none(Char::isLetter)) return null
         if (src.all { !it.isLetter() || it.code < 0x0250 } && src.none(Char::isUpperCase)) return null
+        if (term.origin == "chapter_name" && isPollutedEnglishCommonPhrase(src)) return null
         return term.copy(src = src, dst = dst)
+    }
+
+    internal fun isPollutedEnglishCommonPhrase(raw: String): Boolean {
+        val tokens = WORD_SPLIT_REGEX.split(cleanText(raw).lowercase()).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        val commonEnglishTokens = setOf(
+            "he", "she", "it", "you", "we", "they", "me", "him", "her", "us", "them", "i",
+            "my", "your", "his", "its", "our", "their", "this", "that", "these", "those",
+            "get", "gets", "got", "getting", "seem", "seems", "seemed", "die", "dies", "died",
+            "go", "goes", "going", "gone", "due", "have", "has", "had", "do", "does", "did",
+            "be", "is", "are", "was", "were", "been", "being", "will", "would", "can", "could",
+            "miss", "mr", "mrs", "ms", "hunter", "association", "support", "general", "affairs",
+            "division", "department", "team", "staff", "member", "male", "female", "injury",
+        )
+        return tokens.all { it in commonEnglishTokens } ||
+            (tokens.size >= 2 && tokens.first() in setOf("he", "she", "it", "you", "we", "they") &&
+                tokens.any { it in commonEnglishTokens })
     }
 
     fun key(source: String): String = cleanText(source).lowercase()
@@ -276,8 +294,16 @@ internal object LearnedGlossaryStore {
         if (!file.isFile) return null
         val decoded = runCatching { json.decodeFromString(LearnedGlossaryFile.serializer(), file.readText()) }
             .getOrNull() ?: return null
-        cache[key] = decoded
-        return decoded
+        val filteredTerms = decoded.terms.filterNot {
+            it.origin == "chapter_name" && LearnedGlossary.isPollutedEnglishCommonPhrase(it.src)
+        }
+        val cleaned = if (filteredTerms.size != decoded.terms.size) {
+            decoded.copy(terms = filteredTerms).also { write(file, it) }
+        } else {
+            decoded
+        }
+        cache[key] = cleaned
+        return cleaned
     }
 
     private fun write(file: File, content: LearnedGlossaryFile) {

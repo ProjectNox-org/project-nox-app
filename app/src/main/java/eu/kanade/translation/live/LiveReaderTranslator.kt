@@ -31,12 +31,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -205,9 +208,17 @@ class LiveReaderTranslator(
         private val own = ConcurrentHashMap<Int, PageTranslation>()
         private val incoming = ConcurrentHashMap<Int, List<Spill>>()
         private val sentBefore = HashMap<Int, MutableSet<Int>>()
+        private val activePageJobs = ConcurrentHashMap<Int, Job>()
+        private val focusWake = Channel<Unit>(Channel.CONFLATED)
         private var job: Job? = null
         private var saveJob: Job? = null
         private var waitSkipped = false
+
+        private val effectiveAhead: Int
+            get() = if (wholeChapter) aheadWindow else minOf(aheadWindow, INTERACTIVE_PREFETCH_AHEAD)
+
+        private val effectiveBehind: Int
+            get() = if (wholeChapter) behindWindow else minOf(behindWindow, INTERACTIVE_PREFETCH_BEHIND)
 
         val isRunning: Boolean
             get() = job?.isActive == true
@@ -293,8 +304,8 @@ class LiveReaderTranslator(
             focus.value = clamped
             var clearedRetryable = false
             synchronized(lock) {
-                val minIdx = (clamped - behindWindow).coerceAtLeast(0)
-                val maxIdx = (clamped + aheadWindow).coerceAtMost(pages.lastIndex)
+                val minIdx = (clamped - effectiveBehind).coerceAtLeast(0)
+                val maxIdx = (clamped + effectiveAhead).coerceAtMost(pages.lastIndex)
                 val toRetry = transientTimedOut.filter { it in minIdx..maxIdx }
                 if (toRetry.isNotEmpty()) {
                     failed.removeAll(toRetry.toSet())
@@ -302,13 +313,29 @@ class LiveReaderTranslator(
                     clearedRetryable = true
                 }
             }
-            if (clearedRetryable) {
+            if (!wholeChapter) {
+                val minKeep = (clamped - effectiveBehind).coerceAtLeast(0)
+                val maxKeep = (clamped + effectiveAhead).coerceAtMost(pages.lastIndex)
+                val focusNeedsWork = !results.containsKey(clamped) && clamped !in failed
+                activePageJobs.entries.toList().forEach { (idx, pageJob) ->
+                    val outOfWindow = idx !in minKeep..maxKeep
+                    val staleNonFocus = focusNeedsWork && idx != clamped && kotlin.math.abs(clamped - prev) >= 1
+                    if (outOfWindow || staleNonFocus) {
+                        pageJob.cancel()
+                    }
+                }
+            }
+            if (clearedRetryable || clamped != prev) {
+                focusWake.trySend(Unit)
                 wake()
             }
-            if (kotlin.math.abs(newIndex - prev) > aheadWindow + 2) {
-                // On large manual page jumps, drop stale waiting overlay immediately.
-                _waitingPage.value = null
-            } else if (!waitSkipped && _waitingPage.value != null && newIndex != prev) {
+            if (!background && !waitSkipped) {
+                _waitingPage.value = if (results.containsKey(clamped) || clamped in failed) {
+                    null
+                } else {
+                    clamped + 1
+                }
+            } else if (kotlin.math.abs(newIndex - prev) > aheadWindow + 2) {
                 _waitingPage.value = null
             }
         }
@@ -381,33 +408,28 @@ class LiveReaderTranslator(
                         }
                         val page = claimNext()
                         if (page == null) {
-                            // Clear wait overlay if current focus already resolved or window empty.
+                            // Clear wait indicator if current focus already resolved or window empty.
                             if (_waitingPage.value != null &&
                                 (results.containsKey(focus.value) || focus.value in failed)
                             ) {
                                 _waitingPage.value = null
                             }
-                            delay(IDLE_RETRY_MS)
+                            withTimeoutOrNull(IDLE_RETRY_MS) { focusWake.receive() }
                             continue
                         }
                         var isFailure = false
                         var isTransientTimeout = false
+                        var wasCancelledByFocusJump = false
                         var keepRefineFile: File? = null
-                        try {
-                            if (page.status is Page.State.Queue) {
-                                readerChapter.pageLoader?.loadPage(page)
-                            }
-                            if (page.status !is Page.State.Ready && page.status !is Page.State.Error) {
-                                withTimeoutOrNull(WAIT_FOR_IMAGE_MS) {
-                                    page.statusFlow.first { it is Page.State.Ready || it is Page.State.Error }
-                                }
-                            }
-                            if (page.status !is Page.State.Ready || page.stream == null) {
-                                isFailure = true
-                                isTransientTimeout = page.status !is Page.State.Error
-                                continue
-                            }
-                            val translated = translate(page, fromLang, toLang, pcServer)
+                        val pageJob = coroutineScope {
+                            val jobHandle = launch {
+                                try {
+                                    if (!ensurePageStreamReady(page)) {
+                                        isFailure = true
+                                        isTransientTimeout = page.status !is Page.State.Error
+                                        return@launch
+                                    }
+                                    val translated = translate(page, fromLang, toLang, pcServer)
                             keepRefineFile = translated.keptFile
                             val basePage = translated.result.page
                             if (basePage != null) {
@@ -466,7 +488,7 @@ class LiveReaderTranslator(
                                 results[page.index] = emptyPage
                                 show(page, emptyPage)
                             }
-                            if (_waitingPage.value == page.index + 1 || _waitingPage.value == initialFocus + 1 && results.containsKey(initialFocus)) {
+                            if (_waitingPage.value == page.index + 1 || results.containsKey(focus.value)) {
                                 _waitingPage.value = null
                             }
                         } catch (e: CancellationException) {
@@ -476,15 +498,31 @@ class LiveReaderTranslator(
                             keepRefineFile?.delete()
                             isFailure = true
                             logcat(LogPriority.WARN, e) { "Live translation failed for page ${page.index}" }
-                        } finally {
-                            release(page.index, isFailure, isTransientTimeout)
-                            _progress.value = LiveProgress(
-                                done = results.size,
-                                failed = failed.size,
-                                total = pages.size,
-                                finished = false,
-                            )
                         }
+                            }
+                            activePageJobs[page.index] = jobHandle
+                            try {
+                                jobHandle.join()
+                                wasCancelledByFocusJump = jobHandle.isCancelled
+                            } finally {
+                                activePageJobs.remove(page.index, jobHandle)
+                            }
+                        }
+                        if (!currentCoroutineContext().isActive) {
+                            release(page.index, failed = false, transientTimeout = false)
+                            throw CancellationException("Live translation worker cancelled")
+                        }
+                        if (wasCancelledByFocusJump) {
+                            release(page.index, failed = false, transientTimeout = false)
+                        } else {
+                            release(page.index, isFailure, isTransientTimeout)
+                        }
+                        _progress.value = LiveProgress(
+                            done = results.size,
+                            failed = failed.size,
+                            total = pages.size,
+                            finished = false,
+                        )
                     }
                 }
             }
@@ -655,18 +693,52 @@ class LiveReaderTranslator(
             return page.takeIf { state == Page.State.Ready }
         }
 
+        private suspend fun ensurePageStreamReady(page: ReaderPage): Boolean {
+            repeat(MAX_IMAGE_LOAD_ATTEMPTS) { attempt ->
+                when (page.status) {
+                    is Page.State.Error -> readerChapter.pageLoader?.retryPage(page)
+                    is Page.State.Queue -> readerChapter.pageLoader?.loadPage(page)
+                    else -> Unit
+                }
+                if (page.status !is Page.State.Ready && page.status !is Page.State.Error) {
+                    withTimeoutOrNull(WAIT_FOR_IMAGE_MS) {
+                        page.statusFlow.first { it is Page.State.Ready || it is Page.State.Error }
+                    }
+                }
+                if (page.status is Page.State.Ready) {
+                    val streamFn = page.stream
+                    val readable = streamFn != null && runCatching {
+                        streamFn().use { input -> input.read() }
+                        true
+                    }.getOrDefault(false)
+                    if (readable) return true
+                    page.status = Page.State.Error(IllegalStateException("Cached page stream unavailable"))
+                    readerChapter.pageLoader?.retryPage(page)
+                }
+                if (attempt < MAX_IMAGE_LOAD_ATTEMPTS - 1) {
+                    delay(IMAGE_RETRY_BACKOFF_MS * (attempt + 1))
+                }
+            }
+            return page.status is Page.State.Ready && page.stream != null
+        }
+
         private fun claimNext(): ReaderPage? = synchronized(lock) {
             if (pages.isEmpty()) return null
             val order = computeClaimOrder(
                 focusIndex = focus.value,
                 pageCount = pages.size,
-                ahead = aheadWindow,
-                behind = behindWindow,
+                ahead = effectiveAhead,
+                behind = effectiveBehind,
                 wholeChapter = wholeChapter,
                 alreadySettled = results.keys + failed + claimed,
             )
             if (order.isEmpty()) return null
-            val pick = order.firstOrNull { pages[it].status == Page.State.Ready } ?: order.first()
+            val focusIdx = focus.value
+            val pick = if (focusIdx in order) {
+                focusIdx
+            } else {
+                order.firstOrNull { pages[it].status == Page.State.Ready } ?: order.first()
+            }
             claimed.add(pick)
             pages[pick]
         }
@@ -690,18 +762,25 @@ class LiveReaderTranslator(
             translation: PageTranslation,
             overwriteRendered: Boolean = false,
         ) {
-            val hasRenderable = page.stream != null && translation.blocks.any {
+            val hasBlocksRenderable = translation.blocks.any {
                 normalizeTranslationText(it.translation).isNotEmpty() ||
                     (it.eraseOnly && !it.aotPatchBase64.isNullOrBlank())
             }
-            if (hasRenderable) {
-                val renderedFile = rasterizeLivePage(page, translation, overwriteRendered)
-                if (renderedFile != null) {
-                    page.translatedStream = { renderedFile.inputStream() }
-                    page.renderedTranslationReady = true
-                    page.renderedVersion++
+            val renderedFile = if (hasBlocksRenderable) {
+                if (page.stream != null) {
+                    rasterizeLivePage(page, translation, overwriteRendered)
+                } else {
+                    LiveTranslationCache.renderedPageFile(context, chapterId, page.index)
+                        .takeIf { it.isFile && it.length() > 0L }
                 }
-            } else if (page.translatedStream != null || page.renderedTranslationReady) {
+            } else {
+                null
+            }
+            if (renderedFile != null) {
+                page.translatedStream = { renderedFile.inputStream() }
+                page.renderedTranslationReady = true
+                page.renderedVersion++
+            } else if (page.stream != null && !hasBlocksRenderable && (page.translatedStream != null || page.renderedTranslationReady)) {
                 page.translatedStream = null
                 page.renderedTranslationReady = false
                 page.renderedVersion++
@@ -811,18 +890,22 @@ class LiveReaderTranslator(
                 priority = Thread.MIN_PRIORITY
             }
         }.asCoroutineDispatcher()
-        private const val SCROLL_YIELD_MS = 220L
-        private const val UI_SWAP_DEFER_MS = 320L
+        private const val SCROLL_YIELD_MS = 80L
+        private const val UI_SWAP_DEFER_MS = 90L
+        private const val INTERACTIVE_PREFETCH_AHEAD = 2
+        private const val INTERACTIVE_PREFETCH_BEHIND = 1
+        private const val MAX_IMAGE_LOAD_ATTEMPTS = 3
+        private const val IMAGE_RETRY_BACKOFF_MS = 280L
         private const val FIRST_PAGE_HEAD_START_MS = 4_000L
         const val PAGES_DIR = "nox_live_pages"
         const val PC_SERVER_WORKERS = 3
         const val WAIT_FOR_IMAGE_MS = 15_000L
-        const val IDLE_RETRY_MS = 500L
+        const val IDLE_RETRY_MS = 120L
         const val PAGES_AHEAD_DEFAULT = 8
         const val PAGES_BEHIND_DEFAULT = 3
         const val PAGES_AHEAD_LOW_RAM = 4
         const val PAGES_BEHIND_LOW_RAM = 2
-        const val NEIGHBOUR_WAIT_MS = 250L
+        const val NEIGHBOUR_WAIT_MS = 60L
         const val SAVE_DEBOUNCE_MS = 1_500L
         private const val LIVE_WEBP_QUALITY = 86
         const val REFINE_KEEP_BEHIND = 5
@@ -873,10 +956,16 @@ class LiveReaderTranslator(
                 return w * h >= smaller * 0.5f
             }
             val kept = target.blocks.filterNot { old ->
+                val oldKey = LiveRefinement.key(old.text)
                 spill.blocks.any { new ->
+                    val newKey = LiveRefinement.key(new.text)
                     (old.eraseOnly && overlaps(old, new)) ||
                         (old.text == new.text && kotlin.math.abs(old.x - new.x) < 1f && kotlin.math.abs(old.y - new.y) < 1f) ||
-                        (!old.eraseOnly && LiveRefinement.key(old.text) == LiveRefinement.key(new.text) && overlaps(old, new))
+                        (!old.eraseOnly && oldKey.isNotEmpty() && newKey.isNotEmpty() &&
+                            (oldKey == newKey ||
+                                (oldKey.length >= 6 && newKey.contains(oldKey)) ||
+                                (newKey.length >= 6 && oldKey.contains(newKey))) &&
+                            overlaps(old, new))
                 }
             }
             return target.copy(

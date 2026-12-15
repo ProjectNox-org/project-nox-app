@@ -1,6 +1,8 @@
 package eu.kanade.translation.translator
 
 import eu.kanade.translation.memory.TranslationCache
+import eu.kanade.translation.memory.TranslationGlossary
+import eu.kanade.translation.memory.TranslationMemory
 import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.normalizeTranslationText
@@ -43,17 +45,51 @@ class ReliableTextTranslator(
         pages: MutableMap<String, PageTranslation>,
         context: ComicTranslationContext,
     ) {
+        val allBlocks = pages.values.flatMap(PageTranslation::blocks)
+        val onlyMangaTitleBlocks = allBlocks.all { block ->
+            TranslationGlossary.exactTranslation(block.text, emptyList(), context.mangaTitle) != null
+        }
+        val glossaryEntries = if (onlyMangaTitleBlocks || context.mangaTitle.isBlank()) {
+            emptyList()
+        } else {
+            TranslationMemory.entries(context)
+        }
+        val providerPages = mutableMapOf<String, PageTranslation>()
+        pages.forEach { (pageKey, page) ->
+            val providerBlocks = mutableListOf<TranslationBlock>()
+            page.blocks.forEach { block ->
+                val exactTranslation = TranslationGlossary.exactTranslation(
+                    sourceText = block.text,
+                    entries = glossaryEntries,
+                    mangaTitle = context.mangaTitle,
+                )
+                if (exactTranslation != null) {
+                    block.translation = exactTranslation
+                } else {
+                    providerBlocks += block
+                }
+            }
+            if (providerBlocks.isNotEmpty()) {
+                providerPages[pageKey] = PageTranslation(
+                    blocks = providerBlocks,
+                    imgWidth = page.imgWidth,
+                    imgHeight = page.imgHeight,
+                )
+            }
+        }
+        if (providerPages.isEmpty()) return
+
         var primaryFailure: Throwable? = try {
-            delegate.translate(pages, context)
+            delegate.translate(providerPages, context)
             null
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             error
         }
-        normalizeTranslations(pages)
+        normalizeTranslations(providerPages)
 
-        var failed = collectFailedBlocks(pages)
+        var failed = collectFailedBlocks(providerPages)
         if (failed.isEmpty()) return
 
         val providerFailure = primaryFailure as? TranslationProviderException
@@ -71,10 +107,10 @@ class ReliableTextTranslator(
             (providerFailure?.retryable == true && providerFailure.category != TranslationFailureCategory.RATE_LIMIT)
         if (shouldRetryPrimary) {
             clearFailedBlocks(failed, context)
-            val retryPages = pagesFor(failed, pages)
+            val retryPages = pagesFor(failed, providerPages)
             val retryFailure = translateWithFactory(retryFactory, retryPages, context.copy(onProgress = null))
             normalizeTranslations(retryPages)
-            failed = collectFailedBlocks(pages)
+            failed = collectFailedBlocks(providerPages)
             if (failed.isEmpty()) return
             if (primaryFailure == null && retryFailure != null) {
                 primaryFailure = retryFailure
@@ -84,10 +120,10 @@ class ReliableTextTranslator(
         var fallbackFinished = false
         if (failed.isNotEmpty() && fallbackFactory != null) {
             clearFailedBlocks(failed, context)
-            val fallbackPages = pagesFor(failed, pages)
+            val fallbackPages = pagesFor(failed, providerPages)
             val fallbackFailure = translateWithFactory(fallbackFactory, fallbackPages, context.copy(onProgress = null))
             normalizeTranslations(fallbackPages)
-            failed = collectFailedBlocks(pages)
+            failed = collectFailedBlocks(providerPages)
             if (failed.isEmpty()) return
             if (fallbackFailure != null) {
                 throw TranslationFallbackException(

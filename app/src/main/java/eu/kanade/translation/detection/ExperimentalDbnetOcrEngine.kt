@@ -87,24 +87,11 @@ class ExperimentalDbnetOcrEngine internal constructor(
             var requestFile: File? = null
             try {
                 if (!modelsReady) {
-                    DbnetModelStore(File(context.filesDir, "models/dbnet-v3")) { url ->
-                        val connection = URL(url).openConnection() as HttpsURLConnection
-                        connection.connectTimeout = 30_000
-                        connection.readTimeout = 30_000
-                        try {
-                            object : FilterInputStream(connection.inputStream) {
-                                override fun close() {
-                                    try {
-                                        super.close()
-                                    } finally {
-                                        connection.disconnect()
-                                    }
-                                }
-                            }
-                        } catch (error: Throwable) {
-                            connection.disconnect()
-                            throw error
-                        }
+                    DbnetModelStore(
+                        directory = File(context.filesDir, "models/dbnet-v3"),
+                        openRangeStream = { url, offset -> openDbnetModelDownload(url, offset) },
+                    ) { url ->
+                        openDbnetModelDownload(url, 0L).input
                     }.ensureAvailable(
                         checkCancelled = { currentContext.ensureActive() },
                         onDownloadRequired = {
@@ -310,6 +297,45 @@ internal class DbnetBoundedInputStream(
 
     private fun remember(error: Throwable) {
         if (firstFailure == null) firstFailure = error
+    }
+}
+
+private fun openDbnetModelDownload(url: String, offset: Long): DbnetModelDownloadResponse {
+    val connection = URL(url).openConnection() as HttpsURLConnection
+    connection.connectTimeout = 30_000
+    connection.readTimeout = 30_000
+    connection.instanceFollowRedirects = true
+    connection.setRequestProperty("Accept-Encoding", "identity")
+    if (offset > 0L) connection.setRequestProperty("Range", "bytes=$offset-")
+
+    try {
+        val responseCode = connection.responseCode
+        val rangeAccepted = offset > 0L &&
+            responseCode == 206 &&
+            connection.getHeaderField("Content-Range")?.startsWith("bytes $offset-") == true
+        if (offset == 0L && responseCode != 200) {
+            throw IOException("Download DBNet falhou (HTTP $responseCode)")
+        }
+        if (offset > 0L && responseCode == 206 && !rangeAccepted) {
+            throw IOException("Resposta de retomada DBNet inválida")
+        }
+        if (offset > 0L && responseCode !in setOf(200, 206)) {
+            throw IOException("Download DBNet falhou (HTTP $responseCode)")
+        }
+
+        val input = object : FilterInputStream(connection.inputStream) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        }
+        return DbnetModelDownloadResponse(input = input, rangeAccepted = rangeAccepted)
+    } catch (error: Throwable) {
+        connection.disconnect()
+        throw error
     }
 }
 

@@ -148,14 +148,11 @@ class PagerPageHolder(
                     Page.State.Ready -> {
                         setImage()
                         // TachiyomiAT
-                        addTranslationsView()
-                        if (page.translation == null && page.lazyTranslationLoader != null && page.translationEditor != null) {
-                            launchIO {
-                                kotlinx.coroutines.delay(120)
-                                if (page.translation == null) {
-                                    page.translation = page.lazyTranslationLoader?.invoke()
-                                }
-                            }
+                        if (showTranslations && page.renderedTranslationReady && page.translatedStream != null) {
+                            removeView(translationsView)
+                            translationsView = null
+                        } else {
+                            addTranslationsView()
                         }
                     }
                     is Page.State.Error -> setError(state.error)
@@ -203,7 +200,7 @@ class PagerPageHolder(
         try {
             val (source, isAnimated, background) = withIOContext {
                 val source = streamFn().use { process(item, Buffer().readFrom(it)) }
-                val isAnimated = ImageUtil.isAnimatedAndSupported(source)
+                val isAnimated = if (usePreRendered) false else ImageUtil.isAnimatedAndSupported(source)
                 val background = if (!isAnimated && viewer.config.automaticBackground) {
                     ImageUtil.chooseBackground(context, source.peek().inputStream())
                 } else {

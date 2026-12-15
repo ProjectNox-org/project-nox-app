@@ -248,7 +248,7 @@ private fun SearchResultItem(
     val locale = LocalLocale.current
     val type = trackSearch.publishing_type.toLowerCase(locale).capitalize(locale)
     val status = trackSearch.publishing_status.toLowerCase(locale).capitalize(locale)
-    val description = trackSearch.summary.trim()
+    val description = eu.kanade.tachiyomi.data.track.anilist.dto.cleanTrackSummaryHtml(trackSearch.summary)
     val shape = RoundedCornerShape(16.dp)
     val borderColor = if (selected) MaterialTheme.colorScheme.outline else Color.Transparent
     var dropDownMenuExpanded by remember { mutableStateOf(false) }

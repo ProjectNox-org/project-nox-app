@@ -409,8 +409,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             .asSequence()
             .map(pager::getChildAt)
             .filterIsInstance<PagerPageHolder>()
-            .firstOrNull { it.page === page }
-            ?.refreshTranslationOverlay(forceOverlay)
+            .filter { holder ->
+                holder.page === page || (holder.page as? InsertPage)?.parent === page
+            }
+            .forEach { holder ->
+                (holder.page as? InsertPage)?.syncFromParent()
+                holder.refreshTranslationOverlay(forceOverlay)
+            }
     }
 
     /**

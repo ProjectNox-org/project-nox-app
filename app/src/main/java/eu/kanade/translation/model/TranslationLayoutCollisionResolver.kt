@@ -224,10 +224,10 @@ object TranslationLayoutCollisionResolver {
         block.layoutCustomized || (block.layoutRegion != null && block.cleanupRegion == block.layoutRegion)
 
     private fun minReadableHeight(block: TranslationBlock, region: TranslationRegion): Float =
-        min(region.height * 0.45f, max(block.symHeight * 1.25f, 14f)).coerceAtLeast(1f)
+        min(region.height, max(14f, min(region.height * 0.45f, block.symHeight * 1.25f))).coerceAtLeast(1f)
 
     private fun minReadableWidth(block: TranslationBlock, region: TranslationRegion): Float =
-        min(region.width * 0.45f, max(block.symWidth * 2.5f, 24f)).coerceAtLeast(1f)
+        min(region.width, max(18f, min(region.width * 0.45f, block.symWidth * 2.5f))).coerceAtLeast(1f)
 
     private fun intersects(a: TranslationRegion, b: TranslationRegion): Boolean =
         a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y

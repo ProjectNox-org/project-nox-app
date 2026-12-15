@@ -130,9 +130,13 @@ internal object LiveTranslationEditorHelper {
                     val res = runCatching {
                         val cur = page.translation ?: error("Página sem tradução ativa.")
                         if (idx in cur.blocks.indices) {
-                            val removed = cur.blocks.removeAt(idx)
-                            if (removed.text.isNotBlank()) {
-                                TranslationMemory.forgetCorrection(ComicTranslationContext(mangaTitle, chapterName), removed.text)
+                            val blk = cur.blocks[idx]
+                            if (blk.text.isNotBlank()) {
+                                baseline(blk)
+                                blk.translation = ""
+                                TranslationMemory.forgetCorrection(ComicTranslationContext(mangaTitle, chapterName), blk.text)
+                            } else {
+                                cur.blocks.removeAt(idx)
                             }
                             commitUpdate(cur)
                         }
@@ -194,6 +198,22 @@ internal object LiveTranslationEditorHelper {
                             preferences, fromLang, toLang, mangaTitle, chapterName, blk, horizontal,
                         )
                         val pair = listOf(first, second)
+                        cur.blocks.removeAt(idx)
+                        cur.blocks.addAll(idx, pair)
+                        commitUpdate(cur)
+                        pair
+                    }
+                    withContext(Dispatchers.Main.immediate) { cb(res) }
+                }
+            },
+            splitAndRetranslate = { idx, splitAfterSourceIndex, cb ->
+                launchEdit {
+                    val res = runCatching {
+                        val cur = page.translation ?: error("Página sem tradução ativa.")
+                        val blk = cur.blocks.getOrNull(idx) ?: error("Balão não encontrado.")
+                        val pair = TranslationEditOperations.splitAndRetranslateAtSourceFragment(
+                            preferences, fromLang, toLang, mangaTitle, chapterName, blk, splitAfterSourceIndex,
+                        )
                         cur.blocks.removeAt(idx)
                         cur.blocks.addAll(idx, pair)
                         commitUpdate(cur)

@@ -26,7 +26,7 @@ class TranslationPreferences(
     }
 
     fun autoTranslateAfterDownload() = preferenceStore.getBoolean("auto_translate_after_download", true)
-    fun liveTranslateOnline() = preferenceStore.getBoolean("nox_live_translate_online", false)
+    fun liveTranslateOnline() = preferenceStore.getBoolean("nox_live_translate_online", true)
     fun liveTranslateWholeChapter() = preferenceStore.getBoolean("nox_live_translate_whole_chapter", false)
     fun keepStylizedOriginal() = preferenceStore.getBoolean("nox_keep_stylized_original", true)
     fun fontPerBalloonType() = preferenceStore.getBoolean("nox_font_per_balloon_type", true)
@@ -109,6 +109,15 @@ class TranslationPreferences(
     fun dbnetExperimental() = preferenceStore.getBoolean("dbnet_experimental", false)
 
     fun inpainterAot() = preferenceStore.getBoolean("inpainter_aot", true)
+
+    /**
+     * 0 = default color-fill cleanup, 1 = AOT-GAN, 2 = BubblePop mask + AOT-GAN.
+     * The default preserves Nox's AOT preference cleanly for existing & clean installs.
+     */
+    fun textCleanupEngine() = preferenceStore.getInt(
+        "translation_text_cleanup_engine",
+        if (inpainterAot().get()) TEXT_CLEANUP_AOT else TEXT_CLEANUP_DEFAULT,
+    )
 
     fun ocrEngine() = preferenceStore.getInt("ocr_engine", 9)
 
@@ -221,6 +230,9 @@ class TranslationPreferences(
     companion object {
         const val AUTO_SOURCE_LANGUAGE = "AUTO"
         const val AUTO_TARGET_LANGUAGE = "AUTO"
+        const val TEXT_CLEANUP_DEFAULT = 0
+        const val TEXT_CLEANUP_AOT = 1
+        const val TEXT_CLEANUP_BUBBLE_POP_AOT = 2
 
         fun resolveTargetLanguageFromLocale(locale: Locale = Locale.getDefault()): String =
             defaultTargetLanguageFromLocale(locale)

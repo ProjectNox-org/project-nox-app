@@ -338,7 +338,25 @@ internal object ConnectedBubblePartitioner {
             if (overlapsSelf) return@filter false
             val px = ((bx0 + bx1) * 0.5f).roundToInt().coerceIn(0, w - 1)
             val py = ((by0 + by1) * 0.5f).roundToInt().coerceIn(0, h - 1)
-            if (!connected[py * w + px]) return@filter false
+            val sx0 = bx0.coerceIn(0, w - 1)
+            val sx1 = bx1.coerceIn(sx0, w - 1)
+            val sy0 = by0.coerceIn(0, h - 1)
+            val sy1 = by1.coerceIn(sy0, h - 1)
+            var touchesConnected = connected[py * w + px]
+            if (!touchesConnected) {
+                val stepX = max(1, (sx1 - sx0) / 4)
+                val stepY = max(1, (sy1 - sy0) / 3)
+                loop@ for (ry in sy0..sy1 step stepY) {
+                    val rowOff = ry * w
+                    for (rx in sx0..sx1 step stepX) {
+                        if (connected[rowOff + rx]) {
+                            touchesConnected = true
+                            break@loop
+                        }
+                    }
+                }
+            }
+            if (!touchesConnected) return@filter false
             kotlin.math.hypot(px - ownCx, py - ownCy) >= ownMinDist
         }
         if (peerBoxes.isEmpty()) return emptyList()
@@ -367,9 +385,13 @@ internal object ConnectedBubblePartitioner {
                 val hGap = max(0, max(a[0], b[0]) - min(a[2], b[2])).toFloat()
                 val vGap = max(0, max(a[1], b[1]) - min(a[3], b[3])).toFloat()
                 val hOverlap = max(0, min(a[2], b[2]) - max(a[0], b[0])).toFloat()
+                val vOverlap = max(0, min(a[3], b[3]) - max(a[1], b[1])).toFloat()
                 val minW = max(1, min(a[2] - a[0], b[2] - b[0])).toFloat()
+                val cxDiff = kotlin.math.abs((a[0] + a[2]) * 0.5f - (b[0] + b[2]) * 0.5f)
+                val sameRowGapCap = min(symHeightPx * 0.9f, 14f)
                 if (vGap <= maxSameParagraphGap &&
-                    (hOverlap / minW >= 0.25f || hGap <= maxSameParagraphGap) &&
+                    ((hOverlap / minW >= 0.45f && cxDiff <= max(minW * 0.38f, symHeightPx * 1.1f)) ||
+                        (vOverlap > 0f && hGap <= sameRowGapCap)) &&
                     !hasInteriorDividerOrPinch(connected, w, h, left, top, a, b)
                 ) {
                     union(i, j)
@@ -461,9 +483,9 @@ internal object ConnectedBubblePartitioner {
             val minChord = (3..21).minOf { chords[it] }
             val minLobe = min(ownLobe, peerLobe)
             minLobe >= 14 &&
-                minChord <= minLobe * 0.72f &&
-                ownLobe >= minChord * 1.28f &&
-                peerLobe >= minChord * 1.28f
+                minChord <= minLobe * 0.80f &&
+                ownLobe >= minChord * 1.20f &&
+                peerLobe >= minChord * 1.20f
         }
     }
 
@@ -487,7 +509,7 @@ internal object ConnectedBubblePartitioner {
             val clean = blk.text.trim()
             val words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
             val cjkUnspaced = words.size == 1 && clean.length >= 4 && clean.any(::isCjkOrHangul)
-            if ((words.size < 2 && !cjkUnspaced) || blk.width < blk.height * 2.4f || kotlin.math.abs(blk.angle) >= 20f) {
+            if ((words.size < 2 && !cjkUnspaced) || blk.width < blk.height * 1.45f || kotlin.math.abs(blk.angle) >= 20f) {
                 out += blk
                 continue
             }
@@ -560,14 +582,16 @@ internal object ConnectedBubblePartitioner {
             var bestCutX = -1
             var bestScore = 0f
             for (x in searchL..searchR) {
-                if (colDarkRatio[x] < 0.88f) continue
+                if (colDarkRatio[x] < 0.72f) continue
+                val topStrong = topExtLen >= 4 && colTopExtDark[x] >= 0.28f
+                val botStrong = botExtLen >= 4 && colBotExtDark[x] >= 0.28f
+                if (!topStrong && !botStrong) continue
                 val continuesOutside = (topExtLen >= 6 && colTopExtDark[x] >= 0.72f) &&
                     (botExtLen >= 6 && colBotExtDark[x] >= 0.72f)
-                if (!continuesOutside) continue
-                val leftClear = x >= 2 && (0 until 2).all { d -> colDarkRatio[x - 1 - d] < 0.20f }
-                val rightClear = x + 2 < bw && (0 until 2).all { d -> colDarkRatio[x + 1 + d] < 0.20f }
+                val leftClear = x >= 2 && (0 until 2).all { d -> colDarkRatio[x - 1 - d] < 0.22f }
+                val rightClear = x + 2 < bw && (0 until 2).all { d -> colDarkRatio[x + 1 + d] < 0.22f }
                 if (leftClear && rightClear) {
-                    val score = colDarkRatio[x] + 0.5f
+                    val score = colDarkRatio[x] + if (continuesOutside) 0.5f else 0.1f
                     if (score > bestScore) {
                         bestScore = score
                         bestCutX = x

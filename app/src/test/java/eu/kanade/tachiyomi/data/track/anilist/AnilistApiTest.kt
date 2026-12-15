@@ -2,9 +2,11 @@ package eu.kanade.tachiyomi.data.track.anilist
 
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALFuzzyDate
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALItemTitle
+import eu.kanade.tachiyomi.data.track.anilist.dto.ALManga
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALSearchItem
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALStaff
 import eu.kanade.tachiyomi.data.track.anilist.dto.ItemCover
+import eu.kanade.tachiyomi.data.track.anilist.dto.cleanTrackSummaryHtml
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -110,5 +112,34 @@ class AnilistApiTest {
         assertTrue(query.contains("\$type: MediaType!"))
         assertEquals("MANGA", vars["type"]!!.jsonPrimitive.content)
         assertEquals(105778, vars["manga_id"]!!.jsonPrimitive.int)
+    }
+
+    @Test
+    fun `cleanTrackSummaryHtml strips HTML breaks tags and decodes entities`() {
+        val raw = "<p>First line<br><i>Italic</i> &amp; <b>bold</b> &mdash; test&#39;s &quot;quote&quot;&nbsp;end.</p><p><br/>Next&#8217;s paragraph</p>"
+        val cleaned = cleanTrackSummaryHtml(raw)
+        assertFalse(cleaned.contains("<br"))
+        assertFalse(cleaned.contains("<p"))
+        assertFalse(cleaned.contains("<i>"))
+        assertFalse(cleaned.contains("&amp;"))
+        assertTrue(cleaned.contains("Italic & bold — test's \"quote\" end."))
+        assertTrue(cleaned.contains("Next’s paragraph"))
+
+        val searchItem = ALSearchItem(
+            id = 99L,
+            title = ALItemTitle("Test"),
+            coverImage = ItemCover(""),
+            format = "MANGA",
+            countryOfOrigin = "KR",
+            status = "RELEASING",
+            chapters = 10L,
+            episodes = null,
+            startDate = ALFuzzyDate(2024, 1, 1),
+            averageScore = 85,
+            description = raw,
+            staff = ALStaff(emptyList()),
+        ).toALManga()
+        assertFalse(searchItem.description.orEmpty().isEmpty())
+        assertEquals(cleaned, cleanTrackSummaryHtml(searchItem.description))
     }
 }

@@ -52,10 +52,10 @@ object TranslationBlockGrouper {
         // Merging would make ownership ambiguous and could authorize unrelated glyph removal.
         if (a.dbnetCleanupMask != null || b.dbnetCleanupMask != null) return false
         if (a.balloonCompartmentId != null && b.balloonCompartmentId != null && a.balloonCompartmentId != b.balloonCompartmentId) return false
+        if (belongToDifferentBalloonInstances(a, b)) return false
         // After a partial provider response, do not erase an untranslated source
         // by attaching its cleanup to a paragraph which has a translation.
         if (a.translation.isBlank() != b.translation.isBlank()) return false
-        if (differentLetteringCase(a.text, b.text)) return false
         sameBalloon?.invoke(a, b)?.let { return it }
         val hasTinyFragment = minOf(a.text.trim().length, b.text.trim().length) <= 4
         if (abs(a.angle - b.angle) > MAX_ANGLE_DIFFERENCE && !hasTinyFragment) return false
@@ -63,15 +63,19 @@ object TranslationBlockGrouper {
         if (panelBarrier?.invoke(a, b) == true) return false
         if (stackedWithoutSharedColumn(a, b)) return false
 
-        val visualSizeCompatible = visualTextSizeSimilar(a, b)
+        val diagonallySeparated = areDiagonallySeparatedSources(a, b)
+        val staggeredLobes = areStaggeredLobes(a, b)
+        val openEnded = isOpenEndedContinuation(a, b, orderComparator)
+        val staggeredFinishedLobes = !openEnded && staggeredLobes
+        val relaxStylizedHeaderRule = shareSameBalloonForStyleRelaxation(a, b, diagonallySeparated, staggeredFinishedLobes)
+        if (!relaxStylizedHeaderRule && differentLetteringCase(a.text, b.text)) return false
+
+        val maxSizeRatio = if (relaxStylizedHeaderRule) MAX_SAME_BALLOON_SIZE_RATIO else MAX_VISUAL_SIZE_RATIO
+        val visualSizeCompatible = visualTextSizeSimilar(a, b, maxSizeRatio)
         val bothVerticalCjk = isVerticalCjkBlock(a) && isVerticalCjkBlock(b)
         if (bothVerticalCjk) {
             return shouldMergeVerticalCjkColumns(a, b, strict, panelBarrier)
         }
-
-        val diagonallySeparated = areDiagonallySeparatedSources(a, b)
-        val openEnded = isOpenEndedContinuation(a, b, orderComparator)
-        val staggeredFinishedLobes = !openEnded && areStaggeredLobes(a, b)
         val paragraphGlyphGap = if (strict) MAX_PADDLE_PARAGRAPH_GLYPH_GAP else MAX_COMIC_PARAGRAPH_GLYPH_GAP
         val continuousParagraph = visualSizeCompatible && !diagonallySeparated && openEnded && shouldMergeByProximity(a, b, paragraphGlyphGap)
         val connectorContinuation = visualSizeCompatible && !diagonallySeparated && !strict && endsWithConnector(a, b, orderComparator) && shouldMergeByProximity(a, b, MAX_CONNECTOR_GLYPH_GAP)
@@ -88,6 +92,9 @@ object TranslationBlockGrouper {
                     val minSharedRatio = if (diagonallySeparated || staggeredFinishedLobes) DIAGONAL_SHARED_BALLOON_RATIO else MIN_SHARED_BALLOON_RATIO
                     if (sharedRatio >= minSharedRatio) return true
                     val layoutsClearlySeparated = detectedLayoutsClearlySeparated(a, b, firstLayout, secondLayout)
+                    if (sharedRatio <= 0.03f && (staggeredLobes || areStaggeredRegions(firstLayout, secondLayout))) {
+                        return false
+                    }
                     if (a.translation.isNotBlank() && b.translation.isNotBlank()) {
                         // After translation, source OCR punctuation must not pull two detached
                         // balloon regions back together. A connector may join only a very close
@@ -114,6 +121,20 @@ object TranslationBlockGrouper {
             if (staggeredFinishedLobes) return false
             val detected = if (a.balloonDetected) a else b
             val candidate = if (a.balloonDetected) b else a
+            // Strict balloon vs non-balloon isolation: NEVER allow a confirmed speech balloon
+            // to absorb an exterior non-balloon UI label / monitor cell (e.g. "B LESÃO C").
+            if (!colorsAreCompatible(a.backgroundColor, b.backgroundColor)) return false
+            if (candidate.regionType == TranslationBlock.REGION_TYPE_LABEL && detected.regionType != TranslationBlock.REGION_TYPE_LABEL) {
+                // Only merge a mis-tagged fragment if its center is genuinely inside the detected balloon
+                // or shares the same confirmed balloon instance key.
+                val insideConfirmed = shareSameConfirmedBalloonInstance(a, b) ||
+                    detected.layoutRegion?.let { l ->
+                        val cx = candidate.x + candidate.width / 2f
+                        val cy = candidate.y + candidate.height / 2f
+                        cx in l.x..(l.x + l.width) && cy in l.y..(l.y + l.height)
+                    } == true
+                if (!insideConfirmed) return false
+            }
             val detectedLayout = detected.layoutRegion
             if (detectedLayout != null && visualSizeCompatible) {
                 val candidateCenterX = candidate.x + candidate.width / 2f
@@ -121,42 +142,36 @@ object TranslationBlockGrouper {
                 val centerIsInside = candidateCenterX in detectedLayout.x..(detectedLayout.x + detectedLayout.width) && candidateCenterY in detectedLayout.y..(detectedLayout.y + detectedLayout.height)
                 val overlapsDetected = intersectionArea(candidate.sourceRegion(), detectedLayout) > 0f
                 if (centerIsInside || (!diagonallySeparated && overlapsDetected)) return true
-                // A line near a spiky/jagged balloon tail can sit just outside the inset safeLayout
-                // and pick up dark border pixels on its outer ring while belonging to the same bubble.
-                // Also merge lines sitting tightly stacked in the same column right above/below a detected oval
-                // when no panel/outline wall separates them.
                 val verticalGapPx = maxOf(a.y - (b.y + b.height), b.y - (a.y + a.height), 0f)
                 val horizOverlap = (minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)).coerceAtLeast(0f)
                 val horizRatio = horizOverlap / minOf(a.width, b.width).coerceAtLeast(1f)
-                val maxLineGap = maxOf(a.symHeight, b.symHeight, 12f) * 0.95f
+                val maxLineGap = maxOf(a.symHeight, b.symHeight, 12f) * 0.85f
                 if (!diagonallySeparated &&
-                    horizRatio >= 0.40f &&
+                    horizRatio >= 0.45f &&
                     verticalGapPx <= maxLineGap &&
                     colorsAreCompatible(a.backgroundColor, b.backgroundColor)
                 ) {
                     return true
                 }
-                if (a.translation.isBlank() && b.translation.isBlank() &&
-                    !diagonallySeparated &&
-                    isAdjacentToDetectedBalloon(candidate, detected, detectedLayout, paragraphGlyphGap) &&
-                    (openEnded || colorsAreCompatible(a.backgroundColor, b.backgroundColor))
-                ) {
-                    return true
-                }
             }
-            if (!colorsAreCompatible(a.backgroundColor, b.backgroundColor)) return false
-            return continuousParagraph || connectorContinuation
+            return shareSameConfirmedBalloonInstance(a, b) && !diagonallySeparated && visualSizeCompatible
         }
         if (staggeredFinishedLobes) return false
         return visualSizeCompatible && !diagonallySeparated && (continuousParagraph || connectorContinuation || shouldMergeByProximity(a, b, paragraphGlyphGap))
     }
 
-    private fun areStaggeredLobes(a: TranslationBlock, b: TranslationBlock): Boolean {
-        val horizontalOverlap = (minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)).coerceAtLeast(0f)
-        val minWidth = minOf(a.width, b.width).coerceAtLeast(1f)
-        val maxWidth = maxOf(a.width, b.width).coerceAtLeast(1f)
+    private fun areStaggeredLobes(a: TranslationBlock, b: TranslationBlock): Boolean =
+        areStaggeredRects(a.x, a.width, b.x, b.width)
+
+    private fun areStaggeredRegions(a: TranslationRegion, b: TranslationRegion): Boolean =
+        areStaggeredRects(a.x, a.width, b.x, b.width)
+
+    private fun areStaggeredRects(ax: Float, aw: Float, bx: Float, bw: Float): Boolean {
+        val horizontalOverlap = (minOf(ax + aw, bx + bw) - maxOf(ax, bx)).coerceAtLeast(0f)
+        val minWidth = minOf(aw, bw).coerceAtLeast(1f)
+        val maxWidth = maxOf(aw, bw).coerceAtLeast(1f)
         val overlapRatio = horizontalOverlap / minWidth
-        val centerDiffX = abs((a.x + a.width / 2f) - (b.x + b.width / 2f))
+        val centerDiffX = abs((ax + aw / 2f) - (bx + bw / 2f))
         return overlapRatio < MAX_STAGGERED_LOBE_OVERLAP && centerDiffX > maxWidth * MIN_STAGGERED_CENTER_SHIFT_RATIO
     }
 
@@ -176,10 +191,14 @@ object TranslationBlockGrouper {
         return maxOf(horizontalGap, verticalGap) > glyphHeight * MAX_DETECTED_LAYOUT_GLYPH_GAP
     }
 
-    private fun visualTextSizeSimilar(a: TranslationBlock, b: TranslationBlock): Boolean {
+    private fun visualTextSizeSimilar(
+        a: TranslationBlock,
+        b: TranslationBlock,
+        maxRatio: Float = MAX_VISUAL_SIZE_RATIO,
+    ): Boolean {
         val heightRatio = ratio(a.symHeight, b.symHeight)
         val widthRatio = ratio(apparentCharacterWidth(a), apparentCharacterWidth(b))
-        return heightRatio <= MAX_VISUAL_SIZE_RATIO && widthRatio <= MAX_VISUAL_SIZE_RATIO
+        return heightRatio <= maxRatio && widthRatio <= maxRatio
     }
 
     private fun apparentCharacterWidth(block: TranslationBlock): Float {
@@ -241,6 +260,7 @@ object TranslationBlockGrouper {
         panelBarrier: ((TranslationBlock, TranslationBlock) -> Boolean)?,
     ): Boolean {
         if (panelBarrier?.invoke(a, b) == true) return false
+        if (belongToDifferentBalloonInstances(a, b)) return false
         if (!visualTextSizeSimilar(a, b)) return false
         if (!colorsAreCompatible(a.backgroundColor, b.backgroundColor)) return false
         if (a.balloonDetected && b.balloonDetected) {
@@ -304,6 +324,19 @@ object TranslationBlockGrouper {
         orderComparator: Comparator<TranslationBlock> = readingOrder,
     ): TranslationBlock {
         val ordered = listOf(a, b).sortedWith(orderComparator)
+        val orderedSourceRegions = ordered.flatMap { block ->
+            block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
+        }
+        val orderedSourceTexts = ordered.flatMap { block ->
+            when {
+                block.sourceTexts.size == block.sourceRegions.size && block.sourceTexts.isNotEmpty() -> block.sourceTexts
+                block.sourceRegions.size <= 1 -> listOf(block.text.trim())
+                else -> emptyList()
+            }
+        }
+        val orderedCleanupRegions = ordered.flatMap { block ->
+            block.resolvedCleanupPatches(Float.MAX_VALUE, Float.MAX_VALUE).map { it.region }
+        }
         val source = enclosing(a.sourceRegion(), b.sourceRegion())
         val anyDetectedBalloon = a.balloonDetected || b.balloonDetected
         val mergedLayout = when {
@@ -359,16 +392,114 @@ object TranslationBlockGrouper {
             contourLeftFractions = mergedLeftFractions,
             contourRightFractions = mergedRightFractions,
             geometryVersion = maxOf(a.geometryVersion, b.geometryVersion),
-            sourceRegions = a.sourceRegions.ifEmpty { listOf(a.sourceRegion()) } + b.sourceRegions.ifEmpty { listOf(b.sourceRegion()) },
-            sourceCleanupRegions = (a.resolvedCleanupPatches(Float.MAX_VALUE, Float.MAX_VALUE) +
-                b.resolvedCleanupPatches(Float.MAX_VALUE, Float.MAX_VALUE)).map { it.region },
+            sourceRegions = orderedSourceRegions,
+            sourceTexts = if (orderedSourceTexts.size == orderedSourceRegions.size) orderedSourceTexts else emptyList(),
+            sourceCleanupRegions = orderedCleanupRegions,
+            balloonInstanceRegions = (a.balloonInstanceRegions + b.balloonInstanceRegions).distinct(),
+            balloonInstanceKeys = (a.balloonInstanceKeys + b.balloonInstanceKeys).distinct(),
             serverBalloon = a.serverBalloon.takeIf { it == b.serverBalloon },
             serverPanel = a.serverPanel.takeIf { it == b.serverPanel },
             readingOrder = minOfNullable(a.readingOrder, b.readingOrder),
             fontStyle = ordered.first().fontStyle ?: ordered.last().fontStyle,
             gradientTopColor = ordered.first().gradientTopColor ?: ordered.last().gradientTopColor,
             gradientBottomColor = ordered.first().gradientBottomColor ?: ordered.last().gradientBottomColor,
+            originalOcrText = ordered.mapNotNull { it.originalOcrText?.takeIf(String::isNotBlank) ?: it.text.takeIf(String::isNotBlank) }
+                .joinToString(" ")
+                .ifBlank { null },
         )
+    }
+
+    private fun shareSameConfirmedBalloonInstance(a: TranslationBlock, b: TranslationBlock): Boolean {
+        val firstByDetector = a.balloonInstanceKeys.distinct().mapNotNull(::parseBalloonInstanceKey).groupBy { it.scope to it.detector }
+        val secondByDetector = b.balloonInstanceKeys.distinct().mapNotNull(::parseBalloonInstanceKey).groupBy { it.scope to it.detector }
+        val sharedDetectors = firstByDetector.keys.intersect(secondByDetector.keys)
+        if (sharedDetectors.isEmpty()) return false
+        return sharedDetectors.any { key ->
+            val firstIds = firstByDetector.getValue(key).map { it.id }.toSet()
+            val secondIds = secondByDetector.getValue(key).map { it.id }.toSet()
+            firstIds.size == 1 && firstIds == secondIds
+        }
+    }
+
+    private fun shareSameBalloonForStyleRelaxation(
+        a: TranslationBlock,
+        b: TranslationBlock,
+        diagonallySeparated: Boolean,
+        staggeredFinishedLobes: Boolean,
+    ): Boolean {
+        if (belongToDifferentBalloonInstances(a, b)) return false
+        if (shareSameConfirmedBalloonInstance(a, b)) return true
+        if (diagonallySeparated || staggeredFinishedLobes) return false
+        if (!colorsAreCompatible(a.backgroundColor, b.backgroundColor)) return false
+        val firstLayout = a.layoutRegion
+        val secondLayout = b.layoutRegion
+        if (a.balloonDetected && b.balloonDetected && firstLayout != null && secondLayout != null) {
+            val sharedArea = intersectionArea(firstLayout, secondLayout)
+            val smallerArea = minOf(firstLayout.area(), secondLayout.area()).coerceAtLeast(1f)
+            if (sharedArea / smallerArea >= 0.45f) return true
+        }
+        val detected = when {
+            a.balloonDetected -> a
+            b.balloonDetected -> b
+            else -> null
+        } ?: return false
+        val other = if (detected === a) b else a
+        val layout = detected.layoutRegion ?: return false
+        val cx = other.x + other.width / 2f
+        val cy = other.y + other.height / 2f
+        return cx in layout.x..(layout.x + layout.width) && cy in layout.y..(layout.y + layout.height)
+    }
+
+    private fun belongToDifferentBalloonInstances(a: TranslationBlock, b: TranslationBlock): Boolean {
+        val firstKeys = a.balloonInstanceKeys.distinct()
+        val secondKeys = b.balloonInstanceKeys.distinct()
+        if (firstKeys.isNotEmpty() && secondKeys.isNotEmpty()) {
+            val firstByDetector = firstKeys.mapNotNull(::parseBalloonInstanceKey).groupBy { it.scope to it.detector }
+            val secondByDetector = secondKeys.mapNotNull(::parseBalloonInstanceKey).groupBy { it.scope to it.detector }
+            for (detectorKey in firstByDetector.keys.intersect(secondByDetector.keys)) {
+                val firstIds = firstByDetector.getValue(detectorKey).map { it.id }.toSet()
+                val secondIds = secondByDetector.getValue(detectorKey).map { it.id }.toSet()
+                if (firstIds.size != 1 || secondIds.size != 1 || firstIds != secondIds) return true
+            }
+        }
+
+        val firstInstances = a.balloonInstanceRegions
+        val secondInstances = b.balloonInstanceRegions
+        if (firstInstances.isEmpty() && secondInstances.isEmpty()) return false
+
+        fun sourceCenters(block: TranslationBlock): List<Pair<Float, Float>> =
+            (block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }).map { region ->
+                region.x + region.width / 2f to region.y + region.height / 2f
+            }
+
+        fun containsCenter(region: TranslationRegion, center: Pair<Float, Float>, block: TranslationBlock): Boolean {
+            val horizontalMargin = maxOf(2f, block.symWidth * INSTANCE_REGION_TOLERANCE)
+            val verticalMargin = maxOf(2f, block.symHeight * INSTANCE_REGION_TOLERANCE)
+            return center.first in (region.x - horizontalMargin)..(region.x + region.width + horizontalMargin) &&
+                center.second in (region.y - verticalMargin)..(region.y + region.height + verticalMargin)
+        }
+
+        return when {
+            firstInstances.isNotEmpty() && secondInstances.isNotEmpty() -> {
+                val firstInsideSecond = sourceCenters(a).all { center -> secondInstances.any { containsCenter(it, center, a) } }
+                val secondInsideFirst = sourceCenters(b).all { center -> firstInstances.any { containsCenter(it, center, b) } }
+                !(firstInsideSecond && secondInsideFirst)
+            }
+            firstInstances.isNotEmpty() -> sourceCenters(b).any { center -> firstInstances.none { containsCenter(it, center, b) } }
+            else -> sourceCenters(a).any { center -> secondInstances.none { containsCenter(it, center, a) } }
+        }
+    }
+
+    private data class BalloonInstanceKey(val scope: String, val detector: String, val id: String)
+
+    private fun parseBalloonInstanceKey(value: String): BalloonInstanceKey? {
+        val parts = value.split('|')
+        if (parts.size == 2) {
+            return BalloonInstanceKey(parts[0], "bubblepop", parts[1])
+        }
+        if (parts.size < 3 || parts[0].isBlank() || parts[1].isBlank()) return null
+        val id = parts.drop(2).joinToString("|").takeIf { it.isNotBlank() } ?: return null
+        return BalloonInstanceKey(parts[0], parts[1], id)
     }
 
     internal fun differentLetteringCase(a: String, b: String): Boolean {
@@ -458,6 +589,6 @@ object TranslationBlockGrouper {
 
     private val readingOrder = compareBy<TranslationBlock> { it.y }.thenBy { it.x }
     private val serverOrder = compareBy<TranslationBlock> { it.readingOrder ?: Int.MAX_VALUE }.thenBy { it.y }.thenBy { it.x }
-    private const val MAX_ANGLE_DIFFERENCE = 12f; private const val MIN_SHARED_BALLOON_RATIO = 0.15f; private const val DIAGONAL_SHARED_BALLOON_RATIO = 0.55f; private const val MAX_DIAGONAL_LOBE_OVERLAP = 0.25f; private const val MIN_DIAGONAL_CENTER_SHIFT_RATIO = 0.55f; private const val MAX_STAGGERED_LOBE_OVERLAP = 0.50f; private const val MIN_STAGGERED_CENTER_SHIFT_RATIO = 0.38f; private const val MAX_CENTER_OFFSET_RATIO = 0.65f; private const val MAX_GLYPH_GAP = 2.0f; private const val MAX_COMIC_PARAGRAPH_GLYPH_GAP = 2.8f; private const val MAX_PADDLE_PARAGRAPH_GLYPH_GAP = 2.6f; private const val MAX_CONNECTOR_GLYPH_GAP = 3.8f; private const val MAX_DETECTED_LAYOUT_GLYPH_GAP = 0.85f; private const val MIN_HORIZONTAL_OVERLAP = 0.15f; private const val MAX_COLOR_DISTANCE_SQUARED = 4_900; private const val MAX_VISUAL_SIZE_RATIO = 2.2f
+    private const val MAX_ANGLE_DIFFERENCE = 12f; private const val MIN_SHARED_BALLOON_RATIO = 0.15f; private const val DIAGONAL_SHARED_BALLOON_RATIO = 0.55f; private const val MAX_DIAGONAL_LOBE_OVERLAP = 0.25f; private const val MIN_DIAGONAL_CENTER_SHIFT_RATIO = 0.55f; private const val MAX_STAGGERED_LOBE_OVERLAP = 0.50f; private const val MIN_STAGGERED_CENTER_SHIFT_RATIO = 0.38f; private const val MAX_CENTER_OFFSET_RATIO = 0.65f; private const val MAX_GLYPH_GAP = 2.0f; private const val MAX_COMIC_PARAGRAPH_GLYPH_GAP = 2.8f; private const val MAX_PADDLE_PARAGRAPH_GLYPH_GAP = 2.6f; private const val MAX_CONNECTOR_GLYPH_GAP = 3.8f; private const val MAX_DETECTED_LAYOUT_GLYPH_GAP = 0.85f; private const val MIN_HORIZONTAL_OVERLAP = 0.15f; private const val MAX_COLOR_DISTANCE_SQUARED = 4_900; private const val MAX_VISUAL_SIZE_RATIO = 2.2f; private const val MAX_SAME_BALLOON_SIZE_RATIO = 2.35f; private const val INSTANCE_REGION_TOLERANCE = 0.65f
     private val continuationConnectors = setOf("a", "an", "the", "of", "to", "in", "on", "at", "from", "for", "with", "by", "and", "or", "but", "my", "your", "his", "her", "our", "their", "this", "that", "o", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "ao", "aos", "à", "às", "para", "por", "com", "sem", "pelo", "pela", "num", "numa", "e", "ou", "mas", "meu", "minha", "seu", "sua", "nosso", "nossa", "que")
 }

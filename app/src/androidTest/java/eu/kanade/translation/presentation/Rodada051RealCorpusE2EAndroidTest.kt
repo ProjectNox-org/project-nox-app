@@ -302,7 +302,7 @@ class Rodada051RealCorpusE2EAndroidTest {
         if (startIdx == 0) progressLog.writeText("START range=$startIdx..$endIdx\n")
 
         try {
-            translationPrefs.ocrEngine().set(OcrEngineType.AUTO_SMART.preferenceValue)
+            translationPrefs.ocrEngine().set(OcrEngineType.MEGA_OCR.preferenceValue)
             translationPrefs.translationEngine().set(TextTranslators.MEGA.ordinal)
             translationPrefs.onlineTranslationConsentGranted().set(true)
             translationPrefs.preRenderDownloadedTranslations().set(true)
@@ -517,10 +517,25 @@ class Rodada051RealCorpusE2EAndroidTest {
 
                         // --- FLOW B: DOWNLOADED CHAPTER + PRE-RENDER ---
                         // Guarantee clean slate on shared storage so Flow B never reads a stale prior translation JSON/webp
+                        // Delete asynchronously via manager AND synchronously remove chapter dirs so downloadChapters
+                        // never races an already-downloaded directory on disk.
                         downloadManager.deleteChapters(listOf(ch), manga, source)
                         translationManager.deleteTranslation(ch, manga, source)
+                        downloadProvider.findChapterDir(ch.name, ch.scanlator, ch.url, manga.title, source)?.delete()
+                        File("/storage/emulated/0/Project Nox/translations/${source.toString()}/R051_$slug").deleteRecursively()
+                        File("/storage/emulated/0/Project Nox/downloads/${source.toString()}/R051_$slug").deleteRecursively()
                         File("/storage/emulated/0/NoxStorage/translations/${source.toString()}/R051_$slug").deleteRecursively()
                         File("/storage/emulated/0/NoxStorage/downloads/${source.toString()}/R051_$slug").deleteRecursively()
+                        val wipeDeadline = System.currentTimeMillis() + 5_000L
+                        while (System.currentTimeMillis() < wipeDeadline) {
+                            val stillDl = downloadManager.isChapterDownloaded(
+                                ch.name, ch.scanlator, ch.url, manga.title, TEST_SOURCE_ID, skipCache = true,
+                            )
+                            val dirExists = downloadProvider.findChapterDir(ch.name, ch.scanlator, ch.url, manga.title, source) != null
+                            if (!stillDl && !dirExists) break
+                            downloadProvider.findChapterDir(ch.name, ch.scanlator, ch.url, manga.title, source)?.delete()
+                            delay(50)
+                        }
                         val flowBStart = System.currentTimeMillis()
                         downloadManager.downloadChapters(manga, listOf(ch), autoStart = true)
                         val dlDeadline = System.currentTimeMillis() + 90_000L
@@ -531,17 +546,25 @@ class Rodada051RealCorpusE2EAndroidTest {
                             val activeDl = downloadManager.queueState.value.any {
                                 it.chapter.id == ch.id && it.status != Download.State.DOWNLOADED
                             }
-                            if (downloaded && !activeDl) break
+                            val hasFiles = downloadProvider.findChapterDir(ch.name, ch.scanlator, ch.url, manga.title, source)
+                                ?.listFiles().orEmpty().any { df -> df.isFile && !(df.name?.startsWith(".") ?: true) && !(df.name?.endsWith(".tmp") ?: false) }
+                            if (downloaded && !activeDl && hasFiles) break
                             delay(100)
                         }
 
                         translationManager.translateChapter(manga, ch, TranslationRequestOrigin.USER_ACTION)
                         val trDeadline = System.currentTimeMillis() + 240_000L
+                        var sawNonIdle = false
                         while (System.currentTimeMillis() < trDeadline) {
                             val st = translationManager.getChapterTranslationStatus(
                                 ch.id, ch.name, ch.scanlator, manga.title, TEST_SOURCE_ID,
                             )
-                            if (st == Translation.State.TRANSLATED && !translationManager.isRunning) break
+                            if (st != Translation.State.NOT_TRANSLATED || translationManager.isRunning) {
+                                sawNonIdle = true
+                            }
+                            if ((st == Translation.State.TRANSLATED || (sawNonIdle && st == Translation.State.ERROR)) && !translationManager.isRunning) {
+                                break
+                            }
                             delay(150)
                         }
                         val flowBMs = System.currentTimeMillis() - flowBStart
@@ -553,17 +576,36 @@ class Rodada051RealCorpusE2EAndroidTest {
                             ?.listFiles()
                             .orEmpty()
                             .mapNotNull { df -> df.name?.takeIf { df.isFile && !it.startsWith(".") && !it.endsWith(".tmp") } }
-                            .sortedWith(compareBy({ it.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE }, { it }))
+                            .sortedWith(
+                                compareBy(
+                                    { it.substringBefore("__").substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE },
+                                    { it.substringAfter("__", "").substringBefore('.').toIntOrNull() ?: -1 },
+                                    { it },
+                                ),
+                            )
 
-                        fun resolveFlowBKey(pIdx: Int, fallbackName: String): String {
-                            downloadedFileNames.getOrNull(pIdx)?.let { if (flowBMap.containsKey(it)) return it }
-                            if (flowBMap.containsKey(fallbackName)) return fallbackName
-                            val oneBased = flowBMap.keys.firstOrNull { it.substringBefore('.').toIntOrNull() == pIdx + 1 }
-                            if (oneBased != null) return oneBased
-                            val zeroBased = flowBMap.keys.firstOrNull { it.substringBefore('.').toIntOrNull() == pIdx }
-                            if (zeroBased != null) return zeroBased
-                            return downloadedFileNames.getOrNull(pIdx) ?: fallbackName
+                        val orderedPrefixes = (downloadedFileNames.ifEmpty { flowBMap.keys.sorted() })
+                            .map { it.substringBefore("__").substringBefore('.') }
+                            .distinct()
+
+                        fun flowBKeysForPage(pIdx: Int, fallbackName: String): List<String> {
+                            // Downloader names pages consecutively (001.png or 000__000.png..000__00k.png);
+                            // map each source page pIdx strictly 1-to-1 to the pIdx-th distinct downloaded prefix.
+                            val prefix = orderedPrefixes.getOrNull(pIdx)
+                            if (prefix != null) {
+                                val mapMatches = flowBMap.keys
+                                    .filter { it.substringBefore("__").substringBefore('.') == prefix }
+                                    .sorted()
+                                if (mapMatches.isNotEmpty()) return mapMatches
+                                val fileMatches = downloadedFileNames
+                                    .filter { it.substringBefore("__").substringBefore('.') == prefix }
+                                if (fileMatches.isNotEmpty()) return fileMatches
+                            }
+                            return listOf(downloadedFileNames.getOrNull(pIdx) ?: fallbackName)
                         }
+
+                        fun resolveFlowBKey(pIdx: Int, fallbackName: String): String =
+                            flowBKeysForPage(pIdx, fallbackName).first()
 
                         var flowBBlocks = 0
                         var flowBUntrans = 0
@@ -571,9 +613,9 @@ class Rodada051RealCorpusE2EAndroidTest {
 
                         // Pick top dialogue-rich pages for side-by-side PNG composites
                         val scoredIndices = pageFiles.indices.map { idx ->
-                            val bKey = resolveFlowBKey(idx, pageFiles[idx].name)
-                            val cnt = flowBMap[bKey]?.blocks?.size
-                                ?: flowAPageSnapshots[idx]?.blocks?.size ?: 0
+                            val bKeys = flowBKeysForPage(idx, pageFiles[idx].name)
+                            val cnt = bKeys.sumOf { k -> flowBMap[k]?.blocks?.size ?: 0 }
+                                .takeIf { it > 0 } ?: (flowAPageSnapshots[idx]?.blocks?.size ?: 0)
                             idx to cnt
                         }.sortedByDescending { it.second }
 
@@ -587,16 +629,26 @@ class Rodada051RealCorpusE2EAndroidTest {
                         val workCompositeCap = if (wIdx == 0) 4 else 3
 
                         for ((pIdx, pf) in pageFiles.withIndex()) {
-                            val bKey = resolveFlowBKey(pIdx, pf.name)
-                            val pt = flowBMap[bKey]
-                            val streamB = lookup(bKey, pIdx)
-                            if (pt != null) {
+                            val bKeys = flowBKeysForPage(pIdx, pf.name)
+                            val primaryKey = bKeys.first()
+                            var pageFlowBHasAny = false
+                            var pageFlowBAllRendered = true
+                            for (bKey in bKeys) {
+                                val pt = flowBMap[bKey] ?: continue
+                                pageFlowBHasAny = true
                                 flowBBlocks += pt.blocks.size
                                 flowBUntrans += countUntranslatedEnglish(pt)
-                                if (pt.blocks.isEmpty() || streamB != null) {
-                                    flowBRendered++
+                                val strm = lookup(bKey, pIdx)
+                                if (pt.blocks.isNotEmpty() && strm == null) {
+                                    pageFlowBAllRendered = false
                                 }
                             }
+                            if (pageFlowBHasAny && pageFlowBAllRendered) {
+                                flowBRendered++
+                            }
+                            val bKey = primaryKey
+                            val pt = flowBMap[bKey]
+                            val streamB = lookup(bKey, pIdx)
                             if (pIdx in chosenForComposite && (compositesForWork < workCompositeCap || (wIdx == 0 && cIdx == 0 && (pIdx == 24 || pIdx == 27)) || targetPagesArg != null)) {
                                 val realPageNum = if (targetPagesArg != null) {
                                     (targetPagesArg.sorted().getOrNull(pIdx) ?: pIdx) + 1

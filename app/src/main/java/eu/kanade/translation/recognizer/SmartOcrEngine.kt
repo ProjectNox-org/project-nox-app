@@ -8,6 +8,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.os.Build
 import android.os.Process
+import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.TranslationPreferences
@@ -35,6 +36,8 @@ class SmartOcrEngine(
     private var mlKitRescue: MlKitOcrEngine? = null
     private var pagesSinceMangaRescue = 0
     private var pagesSinceMlRescue = 0
+    private var paddleUnavailable = false
+    private var mangaRescueUnavailable = false
 
     private fun isLowMemoryProfile(): Boolean {
         val profile = preferences.ocrPerformanceProfile().get()
@@ -53,7 +56,7 @@ class SmartOcrEngine(
         am.getMemoryInfo(info)
         val availMb = info.availMem / (1024L * 1024L)
         val totalMb = info.totalMem / (1024L * 1024L)
-        return info.lowMemory || availMb < 900L || (totalMb in 1..6144L && availMb < 1400L)
+        return info.lowMemory || availMb < 450L || (totalMb in 1..2048L && availMb < 750L)
     }
 
     private fun rescueIdleLimit(): Int {
@@ -65,7 +68,7 @@ class SmartOcrEngine(
     }
 
     private fun resolveDelegateType(): OcrEngineType {
-        if (isLowMemoryProfile()) {
+        if (isLowMemoryProfile() || paddleUnavailable) {
             return OcrEngineType.ML_KIT
         }
         return when (language) {
@@ -96,11 +99,14 @@ class SmartOcrEngine(
         val primaryPage = try {
             active.recognize(image)
         } catch (error: Throwable) {
+            if (error is CancellationException) throw error
             if (active.type == OcrEngineType.ML_KIT) throw error
             logcat(LogPriority.WARN, error) {
                 "[NoxOCR][AutoSmart] ${active.type} failed (${error::class.simpleName}); falling back to ML_KIT"
             }
             active.release()
+            delegate = null
+            paddleUnavailable = true
             val fallback = (mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it })
             return fallback.recognize(image)
         }
@@ -150,11 +156,21 @@ class SmartOcrEngine(
         // Surgical crop-level rescue for low-confidence Japanese blocks when Manga-OCR Mobile is installed.
         if (language == TextRecognizerLanguage.JAPANESE &&
             !isLowMemoryProfile() &&
+            !mangaRescueUnavailable &&
             OcrModelManager.isMangaOcrPackInstalled(appContext) &&
             primaryPage.blocks.any { (it.confidence ?: 1f) < RESCUE_CONFIDENCE_THRESHOLD }
         ) {
             pagesSinceMangaRescue = 0
-            val updated = rescueJapaneseLowConfidenceBlocks(image, primaryPage)
+            val updated = try {
+                rescueJapaneseLowConfidenceBlocks(image, primaryPage)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mangaRescueUnavailable = true
+                mangaOcrRescue?.release()
+                mangaOcrRescue = null
+                primaryPage
+            }
             if (isMemoryTightNow()) {
                 mangaOcrRescue?.release()
                 mangaOcrRescue = null

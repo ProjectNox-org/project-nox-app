@@ -6,11 +6,26 @@ import kotlin.math.abs
 internal object TranslationRecoveryPolicy {
 
     private val watermarkRegex = Regex(
-        pattern = """(?i)\b(rtmth|scanlations?|(?:realm|flame|asura|void|reaper|luminous|leviatans?|reset|drake|immortal)\s*[-_]?\s*scans?|discord(?:\.gg)?/[a-z0-9_]+|www\.\S+\.(?:com|net|org|io|me|gg)|https?://\S+)\b""",
+        pattern = """(?i)\b(rtmth|scanlations?|martialscans|redicestudio|(?:realm|flame|asura|void|reaper|luminous|leviatans?|reset|drake|immortal|colored)\s*[-_]?\s*(?:scans?|manga)|discord(?:\.gg)?/[a-z0-9_]+|www\.\S+\.(?:com|net|org|io|me|gg)|https?://\S+)\b""",
+    )
+
+    private val roleTagCreditRegex = Regex(
+        pattern = """(?iu)^\s*(?:tl|rd|ts|pr|cl|qc|ed)\s*(?:[|:·]\s*\S.*|\b\S{2,16})$""",
+    )
+
+    private val mixedGibberishNoiseRegex = Regex(
+        pattern = """^(?=.*\d)(?=.*\p{L})[\p{L}\p{N}_./()-]{4,18}$""",
     )
 
     private val urlPattern = Regex(
         """(?i)\b(https?://|www\.|discord\.gg/|[a-z0-9_-]+\.(com|net|org|xyz|io|to|me|gg|tv|site|online|top))\b""",
+    )
+
+    private val creditRoleLineRegex = Regex(
+        pattern = """(?iu)^\s*(?:story(?:\s+by)?|story\s*(?:&|and)\s*art|art(?:ist)?(?:\s+by)?|illustration(?:s)?|illustrator|written\s+by|drawn\s+by|script|author|writer|artist|original\s+story|character\s+design|tradu[çc][aã]o|tradutor(?:a)?|revis[aã]o|revisor(?:a)?|diagrama[çc][aã]o|editor(?:a)?|edi[çc][aã]o|limpeza|typesetting|typesetter|redraw(?:er)?|cleaner|proofreader|qc|raws?|원작|글|그림|작가|각색|번역|식자|역자|原作|作画|漫画|著者|翻訳|編集)\s*[:：]\s*.+$""",
+    )
+    private val koreanCreditLineRegex = Regex(
+        pattern = """(?iu)^\s*(?:글|그림)\s+[\p{L}\p{N}·._/-]{2,}\s*$""",
     )
 
     private val scanlatorKeywords = listOf(
@@ -27,6 +42,10 @@ internal object TranslationRecoveryPolicy {
         "read first on",
         "read first at",
         "join our discord",
+        "join discord",
+        "credits:-",
+        "credits :",
+        "discord.gg/",
         "discord server",
         "to be continued",
         "end of chapter",
@@ -37,6 +56,11 @@ internal object TranslationRecoveryPolicy {
         "support the creator",
         "author's note",
         "authors note",
+        "credits da equipe",
+        "créditos da equipe",
+        "quality checker",
+        "quality control",
+        "verificador de qualidade",
     )
 
     fun isWatermarkOrCredit(text: String): Boolean {
@@ -44,6 +68,9 @@ internal object TranslationRecoveryPolicy {
         if (trimmed.isEmpty()) return false
         if (trimmed.equals("rtmth", ignoreCase = true) || trimmed.contains("rtmth", ignoreCase = true)) return true
         if (watermarkRegex.containsMatchIn(trimmed) || urlPattern.containsMatchIn(trimmed)) return true
+        val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.isNotEmpty() && lines.all { creditRoleLineRegex.matches(it) || koreanCreditLineRegex.matches(it) || roleTagCreditRegex.matches(it) }) return true
+        if (lines.size == 1 && lines.single().lowercase() in setOf("credits", "créditos", "creditos")) return true
         val lower = trimmed.lowercase()
         if (scanlatorKeywords.any { lower.contains(it) }) return true
         return false
@@ -57,12 +84,41 @@ internal object TranslationRecoveryPolicy {
         val effectiveWidthToHeight = if (block.balloonDetected) maxOf(widthToHeight, sourceWidthToHeight) else widthToHeight
         val compact = block.text.filterNot(Char::isWhitespace)
         val letters = compact.count(Char::isLetter)
+        val digits = compact.count(Char::isDigit)
         val words = block.text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
 
         if (words.isEmpty() || words.all(::isNoiseWord) ||
             (compact.length >= 3 && compact.toSet().size == 1 && compact.first() in '\u4E00'..'\u9FFF')
         ) {
             return false
+        }
+
+        val hasSpeechPunct = block.text.any { it in "?!”\"'…" }
+        val hasLatin = compact.any { it in 'a'..'z' || it in 'A'..'Z' }
+        val hasKana = compact.any { it in '\u3040'..'\u30FF' }
+        // Mixed Latin + Kana fragments (e.g. "vidv. いAん") are screentone/crowd OCR hallucinations.
+        if (hasLatin && hasKana && !hasSpeechPunct && compact.length <= 24) return false
+        // Strongly tilted small unpunctuated patches (jersey/crowd/stadium signage) are art noise,
+        // even when a light jersey stripe triggered perimeter balloon heuristics.
+        if (abs(block.angle) >= 10f && !hasSpeechPunct && words.size <= 3 &&
+            maxOf(block.width, block.height) < 105f && minOf(block.width, block.height) < 82f
+        ) {
+            return false
+        }
+
+        // Suppress isolated art/screentone OCR noise outside confirmed balloons (page numbers, alnum codes, angled hatching glyphs).
+        if (!block.balloonDetected) {
+            if (compact.all(Char::isDigit)) return false
+            val isSingleToken = !block.text.trim().any(Char::isWhitespace)
+            val isReadableNumberUnit = Regex("(?i)^\\d{1,5}(?:st|nd|rd|th|km|kg|cm|mg|ml|mm|px|hp|mp|xp|lv|fps|k|m|x|s)$").matches(compact)
+            if (digits >= 2 && letters >= 1 && isSingleToken && !isReadableNumberUnit && mixedGibberishNoiseRegex.matches(compact)) return false
+            if (digits > letters && compact.length <= 10) return false
+            if (abs(block.angle) >= 12f && letters <= 4 && !hasSpeechPunct) return false
+            val isUnitWord = words.singleOrNull() in setOf(
+                "km", "kg", "cm", "mm", "mg", "ml", "hr", "lb", "ft", "hp", "mp", "xp", "lv", "am", "pm", "no", "ok", "go",
+            )
+            if (digits >= 1 && words.size == 1 && letters <= 2 && !hasSpeechPunct && !isUnitWord && block.backgroundColor == null) return false
+            if (words.size == 1 && compact.length <= 3 && !hasSpeechPunct && digits > 0) return false
         }
 
         if (isSidewaysLine(block, layout)) return true

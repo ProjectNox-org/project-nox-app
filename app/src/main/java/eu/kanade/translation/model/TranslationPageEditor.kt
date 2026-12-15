@@ -42,6 +42,11 @@ class TranslationPageEditor(
         horizontal: Boolean,
         onResult: (Result<List<TranslationBlock>>) -> Unit,
     ) -> Unit = { _, _, cb -> cb(Result.failure(UnsupportedOperationException("Divisão de balão indisponível."))) },
+    val splitAndRetranslate: (
+        blockIndex: Int,
+        splitAfterSourceIndex: Int,
+        onResult: (Result<List<TranslationBlock>>) -> Unit,
+    ) -> Unit = { _, _, cb -> cb(Result.failure(UnsupportedOperationException("Divisão por fragmento indisponível."))) },
     val rerenderPage: (
         suspend (
             pageIndex: Int,

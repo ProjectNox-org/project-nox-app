@@ -19,6 +19,73 @@ internal object SeriesProperNounProtector {
     private val midSentenceNamePattern = Regex(
         """(?<=[\p{Ll},;:]\s)([A-Z][a-z]{2,16}(?:\s+[A-Z][a-z]{2,16})?)(?=\b)""",
     )
+    private val eastAsianSurnameList = listOf(
+        "Sung", "Kim", "Lee", "Park", "Choi", "Jung", "Kang", "Cho", "Yoon", "Jang",
+        "Lim", "Han", "Shin", "Seo", "Kwon", "Hwang", "Ahn", "Song", "Ryu", "Hong",
+        "Cha", "Baek", "Yoo", "Koo", "Nam", "Jin", "Kwak",
+        "Tanaka", "Sato", "Suzuki", "Takahashi", "Watanabe", "Itou", "Yamamoto",
+        "Nakamura", "Kobayashi", "Kato", "Yoshida", "Yamada", "Sasaki", "Yamaguchi",
+        "Saito", "Matsumoto", "Inoue", "Kimura", "Hayashi", "Shimizu", "Yamazaki",
+        "Ikeda", "Abe", "Hashimoto", "Yamashita", "Mori", "Ishikawa", "Maeda",
+        "Ogawa", "Fujita", "Okada", "Goto", "Hasegawa", "Murakami", "Kondo",
+        "Uzumaki", "Uchiha", "Kamado", "Agatsuma", "Hashibira", "Tomioka", "Gojo",
+        "Itadori", "Fushiguro", "Kugisaki", "Zoldyck", "Freecss", "Yeager", "Ackerman",
+        "Xiao", "Lin", "Chen", "Zhang", "Wang", "Liu", "Yang", "Huang", "Zhou",
+        "Wu", "Xu", "Zhu", "Hu", "Guo", "Gao", "Luo", "Tang",
+    )
+    private val eastAsianSurnameSet = eastAsianSurnameList.map { it.lowercase(Locale.ROOT) }.toSet()
+    private val englishCollidingSurnames = setOf(
+        "he", "go", "sun", "ma", "min", "moon", "park", "song", "long", "king", "young",
+        "wood", "stone", "black", "white", "brown", "green", "hall", "hill", "west",
+        "east", "north", "south", "hunt", "star", "wolf", "gray", "rice", "rich", "best",
+        "cash", "day", "fox", "head", "hope", "love", "mark", "page", "price", "ray",
+        "sharp", "short", "small", "smart", "wall", "wise", "jin", "han", "cho", "cha",
+        "shin", "seo", "ahn", "lim", "liu", "wu", "hu", "xu", "lin",
+    )
+    private val commonEnglishNonNameWords = setOf(
+        "seems", "seemed", "seem", "get", "gets", "got", "gotten", "said", "says", "say",
+        "still", "alive", "dead", "did", "does", "don", "doesn", "didn", "won", "wouldn",
+        "can", "couldn", "shouldn", "had", "has", "have", "having", "are", "was", "were",
+        "been", "will", "would", "could", "should", "might", "must", "shall", "may",
+        "hurt", "injured", "injury", "male", "female", "many", "times", "much", "enough",
+        "there", "their", "they", "them", "these", "those", "this", "that", "what", "which",
+        "when", "where", "while", "why", "how", "who", "whom", "whose", "here", "then",
+        "too", "also", "more", "most", "some", "any", "such", "other", "another", "only",
+        "even", "very", "just", "well", "better", "best", "worse", "worst", "good", "bad",
+        "join", "joined", "helps", "help", "helped", "take", "took", "taken", "give", "gave",
+        "keep", "kept", "know", "knew", "known", "think", "thought", "feel", "felt",
+        "want", "wanted", "need", "needed", "live", "lived", "living", "come", "came",
+        "going", "goes", "went", "gone", "back", "down", "over", "under", "again", "away",
+        "right", "left", "man", "men", "woman", "women", "boy", "girl", "guy", "guys",
+        "kid", "kids", "child", "children", "person", "people", "human", "someone", "anyone",
+        "nobody", "everyone", "nothing", "something", "everything", "miracle", "believe",
+        "believed", "ordinary", "civilian", "mana", "levels", "level", "lowest", "highest",
+        "possible", "look", "looks", "looking", "stats", "different", "from", "into",
+        "onto", "about", "through", "between", "after", "before", "today", "tomorrow",
+        "today", "tomorrow", "yesterday", "please", "sorry", "thank", "thanks", "month", "advance",
+        "urgent", "matter", "attend", "paid", "pay", "enter", "raid", "boss", "guild", "gate",
+        "you", "your", "yours", "yourself", "she", "her", "hers", "him", "his", "they", "them",
+        "due", "dies", "die", "died", "dying", "going", "gone", "got", "getting", "mr", "mrs",
+        "ms", "miss", "dr", "hunter", "hunters", "association", "support", "general", "affairs",
+        "division", "department", "office", "team", "squad", "party", "staff", "member",
+        "members", "chief", "leader", "director", "captain", "system", "status", "name",
+        "alias", "player", "ranker", "age", "sex", "gender",
+    )
+    private val englishInflectionSuffixRegex = Regex(
+        """(?i)^[a-z]{4,}(?:ing|ed|ly|tion|sion|ment|ness|ful|less|able|ible|ous|ive)$""",
+    )
+    private val surnamePairPattern = Regex(
+        """(?i)\b(${eastAsianSurnameList.joinToString("|")})\s+([A-Za-z][A-Za-z-]{2,18})\b""",
+    )
+    private val honorificSurnamePairPattern = Regex(
+        """(?i)\b(Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Hunter|Player|Ranker|Master|Lord|Lady|Elder|Sir|Captain|Commander|General|Duke|Duchess|Prince|Princess|Saint|Archmage)\s+([A-Za-z][A-Za-z-]{1,18})(?:\s+([A-Za-z][A-Za-z-]{2,18}))?\b""",
+    )
+    private val labelFieldNamePattern = Regex(
+        """(?im)\b(?:NAME|HUNTER|PLAYER|ALIAS)\s*[:：]\s*([A-Za-z][A-Za-z-]{1,18}(?:\s+[A-Za-z][A-Za-z-]{2,18}){0,2})""",
+    )
+    private val rpgRankPattern = Regex(
+        """(?i)\b(EX|SSS|SS|[SABCDEF])\s*-\s*RANK\b""",
+    )
     private val standaloneCommonCapitalized = setOf(
         "and", "but", "for", "nor", "yet", "the", "this", "that", "these", "those",
         "here", "there", "where", "when", "what", "which", "who", "whom", "why", "how",
@@ -47,6 +114,9 @@ internal object SeriesProperNounProtector {
         "empire", "city", "school", "room", "house", "home", "power", "sword", "blood",
         "death", "life", "time", "night", "day", "year", "years", "freedom", "wealth",
         "steadiness", "insight", "swordsmanship", "original",
+        "you", "your", "he", "she", "they", "them", "him", "her", "his", "due", "dies",
+        "going", "got", "get", "seems", "association", "support", "affairs", "division",
+        "hunter", "general", "male", "female", "injury", "team", "staff", "member",
     )
 
     private val bracketTitlePattern = Regex("""\[([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s'-]{2,28})\]""")
@@ -57,18 +127,99 @@ internal object SeriesProperNounProtector {
     fun extractRecurringNames(
         sourceTexts: List<String>,
         fromLang: TextRecognizerLanguage,
+        toLang: TextTranslatorLanguage = TextTranslatorLanguage.PORTUGUESE,
     ): List<LearnedGlossaryTerm> {
         if (sourceTexts.isEmpty()) return emptyList()
         if (fromLang != TextRecognizerLanguage.ENGLISH) {
             return extractBracketedAndHonorificTerms(sourceTexts)
         }
         val counts = LinkedHashMap<String, Int>()
+        val singleOccurrenceTerms = LinkedHashMap<String, String>()
         val originalCasing = LinkedHashMap<String, String>()
+
+        fun addProtectedMapping(src: String, dst: String = src, origin: String = "chapter_name") {
+            val k = src.trim().lowercase(Locale.ROOT)
+            if (k.isEmpty()) return
+            singleOccurrenceTerms.putIfAbsent(k, "$dst\u0000$origin")
+        }
 
         for (raw in sourceTexts) {
             val clean = raw.trim()
             if (clean.isEmpty()) continue
-            // Skip shouting ALL-CAPS blocks because capitalization has no proper-noun signal there.
+
+            // 1. Protect RPG / Hunter Ranks even in ALL-CAPS lines (e.g. E-RANK -> Rank E).
+            for (match in rpgRankPattern.findAll(clean)) {
+                val grade = match.groupValues[1].uppercase(Locale.ROOT)
+                addProtectedMapping(match.value, "Rank $grade", "rpg_rank")
+            }
+
+            // 2. Protect NAME:/HUNTER:/PLAYER:/ALIAS: labels in both Title Case and ALL-CAPS at count >= 1.
+            for (match in labelFieldNamePattern.findAll(clean)) {
+                val name = match.groupValues[1].trim()
+                val parts = name.split(Regex("\\s+")).filter { it.isNotBlank() }
+                if (parts.isNotEmpty() && parts.all { isProperTokenAnyCase(it) }) {
+                    addProtectedMapping(name, toDisplayName(name))
+                    if (parts.size >= 2) addProtectedMapping(parts.first(), toDisplayName(parts.first()))
+                }
+            }
+
+            // 3. Protect East Asian Surname + GivenName pairs (e.g. Sung Jinwoo, SUNG JINWOO) at count >= 1.
+            for (match in surnamePairPattern.findAll(clean)) {
+                val surname = match.groupValues[1].trim()
+                val given = match.groupValues[2].trim()
+                val surnameLower = surname.lowercase(Locale.ROOT)
+                val givenLower = given.lowercase(Locale.ROOT)
+                val validGiven = isProperTokenAnyCase(given) &&
+                    givenLower !in commonEnglishNonNameWords &&
+                    givenLower !in standaloneCommonCapitalized &&
+                    givenLower !in englishCollidingSurnames &&
+                    !englishInflectionSuffixRegex.matches(givenLower)
+                if (validGiven && surnameLower !in setOf("he", "go", "sun", "ma", "min")) {
+                    addProtectedMapping("$surname $given", "${toDisplayName(surname)} ${toDisplayName(given)}")
+                    if (surname.length >= 4 && surnameLower !in englishCollidingSurnames) {
+                        addProtectedMapping(surname, toDisplayName(surname))
+                    }
+                    if (given.length >= 4) addProtectedMapping(given, toDisplayName(given))
+                }
+            }
+
+            // 4. Protect Honorific + Surname (Mr. Sung, MR. SUNG, HUNTER SUNG, Hunter Sung Jinwoo) at count >= 1.
+            for (match in honorificSurnamePairPattern.findAll(clean)) {
+                val rawHon = match.groupValues[1].trim()
+                val first = match.groupValues[2].trim()
+                val second = match.groupValues[3].trim()
+                val firstLower = first.lowercase(Locale.ROOT)
+                val isValidSurnameOrName = firstLower !in commonEnglishNonNameWords &&
+                    firstLower !in standaloneCommonCapitalized &&
+                    !englishInflectionSuffixRegex.matches(firstLower) &&
+                    (
+                        (firstLower in eastAsianSurnameSet && firstLower !in setOf("he", "go", "sun", "ma", "min")) ||
+                            (first.length >= 3 && firstLower !in englishCollidingSurnames && isProperTokenAnyCase(first))
+                    )
+                if (!isValidSurnameOrName) continue
+                val ptHon = mapHonorificPrefix(rawHon, toLang)
+                val secondLower = second.lowercase(Locale.ROOT)
+                val secondOk = second.isNotEmpty() &&
+                    isProperTokenAnyCase(second) &&
+                    secondLower !in commonEnglishNonNameWords &&
+                    secondLower !in standaloneCommonCapitalized &&
+                    secondLower !in englishCollidingSurnames &&
+                    !englishInflectionSuffixRegex.matches(secondLower)
+                val fullSrc = if (secondOk) match.value.trim() else "$rawHon $first"
+                val firstDisplay = toDisplayName(first)
+                if (ptHon != null) {
+                    val targetName = if (secondOk) "$ptHon $firstDisplay ${toDisplayName(second)}" else "$ptHon $firstDisplay"
+                    addProtectedMapping(fullSrc, targetName)
+                }
+                if (first.length >= 4 && firstLower !in englishCollidingSurnames) {
+                    addProtectedMapping(first, firstDisplay)
+                }
+                if (secondOk) {
+                    addProtectedMapping("$first $second", "$firstDisplay ${toDisplayName(second)}")
+                }
+            }
+
+            // Skip generic capitalized mid-sentence extraction in ALL-CAPS shouting blocks.
             val letters = clean.filter(Char::isLetter)
             if (letters.length >= 4 && letters.all(Char::isUpperCase)) continue
 
@@ -109,20 +260,84 @@ internal object SeriesProperNounProtector {
             }
         }
 
-        return counts.entries
+        val merged = LinkedHashMap<String, LearnedGlossaryTerm>()
+        for ((srcKey, packed) in singleOccurrenceTerms) {
+            val sep = packed.indexOf('\u0000')
+            val dst = if (sep >= 0) packed.substring(0, sep) else packed
+            val origin = if (sep >= 0) packed.substring(sep + 1) else "chapter_name"
+            val src = srcKey.split(' ').joinToString(" ") { w -> toDisplayName(w) }
+            // Keep canonical source casing for regex matching (case-insensitive in TranslationGlossary)
+            merged[srcKey] = LearnedGlossaryTerm(src = src, dst = dst, origin = origin)
+        }
+        counts.entries
             .asSequence()
             .filter { it.value >= 2 }
             .sortedByDescending { it.value }
             .take(32)
-            .mapNotNull { (key, _) ->
-                val display = originalCasing[key] ?: return@mapNotNull null
-                LearnedGlossaryTerm(
-                    src = display,
-                    dst = display,
-                    origin = "chapter_name",
-                )
+            .forEach { (key, _) ->
+                if (!merged.containsKey(key)) {
+                    val display = originalCasing[key] ?: return@forEach
+                    merged[key] = LearnedGlossaryTerm(
+                        src = display,
+                        dst = display,
+                        origin = "chapter_name",
+                    )
+                }
             }
-            .toList()
+        return merged.values.take(48).toList()
+    }
+
+    private fun isProperTokenAnyCase(token: String): Boolean {
+        val clean = token.trim().trim('.', ',', '!', '?', ':', ';')
+        if (clean.length < 3 || clean.length > 20) return false
+        if (!clean.all { it.isLetter() || it == '-' }) return false
+        return clean.lowercase(Locale.ROOT) !in standaloneCommonCapitalized
+    }
+
+    private fun toDisplayName(raw: String): String =
+        raw.split('-').joinToString("-") { part ->
+            if (part.isEmpty()) part
+            else part.take(1).uppercase(Locale.ROOT) + part.drop(1).lowercase(Locale.ROOT)
+        }
+
+    private fun mapHonorificPrefix(raw: String, toLang: TextTranslatorLanguage): String? {
+        val key = raw.lowercase(Locale.ROOT).trimEnd('.')
+        return when (toLang) {
+            TextTranslatorLanguage.PORTUGUESE -> when (key) {
+                "mr" -> "Sr."
+                "mrs", "ms", "miss" -> "Sra."
+                "dr" -> "Dr."
+                "hunter" -> "Caçador"
+                "player" -> "Jogador"
+                "ranker" -> "Ranker"
+                "master" -> "Mestre"
+                "lord" -> "Lorde"
+                "lady" -> "Lady"
+                "elder" -> "Ancião"
+                "sir" -> "Sir"
+                "captain" -> "Capitão"
+                "commander" -> "Comandante"
+                "general" -> "General"
+                "duke" -> "Duque"
+                "duchess" -> "Duquesa"
+                "prince" -> "Príncipe"
+                "princess" -> "Princesa"
+                "saint" -> "Santo"
+                "archmage" -> "Arquimago"
+                else -> toDisplayName(raw)
+            }
+            TextTranslatorLanguage.SPANISH_CASTILIAN -> when (key) {
+                "mr" -> "Sr."
+                "mrs", "ms", "miss" -> "Sra."
+                "dr" -> "Dr."
+                "hunter" -> "Cazador"
+                "player" -> "Jugador"
+                "master" -> "Maestro"
+                "lord" -> "Lord"
+                else -> toDisplayName(raw)
+            }
+            else -> null
+        }
     }
 
     private fun extractBracketedAndHonorificTerms(sourceTexts: List<String>): List<LearnedGlossaryTerm> {
@@ -160,7 +375,7 @@ internal object SeriesProperNounProtector {
         toLang: TextTranslatorLanguage,
         sourceTexts: List<String>,
     ): List<LearnedGlossaryTerm> {
-        val terms = extractRecurringNames(sourceTexts, fromLang)
+        val terms = extractRecurringNames(sourceTexts, fromLang, toLang)
         if (terms.isNotEmpty() && context.mangaTitle.isNotBlank()) {
             LearnedGlossaryStore.learn(
                 context = context,

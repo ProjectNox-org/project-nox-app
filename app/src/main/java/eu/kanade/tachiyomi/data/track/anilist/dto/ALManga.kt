@@ -5,9 +5,69 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.anilist.AnilistApi
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
-import eu.kanade.tachiyomi.util.lang.htmlDecode
 import java.text.SimpleDateFormat
 import java.util.Locale
+
+private val HTML_PARAGRAPH_BREAK_REGEX = Regex("(?is)</p>\\s*<p[^>]*>")
+private val HTML_BREAK_REGEX = Regex("(?is)<br\\s*/?>")
+private val HTML_BLOCK_END_REGEX = Regex("(?is)</(p|div|li|h[1-6]|tr|blockquote)>")
+private val HTML_LIST_ITEM_REGEX = Regex("(?is)<li[^>]*>")
+private val HTML_TAG_REGEX = Regex("(?is)<[^>]+>")
+private val HTML_NUMERIC_ENTITY_REGEX = Regex("(?i)&#(x?[0-9a-f]+);")
+private val HTML_EXCESS_NEWLINES_REGEX = Regex("\\n{3,}")
+
+private val NAMED_HTML_ENTITIES = mapOf(
+    "&nbsp;" to " ",
+    "&amp;" to "&",
+    "&lt;" to "<",
+    "&gt;" to ">",
+    "&quot;" to "\"",
+    "&apos;" to "'",
+    "&#39;" to "'",
+    "&mdash;" to "—",
+    "&ndash;" to "–",
+    "&hellip;" to "…",
+    "&rsquo;" to "’",
+    "&lsquo;" to "‘",
+    "&rdquo;" to "”",
+    "&ldquo;" to "“",
+)
+
+internal fun cleanTrackSummaryHtml(raw: String?): String {
+    if (raw.isNullOrBlank()) return ""
+    val withBreaks = raw
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .replace(HTML_PARAGRAPH_BREAK_REGEX, "\n\n")
+        .replace(HTML_BREAK_REGEX, "\n")
+        .replace(HTML_BLOCK_END_REGEX, "\n")
+        .replace(HTML_LIST_ITEM_REGEX, "\n")
+    val stripped = HTML_TAG_REGEX.replace(withBreaks, "")
+    var decoded = stripped
+    NAMED_HTML_ENTITIES.forEach { (entity, replacement) ->
+        if (decoded.contains(entity, ignoreCase = true)) {
+            decoded = decoded.replace(entity, replacement, ignoreCase = true)
+        }
+    }
+    decoded = HTML_NUMERIC_ENTITY_REGEX.replace(decoded) { match ->
+        val token = match.groupValues[1]
+        val codePoint = if (token.startsWith("x", ignoreCase = true)) {
+            token.substring(1).toIntOrNull(16)
+        } else {
+            token.toIntOrNull(10)
+        }
+        if (codePoint != null && codePoint in 1..0xFFFF) {
+            Char(codePoint).toString()
+        } else {
+            match.value
+        }
+    }
+    return decoded
+        .lines()
+        .joinToString("\n") { it.trim() }
+        .replace(HTML_EXCESS_NEWLINES_REGEX, "\n\n")
+        .trim()
+}
 
 data class ALManga(
     val remoteId: Long,
@@ -27,7 +87,7 @@ data class ALManga(
         title = this@ALManga.title
         total_chapters = totalChapters
         cover_url = imageUrl
-        summary = description?.htmlDecode() ?: ""
+        summary = cleanTrackSummaryHtml(description)
         alternativeTitles = this@ALManga.alternativeTitles
         score = averageScore.toDouble()
         tracking_url = if (format in listOf("TV", "TV_SHORT", "TV-SHORT", "MOVIE", "SPECIAL", "OVA", "ONA", "MUSIC")) {

@@ -50,6 +50,10 @@ object TranslationProviderFailureMapper {
         val body = responseBody.lowercase()
         val retryAfter = retryAfterHeader?.trim()?.toLongOrNull()?.coerceIn(1L, 120L)
         val category = when {
+            statusCode == 429 && (
+                body.indicatesCreditsOrQuota() ||
+                    provider == TranslationProviderId.GROQ && isGroqDailyQuotaExhausted(responseBody)
+                ) -> TranslationFailureCategory.INSUFFICIENT_CREDITS
             statusCode == 429 -> TranslationFailureCategory.RATE_LIMIT
             statusCode == 402 -> TranslationFailureCategory.INSUFFICIENT_CREDITS
             provider == TranslationProviderId.DEEPL && statusCode == 456 ->

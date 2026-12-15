@@ -75,6 +75,16 @@ class PanelBarrierDetector(
             if (hasRayBarrierBetweenCenters(regA, regB, a, b)) return true
         }
 
+        // Stacked lines tightly aligned in one column belong to the same paragraph/gradient box,
+        // never treat gradient shading shifts between them as a connected balloon pinch.
+        val hOverlapPx = (minOf(regA.x + regA.width, regB.x + regB.width) - maxOf(regA.x, regB.x)).coerceAtLeast(0f)
+        val minWPage = minOf(regA.width, regB.width).coerceAtLeast(1f)
+        val vGapPage = maxOf(regA.y - (regB.y + regB.height), regB.y - (regA.y + regA.height), 0f)
+        val centerDiffXPage = kotlin.math.abs((regA.x + regA.width * 0.5f) - (regB.x + regB.width * 0.5f))
+        if (hOverlapPx >= minWPage * 0.55f && vGapPage <= glyH * 0.85f && centerDiffXPage <= minWPage * 0.25f) {
+            return false
+        }
+
         // Connected figure-8 / multi-compartment balloon waist check: two lobes joined by a clear
         // neck (vertical, horizontal, or diagonal) belong to separate dialogue compartments.
         if (hasConnectedBalloonPinch(regA, regB, a, b, glyH)) return true

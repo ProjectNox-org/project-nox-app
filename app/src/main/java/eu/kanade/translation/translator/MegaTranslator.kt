@@ -320,6 +320,28 @@ class MegaTranslator(
     },
 ) : TextTranslator {
 
+    private val engineLock = Any()
+    private var cachedGoogle: TextTranslator? = null
+    private var cachedMyMemory: TextTranslator? = null
+    private var cachedMlKitOnline: TextTranslator? = null
+    private var cachedMlKitOffline: TextTranslator? = null
+
+    private fun obtainGoogle(): TextTranslator = synchronized(engineLock) {
+        cachedGoogle ?: googleFactory(fromLang, toLang).also { cachedGoogle = it }
+    }
+
+    private fun obtainMyMemory(): TextTranslator = synchronized(engineLock) {
+        cachedMyMemory ?: myMemoryFactory(fromLang, toLang).also { cachedMyMemory = it }
+    }
+
+    private fun obtainMlKit(strict: Boolean): TextTranslator = synchronized(engineLock) {
+        if (strict) {
+            cachedMlKitOffline ?: mlKitFactory(fromLang, toLang, true).also { cachedMlKitOffline = it }
+        } else {
+            cachedMlKitOnline ?: mlKitFactory(fromLang, toLang, false).also { cachedMlKitOnline = it }
+        }
+    }
+
     override suspend fun translate(
         pages: MutableMap<String, PageTranslation>,
         context: ComicTranslationContext,
@@ -403,7 +425,7 @@ class MegaTranslator(
                 seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
             }
             translateSubsetWithEngine(
-                engine = mlKitFactory(fromLang, toLang, true),
+                engine = obtainMlKit(true),
                 items = offlineClones,
                 blockPageKeys = blockPageKeys,
                 pageDimensions = pageDimensions,
@@ -424,7 +446,7 @@ class MegaTranslator(
         val primaryClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
             seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
         }
-        val google = googleFactory(fromLang, toLang)
+        val google = obtainGoogle()
         try {
             translateSubsetWithEngine(google, primaryClones, blockPageKeys, pageDimensions, scopedContext)
             for (idx in primaryClones.indices) {
@@ -439,8 +461,6 @@ class MegaTranslator(
             logcat(LogPriority.WARN) {
                 "[MegaTranslator] Primary online pass failed (${err::class.simpleName}); falling back across free engines"
             }
-        } finally {
-            runCatching { google.close() }
         }
 
         // Determine which blocks need secondary verification / escalation
@@ -482,26 +502,22 @@ class MegaTranslator(
                 )
                 Triple(idx, seqIdx, clone)
             }
-            val myMemory = myMemoryFactory(fromLang, toLang)
-            try {
-                runCatching {
-                    translateSubsetWithEngine(
-                        engine = myMemory,
-                        items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
-                        blockPageKeys = blockPageKeys,
-                        pageDimensions = pageDimensions,
-                        context = scopedContext,
-                    )
-                }
-                    .onSuccess {
-                        myMemSub.forEach { (origIdx, _, clone) ->
-                            if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
-                        }
-                    }
-                    .onFailure { if (it is CancellationException) throw it }
-            } finally {
-                runCatching { myMemory.close() }
+            val myMemory = obtainMyMemory()
+            runCatching {
+                translateSubsetWithEngine(
+                    engine = myMemory,
+                    items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
+                    blockPageKeys = blockPageKeys,
+                    pageDimensions = pageDimensions,
+                    context = scopedContext,
+                )
             }
+                .onSuccess {
+                    myMemSub.forEach { (origIdx, _, clone) ->
+                        if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
+                    }
+                }
+                .onFailure { if (it is CancellationException) throw it }
 
             if (mlKitSupported) {
                 val mlItems = escalatedIndices.map { idx ->
@@ -519,26 +535,22 @@ class MegaTranslator(
                     Triple(idx, seqIdx, clone)
                 }
                 // Online mode permits free on-device ML Kit model download once so rate limits never stall chapters.
-                val mlKit = mlKitFactory(fromLang, toLang, false)
-                try {
-                    runCatching {
-                        translateSubsetWithEngine(
-                            engine = mlKit,
-                            items = mlItems.map { (_, seqIdx, clone) -> seqIdx to clone },
-                            blockPageKeys = blockPageKeys,
-                            pageDimensions = pageDimensions,
-                            context = scopedContext,
-                        )
-                    }
-                        .onSuccess {
-                            mlItems.forEach { (origIdx, _, clone) ->
-                                if (clone.translation.isNotBlank()) offlineCandidates[origIdx] = clone.translation
-                            }
-                        }
-                        .onFailure { if (it is CancellationException) throw it }
-                } finally {
-                    runCatching { mlKit.close() }
+                val mlKit = obtainMlKit(false)
+                runCatching {
+                    translateSubsetWithEngine(
+                        engine = mlKit,
+                        items = mlItems.map { (_, seqIdx, clone) -> seqIdx to clone },
+                        blockPageKeys = blockPageKeys,
+                        pageDimensions = pageDimensions,
+                        context = scopedContext,
+                    )
                 }
+                    .onSuccess {
+                        mlItems.forEach { (origIdx, _, clone) ->
+                            if (clone.translation.isNotBlank()) offlineCandidates[origIdx] = clone.translation
+                        }
+                    }
+                    .onFailure { if (it is CancellationException) throw it }
             }
         }
 
@@ -657,7 +669,17 @@ class MegaTranslator(
         logcat(LogPriority.VERBOSE) { "[MegaTranslator] finalized ${items.size} items via $engineUsed" }
     }
 
-    override fun close() = Unit
+    override fun close() {
+        synchronized(engineLock) {
+            listOfNotNull(cachedGoogle, cachedMyMemory, cachedMlKitOnline, cachedMlKitOffline).forEach {
+                runCatching { it.close() }
+            }
+            cachedGoogle = null
+            cachedMyMemory = null
+            cachedMlKitOnline = null
+            cachedMlKitOffline = null
+        }
+    }
 
     internal companion object {
         private val acronymRegex = Regex(

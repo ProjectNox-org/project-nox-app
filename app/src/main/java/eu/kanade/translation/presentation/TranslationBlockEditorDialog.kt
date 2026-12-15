@@ -206,6 +206,20 @@ fun TranslationBlockEditorDialog(
         }
     }
 
+    fun handleSplitFragment(splitAfterSourceIndex: Int) {
+        isWorking = true
+        errorMessage = null
+        editor.splitAndRetranslate(blockIndex, splitAfterSourceIndex) { result ->
+            isWorking = false
+            result.onSuccess { splitBlocks ->
+                onBlocksSplit(splitBlocks)
+                onDismissRequest()
+            }.onFailure { error ->
+                errorMessage = error.localizedMessage?.takeIf(String::isNotBlank) ?: ""
+            }
+        }
+    }
+
     fun handleSplit(horizontal: Boolean) {
         isWorking = true
         errorMessage = null
@@ -537,11 +551,25 @@ fun TranslationBlockEditorDialog(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                val canFragmentSplit = block.sourceTexts.size >= 2 &&
+                    block.sourceTexts.size == block.sourceRegions.size &&
+                    block.sourceTexts.none(String::isBlank)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (canFragmentSplit) {
+                        for (splitIndex in 0 until block.sourceTexts.lastIndex) {
+                            val labelSnippet = block.sourceTexts[splitIndex].trim().take(18)
+                            OutlinedButton(
+                                enabled = !isWorking,
+                                onClick = { handleSplitFragment(splitIndex) },
+                            ) {
+                                Text("Dividir após \"$labelSnippet\"", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
                     OutlinedButton(
                         enabled = !isWorking,
                         onClick = { handleSplit(horizontal = true) },

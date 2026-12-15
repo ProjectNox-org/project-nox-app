@@ -136,6 +136,34 @@ object BalloonTextShaper {
     }
 
     /**
+     * Computes the area-weighted horizontal center inside the balloon contour so text sits dead-center
+     * inside the widest interior chamber rather than drifting toward asymmetric tails or raw box edges.
+     */
+    fun computeVisualCenterXFraction(
+        contourLeftFractions: List<Float>,
+        contourRightFractions: List<Float>,
+    ): Float {
+        if (contourLeftFractions.size < 3 || contourLeftFractions.size != contourRightFractions.size) {
+            return 0.5f
+        }
+        val n = contourLeftFractions.size
+        var weightedX = 0f
+        var weightSum = 0f
+        for (i in 0 until n) {
+            val l = contourLeftFractions[i].coerceIn(0f, 0.90f)
+            val r = contourRightFractions[i].coerceIn(l, 1f)
+            val w = (r - l).coerceAtLeast(0f)
+            if (w <= 0.01f) continue
+            val centerX = (l + r) * 0.5f
+            val weight = w * w
+            weightedX += centerX * weight
+            weightSum += weight
+        }
+        if (weightSum <= 0.0001f) return 0.5f
+        return (weightedX / weightSum).coerceIn(0.28f, 0.72f)
+    }
+
+    /**
      * Finds the largest font size inside [minFontSizePx, maxFontSizePx] whose wrapped lines fit
      * inside each vertical band's chord width and total [boxHeightPx] without horizontal flattening.
      */
@@ -269,11 +297,12 @@ object BalloonTextShaper {
             )
         }
         val fallbackLeading = leadings.last()
-        val fallbackLineH = resolveLineHeight(loBound, fallbackLeading)
-        val maxRows = floor(usableHeightPx / fallbackLineH).toInt().coerceAtLeast(1)
-        val forceWrapped = forceWrapWords(
+        var rescueFontPx = loBound
+        var fallbackLineH = resolveLineHeight(rescueFontPx, fallbackLeading)
+        var maxRows = floor(usableHeightPx / fallbackLineH).toInt().coerceAtLeast(1)
+        var forceWrapped = forceWrapWords(
             words = words,
-            fontSizePx = loBound,
+            fontSizePx = rescueFontPx,
             lineHeightPx = fallbackLineH,
             maxRows = maxRows,
             boxWidthPx = boxWidthPx,
@@ -285,6 +314,27 @@ object BalloonTextShaper {
             contourRightFractions = contourRightFractions,
             measureWidth = measureWidth,
         )
+        // Step down cleanly to 5.5f on narrow header/narration boxes before ever clipping rows.
+        while (forceWrapped.size > maxRows && rescueFontPx > 5.5f) {
+            rescueFontPx = (rescueFontPx * 0.85f).coerceAtLeast(5.5f)
+            fallbackLineH = resolveLineHeight(rescueFontPx, fallbackLeading)
+            maxRows = floor(usableHeightPx / fallbackLineH).toInt().coerceAtLeast(1)
+            forceWrapped = forceWrapWords(
+                words = words,
+                fontSizePx = rescueFontPx,
+                lineHeightPx = fallbackLineH,
+                maxRows = maxRows,
+                boxWidthPx = boxWidthPx,
+                boxHeightPx = boxHeightPx,
+                vertPadPx = vertPad,
+                visualCenterYFraction = visualCenterY,
+                horizontalPaddingPx = horizontalPaddingPx,
+                contourLeftFractions = contourLeftFractions,
+                contourRightFractions = contourRightFractions,
+                measureWidth = measureWidth,
+            )
+            if (rescueFontPx <= 5.5f) break
+        }
         val fittedRows = forceWrapped.size <= maxRows && forceWrapped.size * fallbackLineH <= boxHeightPx + 0.25f
         val clippedRows = if (forceWrapped.size <= maxRows) forceWrapped else forceWrapped.take(maxRows)
         val usedH = clippedRows.size * fallbackLineH
@@ -294,7 +344,7 @@ object BalloonTextShaper {
         var maxUsed = 0f
         var allFitChords = fittedRows
         for ((idx, line) in clippedRows.withIndex()) {
-            val w = measureWidth(line, loBound)
+            val w = measureWidth(line, rescueFontPx)
             if (w > maxUsed) maxUsed = w
             val yTopFrac = ((yOffset + idx * fallbackLineH) / boxHeightPx).coerceIn(0f, 1f)
             val yBotFrac = ((yOffset + (idx + 1) * fallbackLineH) / boxHeightPx).coerceIn(0f, 1f)
@@ -307,7 +357,7 @@ object BalloonTextShaper {
 
         return ShapedResult(
             lines = clippedRows,
-            fontSizePx = loBound,
+            fontSizePx = rescueFontPx,
             lineHeightPx = fallbackLineH,
             fitsInside = allFitChords,
             maxLineWidthUsedPx = maxUsed,

@@ -120,8 +120,9 @@ internal class HttpPageLoader(
 
         val pages = page.chapter.pages.orEmpty()
         if (page.index !in pages.indices) return@withContext
+        val protectedWindow = (page.index - 1).coerceAtLeast(0)..(page.index + 3).coerceAtMost(pages.lastIndex)
         pages.loadByRollingChunked(page.index, 4, 8) { chunks ->
-            val continueLoading = chunks.take(3).flatten().map { it.index }.toSet()
+            val continueLoading = chunks.take(3).flatten().map { it.index }.toSet() + protectedWindow
             downloadJobs.keys.filter { it !in continueLoading }
                 .forEach { downloadJobs.remove(it)?.cancel() }
         }
@@ -267,7 +268,13 @@ internal class HttpPageLoader(
             }
             val imageUrl = page.imageUrl!!
 
-            if (force || !chapterCache.isImageInCache(imageUrl)) {
+            val isCachedValid = !force &&
+                chapterCache.isImageInCache(imageUrl) &&
+                runCatching {
+                    val f = chapterCache.getImageFile(imageUrl)
+                    f.isFile && f.length() > 0L
+                }.getOrDefault(false)
+            if (!isCachedValid) {
                 page.status = Page.State.DownloadImage
                 val imageResponse = source.getImage(page)
                 chapterCache.putImageToCache(imageUrl, imageResponse)

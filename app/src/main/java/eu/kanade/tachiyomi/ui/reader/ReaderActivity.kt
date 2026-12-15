@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -313,7 +315,11 @@ class ReaderActivity : BaseActivity() {
                 eu.kanade.presentation.reader.LiveTranslateWaitOverlay(
                     pageNumber = page,
                     onReadNow = viewModel::skipLiveTranslateWait,
-                    modifier = Modifier.zIndex(15f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, end = 12.dp)
+                        .zIndex(15f),
                 )
             }
 
@@ -557,6 +563,10 @@ class ReaderActivity : BaseActivity() {
         val webtoonViewer = state.viewer as? WebtoonViewer
         val autoScrollEnabled = webtoonViewer?.autoScrollEnabled?.collectAsState()?.value
 
+        val liveTranslateActive by viewModel.liveTranslateActive.collectAsState()
+        val canLiveTranslate = remember(state.manga) {
+            state.manga?.let { eu.kanade.translation.live.LiveTranslateAvailability.canLiveTranslate(it) } ?: false
+        }
         val layoutStyle by uiPreferences.layoutStyle.collectAsState()
         androidx.compose.runtime.CompositionLocalProvider(
             eu.kanade.presentation.layout.LocalAppLayoutStyle provides layoutStyle,
@@ -570,6 +580,11 @@ class ReaderActivity : BaseActivity() {
             onClickTopAppBar = ::openMangaScreen,
             bookmarked = state.bookmarked,
             onToggleBookmarked = viewModel::toggleChapterBookmark,
+            liveTranslateActive = liveTranslateActive,
+            onToggleLiveTranslation = {
+                viewModel.toggleLiveTranslation()
+                Unit
+            }.takeIf { canLiveTranslate },
             onOpenInWebView = ::openChapterInWebView.takeIf { isHttpSource },
             onOpenInBrowser = ::openChapterInBrowser.takeIf { isHttpSource },
             onShare = ::shareChapter.takeIf { isHttpSource },

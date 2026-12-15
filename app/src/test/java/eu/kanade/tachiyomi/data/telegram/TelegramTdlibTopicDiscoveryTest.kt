@@ -63,7 +63,7 @@ class TelegramTdlibTopicDiscoveryTest {
     }
 
     @Test
-    fun `GetForumTopics pagination continues on full 100-item advancing page and stops on short or stagnant cursor`() {
+    fun `GetForumTopics pagination continues on partial advancing page and stops on empty zero-topic or stagnant cursor`() {
         assertFalse(
             TelegramExtensionManager.shouldStopForumTopicPagination(
                 pageCount = 100,
@@ -75,12 +75,34 @@ class TelegramTdlibTopicDiscoveryTest {
                 prevOffsetTopicId = 0,
             ),
         )
-        assertTrue(
+        assertFalse(
             TelegramExtensionManager.shouldStopForumTopicPagination(
-                pageCount = 42,
+                pageCount = 12,
                 nextOffsetDate = 1700000200,
                 nextOffsetMsgId = 600L,
                 nextOffsetTopicId = 43,
+                prevOffsetDate = 1700000100,
+                prevOffsetMsgId = 500L,
+                prevOffsetTopicId = 101,
+            ),
+        )
+        assertTrue(
+            TelegramExtensionManager.shouldStopForumTopicPagination(
+                pageCount = 0,
+                nextOffsetDate = 1700000200,
+                nextOffsetMsgId = 600L,
+                nextOffsetTopicId = 43,
+                prevOffsetDate = 1700000100,
+                prevOffsetMsgId = 500L,
+                prevOffsetTopicId = 101,
+            ),
+        )
+        assertTrue(
+            TelegramExtensionManager.shouldStopForumTopicPagination(
+                pageCount = 12,
+                nextOffsetDate = 1700000200,
+                nextOffsetMsgId = 600L,
+                nextOffsetTopicId = 0,
                 prevOffsetDate = 1700000100,
                 prevOffsetMsgId = 500L,
                 prevOffsetTopicId = 101,

@@ -6,6 +6,7 @@ import eu.kanade.translation.detection.DbnetModelAsset
 import eu.kanade.translation.detection.DbnetModelStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -13,6 +14,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.net.HttpURLConnection
@@ -20,6 +23,7 @@ import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ModelPackState {
     BUNDLED,
@@ -51,7 +55,8 @@ class OcrModelManager(private val context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val activeJobs = mutableMapOf<String, Job>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
 
     private data class PackSpec(
         val id: String,
@@ -74,6 +79,15 @@ class OcrModelManager(private val context: Context) {
             requiresArm64 = false,
         ),
         PackSpec(
+            id = PACK_PPOCR_MEDIUM_V6,
+            title = "PaddleOCR PP-OCRv6 Medium",
+            subtitle = "Maior precisão para EN/JA/ZH; pacote opcional (~139 MB). Selecione nas preferências de OCR.",
+            relativeDir = PADDLE_MEDIUM_RELATIVE_DIR,
+            assets = PADDLE_MEDIUM_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
             id = PACK_PPOCR_KO_V5,
             title = "PaddleOCR Coreano PP-OCRv5 Mobile",
             subtitle = "Reconhecedor Hangul/EN dedicado para Manhwas e Webtoons (~13,4 MB, Apache-2.0, ARM64 + x86_64)",
@@ -88,6 +102,24 @@ class OcrModelManager(private val context: Context) {
             subtitle = "Resgate offline para japonês vertical, furigana e fontes estilizadas (~64,7 MB, Apache-2.0)",
             relativeDir = MANGA_OCR_RELATIVE_DIR,
             assets = MANGA_OCR_MOBILE_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_BUBBLE_POP,
+            title = "BubblePop (detecção de balões)",
+            subtitle = "Segmentação offline de balões para refinar a máscara de remoção e separar balões (~3,8 MB, Apache-2.0)",
+            relativeDir = BUBBLE_POP_RELATIVE_DIR,
+            assets = BUBBLE_POP_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_YOLO_BUBBLE,
+            title = "YOLO11n (separação de balões)",
+            subtitle = "Segmentação offline por instância para manter falas de balões conectados separadas (~11,8 MB).",
+            relativeDir = YOLO_BUBBLE_RELATIVE_DIR,
+            assets = YOLO_BUBBLE_ASSETS,
             bundled = false,
             requiresArm64 = false,
         ),
@@ -150,10 +182,12 @@ class OcrModelManager(private val context: Context) {
                     if (f.isFile && f.length() == asset.size) f.length() else 0L
                 }
                 val partBytes = spec.assets.sumOf { asset ->
-                    dir.listFiles()?.firstOrNull { it.name.startsWith(asset.name) && it.name.endsWith(".part") }?.length() ?: 0L
+                    val partFile = File(dir, "${asset.name}.part")
+                    if (partFile.isFile) partFile.length().coerceAtMost(asset.size) else 0L
                 }
                 val isDownloading = activeJobs[spec.id]?.isActive == true
                 val allPresent = installedBytes == expectedTotal && expectedTotal > 0L
+                val localBytes = (installedBytes + partBytes).coerceAtMost(expectedTotal)
                 val state = when {
                     isDownloading -> ModelPackState.DOWNLOADING
                     allPresent -> ModelPackState.INSTALLED
@@ -166,7 +200,7 @@ class OcrModelManager(private val context: Context) {
                     subtitle = spec.subtitle,
                     directoryLabel = dir.absolutePath,
                     totalBytes = expectedTotal,
-                    installedBytes = if (allPresent) installedBytes else (installedBytes + partBytes),
+                    installedBytes = if (allPresent) installedBytes else localBytes,
                     state = state,
                     sha256Label = spec.assets.firstOrNull()?.sha256?.take(12)?.plus("...") ?: "SHA-256",
                     compatibleWithDevice = !spec.requiresArm64 || arm64,
@@ -177,10 +211,12 @@ class OcrModelManager(private val context: Context) {
 
     fun downloadPack(packId: String) {
         val spec = specs.firstOrNull { it.id == packId && !it.bundled } ?: return
-        if (activeJobs[packId]?.isActive == true) return
+        if (activeJobs.containsKey(packId)) return
         val dir = File(appContext.filesDir, spec.relativeDir).apply { mkdirs() }
-        activeJobs[packId] = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var terminalError: String? = null
             updatePackState(packId, ModelPackState.DOWNLOADING, error = null)
+            refreshStatus()
             try {
                 for (asset in spec.assets) {
                     coroutineContext.ensureActive()
@@ -189,33 +225,61 @@ class OcrModelManager(private val context: Context) {
                         continue
                     }
                     val partFile = File(dir, "${asset.name}.part")
-                    downloadAndVerifyAsset(asset, partFile, target) {
-                        coroutineContext.ensureActive()
+                    val downloadAsset = {
+                        downloadAndVerifyAsset(
+                            packId = packId,
+                            asset = asset,
+                            partFile = partFile,
+                            target = target,
+                            checkCancelled = { coroutineContext.ensureActive() },
+                            onProgress = { refreshStatus() },
+                        )
+                    }
+                    if (spec.id == PACK_DBNET_V3) {
+                        DbnetModelStore.withAssetLock(dir, asset.name, downloadAsset)
+                    } else {
+                        downloadAsset()
                     }
                 }
-                activeJobs.remove(packId)
-                refreshStatus()
-            } catch (_: CancellationException) {
-                activeJobs.remove(packId)
-                refreshStatus()
+                _modelPackChanges.update { it + 1 }
             } catch (err: Throwable) {
-                activeJobs.remove(packId)
-                updatePackState(
-                    packId,
-                    ModelPackState.ERROR,
-                    error = err.message ?: "Erro ao baixar modelo",
-                )
+                if (err !is CancellationException && coroutineContext.isActive) {
+                    terminalError = err.message ?: "Erro ao baixar modelo"
+                }
+            } finally {
+                coroutineContext[Job]?.let { activeJobs.remove(packId, it) }
+                activeConnections.remove(packId)?.disconnect()
+                refreshStatus()
+                terminalError?.let { error ->
+                    val hasPartial = spec.assets.any { asset ->
+                        File(dir, "${asset.name}.part").let { it.isFile && it.length() > 0L }
+                    }
+                    updatePackState(
+                        packId,
+                        if (hasPartial) ModelPackState.PAUSED else ModelPackState.ERROR,
+                        error = error,
+                    )
+                }
             }
+        }
+        if (activeJobs.putIfAbsent(packId, job) == null) {
+            job.start()
+        } else {
+            job.cancel()
         }
     }
 
     fun pauseOrCancel(packId: String) {
-        activeJobs.remove(packId)?.cancel()
+        activeJobs[packId]?.cancel()
+        activeConnections[packId]?.disconnect()
         refreshStatus()
     }
 
     fun removePack(packId: String) {
-        activeJobs.remove(packId)?.cancel()
+        if (activeJobs.containsKey(packId)) {
+            pauseOrCancel(packId)
+            return
+        }
         val spec = specs.firstOrNull { it.id == packId && !it.bundled } ?: return
         val dir = File(appContext.filesDir, spec.relativeDir)
         if (dir.exists()) {
@@ -224,6 +288,7 @@ class OcrModelManager(private val context: Context) {
             }
         }
         refreshStatus()
+        _modelPackChanges.update { it + 1 }
     }
 
     fun totalOptionalStorageBytes(): Long = _packs.value
@@ -231,21 +296,74 @@ class OcrModelManager(private val context: Context) {
         .sumOf { it.installedBytes }
 
     private fun downloadAndVerifyAsset(
+        packId: String,
         asset: DbnetModelAsset,
         partFile: File,
         target: File,
         checkCancelled: () -> Unit,
+        onProgress: () -> Unit,
     ) {
+        var written = partFile.length().takeIf { partFile.isFile } ?: 0L
+        if (written > asset.size) {
+            partFile.delete()
+            written = 0L
+        }
+        if (written == asset.size) {
+            if (sha256Of(partFile) == asset.sha256) {
+                Files.move(
+                    partFile.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                onProgress()
+                return
+            }
+            partFile.delete()
+            written = 0L
+        }
+        checkCancelled()
+
         val conn = (URL(asset.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 30_000
             readTimeout = 60_000
             instanceFollowRedirects = true
+            setRequestProperty("Accept-Encoding", "identity")
         }
+        activeConnections[packId] = conn
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            var written = 0L
+            if (written > 0L) conn.setRequestProperty("Range", "bytes=$written-")
+            val responseCode = conn.responseCode
+            val resumed = written > 0L && responseCode == HttpURLConnection.HTTP_PARTIAL &&
+                conn.getHeaderField("Content-Range")?.startsWith("bytes $written-") == true
+            if (written > 0L && !resumed) {
+                if (responseCode == HttpURLConnection.HTTP_OK) {
+                    partFile.delete()
+                    written = 0L
+                } else if (responseCode == HttpURLConnection.HTTP_PARTIAL || responseCode == 416) {
+                    activeConnections.remove(packId, conn)
+                    conn.disconnect()
+                    partFile.delete()
+                    downloadAndVerifyAsset(packId, asset, partFile, target, checkCancelled, onProgress)
+                    return
+                }
+            }
+            if (responseCode !in 200..299) error("Download failed (HTTP $responseCode)")
+            if (resumed) {
+                partFile.inputStream().use { existing ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = existing.read(buf)
+                        if (read < 0) break
+                        if (read > 0) digest.update(buf, 0, read)
+                    }
+                }
+            }
+            var lastReportedBytes = written
             conn.inputStream.use { input ->
-                partFile.outputStream().use { out ->
+                val rawOutput = java.io.FileOutputStream(partFile, resumed)
+                val output = java.io.BufferedOutputStream(rawOutput)
+                try {
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         checkCancelled()
@@ -253,15 +371,28 @@ class OcrModelManager(private val context: Context) {
                         if (read < 0) break
                         if (read == 0) continue
                         written += read
-                        if (written > asset.size) error("Arquivo maior que o tamanho esperado")
+                        if (written > asset.size) {
+                            partFile.delete()
+                            error("Arquivo maior que o tamanho esperado")
+                        }
                         digest.update(buf, 0, read)
-                        out.write(buf, 0, read)
+                        output.write(buf, 0, read)
+                        if (written - lastReportedBytes >= DOWNLOAD_PROGRESS_STEP_BYTES) {
+                            onProgress()
+                            lastReportedBytes = written
+                        }
                     }
-                    out.fd.sync()
+                    output.flush()
+                    rawOutput.fd.sync()
+                } finally {
+                    output.close()
                 }
             }
+            if (written != asset.size) {
+                error("Download incompleto de ${asset.name}; tente retomar.")
+            }
             val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (written != asset.size || actualHash != asset.sha256) {
+            if (actualHash != asset.sha256) {
                 partFile.delete()
                 error("Falha SHA-256 em ${asset.name}")
             }
@@ -271,8 +402,9 @@ class OcrModelManager(private val context: Context) {
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING,
             )
-            refreshStatus()
+            onProgress()
         } finally {
+            activeConnections.remove(packId, conn)
             conn.disconnect()
         }
     }
@@ -297,13 +429,85 @@ class OcrModelManager(private val context: Context) {
     }
 
     companion object {
+        private val _modelPackChanges = MutableStateFlow(0L)
+        val modelPackChanges: StateFlow<Long> = _modelPackChanges.asStateFlow()
+        private const val DOWNLOAD_PROGRESS_STEP_BYTES = 1_048_576L
         const val PACK_PPOCR_BUNDLED = "ppocr_v6_bundled"
         const val PACK_PPOCR_KO_V5 = "ppocr_korean_v5"
+        const val PACK_PPOCR_MEDIUM_V6 = "ppocr_medium_v6"
         const val PACK_MANGA_OCR_JP = "manga_ocr_mobile_jp"
         const val PACK_DBNET_V3 = "dbnet_v3_native"
         const val PACK_AOT_INPAINT = "aot_gan_inpainter"
+        const val PACK_BUBBLE_POP = "bubble_pop_detector"
+        const val PACK_YOLO_BUBBLE = "yolo_bubble_segmentation"
 
         const val MANGA_OCR_RELATIVE_DIR = "models/manga-ocr-mobile"
+        const val PADDLE_MEDIUM_RELATIVE_DIR = "models/paddle-medium-v6"
+        const val BUBBLE_POP_RELATIVE_DIR = "models/bubble-pop"
+        private const val BUBBLE_POP_REV = "4d061822eb75994f8d9cc9c610d518654a8e4df0"
+        const val YOLO_BUBBLE_RELATIVE_DIR = "models/yolo-bubble"
+        private const val YOLO_BUBBLE_REV = "6839b4ea9d95be14f5bbd21ac675d92a7da95ed0"
+        private const val PADDLE_DET_REV = "61323801669c338b7891481ec7bac61ce31b576a"
+        private const val PADDLE_REC_REV = "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
+
+        val BUBBLE_POP_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "model.onnx",
+                url = "https://raw.githubusercontent.com/letmutex/bubble-pop/$BUBBLE_POP_REV/web-demo/assets/model.onnx",
+                size = 3_752_020L,
+                sha256 = "6a3973677f55b4cac1618714e0565af5f41c9a2158068353abd98e115de4e319",
+            ),
+        )
+
+        val YOLO_BUBBLE_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "manga109_segmentation_bubble_1024.onnx",
+                url = "https://huggingface.co/mednasserallah/manga109-segmentation-bubble-onnx/resolve/$YOLO_BUBBLE_REV/manga109_segmentation_bubble_1024.onnx",
+                size = 11_845_329L,
+                sha256 = "593cae61f4c9ffc773fee34d55c28069390d19415c24dc04600f983311618ea3",
+            ),
+        )
+
+        val PADDLE_MEDIUM_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "det.onnx",
+                url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/$PADDLE_DET_REV/inference.onnx",
+                size = 62_032_837L,
+                sha256 = "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+            ),
+            DbnetModelAsset(
+                name = "rec.onnx",
+                url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/$PADDLE_REC_REV/inference.onnx",
+                size = 76_554_979L,
+                sha256 = "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+            ),
+            DbnetModelAsset(
+                name = "rec.yml",
+                url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/$PADDLE_REC_REV/inference.yml",
+                size = 150_580L,
+                sha256 = "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+            ),
+        )
+
+        fun isPaddleMediumInstalled(context: Context): Boolean =
+            assetsInstalled(context, PADDLE_MEDIUM_RELATIVE_DIR, PADDLE_MEDIUM_ASSETS)
+
+        fun isBubblePopInstalled(context: Context): Boolean =
+            assetsInstalled(context, BUBBLE_POP_RELATIVE_DIR, BUBBLE_POP_ASSETS)
+
+        fun isYoloBubbleInstalled(context: Context): Boolean =
+            assetsInstalled(context, YOLO_BUBBLE_RELATIVE_DIR, YOLO_BUBBLE_ASSETS)
+
+        fun bubblePopModelFile(context: Context): File =
+            File(context.applicationContext.filesDir, "$BUBBLE_POP_RELATIVE_DIR/model.onnx")
+
+        fun yoloBubbleModelFile(context: Context): File =
+            File(context.applicationContext.filesDir, "$YOLO_BUBBLE_RELATIVE_DIR/${YOLO_BUBBLE_ASSETS.single().name}")
+
+        private fun assetsInstalled(context: Context, dirName: String, assets: List<DbnetModelAsset>): Boolean {
+            val dir = File(context.applicationContext.filesDir, dirName)
+            return assets.all { asset -> File(dir, asset.name).let { it.isFile && it.length() == asset.size } }
+        }
 
         val KOREAN_PPOCRV5_ASSETS = listOf(
             DbnetModelAsset(

@@ -79,7 +79,9 @@ internal object MegaOcrConsensus {
         if (language == TextRecognizerLanguage.JAPANESE || language == TextRecognizerLanguage.KOREAN) {
             return true
         }
-        if (language == TextRecognizerLanguage.ENGLISH && blocks.size <= 6) {
+        if (language == TextRecognizerLanguage.ENGLISH) {
+            // Stylized/italic comic headers inside English webtoons often get skipped by a single
+            // detector; cross-checking with ML Kit Latin catches them whenever RAM isn't tight.
             return true
         }
         if (!isCjkLanguage(language) && blocks.count { it.text.trim().length <= 2 } >= 2) {
@@ -101,12 +103,55 @@ internal object MegaOcrConsensus {
 
         val out = ArrayList<OcrTextBlock>(primary.size + secondary.size)
         val consumedSecondary = BooleanArray(secondary.size)
+        val skipPrimary = BooleanArray(primary.size)
 
-        for (p in primary) {
+        // Pass 1: Evaluate secondary multi-line blocks against union of overlapping primary lines.
+        // Only replace primary lines atomically if secondary rescues missing characters; otherwise
+        // keep all constituent primary lines (preserving line-level geometry and preventing orphan drops).
+        for (sIdx in secondary.indices) {
+            if (consumedSecondary[sIdx]) continue
+            val s = secondary[sIdx]
+            val sTrim = s.text.trim()
+            val sLex = sTrim.count { it.isLetterOrDigit() }
+            val sNonWs = sTrim.count { !it.isWhitespace() }.coerceAtLeast(1)
+            val sCal = calibrateConfidence(s, s.sourceEngine ?: "mlkit", language)
+
+            val overlappingPrimary = primary.indices.filter { pIdx ->
+                !skipPrimary[pIdx] && isSameLineRegion(primary[pIdx], s)
+            }
+            if (overlappingPrimary.size >= 2) {
+                val unionLex = overlappingPrimary.sumOf { pIdx ->
+                    primary[pIdx].text.count { it.isLetterOrDigit() }
+                }
+                val maxPrimaryWidth = overlappingPrimary.maxOf { primary[it].width }
+                if (isLexicalCandidate(sTrim, language) &&
+                    sLex > unionLex + 4 &&
+                    (sLex.toFloat() / sNonWs) >= 0.72f &&
+                    sCal >= 0.70f
+                ) {
+                    overlappingPrimary.forEach { skipPrimary[it] = true }
+                    consumedSecondary[sIdx] = true
+                    val sTag = s.sourceEngine ?: "mlkit"
+                    out += s.copy(
+                        confidence = sCal,
+                        sourceEngine = "${sTag}_multiline_rescue",
+                        dbnetCleanupMask = overlappingPrimary.firstNotNullOfOrNull { primary[it].dbnetCleanupMask },
+                    )
+                } else if (s.width >= maxPrimaryWidth * 0.72f) {
+                    consumedSecondary[sIdx] = true
+                }
+            }
+        }
+
+        // Pass 2: Evaluate remaining primary blocks cleanly.
+        for (pIdx in primary.indices) {
+            if (skipPrimary[pIdx]) continue
+            val p = primary[pIdx]
             val pTag = p.sourceEngine ?: "paddle_v6"
             val pCal = calibrateConfidence(p, pTag, language)
             val pScore = candidateQualityScore(p, pTag, language)
             val pArea = (p.width * p.height).coerceAtLeast(1f)
+            val pLex = p.text.count { it.isLetterOrDigit() }
 
             val overlapping = secondary.indices.filter { sIdx ->
                 if (consumedSecondary[sIdx]) return@filter false
@@ -117,7 +162,34 @@ internal object MegaOcrConsensus {
                 continue
             }
 
-            val pLex = p.text.count { it.isLetterOrDigit() }
+            // If primary merged two side-by-side double-balloon columns into one wide line while
+            // secondary isolated horizontally separated blocks, prefer the split secondary blocks.
+            val splitHorizontalPair = if (overlapping.size >= 2 && p.width >= p.height * 1.35f) {
+                val lexicalSecs = overlapping
+                    .map { it to secondary[it] }
+                    .filter { (_, s) -> isLexicalCandidate(s.text.trim(), language) && calibrateConfidence(s, s.sourceEngine ?: "mlkit", language) >= 0.72f }
+                    .sortedBy { it.second.x }
+                if (lexicalSecs.size >= 2) {
+                    val leftEnd = lexicalSecs.first().second.let { it.x + it.width }
+                    val rightStart = lexicalSecs.last().second.x
+                    if (rightStart - leftEnd >= -4f && lexicalSecs.last().second.width + lexicalSecs.first().second.width <= p.width * 1.15f) {
+                        lexicalSecs
+                    } else null
+                } else null
+            } else null
+
+            if (splitHorizontalPair != null) {
+                overlapping.forEach { consumedSecondary[it] = true }
+                splitHorizontalPair.forEach { (_, s) ->
+                    val sTag = s.sourceEngine ?: "mlkit"
+                    out += s.copy(
+                        confidence = calibrateConfidence(s, sTag, language),
+                        sourceEngine = "${sTag}_hsplit_rescue",
+                    )
+                }
+                continue
+            }
+
             val richerMultiLineCandidate = overlapping.firstOrNull { sIdx ->
                 val s = secondary[sIdx]
                 val sTrim = s.text.trim()
@@ -125,7 +197,7 @@ internal object MegaOcrConsensus {
                 val sNonWs = sTrim.count { !it.isWhitespace() }.coerceAtLeast(1)
                 val sCal = calibrateConfidence(s, s.sourceEngine ?: "mlkit", language)
                 isLexicalCandidate(sTrim, language) &&
-                    sLex >= pLex * 2 + 4 &&
+                    ((sLex >= pLex * 2 + 4) || (sLex >= pLex + 6 && s.height >= p.height * 1.45f)) &&
                     (sLex.toFloat() / sNonWs) >= 0.72f &&
                     sCal >= 0.70f
             }
@@ -148,10 +220,13 @@ internal object MegaOcrConsensus {
                 continue
             }
 
+            // Only let a secondary block replace primary when it covers comparable or greater text & area;
+            // never let a partial fragment crop out existing lines from primary.
             val compatible = overlapping.filter { sIdx ->
                 val s = secondary[sIdx]
                 val sArea = (s.width * s.height).coerceAtLeast(1f)
-                (sArea / pArea) in 0.30f..3.2f
+                val sLex = s.text.count { it.isLetterOrDigit() }
+                (sArea / pArea) in 0.72f..3.2f && sLex >= (pLex * 0.85f).toInt()
             }
             val bestIdx = compatible.maxByOrNull { sIdx ->
                 val s = secondary[sIdx]
@@ -186,8 +261,8 @@ internal object MegaOcrConsensus {
             if (consumedSecondary[sIdx]) continue
             val candidate = secondary[sIdx]
             if (!isLexicalCandidate(candidate.text, language)) continue
-            val overlapsAnyPrimary = primary.any { p -> isSameLineRegion(p, candidate) }
-            if (!overlapsAnyPrimary) {
+            val overlapsAnyOut = out.any { kept -> isSameLineRegion(kept, candidate) }
+            if (!overlapsAnyOut) {
                 val sTag = candidate.sourceEngine ?: "mlkit_recovery"
                 val sCal = calibrateConfidence(candidate, sTag, language)
                 out += candidate.copy(confidence = sCal, sourceEngine = sTag)
@@ -202,8 +277,9 @@ internal object MegaOcrConsensus {
         language: TextRecognizerLanguage,
     ): List<OcrTextBlock> {
         if (blocks.size <= 1) return blocks
-        val ranked = blocks.sortedByDescending {
-            candidateQualityScore(it, it.sourceEngine, language)
+        val ranked = blocks.sortedByDescending { blk ->
+            val completenessBonus = 1f + min(0.28f, blk.text.count { it.isLetterOrDigit() } * 0.008f)
+            candidateQualityScore(blk, blk.sourceEngine, language) * completenessBonus
         }
         val kept = ArrayList<OcrTextBlock>(blocks.size)
         for (candidate in ranked) {

@@ -10,6 +10,7 @@ import eu.kanade.translation.memory.TranslationMemory
 import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationBlockSplitHelper
+import eu.kanade.translation.model.splitAtSourceFragment
 import eu.kanade.translation.presentation.TranslatedPageRenderer
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.translator.ComicTranslationContext
@@ -90,6 +91,40 @@ internal object TranslationEditOperations {
             }
         }
         return first to second
+    }
+
+    suspend fun splitAndRetranslateAtSourceFragment(
+        preferences: TranslationPreferences,
+        fromLang: TextRecognizerLanguage,
+        toLang: TextTranslatorLanguage,
+        mangaTitle: String,
+        chapterName: String,
+        block: TranslationBlock,
+        splitAfterSourceIndex: Int,
+    ): List<TranslationBlock> {
+        val separatedBlocks = block.splitAtSourceFragment(splitAfterSourceIndex)
+            ?: error("Não foi possível dividir este balão com os dados de OCR disponíveis.")
+        val comicContext = ComicTranslationContext(mangaTitle, chapterName)
+        TranslationMemory.forgetCorrection(comicContext, block.text)
+        TranslationCache.remove(comicContext, fromLang, toLang, block.text)
+        separatedBlocks.forEach { part ->
+            TranslationMemory.forgetCorrection(comicContext, part.text)
+            TranslationCache.remove(comicContext, fromLang, toLang, part.text)
+        }
+        val separatedPage = PageTranslation(blocks = separatedBlocks.toMutableList())
+        val pages = mutableMapOf("_split_" to separatedPage)
+        val translator = TextTranslators.fromPref(preferences.translationEngine())
+            .build(preferences, fromLang, toLang)
+        try {
+            translator.translate(pages, comicContext)
+        } finally {
+            translator.close()
+        }
+        val translatedBlocks = separatedPage.blocks
+        check(translatedBlocks.size == 2 && translatedBlocks.all { it.translation.isNotBlank() }) {
+            "O tradutor não retornou as duas falas separadamente."
+        }
+        return translatedBlocks
     }
 
     suspend fun rerenderChapterPage(

@@ -63,17 +63,34 @@ internal object ConnectedBubbleSentenceLinker {
         panelBarrier: (TranslationBlock, TranslationBlock) -> Boolean,
     ): Boolean {
         if (!a.balloonDetected || !b.balloonDetected) return false
+        if (a.regionType != b.regionType) return false
+        if (a.regionType == TranslationBlock.REGION_TYPE_LABEL) return false
         if (a.text.isBlank() || b.text.isBlank()) return false
+        if (abs(a.angle - b.angle) > 6f) return false
+
+        val symA = a.symHeight.coerceAtLeast(8f)
+        val symB = b.symHeight.coerceAtLeast(8f)
+        if (max(symA, symB) / min(symA, symB) > 1.35f) return false
+
+        // Never bridge mixed-case UI labels/cards to ALL-CAPS dialogue balloons.
+        val lettersA = a.text.filter(Char::isLetter)
+        val lettersB = b.text.filter(Char::isLetter)
+        val aAllCaps = lettersA.length >= 2 && lettersA.all(Char::isUpperCase)
+        val bAllCaps = lettersB.length >= 2 && lettersB.all(Char::isUpperCase)
+        if (aAllCaps != bAllCaps) return false
+
         val trimmedFirst = a.text.trimEnd().dropLastWhile { it in closingWrapperChars }
         if (trimmedFirst.isEmpty() || trimmedFirst.last() in terminalChars) return false
-        // Only link bubbles connected across a pinched compartment (near-matching background and proximity),
-        // never across distant framed panels.
+        val firstWords = trimmedFirst.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (firstWords.size <= 2 && !trimmedFirst.endsWith(',')) return false
+
+        // Only link bubbles physically touching/pinched in close proximity, never across distant panels or table cells.
         val ra = a.layoutRegion ?: a.sourceRegion()
         val rb = b.layoutRegion ?: b.sourceRegion()
         val hGap = max(0f, max(ra.x, rb.x) - min(ra.x + ra.width, rb.x + rb.width))
         val vGap = max(0f, max(ra.y, rb.y) - min(ra.y + ra.height, rb.y + rb.height))
         val gly = max(a.symHeight, b.symHeight).coerceAtLeast(12f)
-        if (max(hGap, vGap) > gly * 3.5f) return false
+        if (max(hGap, vGap) > gly * 2.2f) return false
         val bgA = a.backgroundColor
         val bgB = b.backgroundColor
         if (bgA != null && bgB != null && !colorsNear(bgA, bgB)) return false

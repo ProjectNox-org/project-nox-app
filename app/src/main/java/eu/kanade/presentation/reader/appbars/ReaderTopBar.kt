@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,6 +27,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.UpIcon
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
@@ -36,6 +38,8 @@ fun ReaderTopBar(
     onClickTopAppBar: () -> Unit = {},
     bookmarked: Boolean,
     onToggleBookmarked: () -> Unit,
+    liveTranslateActive: Boolean = false,
+    onToggleLiveTranslation: (() -> Unit)? = null,
     onOpenInWebView: (() -> Unit)?,
     onOpenInBrowser: (() -> Unit)?,
     onShare: (() -> Unit)?,
@@ -84,6 +88,16 @@ fun ReaderTopBar(
 
         AppBarActions(
             actions = buildList {
+                onToggleLiveTranslation?.let { toggleLive ->
+                    add(
+                        AppBar.Action(
+                            title = stringResource(ATMR.strings.live_translate_while_reading),
+                            icon = Icons.Outlined.Translate,
+                            iconTint = if (liveTranslateActive) MaterialTheme.colorScheme.primary else null,
+                            onClick = toggleLive,
+                        ),
+                    )
+                }
                 add(
                     AppBar.Action(
                         title = stringResource(

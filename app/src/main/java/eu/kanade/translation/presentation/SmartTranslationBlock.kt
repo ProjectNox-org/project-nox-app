@@ -765,6 +765,7 @@ private fun ShapedContourLines(
     val safeHeight = outerHeightPx.coerceAtLeast(1).toFloat()
     val startY = yOffsetPx.coerceIn(0f, (safeHeight - lines.size * lineHeightPx).coerceAtLeast(0f))
 
+    val visualCenterX = BalloonTextShaper.computeVisualCenterXFraction(leftFracs, rightFracs)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(
             modifier = Modifier.width(outerWidthDp),
@@ -774,13 +775,15 @@ private fun ShapedContourLines(
                 val yTopFrac = ((startY + idx * lineHeightPx) / safeHeight).coerceIn(0f, 1f)
                 val yBotFrac = ((startY + (idx + 1) * lineHeightPx) / safeHeight).coerceIn(0f, 1f)
                 val slice = BalloonTextShaper.bandSpan(leftFracs, rightFracs, yTopFrac, yBotFrac)
+                val sliceCenterRatio = (visualCenterX - slice.leftFraction) / slice.widthFraction.coerceAtLeast(0.08f)
                 val sliceLeftDp = with(density) { (outerWidthPx * slice.leftFraction).toDp() }
                 val sliceWidthDp = with(density) { (outerWidthPx * slice.widthFraction).coerceAtLeast(4f).toDp() }
+                val lineBias = ((sliceCenterRatio - 0.5f) * 2f).coerceIn(-0.45f, 0.45f)
                 Box(
                     modifier = Modifier
                         .absoluteOffset(x = sliceLeftDp)
                         .width(sliceWidthDp),
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = androidx.compose.ui.BiasAlignment(lineBias, 0f),
                 ) {
                     if (outlined) {
                         Text(

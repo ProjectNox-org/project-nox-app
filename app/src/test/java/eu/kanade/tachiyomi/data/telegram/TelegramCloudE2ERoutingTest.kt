@@ -244,6 +244,36 @@ class TelegramCloudE2ERoutingTest {
     }
 
     @Test
+    fun `buildBotSendDocumentRequest omits message_thread_id for General topic 1 and includes it for topic gt 1`() {
+        val mgr = TelegramCloudManager(mockContext(), testPrefs())
+        fun readRequestBody(topicId: Long?): String {
+            val req = mgr.buildBotSendDocumentRequest(
+                botToken = "123:ABC",
+                chatId = -1006064564688L,
+                topicId = topicId,
+                fileBytes = "hello".toByteArray(),
+                cleanFilename = "ch1.cbz",
+                caption = "cap",
+            )
+            val buf = okio.Buffer()
+            req.body!!.writeTo(buf)
+            return buf.readUtf8()
+        }
+
+        val bodyGeneral = readRequestBody(1L)
+        assertFalse(bodyGeneral.contains("message_thread_id"), "General topic #1 must omit message_thread_id")
+
+        val bodyNull = readRequestBody(null)
+        assertFalse(bodyNull.contains("message_thread_id"), "Null topic must omit message_thread_id")
+
+        val bodyTopic2 = readRequestBody(2L)
+        assertTrue(
+            bodyTopic2.contains("name=\"message_thread_id\"") && bodyTopic2.contains("\r\n\r\n2\r\n"),
+            "Topic #2 must send message_thread_id=2",
+        )
+    }
+
+    @Test
     fun `closed renamed deleted topics and destination changes never silently fall back to General`() = runBlocking {
         val prefs = TelegramPreferences(LocalInMemoryPrefStore())
         prefs.chatId.set("-1006064564688")

@@ -217,7 +217,7 @@ internal class AotPageInpainter(
             unionRect = unionRect.union(toRawRect(region, pad, scaleX, scaleY, rawW, rawH))
         }
 
-        val dbnetMask = block.dbnetCleanupMask
+        val dbnetMask = block.dbnetCleanupMask ?: block.bubblePopCleanupMask
         if (dbnetMask != null && !dbnetMask.isEmpty &&
             rawW == pageW.roundToInt() && rawH == pageH.roundToInt()
         ) {
@@ -265,7 +265,7 @@ internal class AotPageInpainter(
         val minLocalY = if (patchRect.top > 0 && ph > 8) 2 else 0
         val maxLocalY = if (patchRect.bottom < rawH && ph > 8) ph - 2 else ph
 
-        val dbnetMask = block.dbnetCleanupMask
+        val dbnetMask = block.dbnetCleanupMask ?: block.bubblePopCleanupMask
         if (dbnetMask != null && !dbnetMask.isEmpty &&
             rawW == (rawW / scaleX).roundToInt() && rawH == (rawH / scaleY).roundToInt()
         ) {

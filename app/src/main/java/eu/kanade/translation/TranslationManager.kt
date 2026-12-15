@@ -468,6 +468,18 @@ class TranslationManager(
                 onResult = onResult,
             )
         },
+        splitAndRetranslate = { blockIndex, splitAfterSourceIndex, onResult ->
+            splitAndRetranslateBlock(
+                chapterName = chapterName,
+                scanlator = scanlator,
+                mangaTitle = mangaTitle,
+                source = source,
+                pageKey = pageKey,
+                blockIndex = blockIndex,
+                splitAfterSourceIndex = splitAfterSourceIndex,
+                onResult = onResult,
+            )
+        },
         rerenderPage = { pageIndex, pageTranslation, openSourceStream ->
             rerenderEditedPageForReader(
                 chapterName = chapterName,
@@ -802,6 +814,56 @@ class TranslationManager(
         }
     }
 
+    private fun splitAndRetranslateBlock(
+        chapterName: String,
+        scanlator: String?,
+        mangaTitle: String,
+        source: Source,
+        pageKey: String,
+        blockIndex: Int,
+        splitAfterSourceIndex: Int,
+        onResult: (Result<List<TranslationBlock>>) -> Unit,
+    ) {
+        editorScope.launch {
+            val result = runCatching {
+                val originalBlock = translationFileMutex.withLock {
+                    readStoredBlock(chapterName, scanlator, mangaTitle, source, pageKey, blockIndex)
+                }
+                val fromLang = TextRecognizerLanguage.fromPref(
+                    translationPreferences.translateFromLanguage(),
+                    sourceLangCode = source.lang,
+                )
+                val toLang = TextTranslatorLanguage.fromPref(translationPreferences.translateToLanguage())
+                val translatedBlocks = TranslationEditOperations.splitAndRetranslateAtSourceFragment(
+                    preferences = translationPreferences,
+                    fromLang = fromLang,
+                    toLang = toLang,
+                    mangaTitle = mangaTitle,
+                    chapterName = chapterName,
+                    block = originalBlock,
+                    splitAfterSourceIndex = splitAfterSourceIndex,
+                )
+                translationFileMutex.withLock {
+                    val file = provider.findTranslationFile(chapterName, scanlator, mangaTitle, source)
+                        ?: error("O arquivo de tradução deste capítulo não foi encontrado.")
+                    val pagesToStore = readStoredPages(file).toMutableMap()
+                    val page = pagesToStore[pageKey] ?: error("A página traduzida não foi encontrada.")
+                    val currentBlock = page.blocks.getOrNull(blockIndex)
+                        ?: error("O balão traduzido não foi encontrado.")
+                    check(currentBlock.text == originalBlock.text && currentBlock.sourceRegions == originalBlock.sourceRegions) {
+                        "Este balão mudou durante a separação. Feche a tela e tente novamente."
+                    }
+                    page.blocks.removeAt(blockIndex)
+                    page.blocks.addAll(blockIndex, translatedBlocks)
+                    writeStoredPages(file, pagesToStore)
+                    markRenderedPageEditedLocked(chapterName, scanlator, mangaTitle, source, pageKey)
+                }
+                translatedBlocks
+            }
+            withContext(Dispatchers.Main.immediate) { onResult(result) }
+        }
+    }
+
     suspend fun rerenderEditedPageForReader(
         chapterName: String,
         scanlator: String?,
@@ -859,10 +921,14 @@ class TranslationManager(
                     val pages = readStoredPages(file).toMutableMap()
                     val page = pages[pageKey] ?: error("A página traduzida não foi encontrada.")
                     if (blockIndex in page.blocks.indices) {
-                        val removed = page.blocks.removeAt(blockIndex)
-                        if (removed.text.isNotBlank()) {
+                        val block = page.blocks[blockIndex]
+                        if (block.text.isNotBlank()) {
+                            preserveBlockAuditBaseline(block)
+                            block.translation = ""
                             val comicContext = ComicTranslationContext(mangaTitle, chapterName)
-                            TranslationMemory.forgetCorrection(comicContext, removed.text)
+                            TranslationMemory.forgetCorrection(comicContext, block.text)
+                        } else {
+                            page.blocks.removeAt(blockIndex)
                         }
                     }
                     writeStoredPages(file, pages)

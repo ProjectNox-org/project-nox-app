@@ -2,6 +2,7 @@ package eu.kanade.translation.memory
 
 import eu.kanade.translation.translator.ComicTranslationContext
 import tachiyomi.core.common.preference.PreferenceStore
+import java.util.Locale
 
 data class PreparedGlossaryText internal constructor(
     val originalText: String,
@@ -12,6 +13,8 @@ data class PreparedGlossaryText internal constructor(
 internal data class ProtectedGlossaryTerm(
     val token: String,
     val target: String,
+    val matchedSource: String = target,
+    val copyMode: Boolean = false,
 )
 
 /** Applies glossary and learned corrections as the final translation authority. */
@@ -82,16 +85,34 @@ object TranslationGlossary {
     ): PreparedGlossaryText = prepare(
         sourceText = sourceText,
         entries = combinedEntries(context, preferenceStore, onlyGlossary = true),
+        mangaTitle = context.mangaTitle,
     )
 
     internal fun prepare(
         sourceText: String,
         entries: List<TranslationMemoryEntry>,
+        mangaTitle: String = "",
     ): PreparedGlossaryText {
+        val title = mangaTitle.trim()
+        val normalizedTitle = normalizeForWholeMatch(title)
+        val entriesWithTitle = if (
+            title.isNotEmpty() && entries.none {
+                normalizeForWholeMatch(it.source) == normalizedTitle
+            }
+        ) {
+            entries + TranslationMemoryEntry(
+                source = title,
+                target = title,
+                type = TranslationMemoryEntryType.TITLE,
+                isProtected = true,
+            )
+        } else {
+            entries
+        }
         var protectedText = sourceText
         val protectedTerms = mutableListOf<ProtectedGlossaryTerm>()
 
-        entries.asSequence()
+        entriesWithTitle.asSequence()
             .filter { it.isProtected && !it.isManualCorrection && it.source.isNotBlank() }
             .sortedByDescending { it.source.length }
             .forEach { entry ->
@@ -103,7 +124,19 @@ object TranslationGlossary {
                         it.value
                     } else {
                         val token = protectedToken(protectedTerms.size)
-                        protectedTerms += ProtectedGlossaryTerm(token, entry.target)
+                        val matched = it.value
+                        val copyMode = entry.source.trim().equals(entry.target.trim(), ignoreCase = true)
+                        val resolvedTarget = if (copyMode) {
+                            preserveSourceCasing(matched, entry.target)
+                        } else {
+                            entry.target
+                        }
+                        protectedTerms += ProtectedGlossaryTerm(
+                            token = token,
+                            target = resolvedTarget,
+                            matchedSource = matched,
+                            copyMode = copyMode,
+                        )
                         token
                     }
                 }
@@ -114,6 +147,40 @@ object TranslationGlossary {
             textForTranslation = protectedText,
             protectedTerms = protectedTerms,
         )
+    }
+
+    fun exactTranslation(
+        sourceText: String,
+        context: ComicTranslationContext,
+        preferenceStore: PreferenceStore? = null,
+    ): String? = exactTranslation(
+        sourceText = sourceText,
+        entries = combinedEntries(context, preferenceStore, onlyGlossary = false),
+        mangaTitle = context.mangaTitle,
+    )
+
+    internal fun exactTranslation(
+        sourceText: String,
+        entries: List<TranslationMemoryEntry>,
+        mangaTitle: String = "",
+    ): String? {
+        val normalizedSource = normalizeForWholeMatch(sourceText)
+        if (normalizedSource.isEmpty()) return null
+
+        entries.firstOrNull { entry ->
+            entry.isManualCorrection &&
+                normalizedSource == normalizeForWholeMatch(entry.source)
+        }?.let { return it.target }
+
+        entries.firstOrNull { entry ->
+            !entry.isManualCorrection &&
+                normalizedSource == normalizeForWholeMatch(entry.source)
+        }?.let { return it.target }
+
+        val title = mangaTitle.trim()
+        return title.takeIf {
+            it.isNotEmpty() && normalizedSource == normalizeForWholeMatch(it)
+        }
     }
 
     fun resolve(
@@ -137,6 +204,13 @@ object TranslationGlossary {
             restored = tolerantTokenRegex(protectedTerm.token).replace(restored) {
                 protectedTerm.target
             }
+        }
+        if (restored.contains("oxterm", ignoreCase = true) || restored.contains("yomotsu", ignoreCase = true)) {
+            restored = ANY_NOXTERM_TOKEN_REGEX.replace(restored) { match ->
+                val idx = match.groupValues[1].toIntOrNull()
+                val direct = idx?.let { prepared.protectedTerms.getOrNull(it)?.target }
+                direct ?: prepared.protectedTerms.singleOrNull()?.target ?: ""
+            }.replace(Regex("\\s{2,}"), " ").trim()
         }
         return apply(prepared.originalText, restored, entries)
     }
@@ -274,18 +348,24 @@ object TranslationGlossary {
         "NOXTERM${index.toString().padStart(4, '0')}ZXQ"
 
     private fun tolerantTokenRegex(token: String): Regex {
+        val sep = "[\\s._·\\-]*"
         val exactPattern = token.map { character ->
             Regex.escape(character.toString())
-        }.joinToString("[\\s_-]*")
+        }.joinToString(sep)
         val indexMatch = Regex("""(\d{4})""").find(token)?.groupValues?.getOrNull(1)
         val combined = if (indexMatch != null) {
             val idxNum = indexMatch.toInt()
-            "(?:$exactPattern|n\\s*o\\s*x\\s*t\\s*e\\s*r\\s*m[\\s_-]*0*$idxNum(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?|n\\s*o\\s*x\\s*[a-z]{0,8}[\\s_-]*0*$idxNum(?!\\d)[\\s_-]*z\\s*x\\s*q|y\\s*o?\\s*m\\s*o\\s*t\\s*s\\s*u[\\s_-]*t\\s*e\\s*r\\s*m[\\s_-]*0*$idxNum(?!\\d)(?:[\\s_-]*z\\s*x\\s*q)?)"
+            "(?:$exactPattern|n${sep}o${sep}x${sep}t${sep}e${sep}r${sep}m${sep}0*$idxNum(?!\\d)(?:${sep}z${sep}x${sep}q)?|n${sep}o${sep}x${sep}[a-z]{0,8}${sep}0*$idxNum(?!\\d)${sep}z${sep}x${sep}q|y${sep}o?${sep}m${sep}o${sep}t${sep}s${sep}u${sep}t${sep}e${sep}r${sep}m${sep}0*$idxNum(?!\\d)(?:${sep}z${sep}x${sep}q)?)"
         } else {
             exactPattern
         }
         return Regex(combined, RegexOption.IGNORE_CASE)
     }
+
+    private val ANY_NOXTERM_TOKEN_REGEX = Regex(
+        """n[\s._·-]*o[\s._·-]*x[\s._·-]*t[\s._·-]*e[\s._·-]*r[\s._·-]*m[\s._·-]*0*(\d+)(?:[\s._·-]*z[\s._·-]*x[\s._·-]*q)?""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private fun combinedEntries(
         context: ComicTranslationContext,
@@ -329,6 +409,16 @@ object TranslationGlossary {
             )
         }
         return if (extra.isEmpty()) manual else manual + extra
+    }
+
+    private fun preserveSourceCasing(matched: String, canonicalTarget: String): String {
+        val letters = matched.filter(Char::isLetter)
+        return when {
+            letters.length >= 2 && letters.all(Char::isUpperCase) -> canonicalTarget.uppercase(Locale.ROOT)
+            letters.length >= 2 && letters.all(Char::isLowerCase) -> canonicalTarget.lowercase(Locale.ROOT)
+            matched.equals(canonicalTarget, ignoreCase = true) -> matched
+            else -> canonicalTarget
+        }
     }
 
     private fun normalizeForWholeMatch(text: String): String = text

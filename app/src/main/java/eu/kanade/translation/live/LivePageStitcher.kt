@@ -35,14 +35,27 @@ object LivePageStitcher {
     private const val MAX_CONTEXT_WIDTH_RATIO = 0.9f
     private const val MIN_CONTEXT_WIDTH_RATIO = 0.2f
 
-    fun write(page: ReaderPage, previous: ReaderPage?, next: ReaderPage?, out: File): Stitch? {
-        val stream = page.stream ?: return null
+    fun write(page: ReaderPage, previous: ReaderPage?, next: ReaderPage?, out: File): Stitch? =
+        writeFromStreams(
+            mainStream = page.stream,
+            previousStream = previous?.stream,
+            nextStream = next?.stream,
+            out = out,
+        )
+
+    fun writeFromStreams(
+        mainStream: (() -> InputStream)?,
+        previousStream: (() -> InputStream)?,
+        nextStream: (() -> InputStream)?,
+        out: File,
+    ): Stitch? {
+        val stream = mainStream ?: return null
         val bytes = stream().use { it.readBytes() }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val width = bounds.outWidth
         val height = bounds.outHeight
-        if (width <= 0 || height <= 0 || height < width * 1.85f || height > MAX_STITCH_PAGE_HEIGHT || (previous == null && next == null)) {
+        if (width <= 0 || height <= 0 || height < width * 1.85f || height > MAX_STITCH_PAGE_HEIGHT || (previousStream == null && nextStream == null)) {
             out.writeBytes(bytes)
             return null
         }
@@ -52,9 +65,9 @@ object LivePageStitcher {
             return null
         }
         val contextSize = (width * CONTEXT_WIDTH_RATIO).toInt().coerceAtLeast(64)
-        val aboveStrip = previous?.takeUnless { edgeIsPlain(main, top = true) }
+        val aboveStrip = previousStream?.takeUnless { edgeIsPlain(main, top = true) }
             ?.let { strip(it, width, contextSize, fromBottom = true) }
-        val belowStrip = next?.takeUnless { edgeIsPlain(main, top = false) }
+        val belowStrip = nextStream?.takeUnless { edgeIsPlain(main, top = false) }
             ?.let { strip(it, width, contextSize, fromBottom = false) }
         val above = aboveStrip?.bitmap
         val below = belowStrip?.bitmap
@@ -107,9 +120,8 @@ object LivePageStitcher {
         return hi - lo <= PLAIN_EDGE_RANGE
     }
 
-    private fun strip(page: ReaderPage, width: Int, size: Int, fromBottom: Boolean): Strip? = runCatching {
-        val stream = page.stream ?: return null
-        stream().use { input ->
+    private fun strip(streamFn: () -> InputStream, width: Int, size: Int, fromBottom: Boolean): Strip? = runCatching {
+        streamFn().use { input ->
             val decoder = newDecoder(input) ?: return null
             try {
                 if (decoder.width != width) return null

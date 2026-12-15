@@ -2,6 +2,7 @@ package eu.kanade.translation.recognizer
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import eu.kanade.translation.detection.DbnetCleanupMask
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationColors
 import eu.kanade.translation.model.TranslationRegion
@@ -26,6 +27,9 @@ data class SpeechBubbleAnalysis(
     val regionType: String = TranslationBlock.REGION_TYPE_DIALOGUE,
     val contourLeftFractions: List<Float> = emptyList(),
     val contourRightFractions: List<Float> = emptyList(),
+    val cleanupMask: DbnetCleanupMask? = null,
+    val balloonInstanceRegions: List<TranslationRegion> = emptyList(),
+    val balloonInstanceKeys: List<String> = emptyList(),
 )
 
 class SpeechBubbleAnalyzer(
@@ -33,7 +37,15 @@ class SpeechBubbleAnalyzer(
     private val pageWidth: Int,
     private val pageHeight: Int,
     textRegions: List<TranslationRegion> = emptyList(),
+    private val bubblePopMask: BubblePopMask? = null,
+    private val useBubblePopCleanupMask: Boolean = true,
+    private val bubblePopInstanceScope: String = "page",
 ) {
+    private var yoloBubbleMap: YoloBubbleMap? = null
+
+    internal fun setYoloBubbleMap(map: YoloBubbleMap?) {
+        yoloBubbleMap = map
+    }
     private val scaleX = bitmap.width / pageWidth.coerceAtLeast(1).toFloat()
     private val scaleY = bitmap.height / pageHeight.coerceAtLeast(1).toFloat()
     private val pixels = IntArray(bitmap.width * bitmap.height).apply { bitmap.getPixels(this, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
@@ -50,9 +62,34 @@ class SpeechBubbleAnalyzer(
         val fallbackLayout = block.defaultLayoutRegion(pageWidth.toFloat(), pageHeight.toFloat())
         val backgroundSample = sampleBackgroundColor(block)
         val detected = backgroundSample?.takeIf { it.confidence >= MIN_DETECTION_CONFIDENCE }?.let { detectBalloonInterior(block, it.color) }
-        val detectedLayout = detected?.region
         val overlayColor = backgroundSample?.takeIf { it.confidence >= MIN_OVERLAY_CONFIDENCE }?.color
         val originalSources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
+        val yoloMatches = originalSources.mapNotNull { source -> yoloBubbleMap?.match(source) }
+        // YOLO's region is an instance-segmentation AABB that can span pinched connected
+        // lobes; NEVER assign yoloMatches.region to detectedLayout (Yomotsu 3f98e93).
+        val detectedLayout = detected?.region
+        val balloonInstanceRegions = buildList<TranslationRegion> {
+            detected?.separatedLobeRegion?.let(::add)
+            originalSources.forEach { source ->
+                bubblePopMask?.instanceRegion(source, pageWidth, pageHeight)?.let(::add)
+            }
+            yoloMatches.forEach { match -> add(match.region) }
+        }.distinct()
+        val bubblePopInstanceKeys = originalSources.mapNotNull { source ->
+            bubblePopMask?.instanceId(source, pageWidth, pageHeight)?.let { instanceId ->
+                "$bubblePopInstanceScope|$instanceId"
+            }
+        }.distinct()
+        val yoloInstanceKeys = yoloMatches.map { match ->
+            "$bubblePopInstanceScope|yolo|${match.instanceId}"
+        }.distinct()
+        val balloonInstanceKeys = (bubblePopInstanceKeys + yoloInstanceKeys).distinct()
+        val bubblePopConfirmed = originalSources.any { source ->
+            bubblePopMask?.contains(source, pageWidth, pageHeight) == true
+        }
+        val yoloConfirmed = yoloMatches.isNotEmpty()
+        val isConfirmedBalloon = detectedLayout != null || bubblePopConfirmed || yoloConfirmed ||
+            balloonInstanceRegions.isNotEmpty() || balloonInstanceKeys.isNotEmpty()
         val resolvedFallbackLayout = if (detectedLayout == null && overlayColor != null) {
             val constrained = constrainToVisibleBoundary(fallbackLayout, block.sourceRegion(), overlayColor, originalSources)
             if (constrained.width >= block.width * 0.85f && constrained.height >= block.height * 0.85f) {
@@ -64,15 +101,17 @@ class SpeechBubbleAnalyzer(
             fallbackLayout
         }
         val resolvedLayoutInitial = (detectedLayout ?: resolvedFallbackLayout).clamped(pageWidth.toFloat(), pageHeight.toFloat())
-        val isCaptionBox = detected != null && overlayColor != null && !detected.curvedOuterCorners &&
-            (resolvedLayoutInitial.width / resolvedLayoutInitial.height.coerceAtLeast(1f)) !in 0.85f..1.18f
+        val provisionalCaptionCandidate = detected != null && overlayColor != null && !detected.curvedOuterCorners &&
+            (resolvedLayoutInitial.width / resolvedLayoutInitial.height.coerceAtLeast(1f)) !in 0.85f..1.18f &&
+            (detected.region.width / detected.region.height.coerceAtLeast(1f)).let { it >= 1.25f || it <= 0.80f } &&
+            block.text.length >= 22
 
-        val contour2d = if (detectedLayout != null && overlayColor != null) {
+        val rawContour2d = if (detectedLayout != null && overlayColor != null) {
             analyzeContour2D(
                 region = resolvedLayoutInitial,
                 backgroundColor = overlayColor,
                 originalSources = originalSources,
-                uniformBox = isCaptionBox,
+                uniformBox = false,
                 symHeightPx = (block.symHeight * scaleY).coerceAtLeast(10f),
             )
         } else {
@@ -83,6 +122,31 @@ class SpeechBubbleAnalyzer(
                 jaggedShoutRatio = 0f,
             )
         }
+        val hasUniformRectContour = rawContour2d.leftFractions.size >= 5 &&
+            rawContour2d.leftFractions.size == rawContour2d.rightFractions.size &&
+            run {
+                val spans = rawContour2d.leftFractions.indices.map { idx ->
+                    (rawContour2d.rightFractions[idx] - rawContour2d.leftFractions[idx]).coerceAtLeast(0f)
+                }
+                val n = spans.size
+                val midSpan = spans[n / 2].coerceAtLeast(0.01f)
+                val topSpan = spans[1.coerceAtMost(n - 1)]
+                val botSpan = spans[(n - 2).coerceAtLeast(0)]
+                topSpan / midSpan >= 0.85f && botSpan / midSpan >= 0.85f
+            }
+        val isCaptionBox = provisionalCaptionCandidate &&
+            hasUniformRectContour &&
+            !block.text.contains('!') &&
+            !block.text.contains('?')
+        val contour2d = if (isCaptionBox) {
+            val uniformN = rawContour2d.leftFractions.size.coerceAtLeast(3)
+            rawContour2d.copy(
+                leftFractions = List(uniformN) { 0.03f },
+                rightFractions = List(uniformN) { 0.97f },
+            )
+        } else {
+            rawContour2d
+        }
         val resolvedLayout = contour2d.trimmedRegion.clamped(pageWidth.toFloat(), pageHeight.toFloat())
         val shoutTextSignal = block.text.contains('!') || block.text.contains('！') ||
             (block.text.length >= 4 && block.text == block.text.uppercase() && block.text.any { it.isLetter() })
@@ -91,7 +155,25 @@ class SpeechBubbleAnalyzer(
             block.text == block.text.uppercase()
         val pageArea = (pageWidth.toFloat() * pageHeight.toFloat()).coerceAtLeast(1f)
         val blockArea = block.width.coerceAtLeast(1f) * block.height.coerceAtLeast(1f)
-        val smallNonBalloonLabel = detectedLayout == null &&
+        val ownPxX0 = toBitmapX(block.x)
+        val ownPxY0 = toBitmapY(block.y)
+        val ownPxX1 = toBitmapX(block.x + block.width)
+        val ownPxY1 = toBitmapY(block.y + block.height)
+        val symPxH = (toBitmapY(block.symHeight) - toBitmapY(0f)).coerceAtLeast(10).toFloat()
+        val hasVerticalColumnSibling = textBounds.any { peer ->
+            val pX0 = peer[0]
+            val pY0 = peer[1]
+            val pX1 = peer[2]
+            val pY1 = peer[3]
+            val sameBox = pX0 >= ownPxX0 - 3 && pX1 <= ownPxX1 + 3 && pY0 >= ownPxY0 - 3 && pY1 <= ownPxY1 + 3
+            if (sameBox) return@any false
+            val hOv = (minOf(ownPxX1, pX1) - maxOf(ownPxX0, pX0)).coerceAtLeast(0)
+            val minW = minOf(ownPxX1 - ownPxX0, pX1 - pX0).coerceAtLeast(1)
+            val vGap = maxOf(0, maxOf(ownPxY0, pY0) - minOf(ownPxY1, pY1))
+            hOv >= minW * 0.35f && vGap <= symPxH * 2.2f
+        }
+        val smallNonBalloonLabel = !isConfirmedBalloon &&
+            !hasVerticalColumnSibling &&
             block.sourceRegions.size <= 1 &&
             !shortExclamationSfx &&
             abs(block.angle) < 12f &&
@@ -101,7 +183,7 @@ class SpeechBubbleAnalyzer(
             !block.text.any { it in ".!?。！？" }
         val regionType = when {
             smallNonBalloonLabel -> TranslationBlock.REGION_TYPE_LABEL
-            detectedLayout == null && (abs(block.angle) >= 6f ||
+            !isConfirmedBalloon && (abs(block.angle) >= 6f ||
                 shortExclamationSfx ||
                 (block.height > block.width * 1.45f && kotlin.math.abs(block.angle) in 12f..78f) ||
                 block.symHeight >= pageHeight * 0.032f) -> TranslationBlock.REGION_TYPE_SFX
@@ -118,11 +200,113 @@ class SpeechBubbleAnalyzer(
             layoutRegion = resolvedLayout,
             backgroundColor = overlayColor,
             foregroundColor = overlayColor?.let(TranslationColors::contrastingForeground) ?: Color.BLACK,
-            balloonDetected = detectedLayout != null,
+            balloonDetected = isConfirmedBalloon,
             regionType = regionType,
             contourLeftFractions = contour2d.leftFractions,
             contourRightFractions = contour2d.rightFractions,
+            cleanupMask = if (useBubblePopCleanupMask && bubblePopConfirmed && overlayColor != null) {
+                buildBubbleCleanupMask(originalSources, overlayColor)
+            } else {
+                null
+            },
+            balloonInstanceRegions = balloonInstanceRegions,
+            balloonInstanceKeys = balloonInstanceKeys,
         )
+    }
+
+    private fun buildBubbleCleanupMask(
+        sources: List<TranslationRegion>,
+        backgroundColor: Int,
+    ): DbnetCleanupMask? {
+        if (pageWidth <= 0 || pageHeight <= 0 || bitmap.isRecycled) return null
+        val rangesByRow = sortedMapOf<Int, MutableList<Pair<Int, Int>>>()
+        var scannedPixels = 0L
+        var textPixels = 0L
+
+        for (source in sources) {
+            val left = (source.x * scaleX).roundToInt().coerceIn(0, bitmap.width)
+            val top = (source.y * scaleY).roundToInt().coerceIn(0, bitmap.height)
+            val right = ((source.x + source.width) * scaleX).roundToInt().coerceIn(0, bitmap.width)
+            val bottom = ((source.y + source.height) * scaleY).roundToInt().coerceIn(0, bitmap.height)
+            if (right <= left || bottom <= top) continue
+            scannedPixels += (right - left).toLong() * (bottom - top).toLong()
+            if (scannedPixels > MAX_BUBBLE_MASK_SCAN_PIXELS) return null
+
+            for (bitmapY in top until bottom) {
+                var runStart = -1
+                val rowOffset = bitmapY * bitmap.width
+                for (bitmapX in left until right) {
+                    val pixel = pixels[rowOffset + bitmapX]
+                    val isInkPixel = argbAlpha(pixel) >= MIN_ALPHA &&
+                        (colorDistanceSquared(pixel, backgroundColor) >= MIN_CLEANUP_COLOR_DISTANCE_SQUARED ||
+                            abs(luminance(pixel) - luminance(backgroundColor)) >= MIN_CLEANUP_LUMINANCE_DELTA)
+                    if (isInkPixel) {
+                        if (runStart < 0) runStart = bitmapX
+                        textPixels++
+                    } else if (runStart >= 0) {
+                        addPageMaskRun(rangesByRow, bitmapY, runStart, bitmapX)
+                        runStart = -1
+                    }
+                }
+                if (runStart >= 0) addPageMaskRun(rangesByRow, bitmapY, runStart, right)
+            }
+        }
+
+        if (textPixels < MIN_BUBBLE_MASK_PIXELS || rangesByRow.isEmpty()) return null
+        val encodedRuns = ArrayList<Int>()
+        var erasedPixels = 0L
+        for ((y, intervals) in rangesByRow) {
+            intervals.sortBy { it.first }
+            var start = -1
+            var end = -1
+            for ((nextStartRaw, nextEndRaw) in intervals) {
+                val nextStart = nextStartRaw.coerceIn(0, pageWidth)
+                val nextEnd = nextEndRaw.coerceIn(nextStart, pageWidth)
+                if (nextEnd <= nextStart) continue
+                if (start < 0) {
+                    start = nextStart
+                    end = nextEnd
+                } else if (nextStart <= end) {
+                    end = maxOf(end, nextEnd)
+                } else {
+                    val length = end - start
+                    encodedRuns += y
+                    encodedRuns += start
+                    encodedRuns += length
+                    erasedPixels += length
+                    if (encodedRuns.size / 3 > DbnetCleanupMask.MAX_RUNS ||
+                        erasedPixels > DbnetCleanupMask.MAX_ERASED_PIXELS
+                    ) return null
+                    start = nextStart
+                    end = nextEnd
+                }
+            }
+            if (start >= 0 && end > start) {
+                val length = end - start
+                encodedRuns += y
+                encodedRuns += start
+                encodedRuns += length
+                erasedPixels += length
+                if (encodedRuns.size / 3 > DbnetCleanupMask.MAX_RUNS ||
+                    erasedPixels > DbnetCleanupMask.MAX_ERASED_PIXELS
+                ) return null
+            }
+        }
+        if (encodedRuns.isEmpty()) return null
+        val mask = DbnetCleanupMask.fromRuns(pageWidth, pageHeight, encodedRuns.toIntArray())
+        return mask.takeIf { it.forEachRun(pageWidth, pageHeight) { _, _, _ -> } }
+    }
+
+    private fun addPageMaskRun(
+        rangesByRow: MutableMap<Int, MutableList<Pair<Int, Int>>>,
+        bitmapY: Int,
+        bitmapStartX: Int,
+        bitmapEndX: Int,
+    ) {
+        val row = (bitmapY / scaleY.coerceAtLeast(0.0001f)).toInt().coerceIn(0, pageHeight - 1)
+        val start = floor(bitmapStartX / scaleX.coerceAtLeast(0.0001f)).toInt().coerceIn(0, pageWidth)
+        val end = ceil(bitmapEndX / scaleX.coerceAtLeast(0.0001f)).toInt().coerceIn(start, pageWidth)
+        if (end > start) rangesByRow.getOrPut(row) { mutableListOf() }.add(start to end)
     }
 
     private data class Contour2DResult(
@@ -374,7 +558,7 @@ class SpeechBubbleAnalyzer(
                     }
                 }
                 val minLobe = minOf(ownLobe, peerLobe)
-                if (bestIdx in 3..21 && minLobe > 0 && minChord <= minLobe * 0.72f && ownLobe >= minChord * 1.28f && peerLobe >= minChord * 1.28f) {
+                if (bestIdx in 3..21 && minLobe > 0 && minChord <= minLobe * 0.80f && ownLobe >= minChord * 1.20f && peerLobe >= minChord * 1.20f) {
                     val tCut = bestIdx.toFloat() / steps
                     cuts += HalfPlaneCut(ownCx + dx * tCut, ownCy + dy * tCut, ux, uy)
                 }
@@ -480,7 +664,7 @@ class SpeechBubbleAnalyzer(
         // Compute core body width across central rows so narrow balloon tails/tips can be trimmed
         val middleSpans = (h / 4..((h * 3) / 4).coerceAtLeast(h / 4)).map { rowSpan[it] }.filter { it > 0 }.sorted()
         val coreWidth = if (middleSpans.isNotEmpty()) middleSpans[middleSpans.size / 2] else w
-        val minBodySpan = max(8, (coreWidth * 0.28f).roundToInt())
+        val minBodySpan = max(8, (coreWidth * 0.33f).roundToInt())
         val minSrcYRel = (originalBounds.minOfOrNull { it[1] }?.minus(top) ?: (h / 4)).coerceIn(0, h - 1)
         val maxSrcYRel = (originalBounds.maxOfOrNull { it[3] }?.minus(top) ?: ((h * 3) / 4)).coerceIn(minSrcYRel, h - 1)
 
@@ -533,7 +717,7 @@ class SpeechBubbleAnalyzer(
             val bodySliceH = (trimBottom - trimTop + 1).coerceAtLeast(1)
             val centralColSpans = (w / 4..((w * 3) / 4).coerceAtLeast(w / 4)).map { colBodySpan[it] }.filter { it > 0 }.sorted()
             val coreColH = if (centralColSpans.isNotEmpty()) centralColSpans[centralColSpans.size / 2] else bodySliceH
-            val minColBodySpan = max(6, (coreColH * 0.28f).roundToInt())
+            val minColBodySpan = max(6, (coreColH * 0.33f).roundToInt())
             var candidateL = 0
             while (candidateL < srcX0 && colBodySpan[candidateL] < minColBodySpan) candidateL++
             var candidateR = w - 1
@@ -762,7 +946,11 @@ class SpeechBubbleAnalyzer(
         return BackgroundSample(color, backgroundSamples.size / samples.size.toFloat())
     }
 
-    private data class BalloonDetection(val region: TranslationRegion, val curvedOuterCorners: Boolean)
+    private data class BalloonDetection(
+        val region: TranslationRegion,
+        val curvedOuterCorners: Boolean,
+        val separatedLobeRegion: TranslationRegion? = null,
+    )
 
     private fun detectBalloonInterior(block: TranslationBlock, backgroundColor: Int): BalloonDetection? {
         val source = block.sourceRegion()
@@ -816,7 +1004,325 @@ class SpeechBubbleAnalyzer(
         // it fractionally smaller. Falling back would expand outside this balloon.
         val constrainedLayout = constrainToVisibleBoundary(safeLayout, source, backgroundColor, originalSources)
         if (!isUniformBalloonInterior(constrainedLayout, originalSources, backgroundColor)) return null
-        return BalloonDetection(constrainedLayout, curvedCorners)
+        val separatedLobe = splitConnectedBalloonAtPinch(block, constrainedLayout, backgroundColor)
+        return BalloonDetection(
+            region = separatedLobe ?: constrainedLayout,
+            curvedOuterCorners = curvedCorners,
+            separatedLobeRegion = separatedLobe,
+        )
+    }
+
+    /**
+     * Separates adjacent balloon interiors connected through a narrow waist (ported from Yomotsu).
+     * Runs alongside contour2D/watershed and keeps farthest-peer + cutPeers verification so connected
+     * figure-8 balloons split cleanly without enclosing both lobes.
+     */
+    private fun splitConnectedBalloonAtPinch(
+        block: TranslationBlock,
+        region: TranslationRegion,
+        backgroundColor: Int,
+    ): TranslationRegion? {
+        val left = toBitmapX(region.x)
+        val right = toBitmapX(region.x + region.width)
+        val top = toBitmapY(region.y)
+        val bottom = toBitmapY(region.y + region.height)
+        val width = (right - left + 1).coerceAtLeast(1)
+        val height = (bottom - top + 1).coerceAtLeast(1)
+        val areaLong = width.toLong() * height
+        if (width < 10 || height < 10 ||
+            max(width, height) > MAX_BALLOON_PINCH_DIMENSION ||
+            areaLong > MAX_BALLOON_PINCH_PIXELS
+        ) return null
+        val area = areaLong.toInt()
+
+        val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
+        val sourceBounds = sources.map {
+            intArrayOf(toBitmapX(it.x), toBitmapY(it.y), toBitmapX(it.x + it.width), toBitmapY(it.y + it.height))
+        }
+        val sourceLeft = sourceBounds.minOf { it[0] }
+        val sourceRight = sourceBounds.maxOf { it[2] }
+        val sourceTop = sourceBounds.minOf { it[1] }
+        val sourceBottom = sourceBounds.maxOf { it[3] }
+        if (sourceRight < left || sourceLeft > right || sourceBottom < top || sourceTop > bottom) return null
+
+        val srcX0 = (sourceLeft - left).coerceIn(0, width - 1)
+        val srcX1 = (sourceRight - left).coerceIn(srcX0, width - 1)
+        val srcY0 = (sourceTop - top).coerceIn(0, height - 1)
+        val srcY1 = (sourceBottom - top).coerceIn(srcY0, height - 1)
+        val ownCenterX = (srcX0 + srcX1) * 0.5f
+        val ownCenterY = (srcY0 + srcY1) * 0.5f
+
+        data class PeerCandidate(val x: Float, val y: Float, val distance: Float)
+        val peerMinDistance = max(8f, (srcY1 - srcY0) * 0.25f)
+        val peerCandidates = textBounds.mapNotNull { peer ->
+            val peerLeft = peer[0] - left
+            val peerTop = peer[1] - top
+            val peerRight = peer[2] - left
+            val peerBottom = peer[3] - top
+            if (peerRight < 0 || peerBottom < 0 || peerLeft >= width || peerTop >= height) return@mapNotNull null
+
+            val overlapsOwnText = sourceBounds.any { own ->
+                val ownLeft = own[0] - left - 4
+                val ownTop = own[1] - top - 4
+                val ownRight = own[2] - left + 4
+                val ownBottom = own[3] - top + 4
+                peerLeft <= ownRight && peerRight >= ownLeft && peerTop <= ownBottom && peerBottom >= ownTop
+            }
+            if (overlapsOwnText) return@mapNotNull null
+
+            // Never split adjacent single-column stacked paragraph lines of the same oval column into two bubbles,
+            // while STILL allowing multi-line / horizontally shifted figure-8 lobes (like p11) to reach pinch-chord analysis.
+            val symPx = (toBitmapY(block.symHeight) - toBitmapY(0f)).coerceAtLeast(10).toFloat()
+            val sameColumnStackedLine = sourceBounds.any { own ->
+                val ownL = own[0] - left
+                val ownT = own[1] - top
+                val ownR = own[2] - left
+                val ownB = own[3] - top
+                val ownW = (ownR - ownL).coerceAtLeast(1)
+                val ownH = (ownB - ownT).coerceAtLeast(1)
+                val peerW = (peerRight - peerLeft).coerceAtLeast(1)
+                val peerH = (peerBottom - peerTop).coerceAtLeast(1)
+                val hOverlap = (minOf(ownR, peerRight) - maxOf(ownL, peerLeft)).coerceAtLeast(0)
+                val vGap = maxOf(0, maxOf(ownT, peerTop) - minOf(ownB, peerBottom))
+                val centerShift = kotlin.math.abs(((ownL + ownR) * 0.5f) - ((peerLeft + peerRight) * 0.5f))
+                ownH <= symPx * 2.2f &&
+                    peerH <= symPx * 2.2f &&
+                    vGap <= symPx * 1.15f &&
+                    hOverlap >= minOf(ownW, peerW) * 0.60f &&
+                    centerShift <= minOf(ownW, peerW) * 0.22f
+            }
+            if (sameColumnStackedLine) return@mapNotNull null
+
+            val centerX = (peerLeft + peerRight) * 0.5f
+            val centerY = (peerTop + peerBottom) * 0.5f
+            if (centerX < 0f || centerX > width - 1f || centerY < 0f || centerY > height - 1f) return@mapNotNull null
+            val dx = centerX - ownCenterX
+            val dy = centerY - ownCenterY
+            val distance = sqrt(dx * dx + dy * dy)
+            if (distance < peerMinDistance || distance <= 0f) return@mapNotNull null
+            PeerCandidate(centerX, centerY, distance)
+        }.sortedBy { it.distance }
+
+        val nearestPeers = peerCandidates.take(MAX_BALLOON_PINCH_PEERS)
+        val farthestPeer = peerCandidates.lastOrNull()
+        val peers = if (farthestPeer != null && farthestPeer !in nearestPeers) {
+            nearestPeers + farthestPeer
+        } else {
+            nearestPeers
+        }
+        if (peers.isEmpty()) return null
+
+        val clear = BooleanArray(area)
+        for (y in 0 until height) {
+            val bitmapRow = (top + y) * bitmap.width + left
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                clear[rowOffset + x] = colorsMatch(pixels[bitmapRow + x], backgroundColor)
+            }
+        }
+        fun markBounds(bounds: IntArray) {
+            if (bounds[2] < left || bounds[0] > right || bounds[3] < top || bounds[1] > bottom) return
+            val x0 = (bounds[0] - left).coerceIn(0, width - 1)
+            val x1 = (bounds[2] - left).coerceIn(x0, width - 1)
+            val y0 = (bounds[1] - top).coerceIn(0, height - 1)
+            val y1 = (bounds[3] - top).coerceIn(y0, height - 1)
+            for (y in y0..y1) {
+                val rowOffset = y * width
+                for (x in x0..x1) clear[rowOffset + x] = true
+            }
+        }
+        sourceBounds.forEach(::markBounds)
+        safeTextBoundsForColor(backgroundColor).forEach(::markBounds)
+
+        val connected = BooleanArray(area)
+        val queue = IntArray(area)
+        var head = 0
+        var tail = 0
+        fun enqueueConnected(x: Int, y: Int) {
+            if (x !in 0 until width || y !in 0 until height) return
+            val index = y * width + x
+            if (clear[index] && !connected[index]) {
+                connected[index] = true
+                queue[tail++] = index
+            }
+        }
+        for (bounds in sourceBounds) {
+            val x0 = (bounds[0] - left).coerceIn(0, width - 1)
+            val x1 = (bounds[2] - left).coerceIn(x0, width - 1)
+            val y0 = (bounds[1] - top).coerceIn(0, height - 1)
+            val y1 = (bounds[3] - top).coerceIn(y0, height - 1)
+            enqueueConnected((x0 + x1) / 2, (y0 + y1) / 2)
+            val stepX = max(1, (x1 - x0) / 4)
+            val stepY = max(1, (y1 - y0) / 4)
+            for (y in y0..y1 step stepY) {
+                for (x in x0..x1 step stepX) enqueueConnected(x, y)
+            }
+        }
+        if (tail == 0) return null
+        while (head < tail) {
+            val index = queue[head++]
+            val x = index % width
+            val y = index / width
+            enqueueConnected(x - 1, y)
+            enqueueConnected(x + 1, y)
+            enqueueConnected(x, y - 1)
+            enqueueConnected(x, y + 1)
+        }
+
+        val connectedPeers = peers.filter { peer ->
+            connected[peer.y.roundToInt() * width + peer.x.roundToInt()]
+        }
+        if (connectedPeers.isEmpty()) return null
+
+        data class PinchCut(val x: Float, val y: Float, val directionX: Float, val directionY: Float)
+        val cuts = mutableListOf<PinchCut>()
+        val cutPeers = mutableListOf<Pair<Float, Float>>()
+        val maxReach = max(width, height)
+        val steps = 24
+
+        for (peer in connectedPeers) {
+            val dx = peer.x - ownCenterX
+            val dy = peer.y - ownCenterY
+            val directionX = dx / peer.distance
+            val directionY = dy / peer.distance
+            val normalX = -directionY
+            val normalY = directionX
+            val chords = IntArray(steps + 1)
+            for (step in 0..steps) {
+                val fraction = step / steps.toFloat()
+                val midX = ownCenterX + dx * fraction
+                val midY = ownCenterY + dy * fraction
+                var positiveSpan = 0
+                for (offset in 1..maxReach) {
+                    val x = (midX + normalX * offset).roundToInt()
+                    val y = (midY + normalY * offset).roundToInt()
+                    if (x !in 0 until width || y !in 0 until height || !connected[y * width + x]) break
+                    positiveSpan++
+                }
+                var negativeSpan = 0
+                for (offset in 1..maxReach) {
+                    val x = (midX - normalX * offset).roundToInt()
+                    val y = (midY - normalY * offset).roundToInt()
+                    if (x !in 0 until width || y !in 0 until height || !connected[y * width + x]) break
+                    negativeSpan++
+                }
+                val centerX = midX.roundToInt().coerceIn(0, width - 1)
+                val centerY = midY.roundToInt().coerceIn(0, height - 1)
+                chords[step] = if (connected[centerY * width + centerX]) positiveSpan + negativeSpan + 1 else 0
+            }
+
+            val ownLobeWidth = (0..5).maxOf { chords[it] }
+            val peerLobeWidth = (19..24).maxOf { chords[it] }
+            var narrowestIndex = -1
+            var narrowestWidth = Int.MAX_VALUE
+            for (step in 4..20) {
+                if (chords[step] < narrowestWidth) {
+                    narrowestWidth = chords[step]
+                    narrowestIndex = step
+                }
+            }
+            val smallerLobeWidth = minOf(ownLobeWidth, peerLobeWidth)
+            if (narrowestIndex in 4..20 &&
+                narrowestWidth > 0 &&
+                smallerLobeWidth > 0 &&
+                narrowestWidth <= smallerLobeWidth * 0.85f &&
+                ownLobeWidth >= narrowestWidth * 1.16f &&
+                peerLobeWidth >= narrowestWidth * 1.16f
+            ) {
+                val fraction = narrowestIndex / steps.toFloat()
+                cuts += PinchCut(
+                    x = ownCenterX + dx * fraction,
+                    y = ownCenterY + dy * fraction,
+                    directionX = directionX,
+                    directionY = directionY,
+                )
+                cutPeers += peer.x to peer.y
+            }
+        }
+        if (cuts.isEmpty()) return null
+
+        val isolated = BooleanArray(area)
+        head = 0
+        tail = 0
+        fun enqueueIsolated(x: Int, y: Int) {
+            if (x !in 0 until width || y !in 0 until height) return
+            val index = y * width + x
+            if (!clear[index] || isolated[index]) return
+            if (cuts.any { cut ->
+                    (x - cut.x) * cut.directionX + (y - cut.y) * cut.directionY > 0f
+                }
+            ) return
+            isolated[index] = true
+            queue[tail++] = index
+        }
+        for (bounds in sourceBounds) {
+            val x0 = (bounds[0] - left).coerceIn(0, width - 1)
+            val x1 = (bounds[2] - left).coerceIn(x0, width - 1)
+            val y0 = (bounds[1] - top).coerceIn(0, height - 1)
+            val y1 = (bounds[3] - top).coerceIn(y0, height - 1)
+            enqueueIsolated((x0 + x1) / 2, (y0 + y1) / 2)
+            val stepX = max(1, (x1 - x0) / 4)
+            val stepY = max(1, (y1 - y0) / 4)
+            for (y in y0..y1 step stepY) {
+                for (x in x0..x1 step stepX) enqueueIsolated(x, y)
+            }
+        }
+        if (tail == 0) return null
+        while (head < tail) {
+            val index = queue[head++]
+            val x = index % width
+            val y = index / width
+            enqueueIsolated(x - 1, y)
+            enqueueIsolated(x + 1, y)
+            enqueueIsolated(x, y - 1)
+            enqueueIsolated(x, y + 1)
+        }
+        if (tail < 16) return null
+
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
+        for (index in isolated.indices) {
+            if (!isolated[index]) continue
+            val x = index % width
+            val y = index / width
+            minX = minOf(minX, x)
+            maxX = maxOf(maxX, x)
+            minY = minOf(minY, y)
+            maxY = maxOf(maxY, y)
+        }
+        if (maxX < minX || maxY < minY) return null
+
+        val source = block.sourceRegion()
+        val cropLeft = fromBitmapX(left + minX)
+        val cropRight = fromBitmapX(left + maxX + 1)
+        val cropTop = fromBitmapY(top + minY)
+        val cropBottom = fromBitmapY(top + maxY + 1)
+        val segmented = TranslationRegion(
+            x = cropLeft,
+            y = cropTop,
+            width = (cropRight - cropLeft).coerceAtLeast(4f),
+            height = (cropBottom - cropTop).coerceAtLeast(4f),
+        ).clamped(pageWidth.toFloat(), pageHeight.toFloat())
+        if (segmented.x > source.x + 1f ||
+            segmented.y > source.y + 1f ||
+            segmented.x + segmented.width < source.x + source.width - 1f ||
+            segmented.y + segmented.height < source.y + source.height - 1f
+        ) return null
+        if (segmented.width < max(6f, source.width * 0.85f) ||
+            segmented.height < max(6f, source.height * 0.85f)
+        ) return null
+        val originalArea = (region.width * region.height).coerceAtLeast(1f)
+        if (segmented.width * segmented.height >= originalArea * 0.98f) return null
+        if (cutPeers.any { (peerX, peerY) ->
+                val x = fromBitmapX(left + peerX.roundToInt())
+                val y = fromBitmapY(top + peerY.roundToInt())
+                x in segmented.x..(segmented.x + segmented.width) &&
+                    y in segmented.y..(segmented.y + segmented.height)
+            }
+        ) return null
+        return segmented
     }
 
     private fun hasCurvedOuterCorners(
@@ -1170,8 +1676,8 @@ class SpeechBubbleAnalyzer(
     private fun verticalMatchRatio(x: Int, top: Int, bottom: Int, color: Int) = lineMatchRatio(top, bottom) { y -> isTextPixel(x, y, color) || colorsMatch(getPixel(x, y), color) }
     private fun horizontalMatchRatio(y: Int, left: Int, right: Int, color: Int) = lineMatchRatio(left, right) { x -> isTextPixel(x, y, color) || colorsMatch(getPixel(x, y), color) }
     private inline fun lineMatchRatio(start: Int, end: Int, matches: (Int) -> Boolean): Float { var matching = 0; repeat(LINE_SAMPLE_COUNT) { if (matches(lerp(start, end, it / (LINE_SAMPLE_COUNT - 1f)))) matching++ }; return matching / LINE_SAMPLE_COUNT.toFloat() }
-    private fun isTextPixel(x: Int, y: Int, color: Int? = null): Boolean {
-        val bounds = if (color == null) textBounds else safeTextBoundsByColor.getOrPut(color) {
+    private fun safeTextBoundsForColor(color: Int): List<IntArray> =
+        safeTextBoundsByColor.getOrPut(color) {
             var candidates = textBounds
             while (true) {
                 val safe = candidates.filter { hasBackgroundCollar(it, color, candidates) }
@@ -1180,6 +1686,9 @@ class SpeechBubbleAnalyzer(
             }
             candidates
         }
+
+    private fun isTextPixel(x: Int, y: Int, color: Int? = null): Boolean {
+        val bounds = if (color == null) textBounds else safeTextBoundsForColor(color)
         return bounds.any { x in it[0]..it[2] && y in it[1]..it[3] }
     }
 
@@ -1197,8 +1706,9 @@ class SpeechBubbleAnalyzer(
             val right = bounds[2] + margin
             val bottom = bounds[3] + margin
             if (left < 0 || top < 0 || right >= bitmap.width || bottom >= bitmap.height) return false
-            if (!(left..right).all { clear(it, top) && clear(it, bottom) } ||
-                !(top..bottom).all { clear(left, it) && clear(right, it) }) return false
+            val clearAll = (left..right).all { clear(it, top) && clear(it, bottom) } &&
+                (top..bottom).all { clear(left, it) && clear(right, it) }
+            if (!clearAll) return false
         }
         return true
     }
@@ -1246,6 +1756,13 @@ class SpeechBubbleAnalyzer(
         const val INTERIOR_GRID_SAMPLES=12; const val MIN_INTERIOR_UNIFORM_SAMPLES=12; const val MAX_INTERIOR_LUMINANCE_STD=6.5; const val MAX_INTERIOR_GRADIENT_DELTA=11.0
         const val DARK_OUTER_LUMINANCE_THRESHOLD=100; const val BRIGHT_PANEL_CHECK_THRESHOLD=236; const val BRIGHT_INTERIOR_MIN_LUMINANCE=150; const val MIN_INTERIOR_BRIGHT_RATIO=0.56f; const val STRONG_INTERIOR_BRIGHT_RATIO=0.65f; const val DARK_NEARBY_CONFIRM_RATIO=0.78f
         const val CONTOUR_SLICE_COUNT=24; const val CONTOUR_INSET_MARGIN=0.012f
+        const val MAX_BALLOON_PINCH_PIXELS = 350_000L
+        const val MAX_BALLOON_PINCH_DIMENSION = 1_800
+        const val MAX_BALLOON_PINCH_PEERS = 6
+        const val MAX_BUBBLE_MASK_SCAN_PIXELS = 3_000_000L
+        const val MIN_BUBBLE_MASK_PIXELS = 12L
+        const val MIN_CLEANUP_COLOR_DISTANCE_SQUARED = 3_600
+        const val MIN_CLEANUP_LUMINANCE_DELTA = 38
     }
 }
 

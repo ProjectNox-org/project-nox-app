@@ -311,7 +311,7 @@ class TelegramCloudManager(
             .addFormDataPart("chat_id", chatId.toString())
             .addFormDataPart("disable_notification", "true")
             .addFormDataPart("caption", caption)
-        if (topicId != null && topicId > 0L) {
+        if (topicId != null && topicId > 1L) {
             bodyBuilder.addFormDataPart("message_thread_id", topicId.toString())
         }
         bodyBuilder.addFormDataPart(
@@ -3234,21 +3234,34 @@ class TelegramCloudManager(
                 isForumDetected = true
                 preferences.cloudChatIsForum.set(true)
             }
-            val authoritative = summaries.map { ft ->
+            val now = System.currentTimeMillis()
+            val mapped = summaries.map { ft ->
                 val topicId = ft.forumTopicId.toLong()
                 val title = ft.title.ifBlank { if (ft.isGeneral) "General" else "Tópico #$topicId" }
                 TelegramKnownTopic(
                     chatId = numericChat.toString(),
                     topicId = topicId,
                     title = title,
-                    lastUsedEpochMs = System.currentTimeMillis(),
+                    lastUsedEpochMs = now,
                     isClosed = ft.isClosed,
+                )
+            }.toMutableList()
+            if (isForumDetected && mapped.none { it.topicId == 1L }) {
+                mapped.add(
+                    0,
+                    TelegramKnownTopic(
+                        chatId = numericChat.toString(),
+                        topicId = 1L,
+                        title = "General",
+                        lastUsedEpochMs = now,
+                        isClosed = false,
+                    ),
                 )
             }
             TelegramCloudDestination.reconcileKnownTopicsFromTdlib(
                 preferences = preferences,
                 chatId = numericChat.toString(),
-                authoritativeTopics = authoritative,
+                authoritativeTopics = mapped,
             )
             val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
             return@withContext TopicDiscoveryResult(
@@ -3259,7 +3272,19 @@ class TelegramCloudManager(
             )
         }
 
-        val knownForChat = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
+        val knownRaw = TelegramCloudDestination.loadKnownTopicsForChat(preferences, numericChat.toString())
+        val knownForChat = if (isForumDetected && knownRaw.none { it.topicId == 1L }) {
+            val generalTopic = TelegramKnownTopic(
+                chatId = numericChat.toString(),
+                topicId = 1L,
+                title = "General",
+                lastUsedEpochMs = System.currentTimeMillis(),
+                isClosed = false,
+            )
+            listOf(generalTopic) + knownRaw
+        } else {
+            knownRaw
+        }
         val tdErr = userTdTopics.exceptionOrNull()?.message.orEmpty()
         val authHint = if (tdErr.startsWith("CHAT_UNAVAILABLE") || tdErr.startsWith("TDLIB_")) {
             "Sessão TDLib autenticada, mas o grupo/fórum não pôde ser acessado ($tdErr). Verifique se a conta integra o grupo."

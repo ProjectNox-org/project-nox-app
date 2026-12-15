@@ -25,6 +25,7 @@ import eu.kanade.translation.detection.AotPageInpainter
 import eu.kanade.translation.detection.DbnetNotification
 import eu.kanade.translation.detection.ServerPatchComposer
 import eu.kanade.translation.live.LivePageResult
+import eu.kanade.translation.live.LivePageStitcher
 import eu.kanade.translation.live.LiveRefinement
 import eu.kanade.translation.live.LiveTranslationCache
 import eu.kanade.translation.memory.AniListGlossarySeeder
@@ -46,16 +47,21 @@ import eu.kanade.translation.model.withReliableSourceMetrics
 import eu.kanade.translation.presentation.TranslatedPageRenderer
 import eu.kanade.translation.recognizer.BlankRowSampler
 import eu.kanade.translation.recognizer.OcrBalloon
+import eu.kanade.translation.recognizer.BalloonInteriorInkRescuer
+import eu.kanade.translation.recognizer.BubblePopDetector
+import eu.kanade.translation.recognizer.MlKitOcrEngine
 import eu.kanade.translation.recognizer.OcrEngineFactory
 import eu.kanade.translation.recognizer.OcrEngineManager
 import eu.kanade.translation.recognizer.OcrEngineType
 import eu.kanade.translation.recognizer.OcrImage
+import eu.kanade.translation.recognizer.OcrModelManager
 import eu.kanade.translation.recognizer.OcrPage
 import eu.kanade.translation.recognizer.OcrTextBlock
 import eu.kanade.translation.recognizer.ServerBalloonGeometry
 import eu.kanade.translation.recognizer.SpeechBubbleAnalyzer
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.recognizer.WebtoonBubbleAnalysisPlanner
+import eu.kanade.translation.recognizer.YoloBubbleDetector
 import eu.kanade.translation.recognizer.online.PcServerConnection
 import eu.kanade.translation.recognizer.online.PcServerOcrEngine
 import eu.kanade.translation.translator.ComicTranslationContext
@@ -218,6 +224,11 @@ class ChapterTranslator(
         )
     }
     private val aotInpaintClient = AotInpaintClient(context)
+    private val bubblePopDetector = BubblePopDetector(context)
+    private val yoloBubbleDetector = YoloBubbleDetector(context)
+    private val interiorRescueMutex = Mutex()
+    private var interiorRescueMlKit: MlKitOcrEngine? = null
+    private var interiorRescueMlKitLang: TextRecognizerLanguage? = null
     private val activeInpaintJobs = AtomicInteger(0)
     private val translatorMutex = Mutex()
     private var textTranslator: TextTranslator? = null
@@ -714,6 +725,13 @@ class ChapterTranslator(
         } else {
             selectedOcrType
         }
+        val bubbleDetectorCheckpointKey = when {
+            OcrModelManager.isYoloBubbleInstalled(context) && OcrModelManager.isBubblePopInstalled(context) -> "BUBBLE_POP_YOLO"
+            OcrModelManager.isYoloBubbleInstalled(context) -> "YOLO"
+            OcrModelManager.isBubblePopInstalled(context) -> "BUBBLE_POP"
+            else -> "GEOMETRY"
+        }
+        val ocrCheckpointEngineName = "${effectiveOcrType.name}_BALLOON_INSTANCE_V3_$bubbleDetectorCheckpointKey"
         var processedPages = 0
         var accumulatedOcrTimeMs = 0L
         translation.status = Translation.State.TRANSLATING
@@ -770,7 +788,7 @@ class ChapterTranslator(
                 val cachedCheckpoint = OcrChapterCheckpointStore.loadPartialIfValid(
                     context = context,
                     chapterId = translation.chapter.id,
-                    ocrEngineName = effectiveOcrType.name,
+                    ocrEngineName = ocrCheckpointEngineName,
                     fromLangName = translation.fromLang.name,
                     pageCount = totalPageCount,
                 )
@@ -917,24 +935,52 @@ class ChapterTranslator(
                                     val tmpUni = UniFile.fromFile(tmpPageFile)!!
                                     var handedOffToAnalysis = false
                                     try {
-                                        val result = if (pcServerEngine != null) {
+                                        val ocrPair = if (pcServerEngine != null) {
                                             val firstPass = pcServerOcr(pcServerEngine, index)
                                             val refineId = firstPass.refineId
-                                            if (refineId != null) {
+                                            val pageOcr = if (refineId != null) {
                                                 runCatching { pcServerEngine.refine(refineId, firstPass.textCorrections) }
                                                     .getOrNull() ?: firstPass
                                             } else {
                                                 firstPass
                                             }
+                                            pageOcr to null
                                         } else {
-                                            streamFn().use { tmpPageFile.outputStream().use { out -> it.copyTo(out) } }
-                                            ocrEngineManager.withEngine(
+                                            val splitPrefix = fileName.takeIf { it.contains("__") }?.substringBeforeLast("__")
+                                            val prevSplitStream = if (splitPrefix != null) {
+                                                chapterPages.pages.getOrNull(index - 1)
+                                                    ?.takeIf { (pName, _) -> pName.substringBeforeLast("__") == splitPrefix }
+                                                    ?.second
+                                            } else {
+                                                null
+                                            }
+                                            val nextSplitStream = if (splitPrefix != null) {
+                                                chapterPages.pages.getOrNull(index + 1)
+                                                    ?.takeIf { (nName, _) -> nName.substringBeforeLast("__") == splitPrefix }
+                                                    ?.second
+                                            } else {
+                                                null
+                                            }
+                                            val stitch = if (prevSplitStream != null || nextSplitStream != null) {
+                                                LivePageStitcher.writeFromStreams(
+                                                    mainStream = streamFn,
+                                                    previousStream = prevSplitStream,
+                                                    nextStream = nextSplitStream,
+                                                    out = tmpPageFile,
+                                                )
+                                            } else {
+                                                streamFn().use { tmpPageFile.outputStream().use { out -> it.copyTo(out) } }
+                                                null
+                                            }
+                                            val pageOcr = ocrEngineManager.withEngine(
                                                 effectiveOcrType,
                                                 translation.fromLang,
                                             ) { recognizer ->
                                                 recognizer.recognize(OcrImage(tmpUni.uri) { tmpPageFile.inputStream() })
                                             }
+                                            pageOcr to stitch
                                         }
+                                        val (result, pageStitch) = ocrPair
                                         processedPages++
                                         translation.updateProgress(
                                             stage = TranslationStage.RECOGNIZING_TEXT,
@@ -977,9 +1023,27 @@ class ChapterTranslator(
                                                             strictOcrGrouping = strictOcrGrouping,
                                                             balloons = result.balloons,
                                                             recordedBarriers = pageBarriers,
+                                                            fromLang = translation.fromLang,
                                                         ).also {
                                                             applyServerLineStyles(it.blocks, blocks)
                                                             it.serverPatches = result.patches
+                                                            if (pageStitch != null) {
+                                                                val pTop = pageStitch.top.toFloat()
+                                                                val pBot = (pageStitch.top + pageStitch.height).toFloat()
+                                                                val (ownBlocks, foreignBlocks) = it.blocks.partition { blk ->
+                                                                    (blk.y + blk.height * 0.5f).let { cy -> cy >= pTop && cy < pBot }
+                                                                }
+                                                                val kept = ownBlocks.toMutableList()
+                                                                val reachFn = { blk: TranslationBlock -> maxOf(12f, 0.1f * blk.height) }
+                                                                foreignBlocks.filter { blk ->
+                                                                    minOf(blk.y + blk.height, pBot) - maxOf(blk.y, pTop) >= reachFn(blk)
+                                                                }.forEach { blk ->
+                                                                    blk.eraseOnly = true
+                                                                    kept += blk
+                                                                }
+                                                                it.blocks = kept
+                                                                cropToOwnPage(it, pageStitch.top, pageStitch.height)
+                                                            }
                                                             if (result.balloons.isNotEmpty()) serverBalloonsByPage[fileName] = result.balloons
                                                             if (pageBarriers.isNotEmpty()) panelBarriersByPage[fileName] = pageBarriers
                                                         }
@@ -995,7 +1059,7 @@ class ChapterTranslator(
                                                         OcrChapterCheckpointStore.saveCheckpoint(
                                                             context = context,
                                                             chapterId = translation.chapter.id,
-                                                            ocrEngineName = effectiveOcrType.name,
+                                                            ocrEngineName = ocrCheckpointEngineName,
                                                             fromLangName = translation.fromLang.name,
                                                             pageCount = totalPageCount,
                                                             pages = snapshotPages,
@@ -1043,7 +1107,7 @@ class ChapterTranslator(
                             OcrChapterCheckpointStore.saveCheckpoint(
                                 context = context,
                                 chapterId = translation.chapter.id,
-                                ocrEngineName = effectiveOcrType.name,
+                                ocrEngineName = ocrCheckpointEngineName,
                                 fromLangName = translation.fromLang.name,
                                 pageCount = totalPageCount,
                                 pages = snapshotPages,
@@ -1065,7 +1129,7 @@ class ChapterTranslator(
                     OcrChapterCheckpointStore.saveCheckpoint(
                         context = context,
                         chapterId = translation.chapter.id,
-                        ocrEngineName = effectiveOcrType.name,
+                        ocrEngineName = ocrCheckpointEngineName,
                         fromLangName = translation.fromLang.name,
                         pageCount = totalPageCount,
                         pages = pages,
@@ -1265,7 +1329,7 @@ class ChapterTranslator(
                         OcrChapterCheckpointStore.saveCheckpoint(
                             context = context,
                             chapterId = translation.chapter.id,
-                            ocrEngineName = effectiveOcrType.name,
+                            ocrEngineName = ocrCheckpointEngineName,
                             fromLangName = translation.fromLang.name,
                             pageCount = totalPageCount,
                             pages = pages,
@@ -1314,6 +1378,9 @@ class ChapterTranslator(
                                 }
                                 if (!hasMoreQueued) {
                                     runCatching { aotInpaintClient.close() }
+                                    runCatching { bubblePopDetector.close() }
+                                    runCatching { yoloBubbleDetector.close() }
+                                    runCatching { closeInteriorRescueMlKit() }
                                 }
                             }
                         }
@@ -1516,6 +1583,9 @@ class ChapterTranslator(
             textTranslatorConfiguration = null
         }
         runCatching { aotInpaintClient.close() }
+        runCatching { bubblePopDetector.close() }
+        runCatching { yoloBubbleDetector.close() }
+        runCatching { closeInteriorRescueMlKit() }
     }
 
     /**
@@ -1998,7 +2068,36 @@ class ChapterTranslator(
         return inpainted.get()
     }
 
-    private fun analyzeAndConvertPage(
+    private suspend fun recognizeInteriorRescueCrop(
+        fromLang: TextRecognizerLanguage,
+        crop: Bitmap,
+    ): List<OcrTextBlock> {
+        val bos = java.io.ByteArrayOutputStream()
+        crop.compress(Bitmap.CompressFormat.PNG, 100, bos)
+        val bytes = bos.toByteArray()
+        return interiorRescueMutex.withLock {
+            val engine = if (interiorRescueMlKit != null && interiorRescueMlKitLang == fromLang) {
+                interiorRescueMlKit!!
+            } else {
+                interiorRescueMlKit?.release()
+                MlKitOcrEngine(context, fromLang).also {
+                    interiorRescueMlKit = it
+                    interiorRescueMlKitLang = fromLang
+                }
+            }
+            engine.recognize(OcrImage(android.net.Uri.EMPTY) { bytes.inputStream() }).blocks
+        }
+    }
+
+    private suspend fun closeInteriorRescueMlKit() {
+        interiorRescueMutex.withLock {
+            interiorRescueMlKit?.release()
+            interiorRescueMlKit = null
+            interiorRescueMlKitLang = null
+        }
+    }
+
+    private suspend fun analyzeAndConvertPage(
         tmpFile: UniFile,
         blocks: List<OcrTextBlock>,
         width: Int,
@@ -2007,6 +2106,7 @@ class ChapterTranslator(
         strictOcrGrouping: Boolean,
         balloons: List<OcrBalloon> = emptyList(),
         recordedBarriers: MutableSet<Pair<String, String>>? = null,
+        fromLang: TextRecognizerLanguage = TextRecognizerLanguage.ENGLISH,
     ): PageTranslation {
         fun wrapPanelBarrier(
             base: ((TranslationBlock, TranslationBlock) -> Boolean)?,
@@ -2044,7 +2144,7 @@ class ChapterTranslator(
         val rawRegions = blocks.map { block -> TranslationRegion(block.x, block.y, block.width, block.height) }
         if (balloons.isNotEmpty()) {
             val bitmap = lazy { decodeAnalysisBitmap(tmpFile, width, height) }
-            val analyzer = lazy { bitmap.value?.let { SpeechBubbleAnalyzer(it, width, height, rawRegions) } }
+            val analyzer = lazy { bitmap.value?.let { createSpeechBubbleAnalyzer(it, width, height, rawRegions) } }
             val barrier = lazy { bitmap.value?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, rawRegions) } }
             return try {
                 convertToPageTranslation(
@@ -2064,8 +2164,14 @@ class ChapterTranslator(
         val analysisBitmap = decodeAnalysisBitmap(tmpFile, width, height)
         return try {
             val effectiveBlocks = if (analysisBitmap != null) {
-                val hSplit = eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+                val pinchSplit = eu.kanade.translation.recognizer.BalloonPinchFragmentSplitter.splitBlocks(
                     blocks = blocks,
+                    bitmap = analysisBitmap,
+                    pageWidth = width,
+                    pageHeight = height,
+                )
+                val hSplit = eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+                    blocks = pinchSplit,
                     bitmap = analysisBitmap,
                     pageWidth = width,
                     pageHeight = height,
@@ -2077,12 +2183,12 @@ class ChapterTranslator(
                     pageHeight = height,
                 )
             } else {
-                blocks
+                blocks.flatMap(::expandMlKitFragmentsForBalloonSegmentation)
             }
             val effectiveRawRegions = effectiveBlocks.map { block ->
                 TranslationRegion(block.x, block.y, block.width, block.height)
             }
-            val analyzer = analysisBitmap?.let { SpeechBubbleAnalyzer(it, width, height, effectiveRawRegions) }
+            val analyzer = analysisBitmap?.let { createSpeechBubbleAnalyzer(it, width, height, effectiveRawRegions) }
             val barrierDetector = analysisBitmap?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, effectiveRawRegions) }
             convertToPageTranslation(
                 blocks = effectiveBlocks,
@@ -2093,13 +2199,32 @@ class ChapterTranslator(
                 analyzeBlocks = analyzer?.let { a -> { targetBlocks -> analyzeTranslationBlocks(targetBlocks, a) } },
                 panelBarrier = wrapPanelBarrier(barrierDetector?.let { d -> d::hasBarrierBetween }),
                 balloons = balloons,
+                beforeGrouping = if (analysisBitmap != null && balloons.isEmpty()) {
+                    { targetBlocks ->
+                        val rescued = BalloonInteriorInkRescuer.rescueBlocks(
+                            bitmap = analysisBitmap,
+                            pageWidth = width,
+                            pageHeight = height,
+                            blocks = targetBlocks,
+                        ) { crop ->
+                            recognizeInteriorRescueCrop(fromLang, crop)
+                        }
+                        if (rescued > 0) {
+                            val updatedRawRegions = targetBlocks.map { TranslationRegion(it.x, it.y, it.width, it.height) }
+                            val refreshedAnalyzer = createSpeechBubbleAnalyzer(analysisBitmap, width, height, updatedRawRegions)
+                            analyzeTranslationBlocks(targetBlocks, refreshedAnalyzer)
+                        }
+                    }
+                } else {
+                    null
+                },
             )
         } finally {
             analysisBitmap?.recycle()
         }
     }
 
-    private fun tryTiledPageAnalysis(
+    private suspend fun tryTiledPageAnalysis(
         tmpFile: UniFile,
         blocks: List<OcrTextBlock>,
         width: Int,
@@ -2150,7 +2275,13 @@ class ChapterTranslator(
                         }.getOrNull() ?: continue
                         try {
                             val localRawRegions = WebtoonBubbleAnalysisPlanner.toSliceLocalRegions(rawRegions, slice)
-                            val analyzer = SpeechBubbleAnalyzer(sliceBitmap, width, slice.height, localRawRegions)
+                            val analyzer = createSpeechBubbleAnalyzer(
+                                bitmap = sliceBitmap,
+                                pageWidth = width,
+                                pageHeight = slice.height,
+                                sourceRegions = localRawRegions,
+                                instanceScope = "slice_${sliceIndex}_${slice.top}",
+                            )
                             val sliceBarrier = eu.kanade.translation.recognizer.PanelBarrierDetector(
                                 sliceBitmap, width, slice.height, localRawRegions,
                             )
@@ -2198,7 +2329,24 @@ class ChapterTranslator(
                             if (ra != null && rb != null) {
                                 val iw = (minOf(ra.x + ra.width, rb.x + rb.width) - maxOf(ra.x, rb.x)).coerceAtLeast(0f)
                                 val ih = (minOf(ra.y + ra.height, rb.y + rb.height) - maxOf(ra.y, rb.y)).coerceAtLeast(0f)
-                                (iw * ih) / minOf(ra.width * ra.height, rb.width * rb.height).coerceAtLeast(1f) < 0.12f
+                                val overlapTooSmall = (iw * ih) / minOf(ra.width * ra.height, rb.width * rb.height).coerceAtLeast(1f) < 0.12f
+                                if (!overlapTooSmall) {
+                                    false
+                                } else {
+                                    // Do not treat stacked lines of the same single speech oval split at a tile border
+                                    // as separate bubbles when no actual outline barrier was detected between them.
+                                    val srcOverlapX = (minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)).coerceAtLeast(0f)
+                                    val minSrcW = minOf(a.width, b.width).coerceAtLeast(1f)
+                                    val vGapSrc = maxOf(a.y - (b.y + b.height), b.y - (a.y + a.height), 0f)
+                                    val lineH = maxOf(a.symHeight, b.symHeight, 12f)
+                                    val upper = if (a.y <= b.y) a else b
+                                    val lastChar = upper.text.trimEnd().lastOrNull()
+                                    val openSentence = lastChar != null && lastChar !in charArrayOf('.', '!', '?', '…', '。', '！', '？')
+                                    val sameColumnContinuation = openSentence &&
+                                        srcOverlapX >= minSrcW * 0.50f &&
+                                        vGapSrc <= lineH * 1.10f
+                                    !sameColumnContinuation
+                                }
                             } else false
                         }
                     val blocked = pairKey(a, b) in tiledBarrierPairs || crossSliceDisjoint
@@ -2244,10 +2392,19 @@ class ChapterTranslator(
             }.getOrNull() ?: continue
             try {
                 val localBlocks = matching.map { (_, b) ->
-                    b.copy(y = (b.y - slice.top).coerceIn(0f, (slice.height - 1).coerceAtLeast(1).toFloat()))
+                    b.copy(
+                        y = (b.y - slice.top).coerceIn(0f, (slice.height - 1).coerceAtLeast(1).toFloat()),
+                        fragments = b.fragments.map { frag -> frag.copy(y = frag.y - slice.top) },
+                    )
                 }
-                val hSplit = eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+                val pinchSplit = eu.kanade.translation.recognizer.BalloonPinchFragmentSplitter.splitBlocks(
                     blocks = localBlocks,
+                    bitmap = sliceBitmap,
+                    pageWidth = pageWidth,
+                    pageHeight = slice.height,
+                )
+                val hSplit = eu.kanade.translation.recognizer.ConnectedBubblePartitioner.splitHorizontallyBridgedOcrBlocks(
+                    blocks = pinchSplit,
                     bitmap = sliceBitmap,
                     pageWidth = pageWidth,
                     pageHeight = slice.height,
@@ -2259,7 +2416,10 @@ class ChapterTranslator(
                     pageHeight = slice.height,
                 )
                 vSplit.forEach { splitBlk ->
-                    out += splitBlk.copy(y = splitBlk.y + slice.top)
+                    out += splitBlk.copy(
+                        y = splitBlk.y + slice.top,
+                        fragments = splitBlk.fragments.map { frag -> frag.copy(y = frag.y + slice.top) },
+                    )
                 }
                 matching.forEach { (idx, _) -> handledIndices += idx }
             } finally {
@@ -2272,7 +2432,7 @@ class ChapterTranslator(
         return out
     }
 
-    private fun convertToPageTranslation(
+    private suspend fun convertToPageTranslation(
         blocks: List<OcrTextBlock>,
         width: Int,
         height: Int,
@@ -2281,6 +2441,7 @@ class ChapterTranslator(
         analyzeBlocks: ((List<TranslationBlock>) -> Unit)?,
         panelBarrier: ((TranslationBlock, TranslationBlock) -> Boolean)? = null,
         balloons: List<OcrBalloon> = emptyList(),
+        beforeGrouping: (suspend (MutableList<TranslationBlock>) -> Unit)? = null,
     ): PageTranslation {
         val analyze: ((List<TranslationBlock>) -> Unit)? = if (balloons.isEmpty() || analyzeBlocks == null) {
             analyzeBlocks
@@ -2307,6 +2468,7 @@ class ChapterTranslator(
                     symWidth = block.symbolWidth, symHeight = block.symbolHeight, angle = block.angle,
                     x = block.x, y = block.y,
                     dbnetCleanupMask = block.dbnetCleanupMask,
+                    sourceTexts = listOf(block.text.trim()),
                     serverBalloon = block.balloonIndex,
                     serverPanel = block.panel,
                     readingOrder = block.readingOrder,
@@ -2326,6 +2488,7 @@ class ChapterTranslator(
             return translation
         }
         analyze(translation.blocks)
+        beforeGrouping?.invoke(translation.blocks)
         val readingOrderMode = runCatching { translationPreferences.ocrReadingOrderMode().get() }.getOrDefault(0)
         translation.blocks = groupWithSelectiveReanalysis(
             blocks = translation.blocks,
@@ -2435,6 +2598,7 @@ class ChapterTranslator(
                 strictOcrGrouping = strict,
                 balloons = result.balloons,
                 recordedBarriers = liveBarriers,
+                fromLang = fromLang,
             ).also {
                 applyServerLineStyles(it.blocks, blocks)
                 applyServerLineHints(it.blocks, blocks)
@@ -2907,6 +3071,54 @@ class ChapterTranslator(
         block.contourRightFractions = emptyList()
     }
 
+    private fun createSpeechBubbleAnalyzer(
+        bitmap: Bitmap,
+        pageWidth: Int,
+        pageHeight: Int,
+        sourceRegions: List<TranslationRegion>,
+        instanceScope: String = "page",
+    ): SpeechBubbleAnalyzer {
+        val bubbleMask = if (sourceRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
+            bubblePopDetector.detect(bitmap)
+        } else {
+            null
+        }
+        val yoloMap = if (sourceRegions.isNotEmpty() && OcrModelManager.isYoloBubbleInstalled(context)) {
+            yoloBubbleDetector.detect(bitmap, pageWidth, pageHeight)
+        } else {
+            null
+        }
+        return SpeechBubbleAnalyzer(
+            bitmap = bitmap,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            textRegions = sourceRegions,
+            bubblePopMask = bubbleMask,
+            useBubblePopCleanupMask = translationPreferences.textCleanupEngine().get() ==
+                TranslationPreferences.TEXT_CLEANUP_BUBBLE_POP_AOT,
+            bubblePopInstanceScope = instanceScope,
+        ).apply { setYoloBubbleMap(yoloMap) }
+    }
+
+    private fun expandMlKitFragmentsForBalloonSegmentation(block: OcrTextBlock): List<OcrTextBlock> {
+        if (block.fragments.size <= 1 || block.dbnetCleanupMask != null) return listOf(block)
+        val fragments = block.fragments.filter { it.text.isNotBlank() && it.width > 0f && it.height > 0f }
+        if (fragments.size <= 1) return listOf(block)
+        return fragments.map { fragment ->
+            OcrTextBlock(
+                text = fragment.text,
+                x = fragment.x,
+                y = fragment.y,
+                width = fragment.width,
+                height = fragment.height,
+                symbolWidth = fragment.symbolWidth,
+                symbolHeight = fragment.symbolHeight,
+                angle = fragment.angle,
+                confidence = block.confidence,
+            )
+        }
+    }
+
     private fun analyzeTranslationBlocks(blocks: List<TranslationBlock>, analyzer: SpeechBubbleAnalyzer) {
         blocks.forEach { block ->
             applyBubbleAnalysis(block, analyzer.analyze(block))
@@ -2925,6 +3137,9 @@ class ChapterTranslator(
         block.regionType = analysis.regionType
         block.contourLeftFractions = analysis.contourLeftFractions
         block.contourRightFractions = analysis.contourRightFractions
+        block.bubblePopCleanupMask = analysis.cleanupMask
+        block.balloonInstanceRegions = analysis.balloonInstanceRegions
+        block.balloonInstanceKeys = analysis.balloonInstanceKeys
         block.geometryVersion = CURRENT_TRANSLATION_GEOMETRY_VERSION
     }
 
@@ -2954,98 +3169,127 @@ class ChapterTranslator(
             deleteRecursively()
             mkdirs()
         }
+        val memSnap = TranslationConcurrencyController.captureSnapshot(context)
+        val renderPermits = Semaphore(if (memSnap.totalMemBytes >= 3_600L * 1024 * 1024 && !memSnap.isLowRamDevice) 2 else 1)
+        val archiveReadMutex = Mutex()
+        val manifestMutex = Mutex()
+        val completedCount = AtomicInteger(0)
         try {
-            chapterPages.pages.forEachIndexed { pageIndex, (fileName, streamFn) ->
-                coroutineContext.ensureActive()
-                val pageTranslation = pages[fileName]
-                val hasRenderable = pageTranslation != null && pageTranslation.blocks.any {
-                    normalizeTranslationText(it.translation).isNotEmpty() || (it.eraseOnly && !it.aotPatchBase64.isNullOrBlank())
-                }
-                if (!hasRenderable) {
-                    manifestPages[fileName] = RenderedPageEntry(
-                        pageKey = fileName,
-                        pageIndex = pageIndex,
-                        state = RenderedPageState.COMPLETED,
-                        renderedFileName = null,
-                        blocksTotal = 0,
-                        blocksRendered = 0,
-                    )
-                    translation.updateProgress(
-                        stage = TranslationStage.FINALIZING,
-                        completedPages = (pageIndex + 1).coerceAtMost(total),
-                        totalPages = total,
-                    )
-                    return@forEachIndexed
-                }
+            try {
+                supervisorScope {
+                    chapterPages.pages.mapIndexed { pageIndex, (fileName, streamFn) ->
+                        async(Dispatchers.Default) {
+                            coroutineContext.ensureActive()
+                            val pageTranslation = pages[fileName]
+                            val hasRenderable = pageTranslation != null && pageTranslation.blocks.any {
+                                normalizeTranslationText(it.translation).isNotEmpty() || (it.eraseOnly && !it.aotPatchBase64.isNullOrBlank())
+                            }
+                            if (!hasRenderable) {
+                                manifestMutex.withLock {
+                                    manifestPages[fileName] = RenderedPageEntry(
+                                        pageKey = fileName,
+                                        pageIndex = pageIndex,
+                                        state = RenderedPageState.COMPLETED,
+                                        renderedFileName = null,
+                                        blocksTotal = 0,
+                                        blocksRendered = 0,
+                                    )
+                                }
+                                translation.updateProgress(
+                                    stage = TranslationStage.FINALIZING,
+                                    completedPages = completedCount.incrementAndGet().coerceAtMost(total),
+                                    totalPages = total,
+                                )
+                                return@async
+                            }
 
-                val tmpInput = File(scratchDir, "src-$pageIndex.img")
-                try {
-                    streamFn().use { input -> tmpInput.outputStream().use { out -> input.copyTo(out) } }
-                    val renderResult = withContext(Dispatchers.Default) {
-                        TranslatedPageRenderer.renderPage(
-                            context = context,
-                            openSourceStream = { tmpInput.inputStream() },
-                            page = pageTranslation!!,
-                            options = options,
-                        )
-                    }
-                    if (renderResult != null) {
-                        try {
-                            manifestPages[fileName] = renderedStore.commitRenderedBitmap(
-                                chapterDir = chapterDir,
-                                pageKey = fileName,
-                                pageIndex = pageIndex,
-                                bitmap = renderResult.bitmap,
-                                blocksTotal = renderResult.blocksTotal,
-                                blocksRendered = renderResult.blocksRendered,
-                            )
-                        } finally {
-                            renderResult.bitmap.recycle()
+                            renderPermits.withPermit {
+                                coroutineContext.ensureActive()
+                                val tmpInput = File(scratchDir, "src-$pageIndex.img")
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        archiveReadMutex.withLock {
+                                            streamFn().use { input -> tmpInput.outputStream().use { out -> input.copyTo(out) } }
+                                        }
+                                    }
+                                    val renderResult = TranslatedPageRenderer.renderPage(
+                                        context = context,
+                                        openSourceStream = { tmpInput.inputStream() },
+                                        page = pageTranslation!!,
+                                        options = options,
+                                    )
+                                    if (renderResult != null) {
+                                        try {
+                                            val entry = withContext(Dispatchers.IO) {
+                                                renderedStore.commitRenderedBitmap(
+                                                    chapterDir = chapterDir,
+                                                    pageKey = fileName,
+                                                    pageIndex = pageIndex,
+                                                    bitmap = renderResult.bitmap,
+                                                    blocksTotal = renderResult.blocksTotal,
+                                                    blocksRendered = renderResult.blocksRendered,
+                                                )
+                                            }
+                                            manifestMutex.withLock { manifestPages[fileName] = entry }
+                                        } finally {
+                                            renderResult.bitmap.recycle()
+                                        }
+                                    } else {
+                                        manifestMutex.withLock {
+                                            manifestPages[fileName] = RenderedPageEntry(
+                                                pageKey = fileName,
+                                                pageIndex = pageIndex,
+                                                state = RenderedPageState.FAILED,
+                                                errorReason = "Falha ao decodificar página para rasterização",
+                                            )
+                                        }
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    manifestMutex.withLock {
+                                        manifestPages[fileName] = RenderedPageEntry(
+                                            pageKey = fileName,
+                                            pageIndex = pageIndex,
+                                            state = RenderedPageState.CANCELLED,
+                                        )
+                                    }
+                                    throw cancelled
+                                } catch (err: Throwable) {
+                                    logcat(LogPriority.WARN, err) {
+                                        "Pre-rendering failed on page=$fileName (${err::class.simpleName}); overlay fallback retained"
+                                    }
+                                    manifestMutex.withLock {
+                                        manifestPages[fileName] = RenderedPageEntry(
+                                            pageKey = fileName,
+                                            pageIndex = pageIndex,
+                                            state = RenderedPageState.FAILED,
+                                            errorReason = err::class.simpleName,
+                                        )
+                                    }
+                                } finally {
+                                    tmpInput.delete()
+                                }
+                                translation.updateProgress(
+                                    stage = TranslationStage.FINALIZING,
+                                    completedPages = completedCount.incrementAndGet().coerceAtMost(total),
+                                    totalPages = total,
+                                )
+                            }
                         }
-                    } else {
-                        manifestPages[fileName] = RenderedPageEntry(
-                            pageKey = fileName,
-                            pageIndex = pageIndex,
-                            state = RenderedPageState.FAILED,
-                            errorReason = "Falha ao decodificar página para rasterização",
-                        )
-                    }
-                } catch (cancelled: CancellationException) {
-                    manifestPages[fileName] = RenderedPageEntry(
-                        pageKey = fileName,
-                        pageIndex = pageIndex,
-                        state = RenderedPageState.CANCELLED,
-                    )
-                    renderedStore.writeManifest(
-                        chapterDir,
-                        TranslatedChapterManifest(
-                            sourceLanguage = translation.fromLang.code,
-                            targetLanguage = translation.toLang.code,
-                            translatorEngine = TextTranslators.fromPref(translationPreferences.translationEngine()).name,
-                            ocrEngine = selectedOcrType.name,
-                            fontId = font.preferenceValue,
-                            pages = manifestPages.toMap(),
-                        ),
-                    )
-                    throw cancelled
-                } catch (err: Throwable) {
-                    logcat(LogPriority.WARN, err) {
-                        "Pre-rendering failed on page=$fileName (${err::class.simpleName}); overlay fallback retained"
-                    }
-                    manifestPages[fileName] = RenderedPageEntry(
-                        pageKey = fileName,
-                        pageIndex = pageIndex,
-                        state = RenderedPageState.FAILED,
-                        errorReason = err::class.simpleName,
-                    )
-                } finally {
-                    tmpInput.delete()
+                    }.awaitAll()
                 }
-                translation.updateProgress(
-                    stage = TranslationStage.FINALIZING,
-                    completedPages = (pageIndex + 1).coerceAtMost(total),
-                    totalPages = total,
+            } catch (cancelled: CancellationException) {
+                renderedStore.writeManifest(
+                    chapterDir,
+                    TranslatedChapterManifest(
+                        sourceLanguage = translation.fromLang.code,
+                        targetLanguage = translation.toLang.code,
+                        translatorEngine = TextTranslators.fromPref(translationPreferences.translationEngine()).name,
+                        ocrEngine = selectedOcrType.name,
+                        fontId = font.preferenceValue,
+                        pages = manifestPages.toMap(),
+                    ),
                 )
+                throw cancelled
             }
             renderedStore.writeManifest(
                 chapterDir,

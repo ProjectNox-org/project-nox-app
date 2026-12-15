@@ -57,6 +57,20 @@ internal object MlKitLineClusterer {
                 symbolWidth = medianSymbolWidth,
                 symbolHeight = medianSymbolHeight,
                 angle = cluster.first().angle,
+                fragments = cluster.map { line ->
+                    val widths = line.symbolWidths.filter { it > 0f }.sorted()
+                    val heights = line.symbolHeights.filter { it > 0f }.sorted()
+                    OcrTextFragment(
+                        text = line.text.trim(),
+                        x = line.x,
+                        y = line.y + offsetY,
+                        width = line.width.coerceAtLeast(1f),
+                        height = line.height.coerceAtLeast(1f),
+                        symbolWidth = widths.getOrNull(widths.size / 2) ?: medianSymbolWidth,
+                        symbolHeight = heights.getOrNull(heights.size / 2) ?: medianSymbolHeight,
+                        angle = line.angle,
+                    )
+                },
             )
         }
     }
@@ -96,6 +110,14 @@ internal object MlKitLineClusterer {
         val verticalGap = (next.y - clusterBottom).coerceAtLeast(0f)
         val symH = medianOrFallbackHeight(cluster, next)
         if (lastEndsSentence && verticalGap > symH * TERMINAL_PUNCTUATION_GAP_MULTIPLIER) {
+            return true
+        }
+
+        val lastEndsClause = lastLine.text.trimEnd().let { it.endsWith(',') || endsWithTerminalPunctuation(it) }
+        if (centerDiffX > maxW * 0.35f &&
+            overlapRatio < 0.55f &&
+            (verticalGap > symH * 0.75f || lastEndsClause)
+        ) {
             return true
         }
 

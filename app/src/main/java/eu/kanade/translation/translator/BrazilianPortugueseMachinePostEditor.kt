@@ -11,6 +11,20 @@ internal fun postEditMachineTranslation(
     val source = normalizeOcrText(sourceText)
     var edited = translatedText.trim()
 
+    // Profile card & medical/status table normalization for EN->PT comics
+    if (standaloneMaleSourceRegex.matches(source)) {
+        return preserveLeadingCase(edited.ifBlank { source }, "Masculino")
+    }
+    if (standaloneFemaleSourceRegex.matches(source)) {
+        return preserveLeadingCase(edited.ifBlank { source }, "Feminino")
+    }
+    if (injuryGradeSequenceSourceRegex.matches(source)) {
+        val grades = injuryGradePairRegex.findAll(source).map { it.groupValues[1].uppercase() }.toList()
+        if (grades.isNotEmpty()) {
+            return grades.joinToString(" ") { "Lesão $it" }
+        }
+    }
+
     // Generalized PT-BR localization & comic balloon polish
     edited = ptEuProgressiveRegex.replace(edited) { match ->
         val aux = match.groupValues[1]
@@ -109,6 +123,10 @@ private val ptEuVocabReplacements: List<Pair<Regex, (MatchResult) -> String>> = 
     Regex("""(?<!\p{L})fixe\s+demais(?!\p{L})""", RegexOption.IGNORE_CASE) to { "muito legal" },
 )
 
+private val standaloneMaleSourceRegex = Regex("""(?i)^\s*male\s*$""")
+private val standaloneFemaleSourceRegex = Regex("""(?i)^\s*female\s*$""")
+private val injuryGradePairRegex = Regex("""(?i)\binjury\s+(EX|SSS|SS|[SABCDEF])\b""")
+private val injuryGradeSequenceSourceRegex = Regex("""(?i)^\s*(?:injury\s+(?:EX|SSS|SS|[SABCDEF])\s*)+$""")
 private val standaloneISeeSourceRegex = Regex("""(?iu)^\s*(?:i\s+see|see\?*|なるほど)[.!…]*\s*$""")
 private val ptStandaloneEuVejoRegex = Regex("""(?iu)(?<!\p{L})eu\s+vejo(?!\p{L})""")
 

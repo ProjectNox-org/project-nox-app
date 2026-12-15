@@ -2,9 +2,12 @@ package eu.kanade.presentation.manga
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -12,10 +15,13 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -25,6 +31,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
@@ -33,6 +41,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -97,6 +106,7 @@ import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.presentation.core.util.shouldExpandFAB
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
@@ -223,6 +233,9 @@ fun MangaScreen(
         val preview = previewSnapshot
         val totalMb = String.format(java.util.Locale.US, "%.1f MB", preview.uploadableBytes / (1024.0 * 1024.0))
         val telegramPrefs = remember { uy.kohesive.injekt.Injekt.get<tachiyomi.domain.telegram.TelegramPreferences>() }
+        val knownTopicsJson by telegramPrefs.cloudKnownTopicsJson.collectAsState()
+        val cloudChatIsForum by telegramPrefs.cloudChatIsForum.collectAsState()
+        val cloudOrganizePref by telegramPrefs.cloudTopicOrganizeMode.collectAsState()
         val effectiveDest = remember(state.manga.id, state.manga.title, cloudDestVersion) {
             eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.resolveDestination(
                 telegramPrefs,
@@ -235,7 +248,19 @@ fun MangaScreen(
         }
         var saveDestinationForWork by remember(state.manga.id) { mutableStateOf(true) }
         var topicErr by remember(state.manga.id) { mutableStateOf<String?>(null) }
-        val knownTopics = remember(effectiveDest?.chatId, cloudDestVersion) {
+        var topicFilter by remember(state.manga.id) { mutableStateOf("") }
+        var discoveringTopics by remember(effectiveDest?.chatId) { mutableStateOf(false) }
+
+        androidx.compose.runtime.LaunchedEffect(effectiveDest?.chatId) {
+            val chatId = effectiveDest?.chatId?.toString()?.trim().orEmpty()
+            if (chatId.isNotBlank()) {
+                discoveringTopics = true
+                runCatching { cloudManager.discoverForumTopicsWithStatus(rawChatId = chatId) }
+                discoveringTopics = false
+            }
+        }
+
+        val knownTopics = remember(effectiveDest?.chatId, cloudDestVersion, knownTopicsJson) {
             effectiveDest?.chatId?.let {
                 eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.loadKnownTopicsForChat(telegramPrefs, it.toString())
             }.orEmpty()
@@ -245,14 +270,15 @@ fun MangaScreen(
                 eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.parseTopicInput(raw)?.topicId
             }
         }
-        val orgMode = remember(telegramPrefs) {
-            eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.fromPref(telegramPrefs.cloudTopicOrganizeMode.get())
+        val orgMode = remember(cloudOrganizePref) {
+            eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.fromPref(cloudOrganizePref)
         }
-        val forumNeedsTopic = remember(effectiveDest, parsedTopicInput, telegramPrefs, orgMode) {
+        val activeTopicId = parsedTopicInput ?: effectiveDest?.topicId
+        val forumNeedsTopic = remember(effectiveDest, activeTopicId, cloudChatIsForum, orgMode) {
             effectiveDest == null || (
-                telegramPrefs.cloudChatIsForum.get() &&
+                cloudChatIsForum &&
                     orgMode == eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL &&
-                    (parsedTopicInput ?: effectiveDest.topicId) == null
+                    activeTopicId == null
                 )
         }
         androidx.compose.material3.AlertDialog(
@@ -263,7 +289,12 @@ fun MangaScreen(
             },
             title = { androidx.compose.material3.Text(stringResource(MR.strings.telegram_cloud_send_confirm_title)) },
             text = {
-                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                ) {
                     androidx.compose.material3.Text(
                         stringResource(
                             MR.strings.telegram_cloud_send_confirm_summary,
@@ -272,18 +303,20 @@ fun MangaScreen(
                             totalMb,
                         ),
                     )
+                    val selectedTopicTitle = activeTopicId?.let { tid ->
+                        knownTopics.firstOrNull { it.topicId == tid }?.title
+                            ?: effectiveDest?.topicTitle
+                            ?: if (tid == 1L) "General" else null
+                    }
                     val destLabel = when {
                         effectiveDest == null -> stringResource(MR.strings.tg_cloud_dest_not_configured)
-                        effectiveDest.topicId != null -> stringResource(
+                        activeTopicId != null -> stringResource(
                             MR.strings.tg_cloud_effective_dest_topic,
                             effectiveDest.chatId,
-                            effectiveDest.topicId,
-                        ) + (effectiveDest.topicTitle?.let { " ($it)" } ?: "")
-                        telegramPrefs.cloudChatIsForum.get() -> {
-                            val mode = eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.fromPref(
-                                telegramPrefs.cloudTopicOrganizeMode.get(),
-                            )
-                            when (mode) {
+                            activeTopicId,
+                        ) + (selectedTopicTitle?.let { " ($it)" } ?: "")
+                        cloudChatIsForum -> {
+                            when (orgMode) {
                                 eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_WORK ->
                                     stringResource(
                                         MR.strings.tg_cloud_effective_dest_auto_work,
@@ -296,10 +329,7 @@ fun MangaScreen(
                                         effectiveDest.chatId,
                                     )
                                 eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL ->
-                                    stringResource(
-                                        MR.strings.tg_cloud_effective_dest_general,
-                                        effectiveDest.chatId,
-                                    )
+                                    stringResource(MR.strings.tg_cloud_forum_need_topic_error)
                             }
                         }
                         else -> stringResource(MR.strings.tg_cloud_effective_dest_chat, effectiveDest.chatId)
@@ -307,59 +337,166 @@ fun MangaScreen(
                     androidx.compose.material3.Text(
                         text = destLabel,
                         style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        color = if (forumNeedsTopic) {
+                            androidx.compose.material3.MaterialTheme.colorScheme.error
+                        } else {
+                            androidx.compose.material3.MaterialTheme.colorScheme.primary
+                        },
                     )
-                    androidx.compose.material3.TextButton(
-                        onClick = { showWorkTopicInput = !showWorkTopicInput },
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        androidx.compose.material3.Text(
-                            stringResource(
-                                if (showWorkTopicInput) {
-                                    MR.strings.tg_cloud_hide_work_topic
-                                } else {
-                                    MR.strings.tg_cloud_change_work_topic
+                        androidx.compose.material3.TextButton(
+                            onClick = { showWorkTopicInput = !showWorkTopicInput },
+                        ) {
+                            androidx.compose.material3.Text(
+                                stringResource(
+                                    if (showWorkTopicInput) {
+                                        MR.strings.tg_cloud_hide_work_topic
+                                    } else {
+                                        MR.strings.tg_cloud_change_work_topic
+                                    },
+                                ),
+                            )
+                        }
+                        if (effectiveDest != null) {
+                            androidx.compose.material3.OutlinedButton(
+                                enabled = !discoveringTopics,
+                                onClick = {
+                                    scope.launch {
+                                        discoveringTopics = true
+                                        runCatching {
+                                            cloudManager.discoverForumTopicsWithStatus(rawChatId = effectiveDest.chatId.toString())
+                                        }
+                                        discoveringTopics = false
+                                    }
                                 },
-                            ),
-                        )
+                            ) {
+                                if (discoveringTopics) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(MR.strings.tg_cloud_discover_topics),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
+                                androidx.compose.material3.Text(
+                                    stringResource(
+                                        if (discoveringTopics) {
+                                            MR.strings.tg_cloud_discovering_topics
+                                        } else {
+                                            MR.strings.tg_cloud_discover_topics
+                                        },
+                                    ),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                     if (knownTopics.isNotEmpty()) {
-                        androidx.compose.foundation.lazy.LazyRow(
-                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                        if (knownTopics.size > 6) {
+                            androidx.compose.material3.OutlinedTextField(
+                                value = topicFilter,
+                                onValueChange = { topicFilter = it },
+                                label = { Text(stringResource(MR.strings.action_search)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        val filteredTopics = remember(knownTopics, topicFilter) {
+                            val q = topicFilter.trim()
+                            if (q.isEmpty()) {
+                                knownTopics
+                            } else {
+                                knownTopics.filter {
+                                    it.title.contains(q, ignoreCase = true) ||
+                                        it.topicId.toString().contains(q)
+                                }
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
                         ) {
-                            items(knownTopics.size) { i ->
-                                val t = knownTopics[i]
-                                val selectedTopic = (parsedTopicInput ?: effectiveDest?.topicId) == t.topicId
+                            filteredTopics.forEach { t ->
+                                val selectedTopic = activeTopicId == t.topicId
+                                val displayLabel = if (t.topicId == 1L) {
+                                    val baseTitle = t.title.ifBlank { "General" }
+                                    "#1 • $baseTitle"
+                                } else {
+                                    "#${t.topicId} • ${t.title.ifBlank { "#${t.topicId}" }}"
+                                }
                                 androidx.compose.material3.FilterChip(
                                     selected = selectedTopic,
+                                    enabled = !t.isClosed,
                                     onClick = {
                                         topicErr = null
                                         topicField = t.topicId.toString()
                                     },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    leadingIcon = if (t.isClosed) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     label = {
                                         androidx.compose.material3.Text(
-                                            text = t.title.ifBlank { "#${t.topicId}" },
-                                            maxLines = 1,
+                                            text = displayLabel,
+                                            maxLines = 2,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         )
                                     },
                                 )
                             }
                         }
                     }
-                    androidx.compose.foundation.layout.Row(
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
                     ) {
                         androidx.compose.material3.FilterChip(
                             selected = saveDestinationForWork,
                             onClick = { saveDestinationForWork = true },
-                            label = { androidx.compose.material3.Text(stringResource(MR.strings.tg_cloud_save_dest_for_work)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                androidx.compose.material3.Text(
+                                    text = stringResource(MR.strings.tg_cloud_save_dest_for_work),
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            },
                         )
                         androidx.compose.material3.FilterChip(
                             selected = !saveDestinationForWork,
                             onClick = { saveDestinationForWork = false },
-                            label = { androidx.compose.material3.Text(stringResource(MR.strings.tg_cloud_one_time_send)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                androidx.compose.material3.Text(
+                                    text = stringResource(MR.strings.tg_cloud_one_time_send),
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            },
                         )
                     }
-                    if (forumNeedsTopic) {
+                    if (forumNeedsTopic && !discoveringTopics) {
                         androidx.compose.material3.Text(
                             text = if (effectiveDest == null) {
                                 stringResource(MR.strings.tg_cloud_need_config_error)
