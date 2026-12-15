@@ -72,7 +72,7 @@ class MlKitOcrEngine(
                 }
             }
 
-            val (inputImage, ownedBitmap) = loadSinglePageInput(image)
+            val (inputImage, ownedBitmap, upscale) = loadSinglePageInput(image, probedW)
             val ocrStart = System.nanoTime()
             val result = try {
                 recognizer.process(inputImage).await()
@@ -80,7 +80,14 @@ class MlKitOcrEngine(
                 ownedBitmap?.recycle()
             }
             val ocrTimeMs = elapsedMs(ocrStart)
-            val blocks = extractBlocks(result, offsetY = 0f)
+            val rawExtracted = extractBlocks(result, offsetY = 0f)
+            val blocks = if (upscale > 1.01f) {
+                rawExtracted.map { scaleBlock(it, 1f / upscale, 1f / upscale) }
+            } else {
+                rawExtracted
+            }
+            val origW = if (probedW > 0) probedW else (inputImage.width / upscale).toInt().coerceAtLeast(1)
+            val origH = if (probedH > 0) probedH else (inputImage.height / upscale).toInt().coerceAtLeast(1)
             val reportedInitializationMs = consumeInitializationTimeMs()
             val totalTimeMs = elapsedMs(pageStart)
             logcat(LogPriority.INFO) {
@@ -88,8 +95,8 @@ class MlKitOcrEngine(
                     "totalMs=$totalTimeMs blocks=${blocks.size}"
             }
             OcrPage(
-                width = inputImage.width,
-                height = inputImage.height,
+                width = origW,
+                height = origH,
                 blocks = blocks,
                 metrics = OcrPerformanceMetrics(
                     initializationTimeMs = reportedInitializationMs,
@@ -105,18 +112,28 @@ class MlKitOcrEngine(
         }
     }
 
-    private fun loadSinglePageInput(image: OcrImage): Pair<InputImage, Bitmap?> {
-        val scheme = image.uri.scheme?.lowercase()
-        if (scheme == "file" || scheme == "content") {
-            val fromPath = runCatching { InputImage.fromFilePath(appContext, image.uri) }.getOrNull()
-            if (fromPath != null) return fromPath to null
+    private fun loadSinglePageInput(image: OcrImage, probedW: Int): Triple<InputImage, Bitmap?, Float> {
+        val upscale = if (probedW in 120..759) (960f / probedW).coerceIn(1.25f, 2.0f) else 1f
+        if (upscale <= 1.01f) {
+            val scheme = image.uri.scheme?.lowercase()
+            if (scheme == "file" || scheme == "content") {
+                val fromPath = runCatching { InputImage.fromFilePath(appContext, image.uri) }.getOrNull()
+                if (fromPath != null) return Triple(fromPath, null, 1f)
+            }
         }
         val opts = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = image.openInputStream().use { BitmapFactory.decodeStream(it, null, opts) }
             ?: throw IllegalStateException("Unable to decode OCR image stream for ${image.uri}")
-        return InputImage.fromBitmap(bmp, 0) to bmp
+        if (upscale > 1.01f) {
+            val scaledW = (bmp.width * upscale).toInt().coerceAtLeast(bmp.width + 1)
+            val scaledH = (bmp.height * upscale).toInt().coerceAtLeast(bmp.height + 1)
+            val scaled = Bitmap.createScaledBitmap(bmp, scaledW, scaledH, true)
+            if (scaled !== bmp) bmp.recycle()
+            return Triple(InputImage.fromBitmap(scaled, 0), scaled, upscale)
+        }
+        return Triple(InputImage.fromBitmap(bmp, 0), bmp, 1f)
     }
 
     private suspend fun recognizeTiledWebtoon(
@@ -153,18 +170,30 @@ class MlKitOcrEngine(
                     val tileBitmap = runCatching {
                         decoder.decodeRegion(Rect(0, safeTop, safeRight, safeBottom), decodeOpts)
                     }.getOrNull() ?: continue
+                    val upscale = if (pageWidth in 120..759) (960f / pageWidth).coerceIn(1.25f, 2.0f) else 1f
+                    val ocrBitmap = if (upscale > 1.01f) {
+                        Bitmap.createScaledBitmap(
+                            tileBitmap,
+                            (tileBitmap.width * upscale).toInt().coerceAtLeast(tileBitmap.width + 1),
+                            (tileBitmap.height * upscale).toInt().coerceAtLeast(tileBitmap.height + 1),
+                            true,
+                        ).also { if (it !== tileBitmap) tileBitmap.recycle() }
+                    } else {
+                        tileBitmap
+                    }
                     val prevTile = tiles.getOrNull(index - 1)
                     val nextTile = tiles.getOrNull(index + 1)
                     val tileResult = try {
                         val sliceStart = System.nanoTime()
-                        val inputImage = InputImage.fromBitmap(tileBitmap, 0)
+                        val inputImage = InputImage.fromBitmap(ocrBitmap, 0)
                         val result = recognizer.process(inputImage).await()
                         ocrTimeMs += elapsedMs(sliceStart)
                         result
                     } finally {
-                        tileBitmap.recycle()
+                        ocrBitmap.recycle()
                     }
-                    extractBlocks(tileResult, offsetY = 0f).forEach { localBlock ->
+                    extractBlocks(tileResult, offsetY = 0f).forEach { rawLocal ->
+                        val localBlock = if (upscale > 1.01f) scaleBlock(rawLocal, 1f / upscale, 1f / upscale) else rawLocal
                         val corners = listOf(
                             OcrPoint(localBlock.x, localBlock.y),
                             OcrPoint(localBlock.x + localBlock.width, localBlock.y),
@@ -205,19 +234,30 @@ class MlKitOcrEngine(
                         val sliceHeight = sampledBottom - sampledTop
                         if (sliceHeight <= 0) continue
                         val tileBitmap = Bitmap.createBitmap(fullBitmap, 0, sampledTop, fullBitmap.width, sliceHeight)
+                        val upscale = if (pageWidth in 120..759) (960f / pageWidth).coerceIn(1.25f, 2.0f) else 1f
+                        val ocrBitmap = if (upscale > 1.01f) {
+                            Bitmap.createScaledBitmap(
+                                tileBitmap,
+                                (tileBitmap.width * upscale).toInt().coerceAtLeast(tileBitmap.width + 1),
+                                (tileBitmap.height * upscale).toInt().coerceAtLeast(tileBitmap.height + 1),
+                                true,
+                            ).also { if (it !== tileBitmap) tileBitmap.recycle() }
+                        } else {
+                            tileBitmap
+                        }
                         val prevTile = tiles.getOrNull(index - 1)
                         val nextTile = tiles.getOrNull(index + 1)
                         val tileResult = try {
                             val sliceStart = System.nanoTime()
-                            val inputImage = InputImage.fromBitmap(tileBitmap, 0)
+                            val inputImage = InputImage.fromBitmap(ocrBitmap, 0)
                             val result = recognizer.process(inputImage).await()
                             ocrTimeMs += elapsedMs(sliceStart)
                             result
                         } finally {
-                            if (tileBitmap !== fullBitmap) tileBitmap.recycle()
+                            if (ocrBitmap !== fullBitmap) ocrBitmap.recycle()
                         }
                         extractBlocks(tileResult, offsetY = 0f).forEach { sampledBlock ->
-                            val localBlock = scaleBlock(sampledBlock, scaleX, scaleY)
+                            val localBlock = scaleBlock(sampledBlock, scaleX / upscale, scaleY / upscale)
                             val actualTop = sampledTop * scaleY
                             val corners = listOf(
                                 OcrPoint(localBlock.x, localBlock.y),
@@ -369,7 +409,7 @@ class MlKitOcrEngine(
         const val MLKIT_MIN_TILE_WIDTH = 1024
         private val EXTENDED_LATIN_BEFORE_CAPS_REGEX = Regex("""(?<=[\u1E00-\u1EFF])(?=[A-Z]{2,})""")
         private val COMBINING_MARKS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
-        private val L_HYPHEN_PRONOUN_REGEX = Regex("""\b[lL]-(?=[A-Z]{2,}\b)""")
+        private val L_HYPHEN_PRONOUN_REGEX = Regex("""(?<=^|[\s"'(])[lL1|]-(?=\p{Lu}{2,}\b)""")
         private val HYPHEN_JOINED_SHORT_WORD_REGEX =
             Regex("""(?<=\b[A-Z]{2,8})-(?=(?:MY|TO|ME|UP|IN|ON|OF|AT|BY|SO|HE|WE|IS|IT|BE|AS|DO|OUT|OFF)\b)""")
     }

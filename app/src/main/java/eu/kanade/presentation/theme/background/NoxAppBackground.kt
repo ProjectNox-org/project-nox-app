@@ -53,7 +53,6 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import eu.kanade.tachiyomi.R
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -89,15 +88,14 @@ fun rememberBackgroundClockState(
         if (!animate) return@LaunchedEffect
         val baseTimeMs = timeMillisState.longValue
         val startNanos = withFrameNanos { it }
-        var lastDispatchedMs = baseTimeMs
-        val sleepMs = (intervalMs - 4L).coerceAtLeast(0L)
+        var lastDispatchedNanos = startNanos
+        val minIntervalNanos = intervalMs.coerceAtLeast(16L) * 1_000_000L
         while (true) {
-            if (sleepMs > 0L) delay(sleepMs)
             withFrameNanos { frameNanos ->
-                val elapsedMs = baseTimeMs + ((frameNanos - startNanos) / 1_000_000L)
-                if (elapsedMs - lastDispatchedMs >= intervalMs) {
-                    timeMillisState.longValue = elapsedMs
-                    lastDispatchedMs = elapsedMs
+                val deltaNanos = frameNanos - lastDispatchedNanos
+                if (deltaNanos >= minIntervalNanos) {
+                    timeMillisState.longValue = baseTimeMs + ((frameNanos - startNanos) / 1_000_000L)
+                    lastDispatchedNanos = frameNanos
                 }
             }
         }

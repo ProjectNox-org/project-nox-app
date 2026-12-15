@@ -653,4 +653,89 @@ class Rodada053LiveAndSplitE2EAndroidTest {
             translationPrefs.translationEngine().set(origEngine)
         }
     }
+
+    @Test
+    fun bloco1_real10PageCorpusVisualAuditAndLivePrefetchBenchmark(): Unit = runBlocking {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val extRoot = targetContext.getExternalFilesDir(null)!!
+        val corpusDir = File(extRoot, "audit_corpus")
+        val outDir = File(extRoot, "audit_out").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val translationPrefs = Injekt.get<TranslationPreferences>()
+        val origEngine = translationPrefs.translationEngine().get()
+        val origOcr = translationPrefs.ocrEngine().get()
+        val origSfx = translationPrefs.translateSoundEffects().get()
+        val origLive = translationPrefs.liveTranslateOnline().get()
+
+        try {
+            translationPrefs.ocrEngine().set(OcrEngineType.MEGA_OCR.ordinal)
+            translationPrefs.translationEngine().set(TextTranslators.MEGA.ordinal)
+            translationPrefs.translateSoundEffects().set(true)
+            translationPrefs.liveTranslateOnline().set(true)
+
+            val translationManager = Injekt.get<TranslationManager>()
+            val imageFiles = corpusDir.listFiles()
+                ?.filter { it.isFile && (it.extension.equals("png", true) || it.extension.equals("jpg", true) || it.extension.equals("webp", true)) }
+                ?.sortedBy { it.name }
+                .orEmpty()
+            assertTrue("Expected >= 8 real audit pages in ${corpusDir.absolutePath}, got ${imageFiles.size}", imageFiles.size >= 8)
+
+            val metricsArr = JSONArray()
+            for ((idx, imgFile) in imageFiles.take(10).withIndex()) {
+                val tmpCopy = File(targetContext.cacheDir, "audit_${idx}_${imgFile.name}")
+                imgFile.copyTo(tmpCopy, overwrite = true)
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                val res = translationManager.translateLivePage(
+                    imageFile = tmpCopy,
+                    fromLang = TextRecognizerLanguage.ENGLISH,
+                    toLang = TextTranslatorLanguage.PORTUGUESE,
+                    mangaTitle = "Audit Corpus $idx",
+                    chapterName = "Ch 1",
+                    pcServerEngine = null,
+                )
+                val liveElapsedMs = android.os.SystemClock.elapsedRealtime() - t0
+                tmpCopy.delete()
+
+                val page = res.page ?: PageTranslation()
+                val beforeOut = File(outDir, "${imgFile.nameWithoutExtension}_before.png")
+                imgFile.copyTo(beforeOut, overwrite = true)
+
+                val rendered = TranslatedPageRenderer.renderPage(
+                    context = targetContext,
+                    openSourceStream = { imgFile.inputStream() },
+                    page = page,
+                )
+                if (rendered != null) {
+                    val afterOut = File(outDir, "${imgFile.nameWithoutExtension}_after.png")
+                    afterOut.outputStream().use { out ->
+                        rendered.bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    rendered.bitmap.recycle()
+                }
+                metricsArr.put(
+                    JSONObject().apply {
+                        put("index", idx)
+                        put("file", imgFile.name)
+                        put("liveMs", liveElapsedMs)
+                        put("blocks", page.blocks.size)
+                        put("balloons", page.blocks.count { it.balloonDetected })
+                        put("allFit", rendered?.blockMetrics?.all { it.fitsInsideBubble } ?: true)
+                        put(
+                            "sampleTranslations",
+                            JSONArray(page.blocks.map { "${it.regionType}: ${it.translation.take(60)}" }),
+                        )
+                    },
+                )
+            }
+            File(outDir, "timings.json").writeText(metricsArr.toString(2))
+            assertTrue(File(outDir, "timings.json").exists())
+        } finally {
+            translationPrefs.translationEngine().set(origEngine)
+            translationPrefs.ocrEngine().set(origOcr)
+            translationPrefs.translateSoundEffects().set(origSfx)
+            translationPrefs.liveTranslateOnline().set(origLive)
+        }
+    }
 }

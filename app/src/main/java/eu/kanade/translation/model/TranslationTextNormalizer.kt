@@ -60,7 +60,12 @@ private fun normalizeLine(line: String): String {
     }
 
     return ocrLookalikeNormalized
-        .replace(Regex("""\b[lL]-(?=[A-Z]{2,}\b)"""), "I ")
+        .replace(Regex("""(?<=^|[\s"'(])[lL1|]-(?=\p{Lu}{2,}\b)"""), "I ")
+        .replace(Regex("""(?<=^|[\s"'(])[lL1|](?=\s+(?:AM|WAS|WILL|WOULD|SHOULD|COULD|CAN|CAN'T|DON'T|DIDN'T|HAVE|HAD|FEEL|THINK|PUT|KNOW|SEE|NEED|WANT)\b)"""), "I")
+        .replace(
+            Regex("""(?i)\b(it's|that's|what's|he's|she's|there's|here's|who's|let's)(a|an|the|to|in|on|at|of|my|so|no|not)\b"""),
+            "$1 $2",
+        )
         .replace(
             Regex("""\b([A-Z]{2,})-(IN|ON|AT|TO|OF|BY|UP|IT|IS|AS|OR|SO|NO|GO|DO|MY|ME|WE|HE|BE|AM|AN|US|OUT|OFF)\b"""),
             "$1 $2",

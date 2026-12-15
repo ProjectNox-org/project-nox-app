@@ -50,6 +50,7 @@ import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.manga.model.toDomainManga
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
@@ -317,12 +318,19 @@ class BrowseSourceViewModel(
 
     private fun formatFilterWarning(report: FilterApplyReport): String? {
         if (report.missingFilters.isEmpty() && report.clampedFilters.isEmpty()) return null
+        val app = uy.kohesive.injekt.Injekt.get<android.app.Application>()
         val parts = mutableListOf<String>()
         if (report.missingFilters.isNotEmpty()) {
-            parts += "Filtros removidos/alterados pela extensão: ${report.missingFilters.joinToString(", ")}"
+            parts += app.stringResource(
+                tachiyomi.i18n.MR.strings.saved_filter_removed_ext_note,
+                report.missingFilters.joinToString(", "),
+            )
         }
         if (report.clampedFilters.isNotEmpty()) {
-            parts += "Opções ajustadas: ${report.clampedFilters.joinToString(", ")}"
+            parts += app.stringResource(
+                tachiyomi.i18n.MR.strings.saved_filter_clamped_note,
+                report.clampedFilters.joinToString(", "),
+            )
         }
         return parts.joinToString(" · ")
     }

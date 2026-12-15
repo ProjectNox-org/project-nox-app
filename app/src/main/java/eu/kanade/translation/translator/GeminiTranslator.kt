@@ -187,7 +187,13 @@ class GeminiTranslator(
 
         if (result.statusCode !in 200..299) {
             val category = when (result.statusCode) {
-                401, 403 -> TranslationFailureCategory.INVALID_KEY
+                401 -> TranslationFailureCategory.INVALID_KEY
+                403 -> if (TranslationRefusalDetector.isRefusalThrowable(IllegalStateException(result.errorBody))) {
+                    TranslationFailureCategory.FORBIDDEN_OR_BLOCKED
+                } else {
+                    TranslationFailureCategory.INVALID_KEY
+                }
+                451 -> TranslationFailureCategory.FORBIDDEN_OR_BLOCKED
                 404 -> TranslationFailureCategory.MODEL_NOT_FOUND
                 429 -> TranslationFailureCategory.RATE_LIMIT
                 in 500..599 -> TranslationFailureCategory.SERVER

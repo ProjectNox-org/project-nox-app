@@ -1850,68 +1850,163 @@ class TelegramCloudManager(
                         return@withLock
                     }
 
-                    showNotification("Nuvem Telegram", "Enviando: ${manga.title} - ${chapter.name}$suffix...", progress = 0, max = 100, ongoing = true)
+                    val notifTitle = runCatching { context.ctxStringResource(MR.strings.tg_cloud_notif_title) }
+                        .getOrDefault("Telegram Cloud")
+                    showNotification(notifTitle, "${manga.title} - ${chapter.name}$suffix...", progress = 0, max = 100, ongoing = true)
                     val textCaption = buildUploadCaption(manga.title, chapter.name + suffix)
                     val expectedSha = computeFileSha256OrEmpty(fileToUpload)
                     val effectiveChapterName = if (isTranslated) "${chapter.name} [Traduzido]" else chapter.name
 
-                    // Dual transport: fast streaming HTTP Bot API (<= 49.5 MB) works immediately without waiting on TDLib cache.
-                    if (botToken.isNotBlank() && fileToUpload.length() in 1L..49_500_000L) {
-                        var lastNotifPct = -1
-                        val botRes = sendFileViaBotApiStreaming(
-                            chatId = targetChatId,
-                            topicId = targetTopicId,
-                            file = fileToUpload,
-                            cleanFilename = cleanFilename,
-                            caption = textCaption,
-                            botToken = botToken,
-                            onProgress = { written, total ->
-                                val pct = ((written * 100L) / total.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
-                                if (pct != lastNotifPct && (pct - lastNotifPct >= 2 || pct == 100)) {
-                                    lastNotifPct = pct
-                                    val wMb = String.format(java.util.Locale.US, "%.1f", written / 1_048_576.0)
-                                    val tMb = String.format(java.util.Locale.US, "%.1f", total / 1_048_576.0)
-                                    showNotification(
-                                        "Nuvem Telegram",
-                                        "${manga.title} - ${chapter.name}$suffix ($pct% • $wMb/$tMb MB)",
-                                        progress = pct,
-                                        max = 100,
-                                        ongoing = true,
-                                    )
-                                }
-                            },
+                    // Dual transport: streaming HTTP Bot API with automatic <=19.5 MB CBZ multipart split for guaranteed recoverability.
+                    val uploadParts = partitionCbzIfNeeded(fileToUpload, cleanFilename, botToken)
+                    if (botToken.isNotBlank() && uploadParts.all { it.length() in 1L..49_500_000L }) {
+                        val totalParts = uploadParts.size
+                        val totalChapterBytes = uploadParts.sumOf { it.length() }.coerceAtLeast(1L)
+                        val queueId = "chap_${manga.id}_${chapter.id}"
+                        upsertChapterQueueProgress(
+                            itemId = queueId,
+                            manga = manga,
+                            chapter = chapter,
+                            status = "UPLOADING",
+                            contentHash = expectedSha,
+                            sizeBytes = totalChapterBytes,
+                            progressPercent = 0,
+                            uploadedBytes = 0L,
+                            stageDetail = "0.0 / ${String.format(java.util.Locale.US, "%.1f", totalChapterBytes / 1_048_576.0)} MB (0%)",
                         )
-                        if (botRes.ok) {
-                            val docSize = fileToUpload.length()
-                            val confirmedRecoverable = botRes.remoteFileId.isNotBlank() &&
-                                docSize <= BOT_API_MAX_GETFILE_BYTES &&
-                                verifyRemoteRecoverabilityAndIntegrity(
+                        var priorBytes = 0L
+                        var lastNotifPct = -1
+                        var allPartsOk = true
+                        var allPartsConfirmed = true
+                        var lastBotRes = BotSendDocumentResult(ok = false, errorMessage = "Upload aborted")
+                        var firstMsgId = 0L
+                        var firstFileId = 0
+                        var firstRemoteId = ""
+                        try {
+                            for ((partIdx, partFile) in uploadParts.withIndex()) {
+                                val partFilename = if (totalParts == 1) {
+                                    cleanFilename
+                                } else {
+                                    val base = cleanFilename.substringBeforeLast('.')
+                                    val ext = cleanFilename.substringAfterLast('.', "cbz")
+                                    "${base}_part${partIdx + 1}of$totalParts.$ext"
+                                }
+                                val partChapterName = if (totalParts == 1) {
+                                    effectiveChapterName
+                                } else {
+                                    "$effectiveChapterName (Part ${partIdx + 1}/$totalParts)"
+                                }
+                                val partPrefix = if (totalParts > 1) "Part ${partIdx + 1}/$totalParts • " else ""
+                                val partCaption = if (totalParts == 1) textCaption else buildUploadCaption(manga.title, partChapterName)
+                                val botRes = sendFileViaBotApiStreaming(
                                     chatId = targetChatId,
-                                    messageId = botRes.messageId,
-                                    remoteFileId = botRes.remoteFileId,
-                                    expectedSize = docSize,
+                                    topicId = targetTopicId,
+                                    file = partFile,
+                                    cleanFilename = partFilename,
+                                    caption = partCaption,
+                                    botToken = botToken,
+                                    onProgress = { written, _ ->
+                                        val cumulative = (priorBytes + written).coerceAtMost(totalChapterBytes)
+                                        val pct = ((cumulative * 100L) / totalChapterBytes).toInt().coerceIn(0, 100)
+                                        if (pct != lastNotifPct && (pct - lastNotifPct >= 2 || pct == 100)) {
+                                            lastNotifPct = pct
+                                            val wMb = String.format(java.util.Locale.US, "%.1f", cumulative / 1_048_576.0)
+                                            val tMb = String.format(java.util.Locale.US, "%.1f", totalChapterBytes / 1_048_576.0)
+                                            val stageStr = "$partPrefix$wMb / $tMb MB ($pct%)"
+                                            upsertChapterQueueProgress(
+                                                itemId = queueId,
+                                                manga = manga,
+                                                chapter = chapter,
+                                                status = "UPLOADING",
+                                                contentHash = expectedSha,
+                                                sizeBytes = totalChapterBytes,
+                                                progressPercent = pct,
+                                                uploadedBytes = cumulative,
+                                                stageDetail = stageStr,
+                                            )
+                                            showNotification(
+                                                notifTitle,
+                                                "${manga.title} - ${chapter.name}$suffix ($partPrefix$pct% • $wMb/$tMb MB)",
+                                                progress = pct,
+                                                max = 100,
+                                                ongoing = true,
+                                            )
+                                        }
+                                    },
                                 )
-
-                            registerInIndex(
-                                mangaTitle = manga.title,
-                                description = manga.description ?: "",
-                                coverUrl = manga.thumbnailUrl ?: "",
-                                chapterName = effectiveChapterName,
-                                messageId = botRes.messageId,
-                                fileId = botRes.fileId,
-                                remoteFileId = botRes.remoteFileId,
-                            )
-                            recordLocalSyncedHash(
-                                LocalSyncedHashRecord(
-                                    dedupKey = buildLocalDedupKey(manga.title, effectiveChapterName),
-                                    sha256 = expectedSha,
-                                    sizeBytes = docSize,
-                                    seriesTitle = manga.title,
-                                    chapterName = effectiveChapterName,
+                                lastBotRes = botRes
+                                if (!botRes.ok) {
+                                    allPartsOk = false
+                                    allPartsConfirmed = false
+                                    break
+                                }
+                                val partSize = partFile.length()
+                                val partConfirmed = botRes.remoteFileId.isNotBlank() &&
+                                    partSize <= BOT_API_MAX_GETFILE_BYTES &&
+                                    verifyRemoteRecoverabilityAndIntegrity(
+                                        chatId = targetChatId,
+                                        messageId = botRes.messageId,
+                                        remoteFileId = botRes.remoteFileId,
+                                        expectedSize = partSize,
+                                    )
+                                if (!partConfirmed) allPartsConfirmed = false
+                                if (partIdx == 0) {
+                                    firstMsgId = botRes.messageId
+                                    firstFileId = botRes.fileId
+                                    firstRemoteId = botRes.remoteFileId
+                                }
+                                registerInIndex(
+                                    mangaTitle = manga.title,
+                                    description = manga.description ?: "",
+                                    coverUrl = manga.thumbnailUrl ?: "",
+                                    chapterName = partChapterName,
                                     messageId = botRes.messageId,
+                                    fileId = botRes.fileId,
                                     remoteFileId = botRes.remoteFileId,
-                                    recoverable = confirmedRecoverable,
-                                ),
+                                )
+                                val partSha = computeFileSha256OrEmpty(partFile).ifBlank { expectedSha }
+                                recordLocalSyncedHash(
+                                    LocalSyncedHashRecord(
+                                        dedupKey = buildLocalDedupKey(manga.title, partChapterName),
+                                        sha256 = partSha,
+                                        sizeBytes = partSize,
+                                        seriesTitle = manga.title,
+                                        chapterName = partChapterName,
+                                        messageId = botRes.messageId,
+                                        remoteFileId = botRes.remoteFileId,
+                                        recoverable = partConfirmed,
+                                    ),
+                                )
+                                priorBytes += partSize
+                            }
+                        } finally {
+                            if (uploadParts.size > 1) {
+                                uploadParts.forEach { part ->
+                                    if (part != fileToUpload && part.absolutePath.startsWith(context.cacheDir.absolutePath)) {
+                                        cleanupStagedFile(part)
+                                    }
+                                }
+                            }
+                        }
+                        if (allPartsOk) {
+                            val docSize = totalChapterBytes
+                            val confirmedRecoverable = allPartsConfirmed
+                            val botRes = BotSendDocumentResult(
+                                ok = true,
+                                messageId = firstMsgId,
+                                fileId = firstFileId,
+                                remoteFileId = firstRemoteId,
+                            )
+                            upsertChapterQueueProgress(
+                                itemId = queueId,
+                                manga = manga,
+                                chapter = chapter,
+                                status = "COMPLETED",
+                                contentHash = expectedSha,
+                                sizeBytes = docSize,
+                                progressPercent = 100,
+                                uploadedBytes = docSize,
+                                stageDetail = "100%",
                             )
 
                             val bothKey = manga.id to chapter.id
@@ -2016,12 +2111,35 @@ class TelegramCloudManager(
                             )
                             if (isTemp) cleanupStagedFile(fileToUpload)
                             dispatched = true
-                            showNotification("Nuvem Telegram", "Enviado: ${manga.title} - $effectiveChapterName", autoDismiss = true)
+                            showNotification(notifTitle, "${manga.title} - $effectiveChapterName", autoDismiss = true)
                             return@withLock
                         } else if (targetTopicId != null && (tdClient == null || !isAuthReady.value)) {
                             if (isTemp) cleanupStagedFile(fileToUpload)
-                            showNotification("Nuvem Telegram", "Falha estrita no tópico #$targetTopicId: ${botRes.errorMessage}", autoDismiss = true)
+                            upsertChapterQueueProgress(
+                                itemId = queueId,
+                                manga = manga,
+                                chapter = chapter,
+                                status = "FAILED",
+                                contentHash = expectedSha,
+                                sizeBytes = totalChapterBytes,
+                                progressPercent = 0,
+                                uploadedBytes = 0L,
+                                stageDetail = lastBotRes.errorMessage,
+                            )
+                            showNotification(notifTitle, "${lastBotRes.errorMessage} (#$targetTopicId)", autoDismiss = true)
                             return@withLock
+                        } else if (targetTopicId == null && (tdClient == null || !isAuthReady.value)) {
+                            upsertChapterQueueProgress(
+                                itemId = queueId,
+                                manga = manga,
+                                chapter = chapter,
+                                status = "FAILED",
+                                contentHash = expectedSha,
+                                sizeBytes = totalChapterBytes,
+                                progressPercent = 0,
+                                uploadedBytes = 0L,
+                                stageDetail = lastBotRes.errorMessage,
+                            )
                         }
                     }
 
@@ -4053,7 +4171,7 @@ class TelegramCloudManager(
         }
     }
 
-    private fun loadLocalSyncedHashes(): MutableList<LocalSyncedHashRecord> = runCatching {
+    internal fun loadLocalSyncedHashes(): MutableList<LocalSyncedHashRecord> = runCatching {
         val raw = preferences.localCloudSyncedHashesJson.get()
         if (raw.isBlank()) return mutableListOf()
         val arr = JSONArray(raw)
@@ -4736,29 +4854,22 @@ class TelegramCloudManager(
                         uFile.openInputStream().use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
                     }
                 }
-                val canUseTdlibLarge = tdClient != null && isAuthReady.value
-                val uploadParts = if (
-                    botToken.isNotBlank() &&
-                    !canUseTdlibLarge &&
-                    fileToUpload.length() > (BOT_API_MAX_GETFILE_BYTES - 512_000L) &&
-                    (fileToUpload.extension.equals("cbz", true) || fileToUpload.extension.equals("zip", true))
-                ) {
-                    prepareCbzPartsForBotApi(fileToUpload, BOT_API_MAX_GETFILE_BYTES - 512_000L)
-                } else {
-                    listOf(fileToUpload)
-                }
+                val uploadParts = partitionCbzIfNeeded(fileToUpload, cleanFilename, botToken)
+                val totalParts = uploadParts.size
+                val totalChapterBytes = uploadParts.sumOf { it.length() }.coerceAtLeast(1L)
+                var priorBytes = 0L
                 for ((partIdx, partFile) in uploadParts.withIndex()) {
-                    val partFilename = if (uploadParts.size == 1) {
+                    val partFilename = if (totalParts == 1) {
                         cleanFilename
                     } else {
                         val base = cleanFilename.substringBeforeLast('.')
                         val ext = cleanFilename.substringAfterLast('.', "cbz")
-                        "${base}_part${partIdx + 1}of${uploadParts.size}.$ext"
+                        "${base}_part${partIdx + 1}of$totalParts.$ext"
                     }
-                    val partChapterName = if (uploadParts.size == 1) {
+                    val partChapterName = if (totalParts == 1) {
                         effectiveChapterName
                     } else {
-                        "$effectiveChapterName (Part ${partIdx + 1}/${uploadParts.size})"
+                        "$effectiveChapterName (Part ${partIdx + 1}/$totalParts)"
                     }
                     val delivered = dispatchLocalQueueFile(
                         item = item,
@@ -4774,7 +4885,12 @@ class TelegramCloudManager(
                         topicTitle = destination.topicTitle.orEmpty(),
                         baseSha = baseSha,
                         botToken = botToken,
+                        partIndex = partIdx,
+                        totalParts = totalParts,
+                        priorBytes = priorBytes,
+                        totalChapterBytes = totalChapterBytes,
                     )
+                    priorBytes += partFile.length()
                     if (!delivered) {
                         uploadParts.drop(partIdx + 1).forEach { leftover ->
                             if (leftover != fileToUpload && leftover.absolutePath.startsWith(context.cacheDir.absolutePath)) {
@@ -4804,6 +4920,70 @@ class TelegramCloudManager(
         if (finalState != "VERIFYING" && finalState != "FAILED" && finalState != "CANCELLED") {
             updateLocalQueueItemStatus(item.id, "COMPLETED", recoverable = true, localPreserved = true)
         }
+    }
+
+    private fun partitionCbzIfNeeded(
+        sourceFile: File,
+        cleanFilename: String,
+        botToken: String,
+    ): List<File> {
+        val splitLimit = BOT_API_MAX_GETFILE_BYTES - 512_000L
+        val isZipArchive = cleanFilename.endsWith(".cbz", ignoreCase = true) ||
+            cleanFilename.endsWith(".zip", ignoreCase = true) ||
+            sourceFile.extension.equals("cbz", ignoreCase = true) ||
+            sourceFile.extension.equals("zip", ignoreCase = true)
+        return if (botToken.isNotBlank() && sourceFile.length() > splitLimit && isZipArchive) {
+            prepareCbzPartsForBotApi(sourceFile, splitLimit)
+        } else {
+            listOf(sourceFile)
+        }
+    }
+
+    private fun upsertChapterQueueProgress(
+        itemId: String,
+        manga: Manga,
+        chapter: Chapter,
+        status: String,
+        contentHash: String,
+        sizeBytes: Long,
+        progressPercent: Int,
+        uploadedBytes: Long,
+        stageDetail: String,
+    ) {
+        val current = _localUploadQueue.value
+        val existingIdx = current.indexOfFirst { it.id == itemId }
+        val updated = if (existingIdx >= 0) {
+            current.mapIndexed { idx, item ->
+                if (idx != existingIdx) item else item.copy(
+                    status = status,
+                    contentHash = contentHash.ifBlank { item.contentHash },
+                    sizeBytes = sizeBytes.coerceAtLeast(item.sizeBytes),
+                    progressPercent = progressPercent,
+                    uploadedBytes = uploadedBytes,
+                    stageDetail = stageDetail,
+                    errorReason = if (status == "FAILED") stageDetail else "",
+                )
+            }
+        } else {
+            current + LocalUploadQueueItem(
+                id = itemId,
+                mangaId = manga.id,
+                mangaTitle = manga.title,
+                mangaUrl = manga.url,
+                chapterId = chapter.id,
+                chapterName = chapter.name,
+                chapterUrl = chapter.url,
+                sourceId = manga.source,
+                chapterScanlator = chapter.scanlator,
+                contentHash = contentHash,
+                sizeBytes = sizeBytes,
+                status = status,
+                progressPercent = progressPercent,
+                uploadedBytes = uploadedBytes,
+                stageDetail = stageDetail,
+            )
+        }
+        _localUploadQueue.value = updated
     }
 
     internal fun prepareCbzPartsForBotApi(
@@ -4864,21 +5044,28 @@ class TelegramCloudManager(
         topicTitle: String,
         baseSha: String,
         botToken: String,
+        partIndex: Int = 0,
+        totalParts: Int = 1,
+        priorBytes: Long = 0L,
+        totalChapterBytes: Long = fileToUpload.length().coerceAtLeast(1L),
     ): Boolean {
         val isTemp = fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)
         if (fileToUpload.length() <= 0L) {
             if (isTemp) cleanupStagedFile(fileToUpload)
-            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Arquivo vazio")
+            updateLocalQueueItemStatus(item.id, "FAILED", errorReason = "Empty file")
             return false
         }
         val sha = computeFileSha256OrEmpty(fileToUpload).ifBlank { baseSha }
-        updateLocalQueueItemStatus(item.id, "UPLOADING", contentHash = sha, sizeBytes = fileToUpload.length())
+        updateLocalQueueItemStatus(item.id, "UPLOADING", contentHash = sha, sizeBytes = totalChapterBytes)
         val isNovelFile = fileToUpload.extension.equals("epub", true) || fileToUpload.extension.equals("txt", true)
         val textCaption = buildUploadCaption(item.mangaTitle, effectiveChapterName)
+        val notifTitle = runCatching { context.ctxStringResource(MR.strings.tg_cloud_notif_title) }
+            .getOrDefault("Telegram Cloud")
+        val partPrefix = if (totalParts > 1) "Part ${partIndex + 1}/$totalParts • " else ""
 
         if (botToken.isNotBlank() && fileToUpload.length() <= 49_500_000L) {
             var lastUiPct = -1
-            val totalLen = fileToUpload.length().coerceAtLeast(1L)
+            val safeTotal = totalChapterBytes.coerceAtLeast(1L)
             val botRes = sendFileViaBotApiStreaming(
                 chatId = targetChatId,
                 topicId = targetTopicId,
@@ -4886,16 +5073,17 @@ class TelegramCloudManager(
                 cleanFilename = cleanFilename,
                 caption = textCaption,
                 botToken = botToken,
-                onProgress = { written, total ->
-                    val pct = ((written * 100L) / total.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+                onProgress = { written, _ ->
+                    val cumulative = (priorBytes + written).coerceAtMost(safeTotal)
+                    val pct = ((cumulative * 100L) / safeTotal).toInt().coerceIn(0, 100)
                     if (pct != lastUiPct && (pct - lastUiPct >= 2 || pct == 100)) {
                         lastUiPct = pct
-                        val wMb = String.format(java.util.Locale.US, "%.1f", written / 1_048_576.0)
-                        val tMb = String.format(java.util.Locale.US, "%.1f", total / 1_048_576.0)
-                        updateLocalQueueItemProgress(item.id, pct, written, "$wMb / $tMb MB ($pct%)")
+                        val wMb = String.format(java.util.Locale.US, "%.1f", cumulative / 1_048_576.0)
+                        val tMb = String.format(java.util.Locale.US, "%.1f", safeTotal / 1_048_576.0)
+                        updateLocalQueueItemProgress(item.id, pct, cumulative, "$partPrefix$wMb / $tMb MB ($pct%)")
                         showNotification(
-                            "Nuvem Telegram",
-                            "${item.mangaTitle} — ${item.chapterName} ($pct% • $wMb/$tMb MB)",
+                            notifTitle,
+                            "${item.mangaTitle} — ${item.chapterName} ($partPrefix$pct% • $wMb/$tMb MB)",
                             progress = pct,
                             max = 100,
                             ongoing = true,

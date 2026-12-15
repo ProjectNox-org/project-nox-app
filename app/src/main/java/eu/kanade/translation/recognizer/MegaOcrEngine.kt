@@ -87,7 +87,9 @@ internal object MegaOcrConsensus {
         }
         if (language == TextRecognizerLanguage.ENGLISH) {
             if (fastLive) {
-                return calibrated.any { it < 0.76f } || blocks.any { it.symbolHeight < 12.5f }
+                return blocks.size in 2..6 ||
+                    calibrated.any { it < 0.85f } ||
+                    blocks.any { it.symbolHeight < 14f || it.text.trim().length <= 4 }
             }
             if (blocks.size <= 1) return true
             if (calibrated.any { it < 0.84f }) return true
@@ -720,13 +722,18 @@ class MegaOcrEngine(
                     (b.symbolHeight in 1f..15.5f && c < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP) ||
                     (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
             } || (workingPage.blocks.isEmpty() && workingPage.width >= 300 && workingPage.height >= 300))
-        if (needsContrastRescue || needsUncoveredDarkProbe) {
+        val needsEmptyLiveRescue = workingPage.blocks.isEmpty() &&
+            tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            workingPage.width >= 300 &&
+            workingPage.height >= 300
+        if (needsContrastRescue || needsUncoveredDarkProbe || needsEmptyLiveRescue) {
             workingPage = rescueDarkOrLowContrastCrops(
                 image = image,
                 page = workingPage,
                 primary = desiredEngine,
-                allowHeavyProbes = tier == MemoryTier.HIGH,
-                maxCrops = if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
+                allowHeavyProbes = tier == MemoryTier.HIGH && !fastLive,
+                maxCrops = if (fastLive) 2 else if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
                 probeUncoveredDark = needsUncoveredDarkProbe,
             )
         }
@@ -766,6 +773,7 @@ class MegaOcrEngine(
                         symbolHeight = if (pageW < 720) 13f else 20f,
                         angleDeg = 0f,
                         allowHeavyProbes = allowHeavyProbes,
+                        forceEmptyPageRescue = true,
                     )
                     try {
                         for (variant in variants) {

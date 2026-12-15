@@ -110,12 +110,21 @@ enum class TextTranslators(
                 !consentGranted -> null
             else -> rawFallback
         }
+        val refusalFallbackFactory: (() -> TextTranslator)? = if (!strictOffline && effectiveEngine.llmProvider != null) {
+            {
+                val safeFallbackEngine = if (isDeviceOnline()) GOOGLE else MLKIT
+                safeFallbackEngine.buildRaw(pref, fromLang, toLang, strictOffline, consentGranted = true)
+            }
+        } else {
+            null
+        }
         return ReliableTextTranslator(
             delegate = delegate,
             retryFactory = { effectiveEngine.buildRaw(pref, fromLang, toLang, strictOffline, consentGranted) },
             fallbackFactory = fallback?.let { engine ->
                 { engine.buildRaw(pref, fromLang, toLang, strictOffline, consentGranted) }
             },
+            refusalFallbackFactory = refusalFallbackFactory,
             deferGoogleRateLimitToAutoResume = (
                 (effectiveEngine == GOOGLE || effectiveEngine == MEGA) &&
                     origin != TranslationRequestOrigin.DOWNLOAD_COMPLETION

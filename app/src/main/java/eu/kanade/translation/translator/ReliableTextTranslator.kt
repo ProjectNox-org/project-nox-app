@@ -35,6 +35,7 @@ class ReliableTextTranslator(
     private val delegate: TextTranslator,
     private val retryFactory: () -> TextTranslator,
     private val fallbackFactory: (() -> TextTranslator)? = null,
+    private val refusalFallbackFactory: (() -> TextTranslator)? = null,
     private val deferGoogleRateLimitToAutoResume: Boolean = false,
 ) : TextTranslator {
 
@@ -52,7 +53,7 @@ class ReliableTextTranslator(
         val glossaryEntries = if (onlyMangaTitleBlocks || context.mangaTitle.isBlank()) {
             emptyList()
         } else {
-            TranslationMemory.entries(context)
+            runCatching { TranslationMemory.entries(context) }.getOrDefault(emptyList())
         }
         val providerPages = mutableMapOf<String, PageTranslation>()
         pages.forEach { (pageKey, page) ->
@@ -122,11 +123,16 @@ class ReliableTextTranslator(
         }
 
         var fallbackFinished = false
-        if (failed.isNotEmpty() && fallbackFactory != null) {
+        val effectiveFallbackFactory = if (isRefusal) {
+            fallbackFactory ?: refusalFallbackFactory
+        } else {
+            fallbackFactory
+        }
+        if (failed.isNotEmpty() && effectiveFallbackFactory != null) {
             val prevFailedCount = failed.size
             clearFailedBlocks(failed, context)
             val fallbackPages = pagesFor(failed, providerPages)
-            val fallbackFailure = translateWithFactory(fallbackFactory, fallbackPages, context.copy(onProgress = null))
+            val fallbackFailure = translateWithFactory(effectiveFallbackFactory, fallbackPages, context.copy(onProgress = null))
             normalizeTranslations(fallbackPages)
             failed = collectFailedBlocks(providerPages)
             if (failed.isEmpty()) return
@@ -145,7 +151,7 @@ class ReliableTextTranslator(
         }
         failed.forEach { (_, block) ->
             if (context.mangaTitle.isNotBlank()) {
-                TranslationCache.remove(context, fromLang, toLang, block.text)
+                runCatching { TranslationCache.remove(context, fromLang, toLang, block.text) }
             }
             if (block.translation.isBlank()) {
                 block.translation = ""
@@ -184,7 +190,7 @@ class ReliableTextTranslator(
     ) {
         failed.forEach { (_, block) ->
             if (context.mangaTitle.isNotBlank()) {
-                TranslationCache.remove(context, fromLang, toLang, block.text)
+                runCatching { TranslationCache.remove(context, fromLang, toLang, block.text) }
             }
             block.translation = ""
         }

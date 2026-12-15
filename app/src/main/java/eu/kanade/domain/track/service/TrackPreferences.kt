@@ -60,4 +60,20 @@ class TrackPreferences(
         Preference.appStateKey("tracker_chapter_sync_watermarks"),
         "{}",
     )
+
+    val ranobeDbMarkChaptersAsRead: Preference<Boolean> = preferenceStore.getBoolean("ranobedb_mark_chapters_read", true)
+
+    val ranobeDbSyncReadingList: Preference<Boolean> = preferenceStore.getBoolean("ranobedb_sync_reading_list", true)
+
+    val novelListMarkChaptersAsRead: Preference<Boolean> = preferenceStore.getBoolean("novellist_mark_chapters_read", true)
+
+    val novelListSyncReadingList: Preference<Boolean> = preferenceStore.getBoolean("novellist_sync_reading_list", true)
+
+    val novelUpdatesMarkChaptersAsRead: Preference<Boolean> = preferenceStore.getBoolean("novelupdates_mark_chapters_read", true)
+
+    val novelUpdatesSyncReadingList: Preference<Boolean> = preferenceStore.getBoolean("novelupdates_sync_reading_list", true)
+
+    val novelUpdatesUseCustomListMapping: Preference<Boolean> = preferenceStore.getBoolean("novelupdates_use_custom_list_mapping", false)
+
+    val novelUpdatesCustomListMapping: Preference<String> = preferenceStore.getString("novelupdates_custom_list_mapping", "{}")
 }

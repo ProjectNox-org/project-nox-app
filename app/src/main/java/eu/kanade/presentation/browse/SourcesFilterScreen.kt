@@ -62,7 +62,10 @@ private fun SourcesFilterContent(
         contentPadding = contentPadding,
     ) {
         state.items.forEach { (language, sources) ->
-            val enabled = language in state.enabledLanguages
+            val canonical = LocaleHelper.canonicalizeLanguageCode(language)
+            val enabled = state.enabledLanguages.any {
+                LocaleHelper.canonicalizeLanguageCode(it).equals(canonical, ignoreCase = true)
+            }
             item(
                 key = language,
                 contentType = "source-filter-header",

@@ -83,14 +83,14 @@ private fun ExtensionFilterContent(
                         .width(48.dp)
                         .height(32.dp),
                 )
+                val primaryName = LocaleHelper.getSourceDisplayName(language, context)
+                val endonym = LocaleHelper.getLocalizedDisplayName(language)
+                    .takeIf { language !in listOf("all", "other") && it.isNotBlank() && !it.equals(primaryName, ignoreCase = true) }
+                val canonicalLang = LocaleHelper.canonicalizeLanguageCode(language)
                 SwitchPreferenceWidget(
                     modifier = Modifier.animateItem(),
-                    title = LocaleHelper.getSourceDisplayName(language, context) +
-                        (
-                            " (${LocaleHelper.getDisplayName(language)})"
-                                .takeIf { language !in listOf("all", "other") } ?: ""
-                            ),
-                    checked = language in state.enabledLanguages,
+                    title = if (endonym != null) "$primaryName ($endonym)" else primaryName,
+                    checked = state.enabledLanguages.any { LocaleHelper.canonicalizeLanguageCode(it).equals(canonicalLang, ignoreCase = true) },
                     onCheckedChanged = { onClickLang(language) },
                 )
             }

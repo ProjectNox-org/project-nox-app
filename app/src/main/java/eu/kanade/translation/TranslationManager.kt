@@ -1196,12 +1196,27 @@ class TranslationManager(
 
     fun deleteTranslation(chapter: Chapter, manga: Manga, source: Source) {
         launchIO {
-            removeFromTranslationQueue(chapter)
-            val mangaDir = provider.findMangaDir(manga.title, source)
-            val file = provider.findTranslationFile(chapter.name, chapter.scanlator, manga.title, source)
-            file?.delete()
-            renderedStore.deleteRenderedChapter(mangaDir, chapter.name, chapter.scanlator)
+            deleteChapterFilesLocked(chapter, manga, source)
         }
+    }
+
+    suspend fun deleteTranslationsBatch(chapters: List<Chapter>, manga: Manga, source: Source) {
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            for (chapter in chapters) {
+                deleteChapterFilesLocked(chapter, manga, source)
+            }
+        }
+    }
+
+    private fun deleteChapterFilesLocked(chapter: Chapter, manga: Manga, source: Source) {
+        if (queueState.value.any { it.chapter.id == chapter.id }) {
+            removeFromTranslationQueue(chapter)
+        }
+        val mangaDir = provider.findMangaDir(manga.title, source)
+        val file = provider.findTranslationFile(chapter.name, chapter.scanlator, manga.title, source)
+        file?.delete()
+        renderedStore.deleteRenderedChapter(mangaDir, chapter.name, chapter.scanlator)
+        eu.kanade.translation.live.LiveTranslationCache.clearChapter(context, chapter.id)
     }
 
     fun deleteManga(manga: Manga, source: Source, removeQueued: Boolean = true) {

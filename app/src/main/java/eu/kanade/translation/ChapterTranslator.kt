@@ -1347,8 +1347,10 @@ class ChapterTranslator(
                     }
 
                     pages.values.forEach { page ->
+                        runCatching { ensureAllBalloonTextErased(page.blocks, emptyList()) }
                         runCatching { coverOriginalText(page.blocks) }
                         runCatching { markStylizedCaptions(page.blocks) }
+                        runCatching { harmonizeDialogueCasing(page.blocks) }
                         runCatching { TranslationPageFontNormalizer.normalize(page.blocks) }
                         inpaintedBlocksTotal += runCatching { ServerPatchComposer.apply(page) }.getOrDefault(0)
                     }
@@ -2108,6 +2110,7 @@ class ChapterTranslator(
         balloons: List<OcrBalloon> = emptyList(),
         recordedBarriers: MutableSet<Pair<String, String>>? = null,
         fromLang: TextRecognizerLanguage = TextRecognizerLanguage.ENGLISH,
+        maxAnalysisPixels: Long = MAX_ANALYSIS_PIXELS,
     ): PageTranslation {
         fun wrapPanelBarrier(
             base: ((TranslationBlock, TranslationBlock) -> Boolean)?,
@@ -2144,7 +2147,7 @@ class ChapterTranslator(
 
         val rawRegions = blocks.map { block -> TranslationRegion(block.x, block.y, block.width, block.height) }
         if (balloons.isNotEmpty()) {
-            val bitmap = lazy { decodeAnalysisBitmap(tmpFile, width, height) }
+            val bitmap = lazy { decodeAnalysisBitmap(tmpFile, width, height, maxAnalysisPixels) }
             val analyzer = lazy { bitmap.value?.let { createSpeechBubbleAnalyzer(it, width, height, rawRegions) } }
             val barrier = lazy { bitmap.value?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, rawRegions) } }
             return try {
@@ -2162,7 +2165,7 @@ class ChapterTranslator(
                 if (bitmap.isInitialized()) bitmap.value?.recycle()
             }
         }
-        val analysisBitmap = decodeAnalysisBitmap(tmpFile, width, height)
+        val analysisBitmap = decodeAnalysisBitmap(tmpFile, width, height, maxAnalysisPixels)
         return try {
             val effectiveBlocks = if (analysisBitmap != null) {
                 val pinchSplit = eu.kanade.translation.recognizer.BalloonPinchFragmentSplitter.splitBlocks(
@@ -2519,7 +2522,10 @@ class ChapterTranslator(
                     block.regionType == TranslationBlock.REGION_TYPE_SFX
             }
         }
-        translation.blocks.removeAll { block -> TranslationRecoveryPolicy.isWatermarkOrCredit(block.text) }
+        translation.blocks.removeAll { block ->
+            TranslationRecoveryPolicy.isWatermarkOrCredit(block.text) ||
+                isLikelyFragmentedArtworkNoise(block)
+        }
         return translation
     }
 
@@ -2553,6 +2559,7 @@ class ChapterTranslator(
         ocrOverride: OcrPage? = null,
         reuse: Map<String, String> = emptyMap(),
     ): LivePageResult = withContext(Dispatchers.IO) {
+        val totalStartMs = android.os.SystemClock.elapsedRealtime()
         val uni = UniFile.fromFile(imageFile) ?: return@withContext LivePageResult(null)
         val image = OcrImage(uni.uri) { imageFile.inputStream() }
         val ocrType = OcrEngineType.fromPref(translationPreferences.ocrEngine())
@@ -2562,6 +2569,7 @@ class ChapterTranslator(
         } else {
             ocrType
         }
+        val ocrStartMs = android.os.SystemClock.elapsedRealtime()
         val result = ocrOverride ?: if (allowPcServer) {
             pcServerEngine.recognize(image)
         } else {
@@ -2569,6 +2577,7 @@ class ChapterTranslator(
                 engine.recognizeFast(image)
             }
         }
+        val ocrMs = android.os.SystemClock.elapsedRealtime() - ocrStartMs
         val refine = result.refineId?.takeIf { ocrOverride == null && allowPcServer }
         val units = HashMap<String, String>()
         fun done(page: PageTranslation?) = LivePageResult(page, refine, result.textCorrections, units)
@@ -2580,7 +2589,12 @@ class ChapterTranslator(
                 (it.text.any(Char::isLetterOrDigit) || it.text.any { ch -> ch in "?!…" }) &&
                 !TranslationRecoveryPolicy.isWatermarkOrCredit(it.text)
         }
-        if (blocks.isEmpty()) return@withContext done(null)
+        if (blocks.isEmpty()) {
+            logcat(LogPriority.INFO) {
+                "LivePageTiming totalMs=${android.os.SystemClock.elapsedRealtime() - totalStartMs} ocrMs=$ocrMs analyzeMs=0 translateMs=0 maskMs=0 ocrEngine=$effectiveLocalOcr blocks=0"
+            }
+            return@withContext done(null)
+        }
 
         val strict = effectiveLocalOcr == OcrEngineType.PADDLE_OCR ||
             effectiveLocalOcr == OcrEngineType.AUTO_SMART ||
@@ -2588,6 +2602,7 @@ class ChapterTranslator(
             effectiveLocalOcr == OcrEngineType.PC_SERVER
         val readingOrderMode = runCatching { translationPreferences.ocrReadingOrderMode().get() }.getOrDefault(0)
         val liveBarriers = HashSet<Pair<String, String>>()
+        val analyzeStartMs = android.os.SystemClock.elapsedRealtime()
         val page = withContext(Dispatchers.Default) {
             analyzeAndConvertPage(
                 tmpFile = uni,
@@ -2599,13 +2614,20 @@ class ChapterTranslator(
                 balloons = result.balloons,
                 recordedBarriers = liveBarriers,
                 fromLang = fromLang,
+                maxAnalysisPixels = LIVE_MAX_ANALYSIS_PIXELS,
             ).also {
                 applyServerLineStyles(it.blocks, blocks)
                 applyServerLineHints(it.blocks, blocks)
                 it.serverPatches = result.patches
             }
         }
-        if (page.blocks.isEmpty()) return@withContext done(null)
+        val analyzeMs = android.os.SystemClock.elapsedRealtime() - analyzeStartMs
+        if (page.blocks.isEmpty()) {
+            logcat(LogPriority.INFO) {
+                "LivePageTiming totalMs=${android.os.SystemClock.elapsedRealtime() - totalStartMs} ocrMs=$ocrMs analyzeMs=$analyzeMs translateMs=0 maskMs=0 ocrEngine=$effectiveLocalOcr blocks=0"
+            }
+            return@withContext done(null)
+        }
 
         val pageTop = ownTop.toFloat()
         val pageBottom = (ownTop + (ownHeight ?: result.height)).toFloat()
@@ -2656,6 +2678,7 @@ class ChapterTranslator(
             targets.forEach { b -> if (b.translation.isNotBlank()) units[LiveRefinement.key(b.text)] = b.translation }
         }
 
+        val translateStartMs = android.os.SystemClock.elapsedRealtime()
         if (automatic.blocks.isNotEmpty()) {
             ensureTextTranslator(fromLang, toLang, TranslationRequestOrigin.USER_ACTION)
             startGlossarySeeding(mangaTitle, fromLang, toLang)
@@ -2671,6 +2694,8 @@ class ChapterTranslator(
         }
 
         val absorbedBlocks = retranslateAbsorbedAndCrossBalloon(automatic.blocks, ::translateUnits)
+        val translateMs = android.os.SystemClock.elapsedRealtime() - translateStartMs
+        val maskStartMs = android.os.SystemClock.elapsedRealtime()
 
         val translatedBlocks = absorbedBlocks.filterNot {
             it.translation.isBlank() ||
@@ -2678,12 +2703,17 @@ class ChapterTranslator(
                 TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
                 TranslationRecoveryPolicy.isWatermarkOrCredit(it.translation)
         }
+        val untranslatedInBalloon = absorbedBlocks.filter {
+            it.translation.isBlank() && it.balloonDetected && !TranslationRecoveryPolicy.isWatermarkOrCredit(it.text)
+        }
         val combined = deduplicateSameBalloonBlocks(translatedBlocks) + manualCandidates
         page.blocks = combined.sortedWith(TranslationBlockGrouper.resolveOrderComparator(combined, readingOrderMode))
             .toMutableList()
+        ensureAllBalloonTextErased(page.blocks, untranslatedInBalloon)
         TranslationLayoutCollisionResolver.resolveInPlace(page.blocks, page.imgWidth, page.imgHeight)
         runCatching { coverOriginalText(page.blocks) }
         markStylizedCaptions(page.blocks)
+        runCatching { harmonizeDialogueCasing(page.blocks) }
         runCatching { TranslationPageFontNormalizer.normalize(page.blocks) }
         page.blocks.addAll(eraseOnly)
         runCatching { ServerPatchComposer.apply(page, ownTop, pageBottom.toInt()) }
@@ -2701,8 +2731,13 @@ class ChapterTranslator(
                 }
             }
         }
+        val maskMs = android.os.SystemClock.elapsedRealtime() - maskStartMs
         TranslationCache.flush()
         if (stitched) cropToOwnPage(page, ownTop, ownHeight ?: result.height)
+        val totalMs = android.os.SystemClock.elapsedRealtime() - totalStartMs
+        logcat(LogPriority.INFO) {
+            "LivePageTiming totalMs=$totalMs ocrMs=$ocrMs analyzeMs=$analyzeMs translateMs=$translateMs maskMs=$maskMs ocrEngine=$effectiveLocalOcr blocks=${page.blocks.size} balloons=${page.blocks.count { it.balloonDetected }}"
+        }
         done(page)
     }
 
@@ -2728,7 +2763,7 @@ class ChapterTranslator(
         val out = blocks.toMutableList()
         val absorbed = HashSet<Int>()
         for ((fragIndex, frag) in blocks.withIndex()) {
-            if (frag.translation.isNotBlank() || frag.eraseOnly || frag.text.count(Char::isLetter) < 2) continue
+            if (frag.translation.isNotBlank() || frag.eraseOnly || frag.text.count(Char::isLetterOrDigit) < 1) continue
             if (TranslationRecoveryPolicy.isWatermarkOrCredit(frag.text)) continue
             val hostIndex = out.indices
                 .filter { i ->
@@ -3318,12 +3353,17 @@ class ChapterTranslator(
         return TranslationRecoveryPolicy.isTranslatable(block)
     }
 
-    private fun decodeAnalysisBitmap(file: UniFile, width: Int, height: Int): Bitmap? = runCatching {
+    private fun decodeAnalysisBitmap(
+        file: UniFile,
+        width: Int,
+        height: Int,
+        maxAnalysisPixels: Long = MAX_ANALYSIS_PIXELS,
+    ): Bitmap? = runCatching {
         var sampleSize = 1
         while (true) {
             val sampledPixels = (width / sampleSize).toLong() * (height / sampleSize).toLong()
             val nextSampleSize = sampleSize * 2
-            if (sampledPixels <= MAX_ANALYSIS_PIXELS || width / nextSampleSize < MIN_ANALYSIS_WIDTH) break
+            if (sampledPixels <= maxAnalysisPixels || width / nextSampleSize < MIN_ANALYSIS_WIDTH) break
             sampleSize = nextSampleSize
         }
         val options = BitmapFactory.Options().apply {
@@ -3523,6 +3563,7 @@ class ChapterTranslator(
     internal companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MAX_ANALYSIS_PIXELS = 6_000_000L
+        const val LIVE_MAX_ANALYSIS_PIXELS = 1_200_000L
         const val MIN_ANALYSIS_WIDTH = 128
         const val WARM_OCR_MIN_AVAIL_BYTES = 600L * 1024L * 1024L
         const val PC_SERVER_PAGES_IN_FLIGHT = 3
@@ -3551,6 +3592,18 @@ class ChapterTranslator(
                     return true
                 }
             }
+            return false
+        }
+
+        internal fun isLikelyFragmentedArtworkNoise(block: TranslationBlock): Boolean {
+            if (block.balloonDetected) return false
+            val trimmed = block.text.trim()
+            if (trimmed.isEmpty() || trimmed.any { it in "?!…" }) return false
+            val alnum = trimmed.count(Char::isLetterOrDigit)
+            if (alnum > 7) return false
+            val words = trimmed.split(Regex("\\s+")).filter { it.any(Char::isLetterOrDigit) }
+            if (words.size >= 2 && words.all { it.length <= 3 }) return true
+            if (words.size == 1 && alnum <= 3 && words[0].any(Char::isLowerCase)) return true
             return false
         }
 
@@ -3597,6 +3650,14 @@ class ChapterTranslator(
                         isContainedSliceDup
                     val sharedInstance = (cand.balloonInstanceKeys.isNotEmpty() && cand.balloonInstanceKeys.any { it in ex.balloonInstanceKeys }) ||
                         (cand.balloonCompartmentId != null && cand.balloonCompartmentId == ex.balloonCompartmentId)
+                    val horizOverlap = (minOf(eSrcBox.x + eSrcBox.width, cSrcBox.x + cSrcBox.width) - maxOf(eSrcBox.x, cSrcBox.x)).coerceAtLeast(0f)
+                    val minSrcW = minOf(eSrcBox.width, cSrcBox.width).coerceAtLeast(1f)
+                    val vertGap = maxOf(cSrcBox.y - (eSrcBox.y + eSrcBox.height), eSrcBox.y - (cSrcBox.y + cSrcBox.height)).coerceAtLeast(0f)
+                    val lineStep = maxOf(ex.symHeight, cand.symHeight, 12f)
+                    val verticallyStackedSameBalloon = ex.balloonDetected &&
+                        cand.balloonDetected &&
+                        (horizOverlap / minSrcW >= 0.35f || layoutOverlap >= 0.15f) &&
+                        vertGap <= lineStep * 3.8f
                     val eSrc = norm(ex.text)
                     val eTr = norm(ex.translation)
                     val sameOrSubSrc = cSrc.isNotEmpty() && (eSrc == cSrc || (cSrc.length >= 4 && eSrc.contains(cSrc)))
@@ -3605,16 +3666,23 @@ class ChapterTranslator(
                         val cTokens = cTr.split(' ').filter { it.length >= 2 }.toSet()
                         val eTokens = eTr.split(' ').filter { it.length >= 2 }.toSet()
                         cTokens.isNotEmpty() && eTokens.isNotEmpty() &&
-                            (cTokens.intersect(eTokens).size.toFloat() / cTokens.size.toFloat()) >= 0.80f
+                            (cTokens.intersect(eTokens).size.toFloat() / cTokens.size.toFloat()) >= 0.75f
+                    }
+                    val highSourceTokenOverlap = run {
+                        val cTokens = cSrc.split(' ').filter { it.length >= 2 }.toSet()
+                        val eTokens = eSrc.split(' ').filter { it.length >= 2 }.toSet()
+                        cTokens.isNotEmpty() && eTokens.isNotEmpty() &&
+                            (cTokens.intersect(eTokens).size.toFloat() / cTokens.size.toFloat()) >= 0.75f
                     }
                     if (!sharedInstance &&
+                        !verticallyStackedSameBalloon &&
                         layoutOverlap < 0.50f &&
                         !isShorterContainedFrag &&
                         !(layoutOverlap >= 0.35f && (sameOrSubTr || highTranslationTokenOverlap))
                     ) {
                         return@indexOfFirst false
                     }
-                    sameOrSubSrc || sameOrSubTr || highTranslationTokenOverlap || isContainedSliceDup ||
+                    sameOrSubSrc || sameOrSubTr || highTranslationTokenOverlap || highSourceTokenOverlap || isContainedSliceDup ||
                         (lineSrcContained >= 0.85f && cAlnum > 0 && cAlnum < (eAlnum * 0.65f))
                 }
                 if (dupIdx >= 0) {
@@ -3630,6 +3698,60 @@ class ChapterTranslator(
                 }
             }
             return kept
+        }
+
+        internal fun harmonizeDialogueCasing(blocks: List<TranslationBlock>) {
+            val speech = blocks.filter {
+                it.balloonDetected &&
+                    !it.captionOnly &&
+                    !it.eraseOnly &&
+                    (it.regionType == TranslationBlock.REGION_TYPE_DIALOGUE || it.regionType == TranslationBlock.REGION_TYPE_SHOUT) &&
+                    it.translation.any(Char::isLetter)
+            }
+            if (speech.isEmpty()) return
+            val upperCount = speech.count { b ->
+                val trLetters = b.translation.filter(Char::isLetter)
+                val srcLetters = b.text.filter(Char::isLetter)
+                (trLetters.isNotEmpty() && trLetters.count(Char::isUpperCase) >= trLetters.length * 0.80) ||
+                    (srcLetters.isNotEmpty() && srcLetters.count(Char::isUpperCase) >= srcLetters.length * 0.78)
+            }
+            if (upperCount * 2 >= speech.size) {
+                for (b in speech) {
+                    val trLetters = b.translation.filter(Char::isLetter)
+                    if (trLetters.isNotEmpty() && trLetters.any(Char::isLowerCase)) {
+                        b.translation = b.translation.uppercase()
+                    }
+                }
+            }
+        }
+
+        internal fun ensureAllBalloonTextErased(
+            blocks: MutableList<TranslationBlock>,
+            droppedUntranslated: List<TranslationBlock>,
+        ) {
+            if (droppedUntranslated.isEmpty()) return
+            for (frag in droppedUntranslated) {
+                val fragRect = frag.sourceRegion()
+                val fragLayout = frag.layoutRegion ?: fragRect
+                val hostIdx = blocks.indexOfFirst { host ->
+                    if (!host.balloonDetected || host.eraseOnly) return@indexOfFirst false
+                    val hostLayout = host.layoutRegion ?: host.sourceRegion()
+                    val sameInst = (frag.balloonInstanceKeys.isNotEmpty() && frag.balloonInstanceKeys.any { it in host.balloonInstanceKeys }) ||
+                        (frag.balloonCompartmentId != null && frag.balloonCompartmentId == host.balloonCompartmentId)
+                    val ovW = (minOf(hostLayout.x + hostLayout.width, fragLayout.x + fragLayout.width) - maxOf(hostLayout.x, fragLayout.x)).coerceAtLeast(0f)
+                    val ovH = (minOf(hostLayout.y + hostLayout.height, fragLayout.y + fragLayout.height) - maxOf(hostLayout.y, fragLayout.y)).coerceAtLeast(0f)
+                    val ovRatio = (ovW * ovH) / (fragLayout.width * fragLayout.height).coerceAtLeast(1f)
+                    sameInst || ovRatio >= 0.25f
+                }
+                if (hostIdx >= 0) {
+                    val host = blocks[hostIdx]
+                    val merged = (host.sourceRegions.ifEmpty { listOf(host.sourceRegion()) } +
+                        frag.sourceRegions.ifEmpty { listOf(fragRect) }).distinct()
+                    blocks[hostIdx] = host.copy(sourceRegions = merged)
+                } else {
+                    blocks += frag.copy(eraseOnly = true, translation = "")
+                }
+            }
         }
 
         internal fun resolveEffectiveParallelPages(

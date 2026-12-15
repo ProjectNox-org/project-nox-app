@@ -207,9 +207,7 @@ class MangaScreen(
         }
 
         val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
-        val isAmoled by uiPreferences.themeDarkAmoled.collectAsState()
         val isDetailBackdropActive = backgroundStyle != AppBackgroundStyle.NONE &&
-            !isAmoled &&
             !(themeCoverBased && seedColor != null)
 
         TachiyomiTheme(seedColor = seedColor) {

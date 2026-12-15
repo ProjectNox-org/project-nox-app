@@ -15,6 +15,10 @@ import androidx.compose.ui.graphics.Color
  */
 internal object NoxObsidianPurpleColorScheme : BaseColorScheme() {
 
+    override val surfaceContainer = Color(0xFF0A0612)
+    override val surfaceContainerHigh = Color(0xFF120B20)
+    override val surfaceContainerHighest = Color(0xFF1B1130)
+
     override val darkScheme = darkColorScheme(
         primary = Color(0xFF9333EA),
         onPrimary = Color(0xFFFAF5FF),

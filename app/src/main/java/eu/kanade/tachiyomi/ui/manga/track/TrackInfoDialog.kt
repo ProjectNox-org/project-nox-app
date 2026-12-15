@@ -298,8 +298,15 @@ data class TrackInfoDialogHomeScreen(
         private fun List<Track>.mapToTrackItem(): List<TrackItem> {
             val loggedInTrackers = Injekt.get<TrackerManager>().loggedInTrackers()
             val source = Injekt.get<SourceManager>().getOrStub(sourceId)
+            val isNovel = mediaType == ContentType.NOVEL
             return loggedInTrackers
-                .filter { if (isAnime) it.supportsAnime else true }
+                .filter { tracker ->
+                    when {
+                        isAnime -> tracker.supportsAnime && !tracker.supportsNovelOnly
+                        isNovel -> true
+                        else -> !tracker.supportsNovelOnly
+                    }
+                }
                 // Map to TrackItem
                 .map { service -> TrackItem(find { it.trackerId == service.id }, service) }
                 // Show only if the service supports this manga's source

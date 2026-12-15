@@ -602,7 +602,7 @@ fun MangaScreen(
                             },
                         )
                         androidx.compose.material3.Text(
-                            text = "Sincronizar novos capítulos desta obra automaticamente",
+                            text = stringResource(MR.strings.tg_cloud_auto_sync_work),
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                         )
                     }

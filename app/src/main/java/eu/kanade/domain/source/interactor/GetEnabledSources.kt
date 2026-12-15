@@ -76,9 +76,15 @@ class GetEnabledSources(
         disabledSources: Set<String>,
         lastUsedSource: Long,
     ): List<Source> {
+        val enabledCanonical = enabledLanguages
+            .map { eu.kanade.tachiyomi.util.system.LocaleHelper.canonicalizeLanguageCode(it) }
+            .toSet()
         return sources
             .filter { !it.isNovel && !it.isAnime }
-            .filter { it.lang in enabledLanguages || it.isLocal() || it.id == 9876543210L }
+            .filter {
+                val canonLang = eu.kanade.tachiyomi.util.system.LocaleHelper.canonicalizeLanguageCode(it.lang)
+                canonLang in enabledCanonical || it.isLocal() || it.id == 9876543210L
+            }
             .filterNot { it.id.toString() in disabledSources }
             .distinctBy { it.id }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })

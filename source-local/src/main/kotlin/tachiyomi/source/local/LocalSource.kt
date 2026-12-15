@@ -202,7 +202,7 @@ class LocalSource(
                     baseEntry.extension.equals("pdf", true) -> {
                         val pageCount = PdfCoverHelper.getPageCount(context, baseEntry.uri)
                         if (pageCount != null && manga.description.isNullOrBlank()) {
-                            manga.description = "$pageCount págs. (PDF)"
+                            manga.description = "$pageCount pp. (PDF)"
                         }
                     }
                 }

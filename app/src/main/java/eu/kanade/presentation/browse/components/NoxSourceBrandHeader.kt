@@ -661,7 +661,12 @@ fun NoxSourceBrandHeader(
 
                                 val xpText = numberFmt.format(session.seasonXp.coerceAtLeast(session.xp))
                                 Text(
-                                    text = "Nível ${session.level} · $xpText XP (${session.progressPercent}%)",
+                                    text = stringResource(
+                                        MR.strings.nox_header_level_xp,
+                                        session.level,
+                                        xpText,
+                                        session.progressPercent,
+                                    ),
                                     color = subColor,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -742,11 +747,16 @@ fun NoxSourceBrandHeader(
                                     val cleanChapter = latestHistory.chapterDisplayNumber.trim()
                                     val chapterTxt = when {
                                         cleanChapter.startsWith("Capítulo", ignoreCase = true) ||
+                                            cleanChapter.startsWith("Chapter", ignoreCase = true) ||
                                             cleanChapter.equals("Prólogo", ignoreCase = true) ||
                                             cleanChapter.equals("Epílogo", ignoreCase = true) -> cleanChapter
-                                        else -> "Capítulo $cleanChapter"
+                                        else -> stringResource(MR.strings.nox_header_chapter_num, cleanChapter)
                                     }
-                                    val resumeTxt = "Continuar: ${latestHistory.workTitle} · $chapterTxt"
+                                    val resumeTxt = stringResource(
+                                        MR.strings.nox_header_continue,
+                                        latestHistory.workTitle,
+                                        chapterTxt,
+                                    )
                                     Text(
                                         text = resumeTxt,
                                         color = titleColor,
@@ -777,7 +787,7 @@ fun NoxSourceBrandHeader(
                     ) {
                         if (session != null) {
                             NoxCompactHeaderPill(
-                                text = "Perfil",
+                                text = stringResource(MR.strings.nox_header_profile),
                                 icon = Icons.Outlined.AccountCircle,
                                 iconTint = if (isDark) NoxPurpleSoft else NoxPurpleStrong,
                                 textColor = titleColor,
@@ -801,9 +811,9 @@ fun NoxSourceBrandHeader(
 
                         val isAdultEligible = session != null && !session.ageStatus.equals("MINOR", ignoreCase = true)
                         val adultLabel = when {
-                            !adultEnabled || adultMode == "normal" -> "+18: Oculto"
-                            adultMode == "adult" -> "+18: Só +18"
-                            else -> "+18: Tudo"
+                            !adultEnabled || adultMode == "normal" -> stringResource(MR.strings.nox_header_adult_hidden)
+                            adultMode == "adult" -> stringResource(MR.strings.nox_header_adult_only)
+                            else -> stringResource(MR.strings.nox_header_adult_all)
                         }
                         val adultBg = if (adultEnabled && adultMode != "normal") {
                             if (isDark) Color(0xFF5E1125).copy(alpha = 0.90f) else Color(0xFFFEE2E2)

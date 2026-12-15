@@ -397,6 +397,11 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.Tachiyomi" />
 
+        <activity
+            android:name="eu.kanade.tachiyomi.ui.webview.TrackerWebViewLoginActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tachiyomi" />
+
         <service
             android:name="eu.kanade.tachiyomi.ui.player.cast.CastProxyServerService"
             android:exported="false"

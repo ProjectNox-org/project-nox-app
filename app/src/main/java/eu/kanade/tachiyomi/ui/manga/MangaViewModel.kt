@@ -504,7 +504,13 @@ class MangaViewModel(
     private fun loadRecommendations(manga: Manga) {
         recommendationsJob?.cancel()
         recommendationsJob = viewModelScope.launchIO {
-            updateSuccessState { it.copy(isLoadingRecommendations = true) }
+            updateSuccessState { state ->
+                if (state.recommendations.isEmpty() && state.externalRecommendations.isEmpty()) {
+                    state.copy(isLoadingRecommendations = true)
+                } else {
+                    state
+                }
+            }
 
             val relatedIds = runCatching { mergeManager.computeRelatedIds(manga.id).toSet() }
                 .getOrDefault(emptySet())
@@ -512,10 +518,8 @@ class MangaViewModel(
                 .filterNot { it == manga.id }
                 .mapNotNull { runCatching { getManga.await(it) }.getOrNull() }
 
-            val genres = manga.genre.orEmpty()
-                .map { it.trim().lowercase() }
-                .filter { it.isNotEmpty() }
-                .toSet()
+            val genres = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                .filterThematicGenres(manga.genre)
             val author = manga.author.orEmpty().trim().lowercase()
             val targetBucket = mediaBucketOf(manga.source)
             val tasteWeights = if (libraryPreferences.tasteProfileEnabled.get()) {
@@ -532,8 +536,14 @@ class MangaViewModel(
                     .filter { mediaBucketOf(it.source) == targetBucket }
                     .mapNotNull { candidate ->
                         if (genres.isEmpty() && author.isEmpty()) return@mapNotNull null
-                        val sharedGenres = candidate.genre.orEmpty()
-                            .count { it.trim().lowercase() in genres }
+                        val candidateGenres = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                            .filterThematicGenres(candidate.genre)
+                        if (!eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                                .isToneCompatible(genres, candidateGenres, candidate.title)
+                        ) {
+                            return@mapNotNull null
+                        }
+                        val sharedGenres = candidateGenres.count { it in genres }
                         val sameAuthor = author.isNotEmpty() &&
                             candidate.author.orEmpty().trim().lowercase() == author
                         if (genres.size >= 2 && sharedGenres < 2 && !sameAuthor) return@mapNotNull null
@@ -554,8 +564,10 @@ class MangaViewModel(
                 .take(RECOMMENDATIONS_LIMIT)
 
             if (localRecommendations.isNotEmpty()) {
-                updateSuccessState {
-                    it.copy(recommendations = localRecommendations)
+                updateSuccessState { state ->
+                    val merged = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                        .mergeAdditiveById(state.recommendations, localRecommendations, RECOMMENDATIONS_LIMIT)
+                    state.copy(recommendations = merged)
                 }
             }
 
@@ -585,11 +597,21 @@ class MangaViewModel(
                             val externalItems = externalResults
                                 .flatMap { it.items }
                                 .filter { item ->
+                                    val candidateGenres = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                                        .filterThematicGenres(item.localManga?.genre)
+                                    val compatible = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                                        .isToneCompatible(genres, candidateGenres, item.title)
                                     val norm = tachiyomi.domain.manga.service.TitleNormalizer.normalizeForDuplicate(item.title)
-                                    norm.isNotEmpty() && seenTitles.add(norm)
+                                    compatible && norm.isNotEmpty() && seenTitles.add(norm)
                                 }
                                 .take(16)
-                            updateSuccessState { it.copy(externalRecommendations = externalItems) }
+                            if (externalItems.isNotEmpty()) {
+                                updateSuccessState { state ->
+                                    val merged = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                                        .mergeAdditiveExternal(state.externalRecommendations, externalItems, 16)
+                                    state.copy(externalRecommendations = merged)
+                                }
+                            }
                         }
                     }
                 }
@@ -598,8 +620,12 @@ class MangaViewModel(
                 val combinedLocal = (groupSuggestions + librarySuggestions + networkSuggestions)
                     .distinctBy { it.id }
                     .take(RECOMMENDATIONS_LIMIT)
-                updateSuccessState {
-                    it.copy(recommendations = combinedLocal)
+                if (combinedLocal.isNotEmpty()) {
+                    updateSuccessState { state ->
+                        val merged = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                            .mergeAdditiveById(state.recommendations, combinedLocal, RECOMMENDATIONS_LIMIT)
+                        state.copy(recommendations = merged)
+                    }
                 }
                 externalCollector.join()
             }
@@ -1416,7 +1442,11 @@ class MangaViewModel(
                             } else {
                                 sourceManager.getOrStub(targetManga.source)
                             }
-                            translationManager.deleteTranslation(item.chapter, targetManga, targetSource)
+                            translationManager.deleteTranslationsBatch(
+                                chapters = listOf(item.chapter),
+                                manga = targetManga,
+                                source = targetSource,
+                            )
                             updateSuccessState { currentState ->
                                 val modifiedIndex = currentState.chapters.indexOfFirst { it.id == item.chapter.id }
                                 if (modifiedIndex < 0) return@updateSuccessState currentState
@@ -1898,9 +1928,17 @@ class MangaViewModel(
                         getTracks.subscribe(targetId).catch { logcat(LogPriority.ERROR, it) },
                         trackerManager.loggedInTrackersFlow(),
                     ) { mangaTracks, loggedInTrackers ->
-                        // Show only if the service supports this manga's source
+                        // Show only if the service supports this manga's source and media type
+                        val isAnimeSrc = targetSource is eu.kanade.tachiyomi.animesource.AnimeSource
+                        val isNovelSrc = targetSource is eu.kanade.tachiyomi.novelsource.NovelSource ||
+                            targetSource is eu.kanade.tachiyomi.source.INovelSource
                         val supportedTrackers = loggedInTrackers.filter { tracker ->
-                            targetSource?.let { (tracker as? EnhancedTracker)?.accept(it) } ?: true
+                            val matchesMedia = when {
+                                isAnimeSrc -> tracker.supportsAnime && !tracker.supportsNovelOnly
+                                isNovelSrc -> true
+                                else -> !tracker.supportsNovelOnly
+                            }
+                            matchesMedia && (targetSource?.let { (tracker as? EnhancedTracker)?.accept(it) } ?: true)
                         }
                         val supportedTrackerIds = supportedTrackers.map { it.id }.toHashSet()
                         val supportedTrackerTracks = mangaTracks.filter { it.trackerId in supportedTrackerIds }

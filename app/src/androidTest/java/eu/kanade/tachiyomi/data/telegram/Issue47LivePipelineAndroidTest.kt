@@ -27,6 +27,7 @@ import eu.kanade.translation.recognizer.OcrEngineType
 import eu.kanade.translation.translator.TextTranslators
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -192,6 +193,7 @@ class Issue47LivePipelineAndroidTest {
         val origDeleteLocal = telegramPrefs.deleteLocalAfterUpload.get()
         val origWorkDests = telegramPrefs.cloudWorkDestinationsJson.get()
         val origSaveCbz = downloadPrefs.saveChaptersAsCBZ.get()
+        val origDlWifi = downloadPrefs.downloadOnlyOverWifi.get()
 
         val origAutoAfterDl = translationPrefs.autoTranslateAfterDownload().get()
         val origOnlyWifi = translationPrefs.autoTranslateOnlyWifi().get()
@@ -276,6 +278,7 @@ class Issue47LivePipelineAndroidTest {
 
             // Configure Translation + Telegram Cloud
             downloadPrefs.saveChaptersAsCBZ.set(true)
+            downloadPrefs.downloadOnlyOverWifi.set(false)
             translationPrefs.autoTranslateAfterDownload().set(true)
             translationPrefs.autoTranslateOnlyWifi().set(false)
             translationPrefs.autoTranslateOnlyCharging().set(false)
@@ -331,6 +334,7 @@ class Issue47LivePipelineAndroidTest {
                 val beforeIds = cloudManager.transferHistory.value.map { it.id }.toSet()
 
                 downloadManager.downloadChapters(manga!!, listOf(ch), autoStart = true)
+                downloadManager.startDownloads()
 
                 // Wait for real translation completion AND real Telegram upload(s)
                 val deadline = System.currentTimeMillis() + 90_000L
@@ -542,6 +546,7 @@ class Issue47LivePipelineAndroidTest {
             telegramPrefs.deleteLocalAfterUpload.set(origDeleteLocal)
             telegramPrefs.cloudWorkDestinationsJson.set(origWorkDests)
             downloadPrefs.saveChaptersAsCBZ.set(origSaveCbz)
+            downloadPrefs.downloadOnlyOverWifi.set(origDlWifi)
 
             translationPrefs.autoTranslateAfterDownload().set(origAutoAfterDl)
             translationPrefs.autoTranslateOnlyWifi().set(origOnlyWifi)
@@ -554,6 +559,192 @@ class Issue47LivePipelineAndroidTest {
             translationPrefs.translateToLanguage().set(origTo)
             translationPrefs.autoTranslateSourceLanguages().set(origSrcLangs)
             translationPrefs.autoTranslateSourceRule(SOURCE_ID_EN).set(origSrcRule)
+        }
+    }
+
+    @Test
+    fun heavyOver20MbTranslatedCbzUploadSplitsAndVerifiesTopic2() = runBlocking {
+        val botToken = InstrumentationRegistry.getArguments().getString("telegram_bot_token")?.trim().orEmpty()
+        Assume.assumeTrue("telegram_bot_token instrumentation arg required", botToken.isNotEmpty())
+
+        val targetContext: Context = InstrumentationRegistry.getInstrumentation().targetContext
+        val telegramPrefs = Injekt.get<TelegramPreferences>()
+        val cloudManager = Injekt.get<TelegramCloudManager>()
+        val sourceManager = Injekt.get<SourceManager>() as AndroidSourceManager
+        val mangaRepo = Injekt.get<MangaRepository>()
+        val chapterRepo = Injekt.get<ChapterRepository>()
+        val database = Injekt.get<Database>()
+
+        val origBotToken = telegramPrefs.botToken.get()
+        val origChatId = telegramPrefs.chatId.get()
+        val origForum = telegramPrefs.cloudChatIsForum.get()
+        val origOrganize = telegramPrefs.cloudTopicOrganizeMode.get()
+        val origDeleteLocal = telegramPrefs.deleteLocalAfterUpload.get()
+        val origWorkDests = telegramPrefs.cloudWorkDestinationsJson.get()
+
+        val runTag = System.currentTimeMillis() % 100_000L
+        val dummySource = LocalComicSource(
+            id = SOURCE_ID_EN,
+            lang = "en",
+            name = "Issue47 Heavy Source",
+            baseUrl = "http://127.0.0.1",
+            chapterPagesMap = emptyMap(),
+        )
+        var manga: Manga? = null
+        val heavyCbz = File(targetContext.cacheDir, "nox_heavy_translated_$runTag.cbz")
+        val progressSamples = mutableListOf<String>()
+
+        try {
+            sourceManager.registerTemporaryDebugSource(dummySource)
+            manga = mangaRepo.insertNetworkManga(
+                listOf(
+                    Manga.create().copy(
+                        source = SOURCE_ID_EN,
+                        url = "/issue47/heavy/$runTag",
+                        title = "NoxHeavy22MB_$runTag",
+                        favorite = false,
+                        initialized = true,
+                    ),
+                ),
+            ).first()
+            val ch = chapterRepo.addAll(
+                listOf(
+                    Chapter.create().copy(
+                        mangaId = manga.id,
+                        url = "/issue47/heavy/$runTag/ch1",
+                        name = "Cap Heavy PT $runTag",
+                        chapterNumber = 1.0,
+                        sourceOrder = 0,
+                    ),
+                ),
+            ).single()
+
+            // Build a real > 22 MB translated CBZ (~24-28 MB total) containing high-res textured PNG pages with PT-BR dialogue
+            java.util.zip.ZipOutputStream(heavyCbz.outputStream().buffered()).use { zip ->
+                for (pageNum in 1..6) {
+                    val w = 1500
+                    val h = 2100
+                    val pixels = IntArray(w * h)
+                    var seed = 1337 + pageNum * 97
+                    for (i in pixels.indices) {
+                        seed = seed * 1664525 + 1013904223
+                        val n = (seed ushr 24) and 0xFF
+                        pixels[i] = Color.rgb(n, (n + pageNum * 25) and 0xFF, 255 - (n shr 1))
+                    }
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                        setPixels(pixels, 0, w, 0, 0, w, h)
+                    }
+                    val c = Canvas(bmp)
+                    val rect = RectF(160f, 180f, 1340f, 520f)
+                    c.drawOval(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL })
+                    c.drawOval(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 7f })
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.BLACK
+                        textSize = 52f
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    c.drawText("PÁGINA TRADUZIDA #$pageNum — PT-BR", rect.centerX(), rect.centerY() - 16f, tp)
+                    c.drawText("TESTE >22 MB NO TÓPICO #2!", rect.centerX(), rect.centerY() + 50f, tp)
+                    val pngBytes = ByteArrayOutputStream().use {
+                        bmp.compress(Bitmap.CompressFormat.PNG, 95, it)
+                        bmp.recycle()
+                        it.toByteArray()
+                    }
+                    zip.putNextEntry(java.util.zip.ZipEntry(String.format(java.util.Locale.US, "%03d.png", pageNum)))
+                    zip.write(pngBytes)
+                    zip.closeEntry()
+                }
+            }
+            assertTrue("Expected >22 MB CBZ, got ${heavyCbz.length()}", heavyCbz.length() > 22L * 1024L * 1024L)
+
+            telegramPrefs.botToken.set(botToken)
+            telegramPrefs.chatId.set(TEST_CHAT_ID)
+            telegramPrefs.cloudChatIsForum.set(true)
+            telegramPrefs.cloudTopicOrganizeMode.set(TelegramTopicOrganizeMode.MANUAL.name)
+            telegramPrefs.deleteLocalAfterUpload.set(false)
+            TelegramCloudDestination.recordKnownTopic(telegramPrefs, TEST_CHAT_ID, TEST_TOPIC_ID, TEST_TOPIC_TITLE)
+            TelegramCloudDestination.upsertWorkDestination(
+                telegramPrefs,
+                TelegramWorkDestination(
+                    mangaId = manga.id,
+                    mangaTitle = manga.title,
+                    chatId = TEST_CHAT_ID,
+                    topicId = TEST_TOPIC_ID,
+                    topicTitle = TEST_TOPIC_TITLE,
+                ),
+            )
+
+            val expectedKeyPrefix = "chap_${manga.id}_${ch.id}"
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                cloudManager.localUploadQueue.collect { q ->
+                    q.firstOrNull { it.id == expectedKeyPrefix }?.let { item ->
+                        if (item.stageDetail.isNotBlank()) {
+                            progressSamples += "${item.status}:${item.progressPercent}:${item.stageDetail}"
+                        }
+                    }
+                }
+            }
+
+            cloudManager.uploadChapter(
+                manga = manga,
+                chapter = ch,
+                cbzFile = com.hippo.unifile.UniFile.fromFile(heavyCbz)!!,
+                allowDeleteLocal = false,
+                isTranslated = true,
+                manualOverride = true,
+                overrideTopicId = TEST_TOPIC_ID,
+            )
+            delay(400)
+            collectorJob.cancel()
+
+            val uploadedParts = cloudManager.getCloudIndex()
+                .firstOrNull { it.title == manga.title }
+                ?.chapters
+                .orEmpty()
+                .filter { it.name.startsWith(ch.name) }
+            assertTrue("Expected >= 2 split CBZ parts in index, got ${uploadedParts.size}", uploadedParts.size >= 2)
+            assertTrue("Expected live % progress updates, got $progressSamples", progressSamples.any { it.contains("Part 1/") })
+
+            val hashes = cloudManager.loadLocalSyncedHashes().filter { it.seriesTitle == manga.title }
+            val partsJson = JSONArray()
+            uploadedParts.forEach { entry ->
+                val hRec = hashes.firstOrNull { it.messageId == entry.messageId }
+                partsJson.put(
+                    JSONObject()
+                        .put("chapterName", entry.name)
+                        .put("messageId", entry.messageId)
+                        .put("remoteFileId", entry.remoteFileId)
+                        .put("sizeBytes", hRec?.sizeBytes ?: 0L)
+                        .put("sha256", hRec?.sha256.orEmpty())
+                        .put("recoverable", hRec?.recoverable == true),
+                )
+            }
+            val resultObj = JSONObject()
+                .put("runTag", runTag)
+                .put("sourceCbzBytes", heavyCbz.length())
+                .put("partCount", uploadedParts.size)
+                .put("progressSamplesCount", progressSamples.size)
+                .put("sampleProgress", JSONArray(progressSamples.distinct().take(12)))
+                .put("parts", partsJson)
+            File(targetContext.getExternalFilesDir(null)!!, "bloco2_heavy_upload_result.json")
+                .writeText(resultObj.toString(2))
+        } finally {
+            heavyCbz.delete()
+            runCatching {
+                manga?.let { m ->
+                    val chs = chapterRepo.getChapterByMangaId(m.id)
+                    if (chs.isNotEmpty()) chapterRepo.removeChaptersWithIds(chs.map { it.id })
+                    database.mangasQueries.deleteNonLibraryManga(listOf(SOURCE_ID_EN), keepReadManga = 0L)
+                }
+            }
+            sourceManager.unregisterTemporaryDebugSource(SOURCE_ID_EN)
+            telegramPrefs.botToken.set(origBotToken)
+            telegramPrefs.chatId.set(origChatId)
+            telegramPrefs.cloudChatIsForum.set(origForum)
+            telegramPrefs.cloudTopicOrganizeMode.set(origOrganize)
+            telegramPrefs.deleteLocalAfterUpload.set(origDeleteLocal)
+            telegramPrefs.cloudWorkDestinationsJson.set(origWorkDests)
         }
     }
 }

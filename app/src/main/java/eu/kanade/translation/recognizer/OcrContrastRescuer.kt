@@ -147,6 +147,7 @@ internal object OcrContrastRescuer {
         symbolHeight: Float,
         angleDeg: Float,
         allowHeavyProbes: Boolean,
+        forceEmptyPageRescue: Boolean = false,
     ): List<EnhancedVariant> {
         val w = crop.width
         val h = crop.height
@@ -165,8 +166,9 @@ internal object OcrContrastRescuer {
         activeSrc.getPixels(activePixels, 0, aw, 0, 0, aw, ah)
         val stats = computeLuminanceStats(activePixels)
 
-        // Variant 1: 2x sharpened upscale when glyphs are tiny (< 15.5px) or crop is small
-        val needsUpscale = (symbolHeight in 1f..15.5f || min(aw, ah) < 44) && max(aw, ah) <= 520
+        // Variant 1: 2x sharpened upscale when glyphs are tiny (< 15.5px), crop is small, or page came back empty
+        val maxUpscaleSide = if (forceEmptyPageRescue) 760 else 720
+        val needsUpscale = (forceEmptyPageRescue || symbolHeight in 1f..15.5f || min(aw, ah) < 44) && max(aw, ah) <= maxUpscaleSide
         if (needsUpscale) {
             val baseScaled = if (stats.needsRescue) {
                 enhancePixelsLocallyOrGlobal(activePixels, aw, ah, stats)?.let {
@@ -202,8 +204,8 @@ internal object OcrContrastRescuer {
             )
         }
 
-        // Variant 3 (high/mid tier heavy probe): polarity-invert bright text over saturated/gradient scenery
-        if (allowHeavyProbes && !stats.darkBubble && stats.meanLum < 156f && (stats.p95 - stats.p5) >= 64) {
+        // Variant 3 (high/mid tier heavy probe or empty-page rescue): polarity-invert bright text over dark/gradient scenery
+        if ((forceEmptyPageRescue && !stats.darkBubble) || (allowHeavyProbes && !stats.darkBubble && stats.meanLum < 156f && (stats.p95 - stats.p5) >= 64)) {
             val invertedPx = enhanceInvertedBrightInk(activePixels, stats)
             variants += EnhancedVariant(
                 "mega_bright_ink_invert",

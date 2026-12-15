@@ -8,6 +8,7 @@ import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Pins
 import tachiyomi.domain.source.model.Source
 import tachiyomi.domain.source.repository.SourceRepository
+import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -24,8 +25,9 @@ class GetEnabledNovelSources(
             repository.getSources(),
         ) { pinnedSourceIds, disabledSources, lastUsedSource, sources ->
             sources
-                .filter { it.isNovel }
+                .filter { it.isNovel || it.id == LocalSource.ID }
                 .filterNot { it.id.toString() in disabledSources }
+                .distinctBy { it.id }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
                 .flatMap {
                     val flag = if ("${it.id}" in pinnedSourceIds) Pins.pinned else Pins.unpinned

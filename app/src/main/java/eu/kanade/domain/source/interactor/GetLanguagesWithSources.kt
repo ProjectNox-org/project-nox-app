@@ -19,15 +19,16 @@ class GetLanguagesWithSources(
             preferences.disabledSources.changes(),
             repository.getOnlineSources(),
         ) { enabledLanguage, disabledSource, onlineSources ->
+            val enabledCanonical = enabledLanguage.map { LocaleHelper.canonicalizeLanguageCode(it) }.toSet()
             val sortedSources = onlineSources.sortedWith(
                 compareBy<Source> { it.id.toString() in disabledSource }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
             )
 
             sortedSources
-                .groupBy { it.lang }
+                .groupBy { LocaleHelper.canonicalizeLanguageCode(it.lang) }
                 .toSortedMap(
-                    compareBy<String> { it !in enabledLanguage }.then(LocaleHelper.comparator),
+                    compareBy<String> { it !in enabledCanonical }.then(LocaleHelper.comparator),
                 )
         }
     }

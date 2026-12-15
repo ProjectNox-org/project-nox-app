@@ -100,7 +100,8 @@ fun TranslationCleanupBlock(
     }
     when (cleanup) {
         is LegacyCleanup -> {
-            val color = block.backgroundColor?.let { Color(it) } ?: Color.White
+            val color = block.backgroundColor?.let { Color(it) }
+                ?: if (block.balloonDetected) Color.White else return
             if (color.alpha == 0f) return
 
             // When an unedited speech balloon is detected, clean its safe inner layout region
@@ -221,7 +222,8 @@ fun TranslationCleanupBlock(
             }
         }
         is DbnetMaskCleanup -> {
-            val maskColor = block.backgroundColor?.let { Color(it) } ?: Color.White
+            val maskColor = block.backgroundColor?.let { Color(it) }
+                ?: if (block.balloonDetected) Color.White else return
             if (maskColor.alpha == 0f) return
             val width = cleanup.mask.pageWidth
             val height = cleanup.mask.pageHeight
@@ -296,7 +298,8 @@ fun TranslationCleanupBlock(
             } else if (cached == null) {
                 Unit
             } else {
-                val fallbackColor = block.backgroundColor?.let { Color(it) } ?: Color.White
+                val fallbackColor = block.backgroundColor?.let { Color(it) }
+                    ?: if (block.balloonDetected) Color.White else Color.Transparent
                 if (fallbackColor.alpha > 0f) {
                     Box(
                         modifier = Modifier

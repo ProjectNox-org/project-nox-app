@@ -26,6 +26,9 @@ interface Tracker {
     val supportsAnime: Boolean
         get() = false
 
+    val supportsNovelOnly: Boolean
+        get() = false
+
     @DrawableRes
     fun getLogo(): Int
 

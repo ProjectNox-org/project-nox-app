@@ -40,6 +40,9 @@ object TranslationQualityGuard {
 
         val sourceWords = words(source)
         val targetWords = words(target)
+        if (targetWords.size >= 2 && targetWords.count { it in UNMISTAKABLE_ENGLISH_LEAKS && it in sourceWords } >= 2) {
+            return true
+        }
         if (sourceWords.size < MIN_WORDS_FOR_LANGUAGE_CHECK || targetWords.size < MIN_WORDS_FOR_LANGUAGE_CHECK) {
             return false
         }
@@ -116,6 +119,14 @@ object TranslationQualityGuard {
         "have", "has", "not", "but", "what", "when", "where", "who", "why", "how", "can", "will",
         "would", "should", "could", "there", "here", "they", "them", "their", "our", "his", "her",
         "need", "goal", "make", "things", "easier", "future", "concrete", "all",
+    )
+
+    private val UNMISTAKABLE_ENGLISH_LEAKS = setOf(
+        "the", "and", "you", "your", "this", "that", "with", "from", "are", "were",
+        "have", "has", "not", "what", "when", "where", "who", "why", "how", "would",
+        "should", "could", "there", "here", "they", "them", "their", "put", "did", "didn't",
+        "admiral", "granny", "footwork", "notes", "signature", "something", "anything",
+        "nothing", "because", "through",
     )
 
     private val PORTUGUESE_MARKERS = setOf(

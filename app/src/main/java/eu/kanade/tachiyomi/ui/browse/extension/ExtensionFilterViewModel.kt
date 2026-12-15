@@ -58,7 +58,8 @@ class ExtensionFilterViewModel(
             ExtensionFilterType.MANGA -> {
                 preferences.enabledLanguages to extensionManager.availableExtensionsFlow.map { list ->
                     list.filter { !it.isAnime && !it.pkgName.contains("animeextension") }
-                        .flatMap { it.sources.map { s -> s.lang } }
+                        .flatMap { it.sources.map { s -> LocaleHelper.canonicalizeLanguageCode(s.lang) } }
+                        .filter { it.isNotBlank() }
                         .distinct()
                 }
             }
@@ -72,19 +73,21 @@ class ExtensionFilterViewModel(
                             val srcLangs = ext.sources.map { s -> s.lang }
                             if (srcLangs.isEmpty() && !ext.lang.isNullOrBlank()) listOf(ext.lang!!) else srcLangs
                         }
+                        .map { LocaleHelper.canonicalizeLanguageCode(it) }
+                        .filter { it.isNotBlank() }
                         .distinct()
                 }
             }
             ExtensionFilterType.NOVEL -> {
                 preferences.enabledNovelLanguages.getAndSet { current ->
-                    current.map { LocaleHelper.mapNovelLangToCode(it) }.filter { it.isNotBlank() }.toSet()
+                    current.map { LocaleHelper.canonicalizeLanguageCode(it) }.filter { it.isNotBlank() }.toSet()
                 }
                 preferences.enabledNovelLanguages to combine(
                     novelExtensionManager.availableExtensions,
                     novelExtensionManager.installedExtensions,
                 ) { available, installed ->
                     (available.map { it.plugin.lang } + installed.map { it.plugin.lang })
-                        .map { LocaleHelper.mapNovelLangToCode(it) }
+                        .map { LocaleHelper.canonicalizeLanguageCode(it) }
                         .filter { it.isNotBlank() }
                         .distinct()
                 }
@@ -96,9 +99,13 @@ class ExtensionFilterViewModel(
                 availableLanguagesFlow,
                 langPref.changes(),
             ) { availableLangs, enabledLanguages ->
-                val sortedLangs = availableLangs.sortedWith(
-                    compareBy<String> { it !in enabledLanguages }.then(LocaleHelper.comparator),
-                )
+                val enabledCanonical = enabledLanguages.map { LocaleHelper.canonicalizeLanguageCode(it) }.toSet()
+                val sortedLangs = availableLangs
+                    .map { LocaleHelper.canonicalizeLanguageCode(it) }
+                    .distinct()
+                    .sortedWith(
+                        compareBy<String> { it !in enabledCanonical }.then(LocaleHelper.comparator),
+                    )
                 sortedLangs to enabledLanguages
             }
                 .catch { throwable ->
@@ -122,9 +129,11 @@ class ExtensionFilterViewModel(
             ExtensionFilterType.ANIME -> preferences.enabledAnimeLanguages
             ExtensionFilterType.NOVEL -> preferences.enabledNovelLanguages
         }
-        val isEnabled = language in pref.get()
+        val canonical = LocaleHelper.canonicalizeLanguageCode(language)
+        val isEnabled = pref.get().any { LocaleHelper.canonicalizeLanguageCode(it).equals(canonical, ignoreCase = true) }
         pref.getAndSet { enabled ->
-            if (isEnabled) enabled.minus(language) else enabled.plus(language)
+            val cleaned = enabled.filterNot { LocaleHelper.canonicalizeLanguageCode(it).equals(canonical, ignoreCase = true) }.toSet()
+            if (isEnabled) cleaned else cleaned.plus(canonical)
         }
     }
 }

@@ -187,7 +187,7 @@ internal fun TelegramCloudAssistantCard(
                         text = subtitleLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isVerified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -291,7 +291,13 @@ internal fun TelegramCloudAssistantCard(
                                 Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         },
-                        label = { Text(stringResource(MR.strings.tg_cloud_discover_topics), maxLines = 1) },
+                        label = {
+                            Text(
+                                stringResource(MR.strings.tg_cloud_discover_topics),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -322,7 +328,7 @@ internal fun TelegramCloudAssistantCard(
                     ) {
                         diag.steps.forEach { (stepName, msg) ->
                             Text(
-                                text = "• $stepName: $msg",
+                                text = "• ${diagnosticStepDisplayName(stepName)}: $msg",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -586,7 +592,7 @@ private fun TelegramCloudGuidedWizardDialog(
                         botResult?.let { res ->
                             Text(
                                 text = if (res.ok) {
-                                    "✓ @${res.botUsername} (${res.botName}) autenticado!"
+                                    stringResource(MR.strings.tg_cloud_bot_authenticated, res.botUsername, res.botName)
                                 } else {
                                     "✕ ${res.error}"
                                 },
@@ -746,7 +752,7 @@ private fun TelegramCloudGuidedWizardDialog(
                             value = chatIdInput,
                             onValueChange = { chatIdInput = it },
                             label = { Text(stringResource(MR.strings.pref_telegram_chat_id)) },
-                            placeholder = { Text("-1001234567890 / @canal") },
+                            placeholder = { Text(stringResource(MR.strings.tg_cloud_chat_id_hint)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             modifier = Modifier.fillMaxWidth(),
@@ -916,7 +922,7 @@ private fun TelegramCloudGuidedWizardDialog(
                                     tint = if (v.startsWith("OK")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(16.dp),
                                 )
-                                Text("$k: $v", style = MaterialTheme.typography.bodySmall)
+                                Text("${diagnosticStepDisplayName(k)}: $v", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -1064,6 +1070,18 @@ private fun TelegramCloudTransferHistoryDialog(
             }
         },
     )
+}
+
+@Composable
+private fun diagnosticStepDisplayName(stepKey: String): String = when (stepKey) {
+    "getMe" -> stringResource(MR.strings.tg_cloud_diag_step_bot)
+    "getChat" -> stringResource(MR.strings.tg_cloud_diag_step_chat)
+    "getChatMember" -> stringResource(MR.strings.tg_cloud_diag_step_permissions)
+    "topicGuard" -> stringResource(MR.strings.tg_cloud_diag_step_topic)
+    "sendDocument" -> stringResource(MR.strings.tg_cloud_diag_step_upload)
+    "getFile" -> stringResource(MR.strings.tg_cloud_diag_step_download)
+    "roundTripSha256" -> stringResource(MR.strings.tg_cloud_diag_step_integrity)
+    else -> stepKey
 }
 
 @Composable

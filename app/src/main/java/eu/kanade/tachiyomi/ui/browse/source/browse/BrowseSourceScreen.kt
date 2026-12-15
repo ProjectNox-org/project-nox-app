@@ -63,6 +63,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +109,7 @@ import kotlinx.coroutines.launch
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import tachiyomi.core.common.Constants
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
@@ -190,6 +192,7 @@ data class BrowseSourceScreen(
             ?: state.toolbarQuery?.takeIf { it.isNotBlank() }
 
         val navigator = LocalNavigator.currentOrThrow
+        val context = LocalContext.current
         val navigateUp: () -> Unit = {
             when {
                 state.showHub -> navigator.pop()
@@ -467,15 +470,17 @@ data class BrowseSourceScreen(
         if (showSaveDialog) {
             val defaultName = currentSearchQuery
                 ?: viewModel.currentFilterSummary().takeIf { it.isNotBlank() }
-                ?: "Filtro salvo"
+                ?: stringResource(MR.strings.saved_filter_default_name)
             SaveSearchDialog(
                 defaultName = defaultName,
                 summary = buildString {
-                    if (currentSearchQuery != null) append("Busca: \"$currentSearchQuery\"")
+                    if (currentSearchQuery != null) {
+                        append(stringResource(MR.strings.saved_filter_query_label, currentSearchQuery))
+                    }
                     val fs = viewModel.currentFilterSummary()
                     if (fs.isNotBlank()) {
                         if (isNotEmpty()) append(" • ")
-                        append("Filtros: $fs")
+                        append(stringResource(MR.strings.saved_filter_filters_label, fs))
                     }
                 },
                 onDismiss = { showSaveDialog = false },
@@ -484,7 +489,9 @@ data class BrowseSourceScreen(
                     showSaveDialog = false
                     if (saved != null) {
                         scope.launch {
-                            snackbarHostState.showSnackbar("Filtro salvo: ${saved.name}")
+                            snackbarHostState.showSnackbar(
+                                context.ctxStringResource(MR.strings.saved_filter_saved_snackbar, saved.name),
+                            )
                         }
                     }
                 },
@@ -511,9 +518,9 @@ data class BrowseSourceScreen(
                     scope.launch {
                         snackbarHostState.showSnackbar(
                             if (added) {
-                                "\"${saved.name}\" adicionado ao Feed"
+                                context.ctxStringResource(MR.strings.saved_filter_added_to_feed, saved.name)
                             } else {
-                                "\"${saved.name}\" já está no Feed"
+                                context.ctxStringResource(MR.strings.saved_filter_already_in_feed, saved.name)
                             },
                         )
                     }
@@ -758,12 +765,14 @@ private fun SavedSearchesSheet(
                             SourceFilterSerializer.summarize(saved.filtersJson)
                         }
                         val subtitle = buildString {
-                            if (saved.query.isNotBlank()) append("Busca: \"${saved.query}\"")
+                            if (saved.query.isNotBlank()) {
+                                append(stringResource(MR.strings.saved_filter_query_label, saved.query))
+                            }
                             if (filterSummary.isNotBlank()) {
                                 if (isNotEmpty()) append(" · ")
                                 append(filterSummary)
                             }
-                            if (isEmpty()) append("Filtro padrão")
+                            if (isEmpty()) append(stringResource(MR.strings.saved_filter_default_summary))
                         }
                         Surface(
                             onClick = { onApply(saved) },

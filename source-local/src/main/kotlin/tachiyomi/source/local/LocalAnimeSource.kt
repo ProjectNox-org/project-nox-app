@@ -17,12 +17,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
 import rx.Observable
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.tachiyomi.MangaDetails
 import tachiyomi.domain.chapter.service.ChapterRecognition
+import tachiyomi.i18n.MR
 import tachiyomi.source.local.filter.AnimeOrderBy
 import tachiyomi.source.local.image.LocalAnimeCoverManager
 import tachiyomi.source.local.io.LocalAnimeSourceFileSystem
@@ -43,7 +45,7 @@ class LocalAnimeSource(
     @Suppress("PrivatePropertyName")
     private val LatestFilters = AnimeFilterList(AnimeOrderBy.Latest(context))
 
-    override val name: String = "Local anime"
+    override val name: String = context.stringResource(MR.strings.local_source)
 
     override val id: Long = ID
 

@@ -339,13 +339,15 @@ private fun FeedCard(manga: Manga, inLibrary: Boolean, onClick: () -> Unit) {
     }
 }
 
+@Composable
 private fun FeedSection.label(): String = when (kind) {
-    FeedSectionKind.POPULAR -> "Populares"
-    FeedSectionKind.LATEST -> "Recentes"
-    FeedSectionKind.SEARCH -> "Busca: $query"
-    FeedSectionKind.SAVED_SEARCH -> buildString {
-        append("Filtro salvo: ")
-        append(savedSearchName?.takeIf { it.isNotBlank() } ?: query.ifBlank { "Personalizado" })
+    FeedSectionKind.POPULAR -> stringResource(MR.strings.feed_kind_popular)
+    FeedSectionKind.LATEST -> stringResource(MR.strings.feed_kind_latest)
+    FeedSectionKind.SEARCH -> "${stringResource(MR.strings.feed_kind_search)}: $query"
+    FeedSectionKind.SAVED_SEARCH -> {
+        val targetName = savedSearchName?.takeIf { it.isNotBlank() }
+            ?: query.ifBlank { stringResource(MR.strings.feed_custom_fallback) }
+        stringResource(MR.strings.feed_section_saved_prefix, targetName)
     }
 }
 

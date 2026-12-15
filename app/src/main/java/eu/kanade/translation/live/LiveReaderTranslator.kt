@@ -324,6 +324,9 @@ class LiveReaderTranslator(
             }
             if (!background && !waitSkipped) {
                 if (results.containsKey(clamped)) {
+                    logcat(LogPriority.INFO) {
+                        "LivePrefetchHit page=$clamped displayLatencyMs=0 blocks=${results[clamped]?.blocks?.size ?: 0}"
+                    }
                     _waitingPage.value = null
                 } else {
                     _waitingPage.value = clamped + 1
@@ -396,7 +399,7 @@ class LiveReaderTranslator(
                             delay(IDLE_RETRY_MS)
                             continue
                         }
-                        if (isScrolling.value && _waitingPage.value == null) {
+                        if (isScrolling.value && _waitingPage.value == null && results.containsKey(focus.value)) {
                             withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
                         }
                         val page = claimNext()
@@ -609,6 +612,8 @@ class LiveReaderTranslator(
             pcServer: PcServerOcrEngine?,
         ): Translated {
             val stream = page.stream ?: return Translated(LivePageResult(null), null, null)
+            val timingTotalStart = android.os.SystemClock.elapsedRealtime()
+            val decodeStart = android.os.SystemClock.elapsedRealtime()
             val file = File(context.cacheDir, "$PAGES_DIR/$chapterId-${page.index}.img")
             file.parentFile?.mkdirs()
             var keep: File? = null
@@ -625,6 +630,7 @@ class LiveReaderTranslator(
                     stream().use { input -> file.outputStream().use { input.copyTo(it) } }
                     null
                 }
+                val decodeMs = android.os.SystemClock.elapsedRealtime() - decodeStart
                 val translation = translationManager.translateLivePage(
                     imageFile = file,
                     fromLang = fromLang,
@@ -636,6 +642,11 @@ class LiveReaderTranslator(
                     ownHeight = stitch?.height,
                     previousLines = previousLines(page.index),
                 )
+                val totalMs = android.os.SystemClock.elapsedRealtime() - timingTotalStart
+                logcat(LogPriority.INFO) {
+                    "LiveReaderTiming page=${page.index} focused=$isFocusedPage decodeMs=$decodeMs " +
+                        "totalMs=$totalMs blocks=${translation.page?.blocks?.size ?: 0}"
+                }
                 if (translation.refineId != null && pcServer != null) {
                     val refineFile = File(file.parentFile, "$chapterId-${page.index}-refine.img")
                     refineFile.delete()

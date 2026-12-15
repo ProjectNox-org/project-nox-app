@@ -65,9 +65,9 @@ fun ReorderableCollectionItemScope.CategoryListItem(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 val badgeText = when (category.mediaType) {
-                    Category.MediaType.ANIME -> "Anime"
-                    Category.MediaType.NOVEL -> "Novel"
-                    else -> "Mangá"
+                    Category.MediaType.ANIME -> stringResource(MR.strings.label_anime)
+                    Category.MediaType.NOVEL -> stringResource(MR.strings.label_novels)
+                    else -> stringResource(MR.strings.category_media_manga)
                 }
                 Surface(
                     shape = RoundedCornerShape(4.dp),

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.util.system
 
 import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel
 import tachiyomi.core.common.i18n.stringResource
@@ -77,27 +78,81 @@ object LocaleHelper {
     }
 
     /**
-     * Returns display name of a string language code.
+     * Canonicalizes language codes case-insensitively so duplicates such as "pt-br" and "pt-BR"
+     * collapse into one clean BCP-47 key across filters and source headers.
+     */
+    fun canonicalizeLanguageCode(raw: String): String {
+        val clean = raw.trim().removePrefix("\u200e").removePrefix("\u200f")
+        if (clean.isEmpty()) return ""
+        return when (clean.lowercase(Locale.ROOT)) {
+            "all" -> "all"
+            "other" -> "other"
+            "zh-cn", "zh_cn", "zh-hans" -> "zh-CN"
+            "zh-tw", "zh_tw", "zh-hant" -> "zh-TW"
+            "pt-br", "pt_br" -> "pt-BR"
+            "pt-pt", "pt_pt", "pt" -> "pt"
+            "es-419", "es_419", "es-la" -> "es-419"
+            else -> {
+                val mapped = mapNovelLangToCode(clean)
+                val parts = mapped.replace('_', '-').split('-').filter { it.isNotEmpty() }
+                when (parts.size) {
+                    1 -> parts[0].lowercase(Locale.ROOT)
+                    else -> {
+                        val lang = parts[0].lowercase(Locale.ROOT)
+                        val rest = parts.drop(1).map { seg ->
+                            when {
+                                seg.length == 2 -> seg.uppercase(Locale.ROOT)
+                                seg.length == 4 -> seg.replaceFirstChar { it.uppercaseChar() }
+                                else -> seg
+                            }
+                        }
+                        (listOf(lang) + rest).joinToString("-")
+                    }
+                }
+            }
+        }
+    }
+
+    fun activeAppLocale(context: Context? = null): Locale {
+        val appLocales = runCatching { AppCompatDelegate.getApplicationLocales() }.getOrNull()
+        if (appLocales != null && !appLocales.isEmpty) {
+            appLocales[0]?.let { return it }
+        }
+        val cfgLocales = context?.resources?.configuration?.locales
+        if (cfgLocales != null && !cfgLocales.isEmpty) {
+            cfgLocales[0]?.let { return it }
+        }
+        return Locale.getDefault()
+    }
+
+    /**
+     * Returns display name of a string language code formatted in the active app locale.
      */
     fun getSourceDisplayName(lang: String?, context: Context): String {
-        val normalizedCode = if (lang != null) mapNovelLangToCode(lang) else null
-        return when (normalizedCode) {
+        val canonical = lang?.let(::canonicalizeLanguageCode)
+        return when (canonical) {
             SourcesViewModel.LAST_USED_KEY -> context.stringResource(MR.strings.last_used_source)
             SourcesViewModel.PINNED_KEY -> context.stringResource(MR.strings.pinned_sources)
             "other" -> context.stringResource(MR.strings.other_source)
             "all" -> context.stringResource(MR.strings.multi_lang)
-            else -> getLocalizedDisplayName(lang)
+            null, "" -> context.stringResource(MR.strings.other_source)
+            else -> getDisplayName(canonical, context)
         }
     }
 
-    fun getDisplayName(lang: String): String {
-        val normalizedLang = when (lang) {
+    fun getDisplayName(lang: String, context: Context? = null): String {
+        val canonical = canonicalizeLanguageCode(lang)
+        val normalizedTag = when (canonical) {
             "zh-CN" -> "zh-Hans"
             "zh-TW" -> "zh-Hant"
-            else -> lang
+            "pt" -> "pt"
+            else -> canonical
         }
-
-        return Locale.forLanguageTag(normalizedLang).displayName
+        val targetLocale = Locale.forLanguageTag(normalizedTag)
+        val uiLocale = activeAppLocale(context)
+        val resolved = targetLocale.getDisplayName(uiLocale)
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(uiLocale) else it.toString() }
+        return resolved.ifBlank { canonical }
     }
 
     fun getShortDisplayName(lang: String?, uppercase: Boolean = false): String {

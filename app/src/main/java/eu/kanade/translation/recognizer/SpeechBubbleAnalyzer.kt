@@ -101,7 +101,16 @@ class SpeechBubbleAnalyzer(
             fallbackLayout
         }
         val resolvedLayoutInitial = (detectedLayout ?: resolvedFallbackLayout).clamped(pageWidth.toFloat(), pageHeight.toFloat())
+        val isConnectedLobe = detected?.separatedLobeRegion != null || balloonInstanceRegions.size > 1
+        val isBrightSpeechFill = overlayColor != null && run {
+            val r = (overlayColor ushr 16) and 0xFF
+            val g = (overlayColor ushr 8) and 0xFF
+            val b = overlayColor and 0xFF
+            (r * 299 + g * 587 + b * 114) / 1000 >= 215
+        }
         val provisionalCaptionCandidate = detected != null && overlayColor != null && !detected.curvedOuterCorners &&
+            !isConnectedLobe &&
+            !(isBrightSpeechFill && bubblePopConfirmed) &&
             (resolvedLayoutInitial.width / resolvedLayoutInitial.height.coerceAtLeast(1f)) !in 0.85f..1.18f &&
             (detected.region.width / detected.region.height.coerceAtLeast(1f)).let { it >= 1.25f || it <= 0.80f } &&
             block.text.length >= 22
@@ -135,6 +144,7 @@ class SpeechBubbleAnalyzer(
                 topSpan / midSpan >= 0.85f && botSpan / midSpan >= 0.85f
             }
         val isCaptionBox = provisionalCaptionCandidate &&
+            !isConnectedLobe &&
             hasUniformRectContour &&
             !block.text.contains('!') &&
             !block.text.contains('?')
@@ -196,9 +206,9 @@ class SpeechBubbleAnalyzer(
             (isLexicalTrueSfx || isolatedArtworkNoise) && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
             smallNonBalloonLabel -> TranslationBlock.REGION_TYPE_LABEL
             isCaptionBox && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_CAPTION
-            (contour2d.jaggedShoutRatio >= 0.045f && strongShoutText) ||
-                contour2d.jaggedShoutRatio >= 0.085f -> TranslationBlock.REGION_TYPE_SHOUT
-            contour2d.jaggedShoutRatio in 0.032f..0.084f &&
+            (contour2d.jaggedShoutRatio >= 0.042f && (strongShoutText || block.text.contains('!'))) ||
+                contour2d.jaggedShoutRatio >= 0.075f -> TranslationBlock.REGION_TYPE_SHOUT
+            contour2d.jaggedShoutRatio in 0.030f..0.074f &&
                 !shoutTextSignal &&
                 block.text.contains("...") -> TranslationBlock.REGION_TYPE_THOUGHT
             else -> TranslationBlock.REGION_TYPE_DIALOGUE
@@ -753,7 +763,8 @@ class SpeechBubbleAnalyzer(
         val leftFracs = MutableList(CONTOUR_SLICE_COUNT) { 0.05f }
         val rightFracs = MutableList(CONTOUR_SLICE_COUNT) { 0.95f }
         var totalEdgeJitter = 0f
-        var prevSpanFrac = -1f
+        var prevLf = -1f
+        var prevRf = -1f
 
         for (sliceIdx in 0 until CONTOUR_SLICE_COUNT) {
             val sStart = trimTop + ((bodyH * sliceIdx) / CONTOUR_SLICE_COUNT)
@@ -782,9 +793,11 @@ class SpeechBubbleAnalyzer(
                 val rf = rawR.coerceIn((lf + 0.14f).coerceAtMost(0.98f), 0.98f)
                 leftFracs[sliceIdx] = lf
                 rightFracs[sliceIdx] = rf
-                val spanFrac = rf - lf
-                if (prevSpanFrac > 0f) totalEdgeJitter += abs(spanFrac - prevSpanFrac)
-                prevSpanFrac = spanFrac
+                if (prevLf >= 0f && prevRf >= 0f) {
+                    totalEdgeJitter += (abs(lf - prevLf) + abs(rf - prevRf)) * 0.5f
+                }
+                prevLf = lf
+                prevRf = rf
             } else if (sliceIdx > 0 && sliceIdx < CONTOUR_SLICE_COUNT - 2) {
                 leftFracs[sliceIdx] = leftFracs[sliceIdx - 1]
                 rightFracs[sliceIdx] = rightFracs[sliceIdx - 1]

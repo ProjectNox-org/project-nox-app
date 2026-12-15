@@ -55,7 +55,11 @@ import eu.kanade.tachiyomi.data.track.comick.ComickApi
 import eu.kanade.tachiyomi.data.track.hikka.HikkaApi
 import eu.kanade.tachiyomi.data.track.mangabaka.MangaBakaApi
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeListApi
+import eu.kanade.tachiyomi.data.track.novellist.NovelList
+import eu.kanade.tachiyomi.data.track.novelupdates.NovelUpdates
+import eu.kanade.tachiyomi.data.track.ranobedb.RanobeDb
 import eu.kanade.tachiyomi.data.track.shikimori.ShikimoriApi
+import eu.kanade.tachiyomi.ui.webview.TrackerWebViewLoginActivity
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import tachiyomi.core.common.util.lang.launchIO
@@ -192,6 +196,54 @@ object SettingsTrackingScreen : SearchableSettings {
                         logout = { dialog = LogoutDialog(trackerManager.comick) },
                     ),
                     Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.tracking_info)),
+                ),
+            ),
+            Preference.PreferenceGroup(
+                title = stringResource(MR.strings.pref_category_novel_trackers),
+                preferenceItems = listOf(
+                    Preference.PreferenceItem.TrackerPreference(
+                        tracker = trackerManager.ranobeDb,
+                        login = {
+                            context.startActivity(
+                                TrackerWebViewLoginActivity.newIntent(
+                                    context = context,
+                                    trackerId = TrackerManager.RANOBEDB,
+                                    trackerName = trackerManager.ranobeDb.name,
+                                    loginUrl = RanobeDb.LOGIN_URL,
+                                ),
+                            )
+                        },
+                        logout = { dialog = LogoutDialog(trackerManager.ranobeDb) },
+                    ),
+                    Preference.PreferenceItem.TrackerPreference(
+                        tracker = trackerManager.novelList,
+                        login = {
+                            context.startActivity(
+                                TrackerWebViewLoginActivity.newIntent(
+                                    context = context,
+                                    trackerId = TrackerManager.NOVELLIST,
+                                    trackerName = trackerManager.novelList.name,
+                                    loginUrl = NovelList.LOGIN_URL,
+                                ),
+                            )
+                        },
+                        logout = { dialog = LogoutDialog(trackerManager.novelList) },
+                    ),
+                    Preference.PreferenceItem.TrackerPreference(
+                        tracker = trackerManager.novelUpdates,
+                        login = {
+                            context.startActivity(
+                                TrackerWebViewLoginActivity.newIntent(
+                                    context = context,
+                                    trackerId = TrackerManager.NOVELUPDATES,
+                                    trackerName = trackerManager.novelUpdates.name,
+                                    loginUrl = NovelUpdates.LOGIN_URL,
+                                ),
+                            )
+                        },
+                        logout = { dialog = LogoutDialog(trackerManager.novelUpdates) },
+                    ),
+                    Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.novel_trackers_info)),
                 ),
             ),
             Preference.PreferenceGroup(

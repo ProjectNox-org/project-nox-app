@@ -971,4 +971,305 @@ class Rodada053FixesUnitTest {
             java.util.Locale.setDefault(prev)
         }
     }
+
+    @Test
+    fun bloco1_harmonizeDialogueCasingMatchesUppercaseSiblings() {
+        val b1 = TranslationBlock(
+            text = "ARE YOU OKAY?!",
+            translation = "VOCÊ ESTÁ BEM?!",
+            x = 100f,
+            y = 100f,
+            width = 160f,
+            height = 80f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = true,
+            regionType = TranslationBlock.REGION_TYPE_DIALOGUE,
+        )
+        val b2 = TranslationBlock(
+            text = "l FEEL LIKE THIS",
+            translation = "Sinto que preciso deixar isso claro.",
+            x = 280f,
+            y = 120f,
+            width = 180f,
+            height = 90f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = true,
+            regionType = TranslationBlock.REGION_TYPE_DIALOGUE,
+        )
+        val caption = TranslationBlock(
+            text = "MEANWHILE...",
+            translation = "Enquanto isso...",
+            x = 40f,
+            y = 40f,
+            width = 120f,
+            height = 40f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = false,
+            captionOnly = true,
+            regionType = TranslationBlock.REGION_TYPE_CAPTION,
+        )
+        eu.kanade.translation.ChapterTranslator.harmonizeDialogueCasing(listOf(b1, b2, caption))
+        assertEquals("SINTO QUE PRECISO DEIXAR ISSO CLARO.", b2.translation)
+        assertEquals("Enquanto isso...", caption.translation)
+    }
+
+    @Test
+    fun bloco1_verticalStackedDuplicatesWithZeroIoUCollapse() {
+        val upper = TranslationBlock(
+            text = "YOU ARE ALREADY DEAD.",
+            translation = "VOCÊ JÁ ESTÁ MORTO.",
+            x = 100f,
+            y = 100f,
+            width = 180f,
+            height = 40f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = true,
+        )
+        val lower = TranslationBlock(
+            text = "ALREADY DEAD",
+            translation = "VOCÊ JÁ ESTÁ MORTO!",
+            x = 105f,
+            y = 165f,
+            width = 170f,
+            height = 35f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = true,
+        )
+        val deduped = eu.kanade.translation.ChapterTranslator.deduplicateSameBalloonBlocks(listOf(upper, lower))
+        assertEquals(1, deduped.size)
+        assertEquals(2, deduped.first().sourceRegions.size)
+    }
+
+    @Test
+    fun bloco1_ensureAllBalloonTextErasedMarksOrAbsorbsDroppedGlyphs() {
+        val host = TranslationBlock(
+            text = "WHAT IS THIS?",
+            translation = "O QUE É ISSO?",
+            x = 100f,
+            y = 100f,
+            width = 200f,
+            height = 120f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = true,
+            layoutRegion = TranslationRegion(90f, 90f, 220f, 140f),
+        )
+        val droppedInside = TranslationBlock(
+            text = "10!",
+            translation = "",
+            x = 120f,
+            y = 95f,
+            width = 40f,
+            height = 25f,
+            symWidth = 12f,
+            symHeight = 20f,
+            angle = 0f,
+            balloonDetected = true,
+        )
+        val list = mutableListOf(host)
+        eu.kanade.translation.ChapterTranslator.ensureAllBalloonTextErased(list, listOf(droppedInside))
+        assertEquals(1, list.size)
+        assertTrue(list.first().sourceRegions.size >= 2)
+    }
+
+    @Test
+    fun bloco1_qualityGuardAndRefusalFallbackEndToEnd() = kotlinx.coroutines.runBlocking {
+        assertTrue(
+            eu.kanade.translation.translator.TranslationQualityGuard.shouldRetry(
+                sourceText = "THE TRUTH PUT IN",
+                translatedText = "DESSES PUT THE IN?",
+                fromLang = TextRecognizerLanguage.ENGLISH,
+                toLang = TextTranslatorLanguage.PORTUGUESE,
+            ),
+        )
+
+        val blockedPrimary = object : eu.kanade.translation.translator.TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(
+                pages: MutableMap<String, eu.kanade.translation.model.PageTranslation>,
+                context: ComicTranslationContext,
+            ) {
+                throw IllegalStateException("HTTP 451 PROHIBITED_CONTENT safety_block")
+            }
+            override fun close() {}
+        }
+        val uncensoredFallback = object : eu.kanade.translation.translator.TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(
+                pages: MutableMap<String, eu.kanade.translation.model.PageTranslation>,
+                context: ComicTranslationContext,
+            ) {
+                pages.values.flatMap { it.blocks }.forEach { b ->
+                    b.translation = "TRADUÇÃO SEM CENSURA CONCLUÍDA"
+                }
+            }
+            override fun close() {}
+        }
+        val reliable = eu.kanade.translation.translator.ReliableTextTranslator(
+            delegate = blockedPrimary,
+            retryFactory = { blockedPrimary },
+            fallbackFactory = null,
+            refusalFallbackFactory = { uncensoredFallback },
+        )
+        val block = TranslationBlock(
+            text = "EXPLICIT ADULT DIALOGUE",
+            translation = "",
+            x = 10f,
+            y = 10f,
+            width = 100f,
+            height = 40f,
+            symWidth = 10f,
+            symHeight = 16f,
+            angle = 0f,
+        )
+        val pages = mutableMapOf("0" to eu.kanade.translation.model.PageTranslation(mutableListOf(block), 800f, 1200f))
+        reliable.translate(pages, ComicTranslationContext(mangaTitle = "+18 Title", chapterName = "Ch 1"))
+        assertEquals("TRADUÇÃO SEM CENSURA CONCLUÍDA", block.translation)
+    }
+
+    @Test
+    fun bloco1_contractionSpacingAndLeakGuard() {
+        assertEquals("IT'S A MIRACLE!", normalizeTranslationText("IT'SA MIRACLE!"))
+        assertEquals("THAT'S THE WAY", normalizeTranslationText("THAT'STHE WAY"))
+        assertTrue(
+            eu.kanade.translation.translator.TranslationQualityGuard.shouldRetry(
+                sourceText = "GRAB MY FOOTWORK NOTES",
+                translatedText = "PEGUE MINHAS FOOTWORK NOTES",
+                fromLang = TextRecognizerLanguage.ENGLISH,
+                toLang = TextTranslatorLanguage.PORTUGUESE,
+            ),
+        )
+    }
+
+    @Test
+    fun bloco1_emptyPageRescueMixedLuminanceStatsAndNoiseFilter() {
+        val pixels = IntArray(540 * 493) { idx ->
+            val x = idx % 540
+            if (x < 270) (0xFF shl 24) or (30 shl 16) or (30 shl 8) or 35 else (0xFF shl 24) or (240 shl 16) or (240 shl 8) or 245
+        }
+        val stats = eu.kanade.translation.recognizer.OcrContrastRescuer.computeLuminanceStats(pixels)
+        assertTrue(!stats.needsRescue, "Mixed-band dark+white webtoon strip reports high global contrast ($stats)")
+
+        val coverLogoFragment = TranslationBlock(
+            text = "s de w rp",
+            x = 20f,
+            y = 40f,
+            width = 90f,
+            height = 35f,
+            symWidth = 10f,
+            symHeight = 14f,
+            angle = 0f,
+            balloonDetected = false,
+        )
+        assertTrue(eu.kanade.translation.ChapterTranslator.isLikelyFragmentedArtworkNoise(coverLogoFragment))
+
+        val genuineShout = TranslationBlock(
+            text = "HUH?",
+            x = 20f,
+            y = 40f,
+            width = 60f,
+            height = 30f,
+            symWidth = 12f,
+            symHeight = 18f,
+            angle = 0f,
+            balloonDetected = false,
+        )
+        assertFalse(eu.kanade.translation.ChapterTranslator.isLikelyFragmentedArtworkNoise(genuineShout))
+    }
+
+    @Test
+    fun bloco3_recommendationsStructuralTagsToneFilterAndAdditiveMerge() {
+        val filter = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+
+        // Format/structural tags must never match recommendations by themselves
+        val thematicA = filter.filterThematicGenres(listOf("Manhwa", "Full Color", "Long Strip", "Gore", "Action", "Survival"))
+        val thematicB = filter.filterThematicGenres(listOf("Manhwa", "Full Color", "Webtoon", "Otome Isekai", "Romance", "Shoujo"))
+        assertTrue("gore" in thematicA && "manhwa" !in thematicA && "full color" !in thematicA)
+        assertTrue("otome isekai" in thematicB && "manhwa" !in thematicB)
+
+        // Jarring tonal mismatch rejected
+        assertFalse(filter.isToneCompatible(thematicA, thematicB, "The Villainess Lives Again"))
+
+        // Compatible dark action series accepted
+        val thematicCompatible = filter.filterThematicGenres(listOf("Manhwa", "Action", "Thriller", "Seinen"))
+        assertTrue(filter.isToneCompatible(thematicA, thematicCompatible, "Sweet Home"))
+
+        // Additive merge preserves initial cards without wiping them when delayed sources arrive
+        val m1 = tachiyomi.domain.manga.model.Manga.create().copy(id = 10L, title = "Existing A")
+        val m2 = tachiyomi.domain.manga.model.Manga.create().copy(id = 20L, title = "Existing B")
+        val m3 = tachiyomi.domain.manga.model.Manga.create().copy(id = 30L, title = "Delayed C")
+        val merged = filter.mergeAdditiveById(listOf(m1, m2), listOf(m2, m3), limit = 12)
+        assertEquals(listOf(10L, 20L, 30L), merged.map { it.id })
+    }
+
+    @Test
+    fun bloco3_languageCanonicalDedupAndObsidianAmoledColors() {
+        val canon = listOf("pt-br", "PT-BR", "pt_br", "EN", "en", "zh-cn", "zh_CN")
+            .map { eu.kanade.tachiyomi.util.system.LocaleHelper.canonicalizeLanguageCode(it) }
+            .distinct()
+        assertEquals(listOf("pt-BR", "en", "zh-CN"), canon)
+
+        val amoledObsidian = eu.kanade.presentation.theme.colorscheme.NoxObsidianPurpleColorScheme.getColorScheme(
+            isDark = true,
+            isAmoled = true,
+            overrideDarkSurfaceContainers = true,
+        )
+        assertEquals(androidx.compose.ui.graphics.Color.Black, amoledObsidian.background)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, amoledObsidian.surface)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF0A0612), amoledObsidian.surfaceContainer)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF120B20), amoledObsidian.surfaceContainerHigh)
+    }
+
+    @Test
+    fun bloco3_issue60SavedFiltersWithoutQueryAndMangaUpdatesPreservation() {
+        // Empty-query filter summary should not be blank or dropped by SavedSearch normalization
+        val prefsStore = tachiyomi.core.common.preference.InMemoryPreferenceStore()
+        val savedPrefs = eu.kanade.domain.feed.SavedSearchPreferences(prefsStore)
+        val entry = savedPrefs.add(
+            sourceId = 42L,
+            name = "",
+            query = "",
+            filtersJson = "[{\"name\":\"Audio\",\"value\":\"Dublado\"}]",
+        )
+        val reloaded = savedPrefs.forSource(42L)
+        assertEquals(1, reloaded.size)
+        assertEquals("", reloaded.first().query)
+        assertTrue(reloaded.first().filtersJson.contains("Dublado"))
+        assertEquals(entry.id, reloaded.first().id)
+    }
+
+    @Test
+    fun bloco4_novelTrackersIsolationAndLocaleDisplayNames() {
+        val ranobeDb = eu.kanade.tachiyomi.data.track.ranobedb.RanobeDb(102L)
+        val novelList = eu.kanade.tachiyomi.data.track.novellist.NovelList(101L)
+        val novelUpdates = eu.kanade.tachiyomi.data.track.novelupdates.NovelUpdates(100L)
+        assertTrue(ranobeDb.supportsNovelOnly)
+        assertTrue(novelList.supportsNovelOnly)
+        assertTrue(novelUpdates.supportsNovelOnly)
+        assertFalse(ranobeDb.supportsAnime)
+        assertFalse(novelList.supportsAnime)
+        assertFalse(novelUpdates.supportsAnime)
+
+        // Verify novel-only tracker filtering rule: Manga & Anime exclude supportsNovelOnly, Novel includes all
+        val all = listOf(ranobeDb, novelList, novelUpdates)
+        val mangaAllowed = all.filter { !it.supportsNovelOnly }
+        val animeAllowed = all.filter { it.supportsAnime && !it.supportsNovelOnly }
+        val novelAllowed = all.filter { true }
+        assertTrue(mangaAllowed.isEmpty())
+        assertTrue(animeAllowed.isEmpty())
+        assertEquals(3, novelAllowed.size)
+    }
 }

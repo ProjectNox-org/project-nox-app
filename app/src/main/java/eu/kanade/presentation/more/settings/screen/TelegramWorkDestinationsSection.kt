@@ -109,7 +109,9 @@ internal fun TelegramWorkDestinationsCard(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = dest.mangaTitle.ifBlank { "Obra #${dest.mangaId}" },
+                                text = dest.mangaTitle.ifBlank {
+                                    stringResource(MR.strings.tg_cloud_work_fallback, dest.mangaId)
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -117,7 +119,7 @@ internal fun TelegramWorkDestinationsCard(
                             )
                             val topicDesc = dest.topicTitle?.takeIf { it.isNotBlank() }
                                 ?.let { "$it (#${dest.topicId ?: "-"})" }
-                                ?: "Tópico #${dest.topicId ?: "-"}"
+                                ?: stringResource(MR.strings.tg_cloud_topic_fallback, dest.topicId?.toString() ?: "-")
                             Text(
                                 text = "$topicDesc • ${dest.chatId.ifBlank { defaultChatId }}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -158,7 +160,13 @@ internal fun TelegramWorkDestinationsCard(
         var err by remember(targetEdit) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { editing = null },
-            title = { Text(targetEdit.mangaTitle.ifBlank { "Alterar tópico" }) },
+            title = {
+                Text(
+                    targetEdit.mangaTitle.ifBlank { stringResource(MR.strings.tg_cloud_change_topic_title) },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (knownTopics.isNotEmpty()) {
@@ -171,7 +179,13 @@ internal fun TelegramWorkDestinationsCard(
                                         err = null
                                         topicField = t.topicId.toString()
                                     },
-                                    label = { Text(t.title.ifBlank { "#${t.topicId}" }, maxLines = 1) },
+                                    label = {
+                                        Text(
+                                            t.title.ifBlank { "#${t.topicId}" },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                 )
                             }
                         }
