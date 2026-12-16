@@ -30,6 +30,7 @@ import androidx.core.view.isVisible
 import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.detection.DbnetCleanupMask
 import eu.kanade.translation.model.PageTranslation
+import eu.kanade.translation.model.ResolvedBlockLayout
 import eu.kanade.translation.model.TranslationLayoutCollisionResolver
 import eu.kanade.translation.model.TranslationPageEditor
 import eu.kanade.translation.model.TranslationRegion
@@ -134,10 +135,18 @@ class WebtoonTranslationsView : AbstractComposeView {
                             },
                     ) {
                         key(visibleRevision) {
-                            TextBlockBackground(1f)
+                            val resolvedLayouts = remember(visibleRevision, translation.blocks, translation.blocks.size) {
+                                TranslationLayoutCollisionResolver.resolveLayoutsAndContours(
+                                    translation.blocks,
+                                    translation.imgWidth,
+                                    translation.imgHeight,
+                                )
+                            }
+                            TextBlockBackground(1f, resolvedLayouts)
                             TextBlockContent(
                                 scaleFactor = 1f,
                                 contentRevision = visibleRevision,
+                                resolvedLayouts = resolvedLayouts,
                                 onEdit = editor?.let {
                                     { index -> editingBlockIndexState = index }
                                 },
@@ -193,19 +202,15 @@ class WebtoonTranslationsView : AbstractComposeView {
     }
 
     @Composable
-    private fun TextBlockBackground(scaleFactor: Float) {
+    private fun TextBlockBackground(
+        scaleFactor: Float,
+        resolvedLayouts: List<ResolvedBlockLayout>,
+    ) {
         val experimentalMaskPageValid = DbnetCleanupMask.areValidForPage(
             translation.blocks.asSequence().mapNotNull { it.dbnetCleanupMask },
             translation.imgWidth,
             translation.imgHeight,
         )
-        val resolvedLayouts = remember(translation.blocks, translation.blocks.size) {
-            TranslationLayoutCollisionResolver.resolveLayoutsAndContours(
-                translation.blocks,
-                translation.imgWidth,
-                translation.imgHeight,
-            )
-        }
         translation.blocks.forEachIndexed { index, block ->
             if (block.translation.isBlank()) return@forEachIndexed
             TranslationCleanupBlock(
@@ -224,16 +229,10 @@ class WebtoonTranslationsView : AbstractComposeView {
     private fun TextBlockContent(
         scaleFactor: Float,
         contentRevision: Int,
+        resolvedLayouts: List<ResolvedBlockLayout>,
         onEdit: ((Int) -> Unit)?,
     ) {
         key(contentRevision) {
-            val resolvedLayouts = remember(contentRevision, translation.blocks.size) {
-                TranslationLayoutCollisionResolver.resolveLayoutsAndContours(
-                    translation.blocks,
-                    translation.imgWidth,
-                    translation.imgHeight,
-                )
-            }
             translation.blocks.forEachIndexed { index, block ->
                 val resolved = resolvedLayouts.getOrNull(index)
                 SmartTranslationBlock(

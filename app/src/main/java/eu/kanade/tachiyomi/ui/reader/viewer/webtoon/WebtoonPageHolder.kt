@@ -21,9 +21,13 @@ import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.model.ManualTranslationPosition
+import eu.kanade.translation.presentation.TranslatedPageRenderer
+import eu.kanade.translation.presentation.WebtoonTranslationOverlayView
 import eu.kanade.translation.presentation.WebtoonTranslationsView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -51,8 +55,10 @@ class WebtoonPageHolder(
 ) : WebtoonBaseHolder(frame, viewer) {
 
     private var showTranslations = true
+    private var overlayView: WebtoonTranslationOverlayView? = null
     private var translationsView: WebtoonTranslationsView? = null
     private var translationPageIndex: Int? = null
+    private var overlayPrepareJob: Job? = null
 
     private val progressIndicator = createProgressIndicator()
     private lateinit var progressContainer: ViewGroup
@@ -94,12 +100,14 @@ class WebtoonPageHolder(
                     clearTranslationsView()
                     setImage(currentPage)
                 } else if (it) {
-                    if (translationsView == null && currentPage?.translation != null && currentPage.translatedStream == null) {
+                    overlayView?.setRenderOverlay(true)
+                    if (overlayView == null && translationsView == null && currentPage?.translation != null && currentPage.translatedStream == null) {
                         addTranslationsView(currentPage, force = true)
                     } else {
                         translationsView?.show()
                     }
                 } else {
+                    overlayView?.setRenderOverlay(false)
                     translationsView?.hide()
                 }
             }.launchIn(scope)
@@ -124,22 +132,73 @@ class WebtoonPageHolder(
                 if (this@WebtoonPageHolder.page !== currentPage) return@launch
                 currentPage.translation = loaded
                 val usePreRendered = currentPage.renderedTranslationReady && currentPage.translatedStream != null
-                if (translationsView == null) {
-                    addTranslationsView(currentPage, force = true, renderOverlay = !usePreRendered)
-                }
+                ensureComposeEditorView(currentPage, loaded, renderOverlay = !usePreRendered && overlayView == null)
                 val (sx, sy) = scaledEditorCoords(pos, loaded)
                 translationsView?.openBlockEditorAt(sx, sy)
             }
             return false
         }
         val usePreRendered = currentPage.renderedTranslationReady && currentPage.translatedStream != null
-        if (translationsView == null) {
-            addTranslationsView(currentPage, force = true, renderOverlay = !usePreRendered)
-        } else {
-            translationsView?.renderOverlay = !usePreRendered
-        }
+        ensureComposeEditorView(currentPage, existing, renderOverlay = !usePreRendered && overlayView == null)
         val (sx, sy) = scaledEditorCoords(pos, existing)
         return translationsView?.openBlockEditorAt(sx, sy) == true
+    }
+
+    private fun ensureComposeEditorView(
+        expectedPage: ReaderPage,
+        translation: eu.kanade.translation.model.PageTranslation,
+        renderOverlay: Boolean,
+    ) {
+        if (page !== expectedPage) return
+        if (translationsView == null) {
+            translationsView = WebtoonTranslationsView(
+                context = context,
+                translation = translation,
+                font = font,
+                editor = expectedPage.translationEditor,
+            ).apply {
+                this.renderOverlay = renderOverlay
+                this.onPageBlocksMutated = {
+                    if (expectedPage.renderedTranslationReady) {
+                        triggerEditedWebpRefresh(expectedPage)
+                    } else {
+                        triggerEditedLiveOverlayRefresh(expectedPage)
+                    }
+                }
+            }
+            translationPageIndex = expectedPage.index
+            frame.addView(translationsView, MATCH_PARENT, MATCH_PARENT)
+        } else {
+            translationsView?.renderOverlay = renderOverlay
+        }
+        if (showTranslations) translationsView?.show() else translationsView?.hide()
+    }
+
+    private fun triggerEditedLiveOverlayRefresh(expectedPage: ReaderPage) {
+        val tr = expectedPage.translation ?: return
+        val options = TranslatedPageRenderer.RenderOptions(font = font)
+        overlayPrepareJob?.cancel()
+        overlayPrepareJob = scope.launch {
+            val prepared = withContext(Dispatchers.Default) {
+                TranslatedPageRenderer.prepareLiveOverlay(
+                    context = context,
+                    page = tr,
+                    openSourceStream = expectedPage.stream,
+                    options = options,
+                )
+            }
+            if (this@WebtoonPageHolder.page !== expectedPage) return@launch
+            expectedPage.preparedLiveOverlay = prepared
+            if (prepared != null && prepared.blocksRendered > 0) {
+                translationsView?.renderOverlay = false
+                attachOrUpdateOverlayView(expectedPage, prepared)
+            } else {
+                overlayView?.let { frame.removeView(it) }
+                overlayView = null
+                translationsView?.renderOverlay = true
+                translationsView?.refreshContent(tr)
+            }
+        }
     }
 
     private fun scaledEditorCoords(
@@ -199,6 +258,11 @@ class WebtoonPageHolder(
     }
 
     private fun applyOverlayRefresh(currentPage: ReaderPage) {
+        val prepared = currentPage.preparedLiveOverlay
+        if (prepared != null && translationsView == null) {
+            attachOrUpdateOverlayView(currentPage, prepared)
+            return
+        }
         if (translationsView == null) {
             addTranslationsView(currentPage, force = true, renderOverlay = true)
         } else {
@@ -243,6 +307,10 @@ class WebtoonPageHolder(
     }
 
     private fun clearTranslationsView() {
+        overlayPrepareJob?.cancel()
+        overlayPrepareJob = null
+        overlayView?.let { frame.removeView(it) }
+        overlayView = null
         translationsView?.let { frame.removeView(it) }
         translationsView = null
         translationPageIndex = null
@@ -367,13 +435,37 @@ class WebtoonPageHolder(
     private fun setError(error: Throwable?) {
         progressContainer.isVisible = false
         initErrorLayout(error)
+        overlayView?.setRenderOverlay(false)
         translationsView?.hide()
     }
 
     private fun onImageDecoded() {
         progressContainer.isVisible = false
         removeErrorLayout()
-        if (translationPageIndex == page?.index) translationsView?.show()
+        if (translationPageIndex == page?.index) {
+            overlayView?.setRenderOverlay(showTranslations)
+            translationsView?.show()
+        }
+    }
+
+    private fun attachOrUpdateOverlayView(
+        expectedPage: ReaderPage,
+        prepared: eu.kanade.translation.presentation.PreparedTranslationOverlay,
+    ) {
+        if (page !== expectedPage) return
+        val existing = overlayView
+        if (existing != null) {
+            existing.setPreparedOverlay(prepared)
+            existing.setRenderOverlay(showTranslations)
+        } else {
+            val view = WebtoonTranslationOverlayView(context).apply {
+                setPreparedOverlay(prepared)
+                setRenderOverlay(showTranslations)
+            }
+            overlayView = view
+            frame.addView(view, MATCH_PARENT, MATCH_PARENT)
+        }
+        translationPageIndex = expectedPage.index
     }
 
     private fun addTranslationsView(
@@ -391,6 +483,34 @@ class WebtoonPageHolder(
             return
         }
         clearTranslationsView()
+        if (renderOverlay) {
+            val prepared = expectedPage.preparedLiveOverlay
+            if (prepared != null) {
+                attachOrUpdateOverlayView(expectedPage, prepared)
+                return
+            }
+            if (translation.blocks.isNotEmpty()) {
+                // Prepare lightweight native Picture overlay off the UI thread so recycled scroll holders
+                // never inflate Jetpack Compose AbstractComposeView trees on the main thread.
+                val options = TranslatedPageRenderer.RenderOptions(font = font)
+                overlayPrepareJob = scope.launch {
+                    val computed = withContext(Dispatchers.Default) {
+                        TranslatedPageRenderer.prepareLiveOverlay(
+                            context = context,
+                            page = translation,
+                            openSourceStream = expectedPage.stream,
+                            options = options,
+                        )
+                    }
+                    if (this@WebtoonPageHolder.page !== expectedPage) return@launch
+                    if (computed != null) {
+                        expectedPage.preparedLiveOverlay = computed
+                        attachOrUpdateOverlayView(expectedPage, computed)
+                    }
+                }
+                return
+            }
+        }
         translationsView = WebtoonTranslationsView(
             context = context,
             translation = translation,

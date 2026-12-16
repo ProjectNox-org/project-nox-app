@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -238,6 +239,7 @@ fun MangaActionRow(
             onClick = onAddToLibraryClicked,
             onLongClick = onEditCategory,
             isActive = favorite,
+            isLibraryAction = true,
         )
         MangaActionButton(
             title = when (nextUpdateDays) {
@@ -773,29 +775,31 @@ private fun RowScope.MangaActionButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     isActive: Boolean = false,
+    isLibraryAction: Boolean = false,
 ) {
-    val isPrimary = isActive || color == MaterialTheme.colorScheme.primary
-    val containerColor = if (isPrimary) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val libraryYellow = Color(0xFFFACC15)
+    val containerColor = when {
+        isLibraryAction && isActive -> if (isDarkSurface) Color(0xFF4C1D95).copy(alpha = 0.88f) else Color(0xFF4C1D95)
+        isLibraryAction -> if (isDarkSurface) Color(0xFF2E1065).copy(alpha = 0.88f) else Color(0xFF3B0764)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.50f)
     }
-    val contentColor = if (isPrimary) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val contentColor = when {
+        isLibraryAction -> libraryYellow
+        isActive -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val borderColor = if (isPrimary) {
-        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.50f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val borderColor = when {
+        isLibraryAction && isActive -> libraryYellow.copy(alpha = 0.55f)
+        isLibraryAction -> MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
     }
 
     Surface(
         onClick = onClick,
         modifier = Modifier.weight(1f),
         onLongClick = onLongClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
     ) {
@@ -817,7 +821,7 @@ private fun RowScope.MangaActionButton(
                 text = title,
                 color = contentColor,
                 fontSize = 11.sp,
-                fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (isLibraryAction && isActive) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

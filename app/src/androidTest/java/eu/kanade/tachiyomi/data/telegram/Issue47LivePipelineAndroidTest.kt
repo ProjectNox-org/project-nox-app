@@ -910,4 +910,226 @@ class Issue47LivePipelineAndroidTest {
             telegramPrefs.cloudWorkDestinationsJson.set(origWorkDests)
         }
     }
+
+    @Test
+    fun stageD_bothModeTranslatingNotifAndSoloLevelingRealUpload(): Unit = runBlocking {
+        val botToken = InstrumentationRegistry.getArguments().getString("telegram_bot_token")?.trim().orEmpty()
+        Assume.assumeTrue("telegram_bot_token instrumentation arg required", botToken.isNotEmpty())
+
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val realSlDir = File(targetContext.getExternalFilesDir(null), "real_excelencia/sl_ss1")
+        Assume.assumeTrue("Real sl_ss1 pages required at $realSlDir", realSlDir.isDirectory)
+
+        val telegramPrefs = Injekt.get<TelegramPreferences>()
+        val translationPrefs = Injekt.get<TranslationPreferences>()
+        val cloudManager = Injekt.get<TelegramCloudManager>()
+        val storageManager = Injekt.get<tachiyomi.domain.storage.service.StorageManager>()
+
+        val origBotToken = telegramPrefs.botToken.get()
+        val origChatId = telegramPrefs.chatId.get()
+        val origForum = telegramPrefs.cloudChatIsForum.get()
+        val origOrganize = telegramPrefs.cloudTopicOrganizeMode.get()
+        val origMode = telegramPrefs.cloudTranslationUploadMode.get()
+        val origDeleteLocal = telegramPrefs.deleteLocalAfterUpload.get()
+        val origWorkDests = telegramPrefs.cloudWorkDestinationsJson.get()
+        val origOcr = translationPrefs.ocrEngine().get()
+        val origTr = translationPrefs.translationEngine().get()
+        val origConsent = translationPrefs.onlineTranslationConsentGranted().get()
+        val origFrom = translationPrefs.translateFromLanguage().get()
+        val origTo = translationPrefs.translateToLanguage().get()
+
+        val runTag = System.currentTimeMillis() % 100_000L
+        val seriesDirName = "SoloLevelingRealBoth_$runTag"
+        val chapFileName = "Solo_Leveling_Cap202_SS1_Real_$runTag.cbz"
+        val chapDisplayName = "Cap. 202 (SS1 Real $runTag)"
+        val localBase = storageManager.getLocalSourceDirectory()
+        assertNotNull("LocalSource directory must exist", localBase)
+        val seriesDir = localBase!!.createDirectory(seriesDirName)!!
+        val chapUni = seriesDir.createFile(chapFileName)!!
+
+        val localManga = Manga.create().copy(
+            id = 9_950_000L + runTag,
+            source = 0L,
+            title = "Solo Leveling Real Both $runTag",
+            url = seriesDirName,
+        )
+        val localChap = Chapter.create().copy(
+            id = 8_850_000L + runTag,
+            mangaId = localManga.id,
+            name = chapDisplayName,
+            url = "$seriesDirName/$chapFileName",
+        )
+
+        var rawSha256 = ""
+        try {
+            val realImages = listOf("01.jpg", "03.jpg", "04.jpg", "05.jpg", "06.jpg")
+                .map { File(realSlDir, it) }
+                .filter { it.isFile }
+            assertTrue("Expected real Solo Leveling pages in $realSlDir", realImages.size >= 3)
+
+            val baos = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(baos).use { zip ->
+                realImages.forEach { img ->
+                    zip.putNextEntry(java.util.zip.ZipEntry(img.name))
+                    zip.write(img.readBytes())
+                    zip.closeEntry()
+                }
+            }
+            val cbzBytes = baos.toByteArray()
+            rawSha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(cbzBytes)
+                .joinToString("") { "%02x".format(it) }
+            targetContext.contentResolver.openOutputStream(chapUni.uri, "wt")!!.use { it.write(cbzBytes) }
+
+            translationPrefs.ocrEngine().set(OcrEngineType.MEGA_OCR.preferenceValue)
+            translationPrefs.translationEngine().set(TextTranslators.MEGA.ordinal)
+            translationPrefs.onlineTranslationConsentGranted().set(true)
+            translationPrefs.translateFromLanguage().set("ENGLISH")
+            translationPrefs.translateToLanguage().set("PORTUGUESE")
+
+            telegramPrefs.botToken.set(botToken)
+            telegramPrefs.chatId.set(TEST_CHAT_ID)
+            telegramPrefs.cloudChatIsForum.set(true)
+            telegramPrefs.cloudTopicOrganizeMode.set(TelegramTopicOrganizeMode.MANUAL.name)
+            telegramPrefs.cloudTranslationUploadMode.set(TelegramTranslationUploadMode.BOTH.name)
+            telegramPrefs.deleteLocalAfterUpload.set(false)
+            TelegramCloudDestination.recordKnownTopic(telegramPrefs, TEST_CHAT_ID, TEST_TOPIC_ID, TEST_TOPIC_TITLE)
+            TelegramCloudDestination.upsertWorkDestination(
+                telegramPrefs,
+                TelegramWorkDestination(
+                    mangaId = localManga.id,
+                    mangaTitle = localManga.title,
+                    chatId = TEST_CHAT_ID,
+                    topicId = TEST_TOPIC_ID,
+                    topicTitle = TEST_TOPIC_TITLE,
+                ),
+            )
+
+            val observedStatuses = mutableListOf<String>()
+            val observedStageDetails = mutableListOf<String>()
+            var sawTranslatingNotification = false
+            val collectorJob = launch {
+                cloudManager.localUploadQueue.collect { list ->
+                    list.filter { it.mangaId == localManga.id }.forEach { item ->
+                        if (observedStatuses.lastOrNull() != item.status) {
+                            observedStatuses += item.status
+                        }
+                        if (item.stageDetail.isNotBlank() && observedStageDetails.lastOrNull() != item.stageDetail) {
+                            observedStageDetails += item.stageDetail
+                        }
+                    }
+                }
+            }
+
+            val queued = cloudManager.enqueueLocalChaptersUpload(
+                manga = localManga,
+                chapters = listOf(localChap),
+                skipDuplicates = true,
+                overrideTopicId = TEST_TOPIC_ID,
+            )
+            assertEquals("PENDING", queued.single().status)
+
+            val deadline = System.currentTimeMillis() + 180_000L
+            var terminalItem: LocalUploadQueueItem? = null
+            while (System.currentTimeMillis() < deadline) {
+                val item = cloudManager.localUploadQueue.value.firstOrNull { it.mangaId == localManga.id }
+                if (item != null && item.status == "TRANSLATING" && !sawTranslatingNotification) {
+                    val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("dumpsys notification --noredact")
+                    val text = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().readText()
+                    val blk = text.lineSequence().dropWhile { !it.contains("id=889911") }.take(55).joinToString("\n")
+                    if (blk.contains("Traduz", ignoreCase = true) || blk.contains("Translat", ignoreCase = true)) {
+                        sawTranslatingNotification = true
+                    }
+                }
+                if (item != null && item.status in setOf("COMPLETED", "FAILED", "CANCELLED")) {
+                    terminalItem = item
+                    break
+                }
+                delay(200)
+            }
+            collectorJob.cancel()
+
+            assertNotNull("Upload item missing", terminalItem)
+            assertEquals("BOTH upload must complete cleanly without error: ${terminalItem?.errorReason}", "COMPLETED", terminalItem?.status)
+            assertTrue("Queue must have observed TRANSLATING state before completion, saw: $observedStatuses", "TRANSLATING" in observedStatuses)
+            assertTrue(
+                "Must display live translation progress during BOTH upload (notif=$sawTranslatingNotification, details=$observedStageDetails)",
+                sawTranslatingNotification || observedStageDetails.any { it.contains("Traduz", ignoreCase = true) || it.contains("Translat", ignoreCase = true) },
+            )
+
+            val matchingRecords = cloudManager.transferHistory.value.filter {
+                it.title == localManga.title && it.status == "COMPLETED"
+            }
+            assertTrue("Missing ORIGINAL COMPLETED upload in transferHistory: $matchingRecords", matchingRecords.any { it.artifactKind == "ORIGINAL" })
+            assertTrue("Missing TRANSLATED COMPLETED upload in transferHistory: $matchingRecords", matchingRecords.any { it.artifactKind == "TRANSLATED" })
+            matchingRecords.forEach { rec ->
+                assertEquals("Must upload strictly to Topic #2", TEST_TOPIC_ID, rec.topicId)
+            }
+
+            val repeatQueue = cloudManager.enqueueLocalChaptersUpload(
+                manga = localManga,
+                chapters = listOf(localChap),
+                skipDuplicates = true,
+                overrideTopicId = TEST_TOPIC_ID,
+            )
+            assertEquals("SKIPPED_DUPLICATE", repeatQueue.single().status)
+
+            val cloudEntryChapters = cloudManager.getCloudIndex()
+                .firstOrNull { it.title == localManga.title }
+                ?.chapters
+                .orEmpty()
+
+            File(targetContext.getExternalFilesDir(null)!!, "stageD_both_e2e.json").writeText(
+                JSONObject()
+                    .put("runTag", runTag)
+                    .put("mangaTitle", localManga.title)
+                    .put("chapterName", chapDisplayName)
+                    .put("rawSha256", rawSha256)
+                    .put("observedStatuses", JSONArray(observedStatuses))
+                    .put("observedStageDetails", JSONArray(observedStageDetails))
+                    .put("sawTranslatingNotification", sawTranslatingNotification)
+                    .put("repeatStatus", repeatQueue.single().status)
+                    .put(
+                        "records",
+                        JSONArray(
+                            matchingRecords.map { r ->
+                                JSONObject()
+                                    .put("id", r.id)
+                                    .put("kind", r.artifactKind)
+                                    .put("chapterName", r.chapterName)
+                                    .put("topicId", r.topicId)
+                                    .put("sizeBytes", r.sizeBytes)
+                                    .put("recoverable", r.recoverable)
+                            },
+                        ),
+                    )
+                    .put(
+                        "cloudIndexChapters",
+                        JSONArray(
+                            cloudEntryChapters.map { c ->
+                                JSONObject()
+                                    .put("name", c.name)
+                                    .put("messageId", c.messageId)
+                                    .put("chatId", c.chatId)
+                            },
+                        ),
+                    )
+                    .toString(2),
+            )
+        } finally {
+            runCatching { seriesDir.delete() }
+            telegramPrefs.botToken.set(origBotToken)
+            telegramPrefs.chatId.set(origChatId)
+            telegramPrefs.cloudChatIsForum.set(origForum)
+            telegramPrefs.cloudTopicOrganizeMode.set(origOrganize)
+            telegramPrefs.cloudTranslationUploadMode.set(origMode)
+            telegramPrefs.deleteLocalAfterUpload.set(origDeleteLocal)
+            telegramPrefs.cloudWorkDestinationsJson.set(origWorkDests)
+            translationPrefs.ocrEngine().set(origOcr)
+            translationPrefs.translationEngine().set(origTr)
+            translationPrefs.onlineTranslationConsentGranted().set(origConsent)
+            translationPrefs.translateFromLanguage().set(origFrom)
+            translationPrefs.translateToLanguage().set(origTo)
+        }
+    }
 }

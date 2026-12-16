@@ -2487,4 +2487,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Questa estensione non fornisce un elenco dei più recenti.</string>
+    <string name="source_no_filters_available">Questa estensione non ha filtri disponibili.</string>
+    <string name="saved_searches_empty">Nessuna ricerca o filtro salvato in questa estensione.</string>
+    <string name="saved_search_pin_to_feed">Fissa nel Feed</string>
+    <string name="saved_search_rename_title">Rinomina ricerca salvata</string>
+    <string name="action_rename">Rinomina</string>
+    <string name="tg_cloud_work_dests_guide">Tocca un\'opera o un argomento sotto per scegliere dove salvare i capitoli.</string>
+    <string name="tg_cloud_send_mode_badge">Formato di invio: %1$s</string>
 </resources>

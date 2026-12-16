@@ -145,6 +145,7 @@ class LocalSource(
         val toIndex = minOf(fromIndex + pageSize, mangaDirs.size)
         val pageEntries = mangaDirs.subList(fromIndex, toIndex)
         val coversIndex = coverManager.buildCoversIndex(baseFiles)
+        val novelCoversIndex = coverManager.buildNovelCoversIndex()
 
         val mangas = pageEntries
             .map { (entryUrl, mangaDir) ->
@@ -158,7 +159,7 @@ class LocalSource(
                         url = entryUrl
 
                         // Try to find the cover without scanning baseDirectory per item
-                        coverManager.findInEntry(mangaDir, coversIndex)?.let {
+                        coverManager.findInEntry(mangaDir, coversIndex, entryUrl, novelCoversIndex)?.let {
                             thumbnail_url = it.uri.toString()
                         }
                     }
@@ -192,8 +193,7 @@ class LocalSource(
 
         // Augment manga details based on metadata files
         try {
-            val baseEntry = fileSystem.getMangaDirectory(manga.url)
-                ?: fileSystem.getBaseDirectory()?.findFile(manga.url)
+            val baseEntry = fileSystem.getEntry(manga.url)
                 ?: error("${manga.url} is not a valid local entry")
 
             if (!baseEntry.isDirectory) {
@@ -326,8 +326,7 @@ class LocalSource(
 
     // Chapters
     private suspend fun getChapterList(manga: SManga): List<SChapter> = withIOContext {
-        val rootEntry = fileSystem.getMangaDirectory(manga.url)
-            ?: fileSystem.getBaseDirectory()?.findFile(manga.url)
+        val rootEntry = fileSystem.getEntry(manga.url)
         val rawEntries: List<Pair<String, UniFile>> = when {
             rootEntry == null -> emptyList()
             rootEntry.isDirectory -> fileSystem.getChapterEntriesInMangaDirectory(manga.url)
@@ -358,7 +357,7 @@ class LocalSource(
             val rawChapterUrl = if (rootEntry?.isDirectory == true) {
                 "${manga.url}/$relPath"
             } else {
-                chapterFile.name.orEmpty()
+                manga.url.ifBlank { chapterFile.name.orEmpty() }
             }
             val isTextDir = chapterFile.isDirectory && resolveTextFileInsideChapterDir(chapterFile) != null
             val baseChapterUrl = if (isTextDir) "$rawChapterUrl$LOCAL_TEXT_ANCHOR" else rawChapterUrl

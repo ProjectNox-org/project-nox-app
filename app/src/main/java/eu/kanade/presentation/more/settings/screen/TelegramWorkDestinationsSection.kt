@@ -48,6 +48,7 @@ internal fun TelegramWorkDestinationsCard(
     val workDestJson by preferences.cloudWorkDestinationsJson.prefCollectAsState()
     val topicsJson by preferences.cloudKnownTopicsJson.prefCollectAsState()
     val defaultChatId by preferences.chatId.prefCollectAsState()
+    val defaultChatTitle by preferences.cloudChatTitle.prefCollectAsState()
 
     val destinations = remember(workDestJson) {
         TelegramCloudDestination.loadWorkDestinations(preferences)
@@ -89,6 +90,11 @@ internal fun TelegramWorkDestinationsCard(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+            Text(
+                text = stringResource(MR.strings.tg_cloud_work_dests_guide),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (destinations.isEmpty()) {
                 Text(
                     text = stringResource(MR.strings.tg_cloud_work_dests_empty),
@@ -97,55 +103,68 @@ internal fun TelegramWorkDestinationsCard(
                 )
             } else {
                 destinations.forEach { dest ->
-                    Row(
+                    Surface(
+                        onClick = { editing = dest },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = dest.mangaTitle.ifBlank {
-                                    stringResource(MR.strings.tg_cloud_work_fallback, dest.mangaId)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val topicDesc = dest.topicTitle?.takeIf { it.isNotBlank() }
-                                ?.let { "$it (#${dest.topicId ?: "-"})" }
-                                ?: stringResource(MR.strings.tg_cloud_topic_fallback, dest.topicId?.toString() ?: "-")
-                            Text(
-                                text = "$topicDesc • ${dest.chatId.ifBlank { defaultChatId }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row {
-                            IconButton(onClick = { editing = dest }) {
-                                Icon(Icons.Outlined.Edit, contentDescription = stringResource(MR.strings.tg_cloud_change_work_topic))
-                            }
-                            IconButton(
-                                onClick = {
-                                    TelegramCloudDestination.clearWorkDestination(
-                                        preferences = preferences,
-                                        mangaId = dest.mangaId,
-                                        mangaTitle = dest.mangaTitle,
-                                    )
-                                },
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = stringResource(MR.strings.action_delete),
-                                    tint = MaterialTheme.colorScheme.error,
+                                Text(
+                                    text = dest.mangaTitle.ifBlank {
+                                        stringResource(MR.strings.tg_cloud_work_fallback, dest.mangaId)
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                val topicDesc = dest.topicTitle?.takeIf { it.isNotBlank() }
+                                    ?.let { "$it (#${dest.topicId ?: "-"})" }
+                                    ?: stringResource(MR.strings.tg_cloud_topic_fallback, dest.topicId?.toString() ?: "-")
+                                val targetChatRaw = dest.chatId.ifBlank { defaultChatId }
+                                val chatDesc = defaultChatTitle.takeIf {
+                                    it.isNotBlank() && (dest.chatId.isBlank() || dest.chatId == defaultChatId)
+                                } ?: targetChatRaw
+                                Text(
+                                    text = "$topicDesc • $chatDesc",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row {
+                                IconButton(onClick = { editing = dest }) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = stringResource(MR.strings.tg_cloud_change_work_topic))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        TelegramCloudDestination.clearWorkDestination(
+                                            preferences = preferences,
+                                            mangaId = dest.mangaId,
+                                            mangaTitle = dest.mangaTitle,
+                                        )
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = stringResource(MR.strings.action_delete),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     }

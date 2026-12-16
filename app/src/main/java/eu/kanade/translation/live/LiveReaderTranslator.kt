@@ -262,12 +262,58 @@ class LiveReaderTranslator(
                     }
 
                     // Hydrate previously cached live pages off Main Thread so opening/scrolling never stalls UI.
-                    LiveTranslationCache.read(cacheFile)?.forEach { (k, cached) ->
+                    val cachedMap = LiveTranslationCache.read(cacheFile)
+                    cachedMap?.forEach { (k, cached) ->
                         val idx = k.toIntOrNull() ?: return@forEach
                         if (idx in pages.indices) {
                             results[idx] = cached
                             own[idx] = cached
                             pages[idx].translation = cached
+                        }
+                    }
+                    // Pre-record native Picture overlay for the focused page immediately off-UI,
+                    // then lazily warm remaining cached pages in the background.
+                    val renderOpts = buildRenderOptions()
+                    pages.getOrNull(initialFocus)?.let { focusPage ->
+                        val focusTr = focusPage.translation
+                        if (focusTr != null && focusTr.blocks.isNotEmpty() && focusPage.preparedLiveOverlay == null) {
+                            focusPage.preparedLiveOverlay = withContext(liveTranslateBgDispatcher) {
+                                TranslatedPageRenderer.prepareLiveOverlay(
+                                    context = context,
+                                    page = focusTr,
+                                    openSourceStream = focusPage.stream,
+                                    options = renderOpts,
+                                )
+                            }
+                        }
+                    }
+                    if (!cachedMap.isNullOrEmpty()) {
+                        launch(liveTranslateBgDispatcher) {
+                            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                            val orderedIndices = computeClaimOrder(
+                                focusIndex = initialFocus,
+                                pageCount = pages.size,
+                                ahead = pages.size,
+                                behind = pages.size,
+                                wholeChapter = true,
+                                alreadySettled = emptySet(),
+                            )
+                            for (idx in orderedIndices) {
+                                if (!currentCoroutineContext().isActive) break
+                                val p = pages.getOrNull(idx) ?: continue
+                                val tr = p.translation ?: continue
+                                if (p.preparedLiveOverlay == null && tr.blocks.isNotEmpty()) {
+                                    val prepared = TranslatedPageRenderer.prepareLiveOverlay(
+                                        context = context,
+                                        page = tr,
+                                        openSourceStream = p.stream,
+                                        options = renderOpts,
+                                    )
+                                    if (prepared != null && p.translation === tr) {
+                                        p.preparedLiveOverlay = prepared
+                                    }
+                                }
+                            }
                         }
                     }
                     if (results.containsKey(initialFocus)) {
@@ -786,6 +832,14 @@ class LiveReaderTranslator(
             }
         }
 
+        private fun buildRenderOptions(): TranslatedPageRenderer.RenderOptions =
+            TranslatedPageRenderer.RenderOptions(
+                font = TranslationFont.fromPreferenceValue(preferences.translationFont().get()),
+                fontPerBalloonType = runCatching { preferences.fontPerBalloonType().get() }.getOrDefault(true),
+                contourFitting = runCatching { preferences.balloonContourFitting().get() }.getOrDefault(true),
+                blendLettering = runCatching { preferences.blendLetteringIntoArt().get() }.getOrDefault(false),
+            )
+
         private suspend fun show(
             page: ReaderPage,
             translation: PageTranslation,
@@ -796,6 +850,20 @@ class LiveReaderTranslator(
                 page.renderedTranslationReady = false
                 page.renderedVersion++
             }
+            val preparedOverlay = if (translation.blocks.isNotEmpty()) {
+                val options = buildRenderOptions()
+                withContext(liveTranslateBgDispatcher) {
+                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                    TranslatedPageRenderer.prepareLiveOverlay(
+                        context = context,
+                        page = translation,
+                        openSourceStream = page.stream,
+                        options = options,
+                    )
+                }
+            } else {
+                null
+            }
             // Instant overlay-first display on Main (zero synchronous WebP rasterization stall);
             // only yield briefly on background prefetch pages while user is actively flinging.
             if (page.index != focus.value && isScrolling.value && _waitingPage.value == null) {
@@ -805,6 +873,7 @@ class LiveReaderTranslator(
                 if (page.index == focus.value || _waitingPage.value == page.index + 1) {
                     _waitingPage.value = null
                 }
+                page.preparedLiveOverlay = preparedOverlay
                 page.translation = translation
                 onPageTranslated(page)
             }
@@ -820,12 +889,7 @@ class LiveReaderTranslator(
             if (!overwrite && target.isFile && target.length() > 0L) {
                 return target
             }
-            val options = TranslatedPageRenderer.RenderOptions(
-                font = TranslationFont.fromPreferenceValue(preferences.translationFont().get()),
-                fontPerBalloonType = runCatching { preferences.fontPerBalloonType().get() }.getOrDefault(true),
-                contourFitting = runCatching { preferences.balloonContourFitting().get() }.getOrDefault(true),
-                blendLettering = runCatching { preferences.blendLetteringIntoArt().get() }.getOrDefault(false),
-            )
+            val options = buildRenderOptions()
             val result = withContext(liveTranslateBgDispatcher) {
                 runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                 TranslatedPageRenderer.renderPage(

@@ -2487,4 +2487,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Ekstensi ini tidak menyediakan daftar terbaru.</string>
+    <string name="source_no_filters_available">Ekstensi ini tidak memiliki filter yang tersedia.</string>
+    <string name="saved_searches_empty">Belum ada pencarian atau filter tersimpan di ekstensi ini.</string>
+    <string name="saved_search_pin_to_feed">Sematkan ke Feed</string>
+    <string name="saved_search_rename_title">Ubah nama pencarian tersimpan</string>
+    <string name="action_rename">Ubah nama</string>
+    <string name="tg_cloud_work_dests_guide">Ketuk judul atau topik di bawah untuk memilih tujuan unggah bab secara otomatis.</string>
+    <string name="tg_cloud_send_mode_badge">Format unggahan: %1$s</string>
 </resources>

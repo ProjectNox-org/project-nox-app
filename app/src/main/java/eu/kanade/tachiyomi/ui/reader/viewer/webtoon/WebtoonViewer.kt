@@ -28,6 +28,7 @@ import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Implementation of a [Viewer] to display pages with a [RecyclerView].
@@ -174,16 +175,20 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
 
         config.imagePropertyChangedListener = {
             recycler.sidePaddingPercent = config.sidePadding
-            refreshAdapter()
+            preserveScrollAnchor {
+                refreshAdapter()
+            }
         }
 
         config.sidePaddingChangedListener = {
-            recycler.sidePaddingPercent = config.sidePadding
-            for (i in 0 until recycler.childCount) {
-                val child = recycler.getChildAt(i) ?: continue
-                (recycler.getChildViewHolder(child) as? WebtoonPageHolder)?.refreshHorizontalMargins()
+            preserveScrollAnchor {
+                recycler.sidePaddingPercent = config.sidePadding
+                for (i in 0 until recycler.childCount) {
+                    val child = recycler.getChildAt(i) ?: continue
+                    (recycler.getChildViewHolder(child) as? WebtoonPageHolder)?.refreshHorizontalMargins()
+                }
+                recycler.requestLayout()
             }
-            recycler.requestLayout()
         }
 
         config.themeChangedListener = {
@@ -398,6 +403,34 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
      */
     override fun handleGenericMotionEvent(event: MotionEvent): Boolean {
         return false
+    }
+
+    /**
+     * Preserves the reader's proportional scroll position inside the top visible item across
+     * width (`sidePadding`) and height (`cropBorders`, `dualPageSplit`, `dualPageRotateToFit`)
+     * layout changes so resizing never jumps back to page 0.
+     */
+    private fun preserveScrollAnchor(block: () -> Unit) {
+        val anchorPos = layoutManager.findFirstVisibleItemPosition()
+        val anchorView = if (anchorPos != RecyclerView.NO_POSITION) {
+            layoutManager.findViewByPosition(anchorPos)
+        } else {
+            null
+        }
+        val oldTop = anchorView?.top ?: 0
+        val oldHeight = anchorView?.height?.takeIf { it > 0 } ?: 1
+        val scrolledFraction = (-oldTop).coerceAtLeast(0).toFloat() / oldHeight.toFloat()
+
+        block()
+
+        if (anchorPos != RecyclerView.NO_POSITION) {
+            recycler.post {
+                val newView = layoutManager.findViewByPosition(anchorPos)
+                val targetHeight = newView?.height?.takeIf { it > 0 } ?: oldHeight
+                val targetOffset = -(scrolledFraction * targetHeight).roundToInt()
+                layoutManager.scrollToPositionWithOffset(anchorPos, targetOffset)
+            }
+        }
     }
 
     /**

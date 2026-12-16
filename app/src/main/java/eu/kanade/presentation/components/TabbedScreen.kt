@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -167,12 +168,13 @@ fun TabbedScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                         tabs.forEachIndexed { index, tab ->
                             val selected = state.currentPage == index
-                            val contentColor = if (selected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            val contentColor = when {
+                                selected && isDarkSurface -> MaterialTheme.colorScheme.tertiary
+                                selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                             CompositionLocalProvider(LocalContentColor provides contentColor) {
                                 Box(
@@ -180,9 +182,20 @@ fun TabbedScreen(
                                         .height(30.dp)
                                         .padding(horizontal = 2.dp)
                                         .clip(RoundedCornerShape(10.dp))
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(
+                                                    width = 1.dp,
+                                                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .background(
                                             if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
                                             } else {
                                                 Color.Transparent
                                             },

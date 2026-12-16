@@ -47,7 +47,7 @@ fun PullRefresh(
             isRefreshing = refreshing,
             state = state,
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.tertiary,
         )
     }
 }

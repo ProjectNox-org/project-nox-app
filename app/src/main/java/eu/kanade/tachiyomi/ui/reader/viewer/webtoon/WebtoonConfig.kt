@@ -9,10 +9,13 @@ import eu.kanade.tachiyomi.ui.reader.viewer.navigation.KindlishNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.LNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.RightAndLeftNavigation
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -20,9 +23,28 @@ import uy.kohesive.injekt.api.get
  * Configuration used by webtoon viewers.
  */
 class WebtoonConfig(
-    scope: CoroutineScope,
+    private val configScope: CoroutineScope,
     readerPreferences: ReaderPreferences = Injekt.get(),
-) : ViewerConfig(readerPreferences, scope) {
+) : ViewerConfig(readerPreferences, configScope) {
+
+    private var sidePaddingDebounceJob: Job? = null
+    private var imagePropertyDebounceJob: Job? = null
+
+    private fun scheduleSidePaddingChange() {
+        sidePaddingDebounceJob?.cancel()
+        sidePaddingDebounceJob = configScope.launch {
+            delay(80L)
+            sidePaddingChangedListener?.invoke()
+        }
+    }
+
+    private fun scheduleImagePropertyChange() {
+        imagePropertyDebounceJob?.cancel()
+        imagePropertyDebounceJob = configScope.launch {
+            delay(80L)
+            imagePropertyChangedListener?.invoke()
+        }
+    }
 
     var themeChangedListener: (() -> Unit)? = null
 
@@ -48,10 +70,10 @@ class WebtoonConfig(
 
     init {
         readerPreferences.cropBordersWebtoon
-            .register({ imageCropBorders = it }, { imagePropertyChangedListener?.invoke() })
+            .register({ imageCropBorders = it }, { scheduleImagePropertyChange() })
 
         readerPreferences.webtoonSidePadding
-            .register({ sidePadding = it }, { sidePaddingChangedListener?.invoke() })
+            .register({ sidePadding = it }, { scheduleSidePaddingChange() })
 
         readerPreferences.navigationModeWebtoon
             .register({ navigationMode = it }, { updateNavigation(it) })
@@ -61,24 +83,24 @@ class WebtoonConfig(
         readerPreferences.webtoonNavInverted.changes()
             .drop(1)
             .onEach { navigationModeChangedListener?.invoke() }
-            .launchIn(scope)
+            .launchIn(configScope)
 
         readerPreferences.dualPageSplitWebtoon
-            .register({ dualPageSplit = it }, { imagePropertyChangedListener?.invoke() })
+            .register({ dualPageSplit = it }, { scheduleImagePropertyChange() })
 
         readerPreferences.dualPageInvertWebtoon
-            .register({ dualPageInvert = it }, { imagePropertyChangedListener?.invoke() })
+            .register({ dualPageInvert = it }, { scheduleImagePropertyChange() })
 
         readerPreferences.dualPageRotateToFitWebtoon
             .register(
                 { dualPageRotateToFit = it },
-                { imagePropertyChangedListener?.invoke() },
+                { scheduleImagePropertyChange() },
             )
 
         readerPreferences.dualPageRotateToFitInvertWebtoon
             .register(
                 { dualPageRotateToFitInvert = it },
-                { imagePropertyChangedListener?.invoke() },
+                { scheduleImagePropertyChange() },
             )
 
         readerPreferences.webtoonDisableZoomOut
@@ -97,7 +119,7 @@ class WebtoonConfig(
             .drop(1)
             .distinctUntilChanged()
             .onEach { themeChangedListener?.invoke() }
-            .launchIn(scope)
+            .launchIn(configScope)
     }
 
     override var navigator: ViewerNavigation = defaultNavigation()

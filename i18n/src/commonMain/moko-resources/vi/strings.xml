@@ -2484,4 +2484,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Tiện ích này không có danh sách mới nhất.</string>
+    <string name="source_no_filters_available">Tiện ích này không có bộ lọc khả dụng.</string>
+    <string name="saved_searches_empty">Chưa có tìm kiếm hoặc bộ lọc nào được lưu trong tiện ích này.</string>
+    <string name="saved_search_pin_to_feed">Ghim vào Bảng tin</string>
+    <string name="saved_search_rename_title">Đổi tên tìm kiếm đã lưu</string>
+    <string name="action_rename">Đổi tên</string>
+    <string name="tg_cloud_work_dests_guide">Chạm vào truyện hoặc chủ đề bên dưới để chọn nơi tự động lưu chương.</string>
+    <string name="tg_cloud_send_mode_badge">Định dạng gửi: %1$s</string>
 </resources>

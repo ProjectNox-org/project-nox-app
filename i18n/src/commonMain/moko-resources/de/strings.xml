@@ -2487,4 +2487,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Diese Erweiterung bietet keine Liste der neuesten Einträge.</string>
+    <string name="source_no_filters_available">Für diese Erweiterung sind keine Filter verfügbar.</string>
+    <string name="saved_searches_empty">Keine gespeicherten Suchen oder Filter in dieser Erweiterung.</string>
+    <string name="saved_search_pin_to_feed">Im Feed anheften</string>
+    <string name="saved_search_rename_title">Gespeicherte Suche umbenennen</string>
+    <string name="action_rename">Umbenennen</string>
+    <string name="tg_cloud_work_dests_guide">Tippen Sie unten auf einen Titel oder ein Thema, um das Upload-Ziel festzulegen.</string>
+    <string name="tg_cloud_send_mode_badge">Upload-Format: %1$s</string>
 </resources>

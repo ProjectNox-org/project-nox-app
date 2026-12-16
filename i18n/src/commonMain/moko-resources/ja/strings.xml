@@ -2480,4 +2480,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">この拡張機能には新着一覧がありません。</string>
+    <string name="source_no_filters_available">この拡張機能には利用可能なフィルターがありません。</string>
+    <string name="saved_searches_empty">この拡張機能には保存済みの検索やフィルターがありません。</string>
+    <string name="saved_search_pin_to_feed">フィードに固定</string>
+    <string name="saved_search_rename_title">保存した検索の名前を変更</string>
+    <string name="action_rename">名前を変更</string>
+    <string name="tg_cloud_work_dests_guide">下の作品またはトピックをタップして自動保存先を選択してください。</string>
+    <string name="tg_cloud_send_mode_badge">送信形式: %1$s</string>
 </resources>

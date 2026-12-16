@@ -340,6 +340,8 @@ data class BrowseSourceScreen(
                         exit = shrinkVertically() + fadeOut(),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            val noLatestMsg = stringResource(MR.strings.source_no_latest_available)
+                            val noFiltersMsg = stringResource(MR.strings.source_no_filters_available)
                             SourceQuickActionGrid(
                                 isWide = isWideScreen,
                                 isHub = state.showHub,
@@ -355,10 +357,20 @@ data class BrowseSourceScreen(
                                     viewModel.openListing(Listing.Popular)
                                 },
                                 onLatestClick = {
-                                    viewModel.resetFilters()
-                                    viewModel.openListing(Listing.Latest)
+                                    if (viewModel.source.supportsLatest) {
+                                        viewModel.resetFilters()
+                                        viewModel.openListing(Listing.Latest)
+                                    } else {
+                                        scope.launch { snackbarHostState.showSnackbar(noLatestMsg) }
+                                    }
                                 },
-                                onFiltersClick = viewModel::openFilterSheet,
+                                onFiltersClick = {
+                                    if (state.filters.isNotEmpty()) {
+                                        viewModel.openFilterSheet()
+                                    } else {
+                                        scope.launch { snackbarHostState.showSnackbar(noFiltersMsg) }
+                                    }
+                                },
                                 onSavedSearchesClick = { showSavedSearchesSheet = true },
                             )
                             HorizontalDivider()
@@ -620,31 +632,25 @@ private fun SourceQuickActionGrid(
             onClick = onPopularClick,
         )
     }
-    val latestChip: (@Composable (Modifier) -> Unit)? = if (isLatestSupported) {
-        { mod ->
-            CompactSourceActionChip(
-                selected = !isHub && isLatestSelected,
-                icon = Icons.Outlined.NewReleases,
-                label = stringResource(MR.strings.latest),
-                modifier = mod,
-                onClick = onLatestClick,
-            )
-        }
-    } else {
-        null
+    val latestChip: @Composable (Modifier) -> Unit = { mod ->
+        CompactSourceActionChip(
+            selected = isLatestSupported && !isHub && isLatestSelected,
+            enabled = isLatestSupported,
+            icon = Icons.Outlined.NewReleases,
+            label = stringResource(MR.strings.latest),
+            modifier = mod,
+            onClick = onLatestClick,
+        )
     }
-    val filterChip: (@Composable (Modifier) -> Unit)? = if (hasFilters) {
-        { mod ->
-            CompactSourceActionChip(
-                selected = isFilterSelected,
-                icon = Icons.Outlined.FilterList,
-                label = stringResource(MR.strings.action_filter),
-                modifier = mod,
-                onClick = onFiltersClick,
-            )
-        }
-    } else {
-        null
+    val filterChip: @Composable (Modifier) -> Unit = { mod ->
+        CompactSourceActionChip(
+            selected = hasFilters && isFilterSelected,
+            enabled = hasFilters,
+            icon = Icons.Outlined.FilterList,
+            label = stringResource(MR.strings.action_filter),
+            modifier = mod,
+            onClick = onFiltersClick,
+        )
     }
     val savedChip: @Composable (Modifier) -> Unit = { mod ->
         CompactSourceActionChip(
@@ -656,14 +662,14 @@ private fun SourceQuickActionGrid(
         )
     }
 
-    val items = listOfNotNull(popChip, latestChip, filterChip, savedChip)
+    val items = listOf(popChip, latestChip, filterChip, savedChip)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (isWide || items.size <= 2) {
+        if (isWide) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -680,9 +686,6 @@ private fun SourceQuickActionGrid(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     pair.forEach { chip -> chip(Modifier.weight(1f)) }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
                 }
             }
         }
@@ -747,7 +750,7 @@ private fun SavedSearchesSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Nenhuma busca ou filtro salvo nesta extensão.",
+                        text = stringResource(MR.strings.saved_searches_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -805,13 +808,13 @@ private fun SavedSearchesSheet(
                                         IconButton(onClick = { onPinToFeed(saved) }) {
                                             Icon(
                                                 imageVector = Icons.Outlined.RssFeed,
-                                                contentDescription = "Fixar no Feed",
+                                                contentDescription = stringResource(MR.strings.saved_search_pin_to_feed),
                                             )
                                         }
                                         IconButton(onClick = { onRename(saved) }) {
                                             Icon(
                                                 imageVector = Icons.Outlined.Edit,
-                                                contentDescription = "Renomear",
+                                                contentDescription = stringResource(MR.strings.action_rename),
                                             )
                                         }
                                         IconButton(onClick = { onDelete(saved) }) {
@@ -882,7 +885,7 @@ private fun RenameSavedSearchDialog(
     var name by remember { mutableStateOf(currentName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Renomear busca salva") },
+        title = { Text(stringResource(MR.strings.saved_search_rename_title)) },
         text = {
             OutlinedTextField(
                 value = name,
@@ -913,22 +916,22 @@ private fun CompactSourceActionChip(
     icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
+    val containerColor = when {
+        selected && enabled -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surface
     }
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+        selected -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val borderStroke = if (selected) {
-        null
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val borderStroke = when {
+        selected && enabled -> BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.50f))
+        !enabled -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
 
     Surface(
@@ -949,6 +952,7 @@ private fun CompactSourceActionChip(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
+                tint = if (selected && enabled) MaterialTheme.colorScheme.tertiary else contentColor,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(5.dp))

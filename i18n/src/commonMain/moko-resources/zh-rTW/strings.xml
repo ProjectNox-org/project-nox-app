@@ -2486,4 +2486,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">此擴充功能未提供最新列表。</string>
+    <string name="source_no_filters_available">此擴充功能沒有可用的篩選條件。</string>
+    <string name="saved_searches_empty">此擴充功能中沒有已儲存的搜尋或篩選條件。</string>
+    <string name="saved_search_pin_to_feed">釘選至動態消息</string>
+    <string name="saved_search_rename_title">重新命名已儲存的搜尋</string>
+    <string name="action_rename">重新命名</string>
+    <string name="tg_cloud_work_dests_guide">點擊下方的作品或主題標籤即可設定章節的自動上傳目標。</string>
+    <string name="tg_cloud_send_mode_badge">上傳格式：%1$s</string>
 </resources>

@@ -48,6 +48,7 @@ import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.theme.active
 
 /**
  * Manga / Anime / Light Novel selector integrated cleanly into the Library and Browse headers.
@@ -183,9 +184,9 @@ private fun NoxIntegratedMediaTabs(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.5.dp)
-                            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
-                            .background(MaterialTheme.colorScheme.tertiary),
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .background(MaterialTheme.colorScheme.active),
                     )
                 }
             }

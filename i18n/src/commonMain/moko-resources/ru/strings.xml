@@ -2487,4 +2487,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Это расширение не поддерживает список новинок.</string>
+    <string name="source_no_filters_available">У этого расширения нет доступных фильтров.</string>
+    <string name="saved_searches_empty">В этом расширении нет сохранённых поисков или фильтров.</string>
+    <string name="saved_search_pin_to_feed">Закрепить в ленте</string>
+    <string name="saved_search_rename_title">Переименовать сохранённый поиск</string>
+    <string name="action_rename">Переименовать</string>
+    <string name="tg_cloud_work_dests_guide">Нажмите на произведение или тему ниже, чтобы выбрать папку для автосохранения глав.</string>
+    <string name="tg_cloud_send_mode_badge">Формат отправки: %1$s</string>
 </resources>

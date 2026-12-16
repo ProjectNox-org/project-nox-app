@@ -41,7 +41,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,10 +63,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
@@ -98,6 +102,7 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.MoreTab
 import eu.kanade.tachiyomi.ui.recents.RecentsTab
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
+import tachiyomi.presentation.core.theme.active
 import eu.kanade.tachiyomi.ui.stats.StatsScreen
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
 import kotlinx.coroutines.channels.Channel
@@ -489,7 +494,7 @@ object HomeScreen : Screen() {
                                 shape = RoundedCornerShape(32.dp),
                             ),
                         shape = RoundedCornerShape(32.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 6.dp,
                     ) {
                         Row(
@@ -528,7 +533,7 @@ object HomeScreen : Screen() {
                                 spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
                             ),
                         shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(
                             width = 1.dp,
                             brush = Brush.horizontalGradient(
@@ -592,6 +597,11 @@ object HomeScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
+        val activeLabelColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+            MaterialTheme.colorScheme.active
+        } else {
+            Color(0xFFB45309)
+        }
         NavigationBarItem(
             selected = selected,
             onClick = {
@@ -606,10 +616,14 @@ object HomeScreen : Screen() {
                 Text(
                     text = tab.options.title,
                     style = labelStyle,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
+            colors = NavigationBarItemDefaults.colors(
+                selectedTextColor = activeLabelColor,
+            ),
             alwaysShowLabel = alwaysShowLabel,
         )
     }
@@ -620,6 +634,11 @@ object HomeScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
+        val activeLabelColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+            MaterialTheme.colorScheme.active
+        } else {
+            Color(0xFFB45309)
+        }
         NavigationRailItem(
             selected = selected,
             onClick = {
@@ -634,10 +653,14 @@ object HomeScreen : Screen() {
                 Text(
                     text = tab.options.title,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
+            colors = NavigationRailItemDefaults.colors(
+                selectedTextColor = activeLabelColor,
+            ),
             alwaysShowLabel = false,
         )
     }

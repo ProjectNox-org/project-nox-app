@@ -2481,4 +2481,12 @@
     <string name="tg_cloud_queue_state_completed">تم الإرسال</string>
     <string name="tg_cloud_queue_state_failed">فشل</string>
     <string name="tg_cloud_queue_state_cancelled">تم الإلغاء</string>
+    <string name="source_no_latest_available">هذه الإضافة لا توفر قائمة للأحدث.</string>
+    <string name="source_no_filters_available">لا توجد فلاتر متاحة لهذه الإضافة.</string>
+    <string name="saved_searches_empty">لا توجد عمليات بحث أو فلاتر محفوظة في هذه الإضافة.</string>
+    <string name="saved_search_pin_to_feed">تثبيت في الخلاصة</string>
+    <string name="saved_search_rename_title">إعادة تسمية البحث المحفوظ</string>
+    <string name="action_rename">إعادة تسمية</string>
+    <string name="tg_cloud_work_dests_guide">اضغط على أي عمل أو موضوع أدناه لاختيار وجهة حفظ فصوله تلقائياً.</string>
+    <string name="tg_cloud_send_mode_badge">صيغة الرفع: %1$s</string>
 </resources>

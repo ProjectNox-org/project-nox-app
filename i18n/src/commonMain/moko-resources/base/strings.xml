@@ -2654,4 +2654,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">This extension does not provide a Latest listing.</string>
+    <string name="source_no_filters_available">This extension has no filters available.</string>
+    <string name="saved_searches_empty">No saved searches or filters in this extension.</string>
+    <string name="saved_search_pin_to_feed">Pin to Feed</string>
+    <string name="saved_search_rename_title">Rename saved search</string>
+    <string name="action_rename">Rename</string>
+    <string name="tg_cloud_work_dests_guide">Tap a series or topic pill below to choose where its chapters are saved automatically.</string>
+    <string name="tg_cloud_send_mode_badge">Upload format: %1$s</string>
 </resources>

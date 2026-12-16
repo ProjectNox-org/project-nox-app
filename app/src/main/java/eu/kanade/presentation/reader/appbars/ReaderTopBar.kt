@@ -93,7 +93,7 @@ fun ReaderTopBar(
                         AppBar.Action(
                             title = stringResource(ATMR.strings.live_translate_while_reading),
                             icon = Icons.Outlined.Translate,
-                            iconTint = if (liveTranslateActive) MaterialTheme.colorScheme.primary else null,
+                            iconTint = if (liveTranslateActive) MaterialTheme.colorScheme.tertiary else null,
                             onClick = toggleLive,
                         ),
                     )
@@ -112,7 +112,7 @@ fun ReaderTopBar(
                         } else {
                             Icons.Outlined.BookmarkBorder
                         },
-                        iconTint = if (bookmarked) MaterialTheme.colorScheme.primary else null,
+                        iconTint = if (bookmarked) MaterialTheme.colorScheme.tertiary else null,
                         onClick = onToggleBookmarked,
                     ),
                 )

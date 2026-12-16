@@ -2494,4 +2494,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">此扩展不提供最新列表。</string>
+    <string name="source_no_filters_available">此扩展没有可用的筛选条件。</string>
+    <string name="saved_searches_empty">此扩展中没有保存的搜索或筛选条件。</string>
+    <string name="saved_search_pin_to_feed">固定到订阅</string>
+    <string name="saved_search_rename_title">重命名已保存的搜索</string>
+    <string name="action_rename">重命名</string>
+    <string name="tg_cloud_work_dests_guide">点击下方的作品或话题标签即可设置章节的自动上传目标。</string>
+    <string name="tg_cloud_send_mode_badge">上传格式：%1$s</string>
 </resources>

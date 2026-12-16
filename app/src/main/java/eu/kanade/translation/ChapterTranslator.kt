@@ -2644,7 +2644,7 @@ class ChapterTranslator(
             pcServerEngine.recognize(image)
         } else {
             ocrEngineManager.withEngine(effectiveLocalOcr, fromLang) { engine ->
-                engine.recognizeFast(image)
+                engine.recognize(image)
             }
         }
         val ocrMs = android.os.SystemClock.elapsedRealtime() - ocrStartMs
@@ -2684,7 +2684,7 @@ class ChapterTranslator(
                 balloons = result.balloons,
                 recordedBarriers = liveBarriers,
                 fromLang = fromLang,
-                maxAnalysisPixels = LIVE_MAX_ANALYSIS_PIXELS,
+                maxAnalysisPixels = MAX_ANALYSIS_PIXELS,
             ).also {
                 applyServerLineStyles(it.blocks, blocks)
                 applyServerLineHints(it.blocks, blocks)
@@ -3666,14 +3666,37 @@ class ChapterTranslator(
         }
 
         internal fun isLikelyFragmentedArtworkNoise(block: TranslationBlock): Boolean {
-            if (block.balloonDetected) return false
             val trimmed = block.text.trim()
-            if (trimmed.isEmpty() || trimmed.any { it in "?!…" }) return false
+            if (trimmed.isEmpty()) return true
             val alnum = trimmed.count(Char::isLetterOrDigit)
-            if (alnum > 7) return false
+            if (alnum == 0) return true
+            if (block.width < 22f && block.height < 22f && alnum <= 3) return true
+            if (block.balloonDetected) return false
+            if (trimmed.any { it in "?!…" }) return false
+            if (alnum > 9) return false
             val words = trimmed.split(Regex("\\s+")).filter { it.any(Char::isLetterOrDigit) }
             if (words.size >= 2 && words.all { it.length <= 3 }) return true
-            if (words.size == 1 && alnum <= 3 && words[0].any(Char::isLowerCase)) return true
+            if (words.size == 1) {
+                val tok = words[0]
+                if (alnum <= 3 && tok.any(Char::isLowerCase)) return true
+                // Mixed CJK/Hangul/Kana + ASCII Latin token outside balloons (e.g. artwork edge hallucination)
+                val hasAsciiLetter = tok.any { it in 'A'..'Z' || it in 'a'..'z' }
+                val hasCjkOrKana = tok.any { ch ->
+                    val blockUb = Character.UnicodeBlock.of(ch)
+                    blockUb == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+                        blockUb == Character.UnicodeBlock.HIRAGANA ||
+                        blockUb == Character.UnicodeBlock.KATAKANA ||
+                        blockUb == Character.UnicodeBlock.HANGUL_SYLLABLES
+                }
+                if (hasAsciiLetter && hasCjkOrKana) return true
+                // Pure Latin alphabetic single token (4+ chars) without a single vowel is non-speech noise/artwork
+                val letters = tok.filter(Char::isLetter)
+                if (letters.length >= 4 && letters.all { it.code < 128 } &&
+                    letters.none { it.lowercaseChar() in "aeiouy" }
+                ) {
+                    return true
+                }
+            }
             return false
         }
 

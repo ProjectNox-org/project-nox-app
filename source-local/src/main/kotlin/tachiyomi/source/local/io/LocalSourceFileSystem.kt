@@ -23,8 +23,24 @@ class LocalSourceFileSystem(
     fun getLocalNovelEntries(): List<Pair<String, UniFile>> {
         val novelDir = getLocalNovelDirectory() ?: return emptyList()
         return novelDir.listFiles().orEmpty()
-            .filter { it.isDirectory && !it.name.isNullOrBlank() && !it.name.orEmpty().startsWith('.') }
+            .filter { entry ->
+                val name = entry.name.orEmpty()
+                name.isNotBlank() && !name.startsWith('.') && (
+                    entry.isDirectory ||
+                        entry.extension.equals("epub", true) ||
+                        entry.extension.orEmpty().lowercase(java.util.Locale.ROOT) in TEXT_NOVEL_EXTENSIONS
+                    )
+            }
             .map { "$LOCAL_NOVEL_URL_PREFIX${it.name.orEmpty()}" to it }
+    }
+
+    fun getEntry(name: String): UniFile? {
+        if (name.startsWith(LOCAL_NOVEL_URL_PREFIX)) {
+            val sub = name.removePrefix(LOCAL_NOVEL_URL_PREFIX).substringBefore('/')
+            if (sub.isBlank() || sub == "." || sub == "..") return null
+            return getLocalNovelDirectory()?.findFile(sub)
+        }
+        return getBaseDirectory()?.findFile(name)
     }
 
     fun getMangaDirectory(name: String): UniFile? {

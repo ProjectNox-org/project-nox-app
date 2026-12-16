@@ -235,6 +235,8 @@ fun MangaScreen(
         val telegramPrefs = remember { uy.kohesive.injekt.Injekt.get<tachiyomi.domain.telegram.TelegramPreferences>() }
         val knownTopicsJson by telegramPrefs.cloudKnownTopicsJson.collectAsState()
         val cloudChatIsForum by telegramPrefs.cloudChatIsForum.collectAsState()
+        val cloudChatTitlePref by telegramPrefs.cloudChatTitle.collectAsState()
+        val cloudUploadModePref by telegramPrefs.cloudTranslationUploadMode.collectAsState()
         val cloudOrganizePref by telegramPrefs.cloudTopicOrganizeMode.collectAsState()
         val effectiveDest = remember(state.manga.id, state.manga.title, cloudDestVersion) {
             eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination.resolveDestination(
@@ -308,11 +310,15 @@ fun MangaScreen(
                             ?: effectiveDest?.topicTitle
                             ?: if (tid == 1L) "General" else null
                     }
+                    val groupDisplay = effectiveDest?.let { dest ->
+                        val cid = dest.chatId.toString()
+                        cloudChatTitlePref.takeIf { it.isNotBlank() }?.let { "$it ($cid)" } ?: cid
+                    }.orEmpty()
                     val destLabel = when {
                         effectiveDest == null -> stringResource(MR.strings.tg_cloud_dest_not_configured)
                         activeTopicId != null -> stringResource(
                             MR.strings.tg_cloud_effective_dest_topic,
-                            effectiveDest.chatId,
+                            groupDisplay,
                             activeTopicId,
                         ) + (selectedTopicTitle?.let { " ($it)" } ?: "")
                         cloudChatIsForum -> {
@@ -320,19 +326,43 @@ fun MangaScreen(
                                 eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_WORK ->
                                     stringResource(
                                         MR.strings.tg_cloud_effective_dest_auto_work,
-                                        effectiveDest.chatId,
+                                        groupDisplay,
                                         state.manga.title,
                                     )
                                 eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.AUTO_BY_MEDIA ->
                                     stringResource(
                                         MR.strings.tg_cloud_effective_dest_auto_media,
-                                        effectiveDest.chatId,
+                                        groupDisplay,
                                     )
                                 eu.kanade.tachiyomi.data.telegram.TelegramTopicOrganizeMode.MANUAL ->
                                     stringResource(MR.strings.tg_cloud_forum_need_topic_error)
                             }
                         }
-                        else -> stringResource(MR.strings.tg_cloud_effective_dest_chat, effectiveDest.chatId)
+                        else -> stringResource(MR.strings.tg_cloud_effective_dest_chat, groupDisplay)
+                    }
+                    val activeUploadMode = remember(cloudUploadModePref) {
+                        eu.kanade.tachiyomi.data.telegram.TelegramTranslationUploadMode.fromPref(cloudUploadModePref)
+                    }
+                    val uploadModeLabel = when (activeUploadMode) {
+                        eu.kanade.tachiyomi.data.telegram.TelegramTranslationUploadMode.ORIGINAL ->
+                            stringResource(MR.strings.tg_cloud_translate_mode_original)
+                        eu.kanade.tachiyomi.data.telegram.TelegramTranslationUploadMode.TRANSLATED ->
+                            stringResource(MR.strings.tg_cloud_translate_mode_translated)
+                        eu.kanade.tachiyomi.data.telegram.TelegramTranslationUploadMode.BOTH ->
+                            stringResource(MR.strings.tg_cloud_translate_mode_both)
+                        eu.kanade.tachiyomi.data.telegram.TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO ->
+                            stringResource(MR.strings.tg_cloud_translate_mode_auto)
+                    }
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = stringResource(MR.strings.tg_cloud_send_mode_badge, uploadModeLabel),
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
                     }
                     androidx.compose.material3.Text(
                         text = destLabel,

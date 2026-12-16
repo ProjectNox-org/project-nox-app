@@ -29,29 +29,77 @@ class LocalCoverManager(
         return result
     }
 
-    fun findInEntry(entry: UniFile, coversIndex: Map<String, UniFile>? = null): UniFile? {
+    fun buildNovelCoversIndex(): Map<String, UniFile> =
+        buildCoversIndex(fileSystem.getLocalNovelDirectory()?.listFiles().orEmpty().toList())
+
+    fun findInEntry(
+        entry: UniFile,
+        coversIndex: Map<String, UniFile>? = null,
+        entryUrl: String = entry.name.orEmpty(),
+        novelCoversIndex: Map<String, UniFile>? = null,
+    ): UniFile? {
         val entryName = entry.name.orEmpty()
         if (entry.isDirectory) {
             entry.findLocalCover()?.let { return it }
         }
+        val isLocalNovel = entryUrl.startsWith(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX)
+        val urlKey = safeCoverKey(entryUrl).lowercase()
+        val nameKey = safeCoverKey(entryName).lowercase()
+        if (isLocalNovel) {
+            if (novelCoversIndex != null) {
+                return novelCoversIndex[urlKey] ?: novelCoversIndex[nameKey]
+            }
+            val novelCoversDir = fileSystem.getLocalNovelDirectory()?.findFile(".covers")
+            if (novelCoversDir != null) {
+                novelCoversDir.listFiles().orEmpty()
+                    .filter {
+                        it.isFile && (
+                            it.nameWithoutExtension.equals(safeCoverKey(entryUrl), ignoreCase = true) ||
+                                it.nameWithoutExtension.equals(safeCoverKey(entryName), ignoreCase = true)
+                            )
+                    }
+                    .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
+                    ?.let { return it }
+            }
+        }
         if (coversIndex != null) {
-            return coversIndex[safeCoverKey(entryName).lowercase()]
+            return coversIndex[urlKey] ?: coversIndex[nameKey]
         }
         val coversDir = fileSystem.getBaseDirectory()?.findFile(".covers") ?: return null
         val safeKey = safeCoverKey(entryName)
         return coversDir.listFiles().orEmpty()
-            .filter { it.isFile && it.nameWithoutExtension.equals(safeKey, ignoreCase = true) }
+            .filter {
+                it.isFile && (
+                    it.nameWithoutExtension.equals(safeCoverKey(entryUrl), ignoreCase = true) ||
+                        it.nameWithoutExtension.equals(safeKey, ignoreCase = true)
+                    )
+            }
             .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
     }
 
     fun find(mangaUrl: String): UniFile? {
         fileSystem.getMangaDirectory(mangaUrl)?.findLocalCover()?.let { return it }
 
-        val coversDir = fileSystem.getBaseDirectory()?.findFile(".covers") ?: return null
         val safeKey = safeCoverKey(mangaUrl)
-        return coversDir.listFiles().orEmpty()
-            .filter { it.isFile && it.nameWithoutExtension.equals(safeKey, ignoreCase = true) }
-            .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
+        val rawNovelKey = safeCoverKey(mangaUrl.removePrefix(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX))
+        val candidateDirs = buildList {
+            if (mangaUrl.startsWith(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX)) {
+                fileSystem.getLocalNovelDirectory()?.findFile(".covers")?.let(::add)
+            }
+            fileSystem.getBaseDirectory()?.findFile(".covers")?.let(::add)
+        }
+        for (coversDir in candidateDirs) {
+            val match = coversDir.listFiles().orEmpty()
+                .filter {
+                    it.isFile && (
+                        it.nameWithoutExtension.equals(safeKey, ignoreCase = true) ||
+                            it.nameWithoutExtension.equals(rawNovelKey, ignoreCase = true)
+                        )
+                }
+                .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
+            if (match != null) return match
+        }
+        return null
     }
 
     fun update(
@@ -64,12 +112,17 @@ class LocalCoverManager(
             manga.thumbnail_url = targetFile.uri.toString()
             return targetFile
         }
-        val targetDirectory = fileSystem.getBaseDirectory()?.let { base ->
+        val baseForCovers = if (manga.url.startsWith(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX)) {
+            fileSystem.getLocalNovelDirectory() ?: fileSystem.getBaseDirectory()
+        } else {
+            fileSystem.getBaseDirectory()
+        }
+        val targetDirectory = baseForCovers?.let { base ->
             base.findFile(".covers") ?: base.createDirectory(".covers")
         }
         if (targetDirectory == null) {
             inputStream.close()
-            return null
+            throw IOException("Cannot access or create local .covers directory")
         }
 
         val staged = File.createTempFile("local-cover-", ".tmp", context.cacheDir)

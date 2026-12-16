@@ -2508,4 +2508,12 @@
     <string name="tg_cloud_queue_state_completed">Enviado</string>
     <string name="tg_cloud_queue_state_failed">Falhou</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelado</string>
+    <string name="source_no_latest_available">Esta extensão não possui listagem de recentes.</string>
+    <string name="source_no_filters_available">Esta extensão não possui filtros disponíveis.</string>
+    <string name="saved_searches_empty">Nenhuma busca ou filtro salvo nesta extensão.</string>
+    <string name="saved_search_pin_to_feed">Fixar no Feed</string>
+    <string name="saved_search_rename_title">Renomear busca salva</string>
+    <string name="action_rename">Renomear</string>
+    <string name="tg_cloud_work_dests_guide">Toque em uma obra ou tópico abaixo para escolher onde seus capítulos serão salvos automaticamente.</string>
+    <string name="tg_cloud_send_mode_badge">Formato de envio: %1$s</string>
 </resources>

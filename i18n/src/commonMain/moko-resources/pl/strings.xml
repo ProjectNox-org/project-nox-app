@@ -2491,4 +2491,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">To rozszerzenie nie udostępnia listy najnowszych.</string>
+    <string name="source_no_filters_available">To rozszerzenie nie ma dostępnych filtrów.</string>
+    <string name="saved_searches_empty">Brak zapisanych wyszukiwań lub filtrów w tym rozszerzeniu.</string>
+    <string name="saved_search_pin_to_feed">Przypnij do Aktualności</string>
+    <string name="saved_search_rename_title">Zmień nazwę zapisanego wyszukiwania</string>
+    <string name="action_rename">Zmień nazwę</string>
+    <string name="tg_cloud_work_dests_guide">Dotknij tytułu lub tematu poniżej, aby wybrać docelowy temat automatycznej wysyłki.</string>
+    <string name="tg_cloud_send_mode_badge">Format wysyłki: %1$s</string>
 </resources>

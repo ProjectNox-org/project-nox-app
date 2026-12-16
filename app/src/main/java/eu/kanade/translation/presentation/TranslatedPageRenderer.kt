@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Picture
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -40,6 +41,20 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+/**
+ * Off-UI pre-recorded translation overlay Picture + retained small patch bitmaps.
+ *
+ * Rendered once per page on a background dispatcher and replayed directly by [WebtoonTranslationOverlayView]
+ * in `<0.1ms` per frame without inflating Jetpack Compose views on the RecyclerView main thread.
+ */
+data class PreparedTranslationOverlay(
+    val imgWidth: Float,
+    val imgHeight: Float,
+    val picture: Picture,
+    val blocksRendered: Int,
+    val retainedBitmaps: List<Bitmap> = emptyList(),
+)
 
 /**
  * Pure off-main-thread bitmap + Canvas + StaticLayout renderer for downloaded chapters (Point 03.5)
@@ -120,6 +135,91 @@ object TranslatedPageRenderer {
         return result
     }
 
+    fun prepareLiveOverlay(
+        context: Context,
+        page: PageTranslation,
+        openSourceStream: (() -> InputStream)?,
+        options: RenderOptions = RenderOptions(),
+    ): PreparedTranslationOverlay? {
+        val pageW = page.imgWidth.takeIf { it > 0f } ?: return null
+        val pageH = page.imgHeight.takeIf { it > 0f } ?: return null
+        val hasRenderable = page.blocks.any {
+            normalizeTranslationText(it.translation).isNotEmpty() ||
+                (it.eraseOnly && !it.aotPatchBase64.isNullOrBlank())
+        }
+        if (!hasRenderable) return null
+
+        val experimentalMaskValid = DbnetCleanupMask.areValidForPage(
+            page.blocks.asSequence().mapNotNull { it.dbnetCleanupMask },
+            pageW,
+            pageH,
+        )
+        val needsSourcePixels = openSourceStream != null && page.blocks.any { block ->
+            val cleanText = normalizeTranslationText(block.translation)
+            cleanText.isNotEmpty() && !block.captionOnly &&
+                when (block.resolveCleanup(pageW, pageH, experimentalMaskValid)) {
+                    is LegacyCleanup -> true
+                    NoCleanup -> !block.balloonDetected && !block.eraseOnly
+                    else -> false
+                }
+        }
+
+        var sourceBitmap: Bitmap? = null
+        if (needsSourcePixels && openSourceStream != null) {
+            sourceBitmap = runCatching {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                openSourceStream().use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+                val srcW = boundsOpts.outWidth
+                val srcH = boundsOpts.outHeight
+                if (srcW <= 0 || srcH <= 0) return@runCatching null
+                var sampleSize = 1
+                while ((srcW / sampleSize).toLong() * (srcH / sampleSize).toLong() > options.maxRenderPixels) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inMutable = false
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                openSourceStream().use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            }.getOrNull()
+        }
+
+        val recordW = (sourceBitmap?.width ?: pageW.roundToInt()).coerceAtLeast(1)
+        val recordH = (sourceBitmap?.height ?: pageH.roundToInt()).coerceAtLeast(1)
+        val scaleX = recordW.toFloat() / pageW
+        val scaleY = recordH.toFloat() / pageH
+        val picture = Picture()
+        val retainBitmaps = ArrayList<Bitmap>()
+        var renderedCount = 0
+        try {
+            val canvas = picture.beginRecording(recordW, recordH)
+            renderedCount = renderInternal(
+                context = context,
+                bitmap = sourceBitmap,
+                canvas = canvas,
+                page = page,
+                pageW = pageW,
+                pageH = pageH,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                options = options,
+                experimentalMaskValid = experimentalMaskValid,
+                retainBitmaps = retainBitmaps,
+            ).blocksRendered
+            picture.endRecording()
+        } finally {
+            sourceBitmap?.recycle()
+        }
+        return PreparedTranslationOverlay(
+            imgWidth = recordW.toFloat(),
+            imgHeight = recordH.toFloat(),
+            picture = picture,
+            blocksRendered = renderedCount,
+            retainedBitmaps = retainBitmaps,
+        )
+    }
+
     fun renderOntoBitmap(
         context: Context,
         bitmap: Bitmap,
@@ -136,6 +236,34 @@ object TranslatedPageRenderer {
             pageW,
             pageH,
         )
+        return renderInternal(
+            context = context,
+            bitmap = bitmap,
+            canvas = canvas,
+            page = page,
+            pageW = pageW,
+            pageH = pageH,
+            scaleX = scaleX,
+            scaleY = scaleY,
+            options = options,
+            experimentalMaskValid = experimentalMaskValid,
+            retainBitmaps = null,
+        )
+    }
+
+    private fun renderInternal(
+        context: Context,
+        bitmap: Bitmap?,
+        canvas: Canvas,
+        page: PageTranslation,
+        pageW: Float,
+        pageH: Float,
+        scaleX: Float,
+        scaleY: Float,
+        options: RenderOptions,
+        experimentalMaskValid: Boolean,
+        retainBitmaps: MutableList<Bitmap>?,
+    ): RenderResult {
         val resolvedLayouts = TranslationLayoutCollisionResolver.resolveLayoutsAndContours(
             page.blocks,
             pageW,
@@ -150,7 +278,7 @@ object TranslatedPageRenderer {
             val cleanText = normalizeTranslationText(block.translation)
             if (cleanText.isEmpty()) {
                 if (block.eraseOnly && !block.aotPatchBase64.isNullOrBlank()) {
-                    drawBlockCleanupOnly(bitmap, canvas, block, resolvedLayouts.getOrNull(index)?.region, pageW, pageH, scaleX, scaleY, experimentalMaskValid)
+                    drawBlockCleanupOnly(bitmap, canvas, block, resolvedLayouts.getOrNull(index)?.region, pageW, pageH, scaleX, scaleY, experimentalMaskValid, retainBitmaps)
                 }
                 return@forEachIndexed
             }
@@ -248,6 +376,7 @@ object TranslatedPageRenderer {
                 scaleX = scaleX,
                 scaleY = scaleY,
                 experimentalMaskValid = experimentalMaskValid,
+                retainBitmaps = retainBitmaps,
             )
         }
         pendingRender.forEach { item ->
@@ -266,7 +395,7 @@ object TranslatedPageRenderer {
         }
 
         return RenderResult(
-            bitmap = bitmap,
+            bitmap = bitmap ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888),
             blocksTotal = page.blocks.count { normalizeTranslationText(it.translation).isNotEmpty() },
             blocksRendered = renderedCount,
             blockMetrics = metricsByIndex.filterNotNull(),
@@ -351,9 +480,11 @@ object TranslatedPageRenderer {
             leftFracs.size == rightFracs.size &&
             block.regionType != TranslationBlock.REGION_TYPE_CAPTION
 
-        val effLeft = if (hasContour) leftFracs else listOf(0.05f, 0.05f, 0.05f)
-        val effRight = if (hasContour) rightFracs else listOf(0.95f, 0.95f, 0.95f)
-        val padPx = if (hasContour) max(boxW * 0.03f, 3f) else max(boxW * 0.04f, 4f)
+        val minEdgeInset = if (block.regionType == TranslationBlock.REGION_TYPE_SHOUT) 0.07f else 0.055f
+        val effLeft = if (hasContour) leftFracs.map { it.coerceIn(minEdgeInset, 0.85f) } else listOf(0.055f, 0.055f, 0.055f)
+        val effRight = if (hasContour) rightFracs.map { it.coerceIn(0.15f, 1f - minEdgeInset) } else listOf(0.945f, 0.945f, 0.945f)
+        val padRatio = if (block.regionType == TranslationBlock.REGION_TYPE_SHOUT) 0.07f else 0.052f
+        val padPx = if (hasContour) max(boxW * padRatio, 5.5f) else max(boxW * 0.045f, 4.5f)
         val anchorY = if (block.balloonDetected && hasContour) {
             null
         } else if (hasContour && region.height > 1f) {
@@ -822,7 +953,7 @@ object TranslatedPageRenderer {
     }
 
     private fun drawBlockCleanup(
-        bitmap: Bitmap,
+        bitmap: Bitmap?,
         canvas: Canvas,
         block: TranslationBlock,
         region: TranslationRegion,
@@ -833,6 +964,7 @@ object TranslatedPageRenderer {
         scaleX: Float,
         scaleY: Float,
         experimentalMaskValid: Boolean,
+        retainBitmaps: MutableList<Bitmap>? = null,
     ) {
         when (val cleanup = block.resolveCleanup(pageW, pageH, experimentalMaskValid)) {
             is AotPatchCleanup -> {
@@ -848,7 +980,11 @@ object TranslatedPageRenderer {
                         (cleanup.region.y + cleanup.region.height) * scaleY,
                     )
                     canvas.drawBitmap(decoded, null, dst, null)
-                    decoded.recycle()
+                    if (retainBitmaps != null) {
+                        retainBitmaps += decoded
+                    } else {
+                        decoded.recycle()
+                    }
                 } else {
                     fillFallbackColor(canvas, cleanup.region, block.backgroundColor, scaleX, scaleY)
                 }
@@ -875,7 +1011,7 @@ object TranslatedPageRenderer {
             is LegacyCleanup -> {
                 if (!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_CAPTION) {
                     // Never draw translated lettering over un-erased original loose glyphs on dark/radial scenery.
-                    drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY)
+                    drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY, retainBitmaps)
                     return
                 }
                 val bg = block.backgroundColor ?: if (block.balloonDetected) Color.WHITE else return
@@ -917,13 +1053,16 @@ object TranslatedPageRenderer {
                 val interiorErased = block.balloonDetected &&
                     !block.layoutCustomized &&
                     patchRects.isNotEmpty() &&
+                    bitmap != null &&
                     erasePatchesInsideBalloonInterior(
                         bitmap = bitmap,
+                        canvas = canvas,
                         bg = bg,
                         region = region,
                         scaleX = scaleX,
                         scaleY = scaleY,
                         patchRects = patchRects,
+                        retainBitmaps = retainBitmaps,
                     )
                 if (!interiorErased) {
                     cleanup.patches.forEachIndexed { idx, patch ->
@@ -962,7 +1101,7 @@ object TranslatedPageRenderer {
             }
             NoCleanup -> {
                 if (!block.balloonDetected && !block.eraseOnly && !block.captionOnly && block.translation.isNotBlank()) {
-                    drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY)
+                    drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY, retainBitmaps)
                 }
             }
         }
@@ -973,12 +1112,14 @@ object TranslatedPageRenderer {
      * no AOT/DBNet neural patch exists, preventing translated lettering from drawing over raw English.
      */
     private fun drawLooseTextBackdropErasure(
-        bitmap: Bitmap,
+        bitmap: Bitmap?,
         canvas: Canvas,
         block: TranslationBlock,
         scaleX: Float,
         scaleY: Float,
+        retainBitmaps: MutableList<Bitmap>? = null,
     ) {
+        if (bitmap == null) return
         if (block.eraseOnly || block.captionOnly || block.translation.isBlank()) return
         val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
         val w = bitmap.width
@@ -1016,7 +1157,7 @@ object TranslatedPageRenderer {
             val darkBackdrop = ringMedianLum < 120
             val fgIsLight = block.foregroundColor?.let { luminance(it) > 150 } ?: darkBackdrop
 
-            val out = buf.copyOf()
+            val out = if (retainBitmaps != null) IntArray(ow * oh) else buf.copyOf()
             for (y in margin until oh - margin) {
                 val topPx = buf[y.coerceAtMost(margin - 1) * ow]
                 val rowLeftPx = buf[y * ow + (margin - 1)]
@@ -1060,7 +1201,22 @@ object TranslatedPageRenderer {
                     out[y * ow + x] = Color.rgb(rr, gg, bb)
                 }
             }
-            bitmap.setPixels(out, 0, ow, outerL, outerT, ow, oh)
+            if (retainBitmaps != null) {
+                val cutout = Bitmap.createBitmap(out, ow, oh, Bitmap.Config.ARGB_8888)
+                retainBitmaps += cutout
+                val copyPaint = Paint().apply {
+                    isFilterBitmap = false
+                    isAntiAlias = false
+                }
+                canvas.drawBitmap(
+                    cutout,
+                    null,
+                    RectF(outerL.toFloat(), outerT.toFloat(), outerR.toFloat(), outerB.toFloat()),
+                    copyPaint,
+                )
+            } else {
+                bitmap.setPixels(out, 0, ow, outerL, outerT, ow, oh)
+            }
             if (block.foregroundColor == null) {
                 block.foregroundColor = if (darkBackdrop) Color.WHITE else Color.BLACK
             }
@@ -1068,7 +1224,9 @@ object TranslatedPageRenderer {
                 block.outlineColor = if (darkBackdrop) Color.BLACK else Color.WHITE
             }
         }
-        canvas.setBitmap(bitmap)
+        if (retainBitmaps == null) {
+            canvas.setBitmap(bitmap)
+        }
     }
 
     private fun luminance(color: Int): Int =
@@ -1082,11 +1240,13 @@ object TranslatedPageRenderer {
      */
     private fun erasePatchesInsideBalloonInterior(
         bitmap: Bitmap,
+        canvas: Canvas,
         bg: Int,
         region: TranslationRegion,
         scaleX: Float,
         scaleY: Float,
         patchRects: List<RectF>,
+        retainBitmaps: MutableList<Bitmap>? = null,
     ): Boolean {
         val regLeftPx = region.x * scaleX
         val regTopPx = region.y * scaleY
@@ -1368,6 +1528,7 @@ object TranslatedPageRenderer {
             return false
         }
 
+        val outOverlay = if (retainBitmaps != null) IntArray(bw * bh) else null
         for (rect in patchRects) {
             val pL = (floor(rect.left - 3f).toInt() - bx0).coerceIn(0, bw - 1)
             val pT = (floor(rect.top - 2f).toInt() - by0).coerceIn(0, bh - 1)
@@ -1385,19 +1546,38 @@ object TranslatedPageRenderer {
                         val ct = bridgedTop[rx]
                         val cb = bridgedBottom[rx]
                         if (ct >= 0 && ry in ct..cb) {
-                            pixels[off + rx] = bg
+                            if (outOverlay != null) {
+                                outOverlay[off + rx] = bg
+                            } else {
+                                pixels[off + rx] = bg
+                            }
                         }
                     }
                 }
             }
         }
 
-        bitmap.setPixels(pixels, 0, bw, bx0, by0, bw, bh)
+        if (retainBitmaps != null && outOverlay != null) {
+            val cutout = Bitmap.createBitmap(outOverlay, bw, bh, Bitmap.Config.ARGB_8888)
+            retainBitmaps += cutout
+            val copyPaint = Paint().apply {
+                isFilterBitmap = false
+                isAntiAlias = false
+            }
+            canvas.drawBitmap(
+                cutout,
+                null,
+                RectF(bx0.toFloat(), by0.toFloat(), bx1.toFloat(), by1.toFloat()),
+                copyPaint,
+            )
+        } else {
+            bitmap.setPixels(pixels, 0, bw, bx0, by0, bw, bh)
+        }
         return true
     }
 
     private fun drawBlockCleanupOnly(
-        bitmap: Bitmap,
+        bitmap: Bitmap?,
         canvas: Canvas,
         block: TranslationBlock,
         regionOverride: TranslationRegion?,
@@ -1406,6 +1586,7 @@ object TranslatedPageRenderer {
         scaleX: Float,
         scaleY: Float,
         experimentalMaskValid: Boolean,
+        retainBitmaps: MutableList<Bitmap>? = null,
     ) {
         val region = (regionOverride ?: block.resolvedLayoutRegion(pageW, pageH)).clamped(pageW, pageH)
         drawBlockCleanup(
@@ -1420,6 +1601,7 @@ object TranslatedPageRenderer {
             scaleX = scaleX,
             scaleY = scaleY,
             experimentalMaskValid = experimentalMaskValid,
+            retainBitmaps = retainBitmaps,
         )
     }
 

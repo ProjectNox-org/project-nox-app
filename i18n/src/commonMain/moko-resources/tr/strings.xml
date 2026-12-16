@@ -2487,4 +2487,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Bu uzantıda en son listesi bulunmuyor.</string>
+    <string name="source_no_filters_available">Bu uzantıda kullanılabilir filtre yok.</string>
+    <string name="saved_searches_empty">Bu uzantıda kayıtlı arama veya filtre yok.</string>
+    <string name="saved_search_pin_to_feed">Akışa Sabitle</string>
+    <string name="saved_search_rename_title">Kayıtlı aramayı yeniden adlandır</string>
+    <string name="action_rename">Yeniden adlandır</string>
+    <string name="tg_cloud_work_dests_guide">Bölümlerin otomatik yükleneceği konuyu seçmek için aşağıdaki esere veya konuya dokunun.</string>
+    <string name="tg_cloud_send_mode_badge">Gönderim biçimi: %1$s</string>
 </resources>

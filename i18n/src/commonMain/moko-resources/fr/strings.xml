@@ -2487,4 +2487,12 @@
     <string name="tg_cloud_queue_state_completed">Sent</string>
     <string name="tg_cloud_queue_state_failed">Failed</string>
     <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
+    <string name="source_no_latest_available">Cette extension ne propose pas de liste récente.</string>
+    <string name="source_no_filters_available">Cette extension n\'a aucun filtre disponible.</string>
+    <string name="saved_searches_empty">Aucune recherche ou filtre enregistré dans cette extension.</string>
+    <string name="saved_search_pin_to_feed">Épingler au flux</string>
+    <string name="saved_search_rename_title">Renommer la recherche enregistrée</string>
+    <string name="action_rename">Renommer</string>
+    <string name="tg_cloud_work_dests_guide">Appuyez sur une œuvre ou un sujet ci-dessous pour choisir où enregistrer ses chapitres.</string>
+    <string name="tg_cloud_send_mode_badge">Format d\'envoi : %1$s</string>
 </resources>
