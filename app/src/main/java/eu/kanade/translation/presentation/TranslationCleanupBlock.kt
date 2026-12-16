@@ -60,6 +60,21 @@ fun TranslationCleanupBlock(
     }
     val cleanup = block.resolveCleanup(pageWidth, pageHeight, experimentalMaskPageValid)
     if (cleanup is NoCleanup) {
+        if (!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_SFX) {
+            val fallbackBg = block.backgroundColor?.let { Color(it) }
+                ?: if ((block.foregroundColor ?: android.graphics.Color.BLACK) == android.graphics.Color.WHITE) {
+                    Color(0xD90E1016)
+                } else {
+                    Color(0xD9F6F6F8)
+                }
+            val r = block.sourceRegion()
+            Box(
+                modifier = Modifier
+                    .absoluteOffset(((r.x - 3f).coerceAtLeast(0f) * scaleFactor).pxToDp(), ((r.y - 3f).coerceAtLeast(0f) * scaleFactor).pxToDp())
+                    .requiredSize(((r.width + 6f) * scaleFactor).pxToDp(), ((r.height + 6f) * scaleFactor).pxToDp())
+                    .background(fallbackBg, RoundedCornerShape((4f * scaleFactor).pxToDp())),
+            )
+        }
         return
     }
     if (!block.layoutCustomized &&
@@ -100,7 +115,18 @@ fun TranslationCleanupBlock(
     }
     when (cleanup) {
         is LegacyCleanup -> {
+            val inferredLooseBg = if (!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_CAPTION) {
+                block.backgroundColor?.let { Color(it) }
+                    ?: if ((block.foregroundColor ?: android.graphics.Color.BLACK) == android.graphics.Color.WHITE) {
+                        Color(0xD90E1016)
+                    } else {
+                        null
+                    }
+            } else {
+                null
+            }
             val color = block.backgroundColor?.let { Color(it) }
+                ?: inferredLooseBg
                 ?: if (block.balloonDetected) Color.White else return
             if (color.alpha == 0f) return
 

@@ -1380,4 +1380,13 @@
     <string name="pref_discord_oauth_connect">Connect with OAuth2 PKCE</string>
     <string name="pref_discord_companion_url">Authorized RPC bridge endpoint (optional)</string>
     <string name="pref_discord_tutorial_title">Tutorial (?): Discord Developer Portal setup</string>
+    <string name="tg_cloud_queue_skipped_badge">skipped</string>
+    <string name="tg_cloud_queue_state_pending">Pending</string>
+    <string name="tg_cloud_queue_state_translating">Translating pages</string>
+    <string name="tg_cloud_queue_state_packaging">Packaging file</string>
+    <string name="tg_cloud_queue_state_uploading">Uploading</string>
+    <string name="tg_cloud_queue_state_verifying">Verifying</string>
+    <string name="tg_cloud_queue_state_completed">Sent</string>
+    <string name="tg_cloud_queue_state_failed">Failed</string>
+    <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
 </resources>

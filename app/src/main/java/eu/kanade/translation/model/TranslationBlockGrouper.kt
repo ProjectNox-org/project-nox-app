@@ -61,21 +61,23 @@ object TranslationBlockGrouper {
         if (abs(a.angle - b.angle) > MAX_ANGLE_DIFFERENCE && !hasTinyFragment) return false
         // Never merge across detected panel frames, gutters, or separate speech-balloon walls.
         if (panelBarrier?.invoke(a, b) == true) return false
+        val bothVerticalCjk = isVerticalCjkBlock(a) && isVerticalCjkBlock(b)
+        if (bothVerticalCjk) {
+            return shouldMergeVerticalCjkColumns(a, b, strict, panelBarrier)
+        }
         if (stackedWithoutSharedColumn(a, b)) return false
+        if (areSteppedRectangularBoxes(a, b)) return false
 
         val diagonallySeparated = areDiagonallySeparatedSources(a, b)
         val staggeredLobes = areStaggeredLobes(a, b)
+        val strongDiagonalOffset = staggeredLobes && hasDistinctDiagonalLobes(a, b)
         val openEnded = isOpenEndedContinuation(a, b, orderComparator)
-        val staggeredFinishedLobes = !openEnded && staggeredLobes
+        val staggeredFinishedLobes = (!openEnded && staggeredLobes) || strongDiagonalOffset
         val relaxStylizedHeaderRule = shareSameBalloonForStyleRelaxation(a, b, diagonallySeparated, staggeredFinishedLobes)
         if (!relaxStylizedHeaderRule && differentLetteringCase(a.text, b.text)) return false
 
         val maxSizeRatio = if (relaxStylizedHeaderRule) MAX_SAME_BALLOON_SIZE_RATIO else MAX_VISUAL_SIZE_RATIO
         val visualSizeCompatible = visualTextSizeSimilar(a, b, maxSizeRatio)
-        val bothVerticalCjk = isVerticalCjkBlock(a) && isVerticalCjkBlock(b)
-        if (bothVerticalCjk) {
-            return shouldMergeVerticalCjkColumns(a, b, strict, panelBarrier)
-        }
         val paragraphGlyphGap = if (strict) MAX_PADDLE_PARAGRAPH_GLYPH_GAP else MAX_COMIC_PARAGRAPH_GLYPH_GAP
         val continuousParagraph = visualSizeCompatible && !diagonallySeparated && openEnded && shouldMergeByProximity(a, b, paragraphGlyphGap)
         val connectorContinuation = visualSizeCompatible && !diagonallySeparated && !strict && endsWithConnector(a, b, orderComparator) && shouldMergeByProximity(a, b, MAX_CONNECTOR_GLYPH_GAP)
@@ -127,6 +129,11 @@ object TranslationBlockGrouper {
                     }
                     val minSharedRatio = if (diagonallySeparated || staggeredFinishedLobes) DIAGONAL_SHARED_BALLOON_RATIO else MIN_SHARED_BALLOON_RATIO
                     if (sharedRatio >= minSharedRatio) return true
+                    val horizCenterDelta = abs((firstLayout.x + firstLayout.width / 2f) - (secondLayout.x + secondLayout.width / 2f))
+                    val vertCenterDelta = abs((firstLayout.y + firstLayout.height / 2f) - (secondLayout.y + secondLayout.height / 2f))
+                    val minLayH = minOf(firstLayout.height, secondLayout.height).coerceAtLeast(1f)
+                    if (sharedRatio < 0.35f && horizCenterDelta > minLayW * 0.55f && !shareSameConfirmedBalloonInstance(a, b)) return false
+                    if (sharedRatio < 0.20f && !openEnded && vertCenterDelta > minLayH * 0.65f && !shareSameConfirmedBalloonInstance(a, b)) return false
                     val layoutsClearlySeparated = detectedLayoutsClearlySeparated(a, b, firstLayout, secondLayout)
                     if (sharedRatio <= 0.03f && staggeredBoxes) {
                         return false
@@ -193,6 +200,13 @@ object TranslationBlockGrouper {
             return shareSameConfirmedBalloonInstance(a, b) && !diagonallySeparated && visualSizeCompatible
         }
         if (staggeredFinishedLobes) return false
+        val horizOverlapNonBalloon = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
+        val vertOverlapNonBalloon = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
+        val minNonBalloonH = minOf(a.height, b.height).coerceAtLeast(1f)
+        if (vertOverlapNonBalloon > minNonBalloonH * 0.35f) {
+            val horizGapNonBalloon = maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f)
+            if (horizGapNonBalloon > maxOf(a.symWidth, b.symWidth, 12f) * 2.5f) return false
+        }
         return visualSizeCompatible && !diagonallySeparated && (continuousParagraph || connectorContinuation || shouldMergeByProximity(a, b, paragraphGlyphGap))
     }
 
@@ -411,6 +425,14 @@ object TranslationBlockGrouper {
             a.regionType != TranslationBlock.REGION_TYPE_DIALOGUE -> a.regionType
             else -> b.regionType
         }
+        val harmonizedFontStyle = when {
+            mergedRegionType == TranslationBlock.REGION_TYPE_DIALOGUE -> {
+                val sA = ordered.first().fontStyle
+                val sB = ordered.last().fontStyle
+                if (sA == sB) sA else null
+            }
+            else -> ordered.first().fontStyle ?: ordered.last().fontStyle
+        }
         val (mergedLeftFractions, mergedRightFractions) = when (mergedLayout) {
             a.layoutRegion -> a.contourLeftFractions to a.contourRightFractions
             b.layoutRegion -> b.contourLeftFractions to b.contourRightFractions
@@ -436,7 +458,7 @@ object TranslationBlockGrouper {
             serverBalloon = a.serverBalloon.takeIf { it == b.serverBalloon },
             serverPanel = a.serverPanel.takeIf { it == b.serverPanel },
             readingOrder = minOfNullable(a.readingOrder, b.readingOrder),
-            fontStyle = ordered.first().fontStyle ?: ordered.last().fontStyle,
+            fontStyle = harmonizedFontStyle,
             gradientTopColor = ordered.first().gradientTopColor ?: ordered.last().gradientTopColor,
             gradientBottomColor = ordered.first().gradientBottomColor ?: ordered.last().gradientBottomColor,
             originalOcrText = ordered.mapNotNull { it.originalOcrText?.takeIf(String::isNotBlank) ?: it.text.takeIf(String::isNotBlank) }
@@ -555,6 +577,36 @@ object TranslationBlockGrouper {
         if (overlapY >= 0.3f * minOf(a.height, b.height)) return false
         val overlapX = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
         return overlapX < 0.25f * minOf(a.width, b.width)
+    }
+
+    private fun areSteppedRectangularBoxes(a: TranslationBlock, b: TranslationBlock): Boolean {
+        if (shareSameConfirmedBalloonInstance(a, b)) return false
+        val lA = a.layoutRegion
+        val lB = b.layoutRegion
+        val isBoxLike = a.regionType == TranslationBlock.REGION_TYPE_CAPTION ||
+            b.regionType == TranslationBlock.REGION_TYPE_CAPTION ||
+            (lA != null && lB != null && a.contourLeftFractions.isEmpty() && b.contourLeftFractions.isEmpty())
+        val rA = lA ?: a.sourceRegion()
+        val rB = lB ?: b.sourceRegion()
+        val sharedRatio = intersectionArea(rA, rB) / minOf(rA.area(), rB.area()).coerceAtLeast(1f)
+        if (sharedRatio > 0.12f) return false
+        val minW = minOf(rA.width, rB.width).coerceAtLeast(1f)
+        val leftDelta = abs(rA.x - rB.x)
+        val rightDelta = abs((rA.x + rA.width) - (rB.x + rB.width))
+        val sameSideStep = (rA.x < rB.x && rA.x + rA.width < rB.x + rB.width) ||
+            (rB.x < rA.x && rB.x + rB.width < rA.x + rA.width)
+        val edgeStepRatio = maxOf(leftDelta, rightDelta) / minW
+        if (isBoxLike && edgeStepRatio >= 0.20f) return true
+        if (sameSideStep && leftDelta >= minW * 0.22f && rightDelta >= minW * 0.22f) return true
+        return false
+    }
+
+    private fun hasDistinctDiagonalLobes(a: TranslationBlock, b: TranslationBlock): Boolean {
+        if (shareSameConfirmedBalloonInstance(a, b)) return false
+        val lA = a.layoutRegion ?: a.sourceRegion()
+        val lB = b.layoutRegion ?: b.sourceRegion()
+        val sharedRatio = intersectionArea(lA, lB) / minOf(lA.area(), lB.area()).coerceAtLeast(1f)
+        return sharedRatio < 0.22f && areStaggeredRects(lA.x, lA.width, lB.x, lB.width)
     }
 
     private fun minOfNullable(a: Int?, b: Int?): Int? = when {

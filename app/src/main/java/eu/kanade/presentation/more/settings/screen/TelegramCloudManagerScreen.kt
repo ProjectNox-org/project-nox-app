@@ -184,9 +184,14 @@ class TelegramCloudManagerScreen : Screen() {
             ) {
                 if (localQueue.isNotEmpty()) {
                     val pendingOrActive = localQueue.count {
-                        it.status == "PENDING" || it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING"
+                        it.status == "PENDING" ||
+                            it.status == "TRANSLATING" ||
+                            it.status == "PACKAGING" ||
+                            it.status == "UPLOADING" ||
+                            it.status == "VERIFYING"
                     }
                     val completedCount = localQueue.count { it.status == "COMPLETED" }
+                    val skippedCount = localQueue.count { it.status == "SKIPPED_DUPLICATE" }
                     val failedCount = localQueue.count { it.status == "FAILED" || it.status == "CANCELLED" }
                     val totalActiveOrDone = localQueue.count { it.status != "SKIPPED_DUPLICATE" }.coerceAtLeast(1)
                     Card(
@@ -199,23 +204,37 @@ class TelegramCloudManagerScreen : Screen() {
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            val summaryText = buildString {
+                                append(
+                                    stringResource(
+                                        MR.strings.telegram_cloud_queue_summary,
+                                        completedCount,
+                                        totalActiveOrDone,
+                                        pendingOrActive,
+                                        failedCount,
+                                    ),
+                                )
+                                if (skippedCount > 0) {
+                                    append(" • ")
+                                    append(skippedCount)
+                                    append(" ")
+                                    append(stringResource(MR.strings.tg_cloud_queue_skipped_badge))
+                                }
+                            }
                             Text(
-                                text = stringResource(
-                                    MR.strings.telegram_cloud_queue_summary,
-                                    completedCount,
-                                    totalActiveOrDone,
-                                    pendingOrActive,
-                                    failedCount,
-                                ),
+                                text = summaryText,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             val activeItem = localQueue.firstOrNull {
-                                it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING"
+                                it.status == "TRANSLATING" ||
+                                    it.status == "PACKAGING" ||
+                                    it.status == "UPLOADING" ||
+                                    it.status == "VERIFYING"
                             }
                             if (activeItem != null) {
                                 val detailText = activeItem.stageDetail.takeIf { it.isNotBlank() }
-                                    ?: "${activeItem.status} (${activeItem.progressPercent}%)"
+                                    ?: "${localizeQueueStatus(activeItem.status)} (${activeItem.progressPercent}%)"
                                 Text(
                                     text = "${activeItem.mangaTitle} — ${activeItem.chapterName} • $detailText",
                                     style = MaterialTheme.typography.bodySmall,
@@ -224,7 +243,10 @@ class TelegramCloudManagerScreen : Screen() {
                                 )
                             }
                             if (isLocalQueueRunning || pendingOrActive > 0) {
-                                val barProgress = if (activeItem != null && activeItem.status == "UPLOADING" && activeItem.progressPercent > 0) {
+                                val barProgress = if (activeItem != null &&
+                                    (activeItem.status == "UPLOADING" || activeItem.status == "TRANSLATING") &&
+                                    activeItem.progressPercent > 0
+                                ) {
                                     (activeItem.progressPercent / 100f).coerceIn(0f, 1f)
                                 } else {
                                     (completedCount.toFloat() / totalActiveOrDone.toFloat()).coerceIn(0f, 1f)
@@ -235,12 +257,20 @@ class TelegramCloudManagerScreen : Screen() {
                                 )
                             }
                             val visibleIssuesOrActive = localQueue
-                                .filter { it.status == "FAILED" || it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING" }
+                                .filter {
+                                    it.id != activeItem?.id && (
+                                        it.status == "FAILED" ||
+                                            it.status == "TRANSLATING" ||
+                                            it.status == "PACKAGING" ||
+                                            it.status == "UPLOADING" ||
+                                            it.status == "VERIFYING"
+                                        )
+                                }
                                 .takeLast(4)
                             visibleIssuesOrActive.forEach { qItem ->
                                 val detail = qItem.errorReason.takeIf { it.isNotBlank() }
                                     ?: qItem.stageDetail.takeIf { it.isNotBlank() }
-                                    ?: qItem.status
+                                    ?: localizeQueueStatus(qItem.status)
                                 Text(
                                     text = "• ${qItem.mangaTitle} — ${qItem.chapterName}: $detail",
                                     style = MaterialTheme.typography.labelSmall,
@@ -1086,5 +1116,19 @@ class TelegramCloudManagerScreen : Screen() {
                 },
             )
         }
+    }
+
+    @Composable
+    private fun localizeQueueStatus(status: String): String = when (status.uppercase()) {
+        "PENDING" -> stringResource(MR.strings.tg_cloud_queue_state_pending)
+        "TRANSLATING" -> stringResource(MR.strings.tg_cloud_queue_state_translating)
+        "PACKAGING" -> stringResource(MR.strings.tg_cloud_queue_state_packaging)
+        "UPLOADING" -> stringResource(MR.strings.tg_cloud_queue_state_uploading)
+        "VERIFYING" -> stringResource(MR.strings.tg_cloud_queue_state_verifying)
+        "SKIPPED_DUPLICATE" -> stringResource(MR.strings.tg_cloud_queue_skipped_badge)
+        "COMPLETED" -> stringResource(MR.strings.tg_cloud_queue_state_completed)
+        "FAILED" -> stringResource(MR.strings.tg_cloud_queue_state_failed)
+        "CANCELLED" -> stringResource(MR.strings.tg_cloud_queue_state_cancelled)
+        else -> status
     }
 }

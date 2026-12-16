@@ -422,4 +422,8 @@
     <string name="translation_editor_split_vertical">Alto / Basso</string>
     <string name="translation_editor_audit_ref">OCR originale: %1$s
 Auto: %2$s</string>
+    <string name="pref_clear_live_translation_cache">Svuota cache traduzione dal vivo</string>
+    <string name="pref_clear_live_translation_cache_sub">Occupato: %1$s • Riutilizzato automaticamente al download dei capitoli</string>
+    <string name="pref_clear_live_translation_cache_done">Cache della traduzione dal vivo svuotata</string>
+    <string name="translation_editor_split_after">Dividi dopo \"%1$s\"</string>
 </resources>

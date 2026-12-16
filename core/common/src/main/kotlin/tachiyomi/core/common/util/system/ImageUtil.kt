@@ -574,7 +574,7 @@ object ImageUtil {
         }
     }
 
-    private val optimalImageHeight = getDisplayMaxHeightInPx * 2
+    private val optimalImageHeight by lazy { getDisplayMaxHeightInPx * 2 }
 
     /**
      * Taken from Coil

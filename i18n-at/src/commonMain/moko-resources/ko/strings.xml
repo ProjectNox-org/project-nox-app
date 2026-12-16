@@ -422,4 +422,8 @@
     <string name="translation_editor_split_vertical">위 / 아래</string>
     <string name="translation_editor_audit_ref">원본 OCR: %1$s
 자동: %2$s</string>
+    <string name="pref_clear_live_translation_cache">실시간 번역 캐시 지우기</string>
+    <string name="pref_clear_live_translation_cache_sub">사용 중: %1$s • 챕터 다운로드 시 자동으로 재사용됩니다</string>
+    <string name="pref_clear_live_translation_cache_done">실시간 번역 캐시를 지웠습니다</string>
+    <string name="translation_editor_split_after">\"%1$s\" 뒤에서 나누기</string>
 </resources>

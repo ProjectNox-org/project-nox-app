@@ -24,6 +24,14 @@ internal object TranslationPageFontNormalizer {
             val ratio = height / median
             if (ratio in LOWER_RATIO..UPPER_RATIO) block.pageFontSymHeight = median
         }
+        // Keep a single consistent typography style inside standard dialogue balloons.
+        for (block in eligible) {
+            if (block.regionType == TranslationBlock.REGION_TYPE_DIALOGUE &&
+                (block.fontStyle == "grito" || block.fontStyle == "narracao")
+            ) {
+                block.fontStyle = null
+            }
+        }
     }
 
     internal fun isEligible(block: TranslationBlock): Boolean {

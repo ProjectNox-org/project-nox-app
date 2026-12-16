@@ -580,7 +580,7 @@ fun TranslationBlockEditorDialog(
                                 enabled = !isWorking,
                                 onClick = { handleSplitFragment(splitIndex) },
                             ) {
-                                Text("Dividir após \"$labelSnippet\"", maxLines = 1, softWrap = false)
+                                Text(stringResource(ATMR.strings.translation_editor_split_after, labelSnippet), maxLines = 1, softWrap = false)
                             }
                         }
                     }

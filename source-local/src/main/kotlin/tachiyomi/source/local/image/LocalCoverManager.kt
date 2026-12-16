@@ -7,9 +7,9 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.source.local.io.LocalSourceFileSystem
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
-
-private const val DEFAULT_COVER_NAME = "cover.jpg"
 
 class LocalCoverManager(
     private val context: Context,
@@ -32,10 +32,7 @@ class LocalCoverManager(
     fun findInEntry(entry: UniFile, coversIndex: Map<String, UniFile>? = null): UniFile? {
         val entryName = entry.name.orEmpty()
         if (entry.isDirectory) {
-            val inMangaDir = entry.listFiles().orEmpty()
-                .filter { it.isFile && it.nameWithoutExtension.equals("cover", ignoreCase = true) }
-                .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
-            if (inMangaDir != null) return inMangaDir
+            entry.findLocalCover()?.let { return it }
         }
         if (coversIndex != null) {
             return coversIndex[safeCoverKey(entryName).lowercase()]
@@ -48,12 +45,7 @@ class LocalCoverManager(
     }
 
     fun find(mangaUrl: String): UniFile? {
-        val inMangaDir = fileSystem.getFilesInMangaDirectory(mangaUrl)
-            // Get all file whose names start with "cover"
-            .filter { it.isFile && it.nameWithoutExtension.equals("cover", ignoreCase = true) }
-            // Get the first actual image
-            .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
-        if (inMangaDir != null) return inMangaDir
+        fileSystem.getMangaDirectory(mangaUrl)?.findLocalCover()?.let { return it }
 
         val coversDir = fileSystem.getBaseDirectory()?.findFile(".covers") ?: return null
         val safeKey = safeCoverKey(mangaUrl)
@@ -67,40 +59,80 @@ class LocalCoverManager(
         inputStream: InputStream,
     ): UniFile? {
         val mangaDirectory = fileSystem.getMangaDirectory(manga.url)
-        val isStandaloneFile = mangaDirectory == null
-        val targetDirectory = mangaDirectory
-            ?: fileSystem.getBaseDirectory()?.let { base ->
-                base.findFile(".covers") ?: base.createDirectory(".covers")
-            }
+        if (mangaDirectory != null) {
+            val targetFile = mangaDirectory.writeLocalCover(context, inputStream)
+            manga.thumbnail_url = targetFile.uri.toString()
+            return targetFile
+        }
+        val targetDirectory = fileSystem.getBaseDirectory()?.let { base ->
+            base.findFile(".covers") ?: base.createDirectory(".covers")
+        }
         if (targetDirectory == null) {
             inputStream.close()
             return null
         }
 
-        val buffered = inputStream.buffered()
-        val ext = ImageUtil.findImageType(buffered)?.extension ?: "jpg"
-        find(manga.url)?.delete()
-        val targetName = if (isStandaloneFile) {
-            "${safeCoverKey(manga.url)}.$ext"
-        } else {
-            "cover.$ext"
+        val staged = File.createTempFile("local-cover-", ".tmp", context.cacheDir)
+        try {
+            inputStream.use { source -> staged.outputStream().use { source.copyTo(it) } }
+            val type = staged.inputStream().buffered().use { ImageUtil.findImageType(it) }
+                ?: throw IOException("Unsupported cover image")
+            val safeKey = safeCoverKey(manga.url)
+            val filename = "$safeKey.${type.extension}"
+            val existing = targetDirectory.findFile(filename)
+            val targetFile = existing ?: targetDirectory.createFile(filename)
+                ?: throw IOException("Cannot create cover")
+            staged.inputStream().use { source -> targetFile.openOutputStream().use { source.copyTo(it) } }
+            targetDirectory.listFiles().orEmpty()
+                .filter { it.isFile && it.nameWithoutExtension.equals(safeKey, ignoreCase = true) && it.uri != targetFile.uri }
+                .forEach { it.delete() }
+            DiskUtil.createNoMediaFile(targetDirectory, context)
+            manga.thumbnail_url = targetFile.uri.toString()
+            return targetFile
+        } finally {
+            staged.delete()
         }
-        val targetFile = targetDirectory.createFile(targetName)
-            ?: targetDirectory.createFile(if (isStandaloneFile) "${safeCoverKey(manga.url)}.jpg" else DEFAULT_COVER_NAME)!!
-
-        buffered.use { input ->
-            targetFile.openOutputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-
-        DiskUtil.createNoMediaFile(targetDirectory, context)
-
-        manga.thumbnail_url = targetFile.uri.toString()
-        return targetFile
     }
 
     private fun safeCoverKey(mangaUrl: String): String {
         return mangaUrl.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    }
+}
+
+internal fun UniFile.findLocalCover(): UniFile? {
+    val files = listFiles().orEmpty().filter { it.isFile && it.isCoverImage() }
+    val priority = listOf("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
+    for (p in priority) {
+        files.firstOrNull { it.name.equals(p, ignoreCase = true) }?.let { return it }
+    }
+    return files.firstOrNull()
+}
+
+internal fun UniFile.isCoverImage(): Boolean =
+    isFile && nameWithoutExtension.equals("cover", ignoreCase = true) &&
+        ImageUtil.isImage(name) { openInputStream() }
+
+internal fun UniFile.writeLocalCover(context: Context, input: InputStream): UniFile {
+    // Stage the selection first, since the user can pick the existing cover itself.
+    val staged = File.createTempFile("local-cover-", ".tmp", context.cacheDir)
+    try {
+        input.use { source -> staged.outputStream().use { source.copyTo(it) } }
+        val type = staged.inputStream().buffered().use { ImageUtil.findImageType(it) }
+            ?: throw IOException("Unsupported cover image")
+        val filename = "cover.${type.extension}"
+        val previous = listFiles().orEmpty().filter { it.isCoverImage() }
+        val existing = previous.firstOrNull { it.name.equals(filename, ignoreCase = true) }
+        val target = existing ?: createFile(filename) ?: throw IOException("Cannot create cover")
+        try {
+            staged.inputStream().use { source -> target.openOutputStream().use { source.copyTo(it) } }
+        } catch (e: IOException) {
+            if (existing == null) target.delete()
+            throw e
+        }
+        previous.filter { it.uri != target.uri }.forEach { it.delete() }
+        DiskUtil.createNoMediaFile(this, context)
+        return target
+    } finally {
+        staged.delete()
     }
 }

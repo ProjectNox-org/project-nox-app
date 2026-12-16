@@ -829,33 +829,46 @@ class ChapterTranslator(
                         )
                         processedPages = analyzedKeys.size.coerceIn(0, totalPageCount)
                     }
-                    // Reuse valid live-translated pages from on-device cache only when pipeline version and image SHA-256 match.
+                    // Reuse valid live-translated pages (awaiting any in-flight live page first so work is never duplicated).
+                    val expectedLiveSig = LiveTranslationCache.computePipelineSignature(context, translationPreferences)
                     val reusableLive = LiveTranslationCache.loadReusablePages(
                         context = context,
                         chapterId = translation.chapter.id,
                         from = translation.fromLang,
                         to = translation.toLang,
                         minPipelineVersion = LiveTranslationCache.CURRENT_PIPELINE_VERSION,
+                        expectedSignature = expectedLiveSig,
                     )
-                    if (reusableLive.isNotEmpty()) {
-                        chapterPages.pages.forEachIndexed { idx, (fileName, streamFn) ->
-                            if (fileName !in analyzedKeys) {
-                                val cachedLive = reusableLive[idx]
-                                if (cachedLive != null) {
-                                    val pageSha = LiveTranslationCache.computeSha256Hex(streamFn)
-                                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                    runCatching { streamFn().use { BitmapFactory.decodeStream(it, null, opts) } }
-                                    if (pageSha != null &&
-                                        cachedLive.imageSha256 == pageSha &&
-                                        opts.outWidth > 0 && opts.outHeight > 0 &&
-                                        kotlin.math.abs(opts.outWidth - cachedLive.imgWidth) <= 2f &&
-                                        kotlin.math.abs(opts.outHeight - cachedLive.imgHeight) <= 2f
-                                    ) {
-                                        pages[fileName] = cachedLive.copy(blocks = cachedLive.blocks.toMutableList())
-                                        analyzedKeys.add(fileName)
-                                        reusedLivePageKeys.add(fileName)
-                                        processedPages++
-                                    }
+                    chapterPages.pages.forEachIndexed { idx, (fileName, streamFn) ->
+                        if (fileName !in analyzedKeys) {
+                            val inFlight = eu.kanade.translation.live.LiveTranslationInFlightRegistry.activeDeferred(
+                                chapterId = translation.chapter.id,
+                                pageIndex = idx,
+                                from = translation.fromLang,
+                                to = translation.toLang,
+                            )
+                            val cachedLive = if (inFlight != null) {
+                                runCatching { inFlight.await() }.getOrNull() ?: reusableLive[idx]
+                            } else {
+                                reusableLive[idx]
+                            }
+                            if (cachedLive != null && cachedLive.blocks.isNotEmpty()) {
+                                val pageSha = LiveTranslationCache.computeSha256Hex(streamFn)
+                                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                runCatching { streamFn().use { BitmapFactory.decodeStream(it, null, opts) } }
+                                val sigOk = cachedLive.pipelineSignature.isNullOrBlank() ||
+                                    cachedLive.pipelineSignature == expectedLiveSig
+                                if (pageSha != null &&
+                                    sigOk &&
+                                    cachedLive.imageSha256 == pageSha &&
+                                    opts.outWidth > 0 && opts.outHeight > 0 &&
+                                    kotlin.math.abs(opts.outWidth - cachedLive.imgWidth) <= 2f &&
+                                    kotlin.math.abs(opts.outHeight - cachedLive.imgHeight) <= 2f
+                                ) {
+                                    pages[fileName] = cachedLive.copy(blocks = cachedLive.blocks.toMutableList())
+                                    analyzedKeys.add(fileName)
+                                    reusedLivePageKeys.add(fileName)
+                                    processedPages++
                                 }
                             }
                         }
@@ -2203,7 +2216,7 @@ class ChapterTranslator(
                 analyzeBlocks = analyzer?.let { a -> { targetBlocks -> analyzeTranslationBlocks(targetBlocks, a) } },
                 panelBarrier = wrapPanelBarrier(barrierDetector?.let { d -> d::hasBarrierBetween }),
                 balloons = balloons,
-                beforeGrouping = if (analysisBitmap != null && balloons.isEmpty()) {
+                beforeGrouping = if (analysisBitmap != null) {
                     { targetBlocks ->
                         val rescued = BalloonInteriorInkRescuer.rescueBlocks(
                             bitmap = analysisBitmap,
@@ -2237,6 +2250,7 @@ class ChapterTranslator(
         strictOcrGrouping: Boolean,
         balloons: List<OcrBalloon> = emptyList(),
         recordedBarriers: MutableSet<Pair<String, String>>? = null,
+        fromLang: TextRecognizerLanguage = TextRecognizerLanguage.JAPANESE,
     ): PageTranslation? {
         val blankRows = BlankRowSampler.measure({ tmpFile.openInputStream() }, width, height)
         val slices = WebtoonBubbleAnalysisPlanner.planSlices(width, height, blankRows = blankRows)
@@ -2364,6 +2378,62 @@ class ChapterTranslator(
                     blocked
                 },
                 balloons = balloons,
+                beforeGrouping = { targetBlocks ->
+                    val blockRegions = targetBlocks.map { TranslationRegion(it.x, it.y, it.width, it.height) }
+                    val assignments = WebtoonBubbleAnalysisPlanner.assignIndicesToSlices(slices, blockRegions)
+                    var rescuedTotal = 0
+                    for ((sliceIndex, indices) in assignments) {
+                        val slice = slices[sliceIndex]
+                        val sliceLocals = indices.map { idx ->
+                            WebtoonBubbleAnalysisPlanner.toSliceLocalBlock(targetBlocks[idx], slice).copy(
+                                layoutRegion = targetBlocks[idx].layoutRegion?.let { r -> r.copy(y = r.y - slice.top) },
+                            )
+                        }.toMutableList()
+                        if (sliceLocals.none { it.backgroundColor != null && it.balloonDetected }) continue
+                        val sliceBitmap = runCatching {
+                            decoder.decodeRegion(Rect(0, slice.top, width, slice.bottom), decodeOpts)
+                        }.getOrNull() ?: continue
+                        try {
+                            val beforeSize = sliceLocals.size
+                            val rescued = BalloonInteriorInkRescuer.rescueBlocks(
+                                bitmap = sliceBitmap,
+                                pageWidth = width,
+                                pageHeight = slice.height,
+                                blocks = sliceLocals,
+                            ) { crop ->
+                                recognizeInteriorRescueCrop(fromLang, crop)
+                            }
+                            if (rescued > 0 && sliceLocals.size > beforeSize) {
+                                val addedSliceLocals = sliceLocals.subList(beforeSize, sliceLocals.size)
+                                val localRawRegions = sliceLocals.map { TranslationRegion(it.x, it.y, it.width, it.height) }
+                                val refreshedAnalyzer = createSpeechBubbleAnalyzer(
+                                    bitmap = sliceBitmap,
+                                    pageWidth = width,
+                                    pageHeight = slice.height,
+                                    sourceRegions = localRawRegions,
+                                    instanceScope = "slice_${sliceIndex}_${slice.top}",
+                                )
+                                for (newLocal in addedSliceLocals) {
+                                    val analysis = WebtoonBubbleAnalysisPlanner.shiftAnalysisToPage(
+                                        analysis = refreshedAnalyzer.analyze(newLocal),
+                                        slice = slice,
+                                        pageWidth = width,
+                                        pageHeight = height,
+                                    )
+                                    val shifted = newLocal.copy(
+                                        y = newLocal.y + slice.top,
+                                        sourceRegions = newLocal.sourceRegions.map { r -> r.copy(y = r.y + slice.top) },
+                                    )
+                                    applyBubbleAnalysis(shifted, analysis)
+                                    targetBlocks += shifted
+                                    rescuedTotal++
+                                }
+                            }
+                        } finally {
+                            sliceBitmap.recycle()
+                        }
+                    }
+                },
             )
         } finally {
             decoder.recycle()
@@ -3720,6 +3790,9 @@ class ChapterTranslator(
                     val trLetters = b.translation.filter(Char::isLetter)
                     if (trLetters.isNotEmpty() && trLetters.any(Char::isLowerCase)) {
                         b.translation = b.translation.uppercase()
+                    }
+                    if (b.regionType == TranslationBlock.REGION_TYPE_DIALOGUE && b.fontStyle != null) {
+                        b.fontStyle = null
                     }
                 }
             }

@@ -59,7 +59,7 @@ class TelegramPreferences(
 
     val cloudTopicOrganizeMode: Preference<String> = preferenceStore.getString("pref_telegram_cloud_topic_mode", "MANUAL")
 
-    val cloudTranslationUploadMode: Preference<String> = preferenceStore.getString("pref_telegram_cloud_translation_upload_mode", "TRANSLATED_WHEN_AUTO")
+    val cloudTranslationUploadMode: Preference<String> = preferenceStore.getString("pref_telegram_cloud_translation_upload_mode", "ORIGINAL")
 
     val cloudChatIsForum: Preference<Boolean> = preferenceStore.getBoolean("pref_telegram_cloud_chat_is_forum", false)
 

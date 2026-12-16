@@ -200,11 +200,42 @@ internal fun TadamiEventHorizonBackground(isDark: Boolean, animate: Boolean, red
                     )
                 }
                 onDrawBehind {
+                    val t = if (animate) timeMs.longValue / 1000f else 0f
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-                        val t = if (animate) timeMs.longValue / 1000f else 0f
                         with(shader) { drawEventHorizon(scheme.primary, t) }
                     } else if (fallbackBrush != null) {
                         drawRect(brush = fallbackBrush)
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val horizonR = size.minDimension * 0.14f
+                        val orbitR = size.minDimension * 0.34f
+                        val angleBase = t * 1.1f
+                        for (ringIdx in 0..2) {
+                            val r = orbitR * (0.62f + ringIdx * 0.18f)
+                            drawCircle(
+                                color = scheme.primary.copy(alpha = 0.24f - ringIdx * 0.05f),
+                                radius = r,
+                                center = Offset(cx, cy),
+                                style = Stroke(width = (3.5f - ringIdx * 0.8f).dp.toPx()),
+                            )
+                        }
+                        for (i in 0 until 8) {
+                            val a = angleBase + i * (PI.toFloat() * 2f / 8f)
+                            val px = cx + cos(a) * orbitR * 0.85f
+                            val py = cy + sin(a) * orbitR * 0.32f
+                            drawCircle(
+                                color = Color(0xFFFFA94D).copy(alpha = 0.72f),
+                                radius = 3.5.dp.toPx(),
+                                center = Offset(px, py),
+                            )
+                        }
+                        drawCircle(color = Color.Black, radius = horizonR, center = Offset(cx, cy))
+                        drawCircle(
+                            color = Color(0xFFFFC078).copy(alpha = 0.65f),
+                            radius = horizonR * 1.03f,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
                     }
                 }
             },

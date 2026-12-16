@@ -77,6 +77,9 @@ internal object SeriesProperNounProtector {
     private val surnamePairPattern = Regex(
         """(?i)\b(${eastAsianSurnameList.joinToString("|")})\s+([A-Za-z][A-Za-z-]{2,18})\b""",
     )
+    private val spacedEastAsianSurnamePairPattern = Regex(
+        """(?i)\b(${eastAsianSurnameList.joinToString("|")})\s+([A-Za-z]{2,4}\s+[A-Za-z]{2,4})\b""",
+    )
     private val honorificSurnamePairPattern = Regex(
         """(?i)\b(Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Hunter|Player|Ranker|Master|Lord|Lady|Elder|Sir|Captain|Commander|General|Duke|Duchess|Prince|Princess|Saint|Archmage)\s+([A-Za-z][A-Za-z-]{1,18})(?:\s+([A-Za-z][A-Za-z-]{2,18}))?\b""",
     )
@@ -147,7 +150,7 @@ internal object SeriesProperNounProtector {
             val clean = raw.trim()
             if (clean.isEmpty()) continue
 
-            // 1. Protect RPG / Hunter Ranks even in ALL-CAPS lines (e.g. E-RANK -> Rank E).
+            // 1. Protect RPG / Hunter Ranks even in ALL-CAPS lines (e.g. E-RANK -> Rank E, E-Rank Hunter -> Caçador Rank E).
             for (match in rpgRankPattern.findAll(clean)) {
                 val grade = match.groupValues[1].uppercase(Locale.ROOT)
                 addProtectedMapping(match.value, "Rank $grade", "rpg_rank")
@@ -163,23 +166,30 @@ internal object SeriesProperNounProtector {
                 }
             }
 
-            // 3. Protect East Asian Surname + GivenName pairs (e.g. Sung Jinwoo, SUNG JINWOO) at count >= 1.
-            for (match in surnamePairPattern.findAll(clean)) {
+            // 3. Protect East Asian Surname + GivenName pairs (e.g. Sung Jinwoo, Cha Hae-In, Sung Jin Woo) at count >= 1.
+            for (match in spacedEastAsianSurnamePairPattern.findAll(clean) + surnamePairPattern.findAll(clean)) {
                 val surname = match.groupValues[1].trim()
-                val given = match.groupValues[2].trim()
+                val rawGiven = match.groupValues[2].trim()
+                val givenTokens = rawGiven.split(Regex("""\s+""")).filter { it.isNotBlank() }
+                if (givenTokens.size == 2 && !givenTokens.all { it.firstOrNull()?.isUpperCase() == true }) continue
                 val surnameLower = surname.lowercase(Locale.ROOT)
-                val givenLower = given.lowercase(Locale.ROOT)
-                val validGiven = isProperTokenAnyCase(given) &&
-                    givenLower !in commonEnglishNonNameWords &&
-                    givenLower !in standaloneCommonCapitalized &&
-                    givenLower !in englishCollidingSurnames &&
-                    !englishInflectionSuffixRegex.matches(givenLower)
+                val validGiven = givenTokens.isNotEmpty() && givenTokens.all { tok ->
+                    val tokLower = tok.lowercase(Locale.ROOT)
+                    (tok.length >= 2 && givenTokens.size == 2 || isProperTokenAnyCase(tok)) &&
+                        tokLower !in commonEnglishNonNameWords &&
+                        tokLower !in standaloneCommonCapitalized &&
+                        tokLower !in englishCollidingSurnames &&
+                        tokLower !in setOf("of", "in", "on", "at", "by", "to", "for", "is", "be", "or", "if", "so", "no", "up", "it", "he", "we", "me", "my", "an", "as") &&
+                        !englishInflectionSuffixRegex.matches(tokLower)
+                }
+                val given = givenTokens.joinToString(" ")
                 if (validGiven && surnameLower !in setOf("he", "go", "sun", "ma", "min")) {
-                    addProtectedMapping("$surname $given", "${toDisplayName(surname)} ${toDisplayName(given)}")
+                    val displayGiven = givenTokens.joinToString(" ") { toDisplayName(it) }
+                    addProtectedMapping("$surname $given", "${toDisplayName(surname)} $displayGiven", "east_asian_name")
                     if (surname.length >= 4 && surnameLower !in englishCollidingSurnames) {
-                        addProtectedMapping(surname, toDisplayName(surname))
+                        addProtectedMapping(surname, toDisplayName(surname), "east_asian_surname")
                     }
-                    if (given.length >= 4) addProtectedMapping(given, toDisplayName(given))
+                    if (given.length >= 4) addProtectedMapping(given, displayGiven, "east_asian_given")
                 }
             }
 

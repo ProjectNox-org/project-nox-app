@@ -87,7 +87,7 @@ internal object MegaOcrConsensus {
         }
         if (language == TextRecognizerLanguage.ENGLISH) {
             if (fastLive) {
-                return blocks.size in 2..6 ||
+                return blocks.size <= 6 ||
                     calibrated.any { it < 0.85f } ||
                     blocks.any { it.symbolHeight < 14f || it.text.trim().length <= 4 }
             }

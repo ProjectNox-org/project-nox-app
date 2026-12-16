@@ -68,8 +68,8 @@ internal object BalloonInteriorInkRescuer {
             val srcB = ((src.y + src.height) * scaleY).roundToInt().coerceIn(srcT + 1, bitmap.height)
             val symHPx = (block.symHeight * scaleY).coerceAtLeast(10f)
             val symWPx = (block.symWidth * scaleX).coerceAtLeast(6f)
-            val minBandW = max(14, (symWPx * 1.6f).roundToInt())
-            val minBandH = max(7, (symHPx * 0.42f).roundToInt())
+            val minBandW = max(12, (symWPx * 1.6f).roundToInt())
+            val minBandH = max(7, (symHPx * 0.55f).roundToInt())
 
             for (stepDir in listOf(-1, 1)) {
                 val startEdge = if (stepDir < 0) srcT - 2 else srcB + 2
@@ -82,7 +82,7 @@ internal object BalloonInteriorInkRescuer {
                     srcR = srcR,
                     startY = startEdge,
                     stepY = stepDir,
-                    maxSteps = max(symHPx * 4.5f, 112f).roundToInt(),
+                    maxSteps = max(symHPx * 5.2f, 136f).roundToInt(),
                     minBandW = minBandW,
                     minBandH = minBandH,
                     allSources = allSources,
@@ -149,11 +149,41 @@ internal object BalloonInteriorInkRescuer {
                     val pageH = (localH / scaleY).coerceIn(4f, (pageHeight - pageY).coerceAtLeast(4f))
                     val newRegion = TranslationRegion(pageX, pageY, pageW, pageH)
                     val normNew = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
-                    val hostNorm = host.text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
-                    val dupTextInHost = normNew.length >= 3 && hostNorm.contains(normNew)
-                    val alreadyCovered = dupTextInHost || blocks.any { existing ->
-                        intersectionArea(existing.sourceRegion(), newRegion) /
-                            (newRegion.width * newRegion.height).coerceAtLeast(1f) >= 0.35f
+                    val newTokens = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }.toSet()
+                    val sameBalloonKey = host.balloonInstanceKeys.firstOrNull()
+                    val alreadyCovered = blocks.any { existing ->
+                        val exRegion = existing.sourceRegion()
+                        val newArea = (newRegion.width * newRegion.height).coerceAtLeast(1f)
+                        val exArea = (exRegion.width * exRegion.height).coerceAtLeast(1f)
+                        val overlap = intersectionArea(exRegion, newRegion)
+                        if (overlap / min(newArea, exArea) >= 0.20f) return@any true
+
+                        val exNorm = existing.text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+                        val vertDist = maxOf(
+                            existing.y - (newRegion.y + newRegion.height),
+                            newRegion.y - (existing.y + existing.height),
+                            0f,
+                        )
+                        val horizDist = maxOf(
+                            existing.x - (newRegion.x + newRegion.width),
+                            newRegion.x - (existing.x + existing.width),
+                            0f,
+                        )
+                        val closeOrSameBalloon = (sameBalloonKey != null && sameBalloonKey in existing.balloonInstanceKeys) ||
+                            (vertDist <= existing.symHeight.coerceAtLeast(14f) * 3f && horizDist <= existing.symWidth.coerceAtLeast(10f) * 4f)
+                        if (!closeOrSameBalloon) return@any false
+
+                        val containment = normNew.length >= 3 && exNorm.length >= 3 &&
+                            (exNorm.contains(normNew) || normNew.contains(exNorm))
+                        if (containment) return@any true
+
+                        val exTokens = existing.text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }.toSet()
+                        if (newTokens.isNotEmpty() && exTokens.isNotEmpty()) {
+                            val inter = newTokens.intersect(exTokens).size
+                            val union = newTokens.union(exTokens).size
+                            if (union > 0 && inter.toFloat() / union.toFloat() >= 0.50f) return@any true
+                        }
+                        false
                     }
                     if (alreadyCovered) continue
 
@@ -256,11 +286,11 @@ internal object BalloonInteriorInkRescuer {
             }
 
             // Use the OCR horizontal anchor span expanded cleanly inside verified walls
-            val scanL = max(leftWall + 2, srcL - max(12, (srcR - srcL) / 3))
-            val scanR = min(rightWall - 2, srcR + max(12, (srcR - srcL) / 3))
+            val scanL = max(leftWall + 2, srcL - max(18, (srcR - srcL) / 2))
+            val scanR = min(rightWall - 2, srcR + max(18, (srcR - srcL) / 2))
             if (scanR - scanL < minCorridorW) {
                 corridorMissingCount++
-                if (corridorMissingCount >= 3) break
+                if (corridorMissingCount >= 4) break
                 continue
             }
 
@@ -276,13 +306,14 @@ internal object BalloonInteriorInkRescuer {
                     if (x > rowInkMax) rowInkMax = x
                 }
             }
-            if (rowInkCount >= 4 && rowInkMax - rowInkMin >= minBandW / 2) {
+            if (rowInkCount >= 3 && rowInkMax - rowInkMin >= minBandW / 3) {
                 inkRowCount++
                 bandMinX = min(bandMinX, rowInkMin)
                 bandMaxX = max(bandMaxX, rowInkMax)
                 bandMinY = min(bandMinY, y)
                 bandMaxY = max(bandMaxY, y)
-            } else if (inkRowCount > 0) {
+                corridorMissingCount = 0
+            } else if (inkRowCount >= minBandH && ++corridorMissingCount >= 4) {
                 // Stop once we pass the clean header line gap above/below
                 break
             }

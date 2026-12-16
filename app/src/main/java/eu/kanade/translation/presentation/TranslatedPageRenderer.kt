@@ -873,7 +873,11 @@ object TranslatedPageRenderer {
                 }
             }
             is LegacyCleanup -> {
-                if (!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_CAPTION) return
+                if (!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_CAPTION) {
+                    // Never draw translated lettering over un-erased original loose glyphs on dark/radial scenery.
+                    drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY)
+                    return
+                }
                 val bg = block.backgroundColor ?: if (block.balloonDetected) Color.WHITE else return
                 if (Color.alpha(bg) == 0) return
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -956,9 +960,119 @@ object TranslatedPageRenderer {
                     }
                 }
             }
-            NoCleanup -> Unit
+            NoCleanup -> {
+                if (!block.balloonDetected && !block.eraseOnly && !block.captionOnly && block.translation.isNotBlank()) {
+                    drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY)
+                }
+            }
         }
     }
+
+    /**
+     * Directional perimeter-matched erasure for loose text on dark/radial/textured backgrounds when
+     * no AOT/DBNet neural patch exists, preventing translated lettering from drawing over raw English.
+     */
+    private fun drawLooseTextBackdropErasure(
+        bitmap: Bitmap,
+        canvas: Canvas,
+        block: TranslationBlock,
+        scaleX: Float,
+        scaleY: Float,
+    ) {
+        if (block.eraseOnly || block.captionOnly || block.translation.isBlank()) return
+        val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8) return
+        val margin = 3
+        for (src in sources) {
+            val l = (src.x * scaleX).roundToInt().coerceIn(margin, w - margin - 1)
+            val t = (src.y * scaleY).roundToInt().coerceIn(margin, h - margin - 1)
+            val r = ((src.x + src.width) * scaleX).roundToInt().coerceIn(l + 1, w - margin)
+            val b = ((src.y + src.height) * scaleY).roundToInt().coerceIn(t + 1, h - margin)
+            val pw = r - l
+            val ph = b - t
+            if (pw < 4 || ph < 4) continue
+            val outerL = (l - margin).coerceAtLeast(0)
+            val outerT = (t - margin).coerceAtLeast(0)
+            val outerR = (r + margin).coerceAtMost(w)
+            val outerB = (b + margin).coerceAtMost(h)
+            val ow = outerR - outerL
+            val oh = outerB - outerT
+            val buf = IntArray(ow * oh)
+            bitmap.getPixels(buf, 0, ow, outerL, outerT, ow, oh)
+
+            val ringLumas = ArrayList<Int>(ow * 2 + oh * 2)
+            for (x in 0 until ow) {
+                ringLumas += luminance(buf[x])
+                ringLumas += luminance(buf[(oh - 1) * ow + x])
+            }
+            for (y in 0 until oh) {
+                ringLumas += luminance(buf[y * ow])
+                ringLumas += luminance(buf[y * ow + (ow - 1)])
+            }
+            ringLumas.sort()
+            val ringMedianLum = if (ringLumas.isNotEmpty()) ringLumas[ringLumas.size / 2] else 20
+            val darkBackdrop = ringMedianLum < 120
+            val fgIsLight = block.foregroundColor?.let { luminance(it) > 150 } ?: darkBackdrop
+
+            val out = buf.copyOf()
+            for (y in margin until oh - margin) {
+                val topPx = buf[y.coerceAtMost(margin - 1) * ow]
+                val rowLeftPx = buf[y * ow + (margin - 1)]
+                val rowRightPx = buf[y * ow + (ow - margin)]
+                val topRowPxOffset = (margin - 1) * ow
+                val botRowPxOffset = (oh - margin) * ow
+                for (x in margin until ow - margin) {
+                    val px = buf[y * ow + x]
+                    val lum = luminance(px)
+                    val isGlyph = if (fgIsLight) {
+                        lum >= maxOf(130, ringMedianLum + 42)
+                    } else {
+                        lum <= minOf(125, ringMedianLum - 42)
+                    }
+                    if (!isGlyph) {
+                        val nearContrast = (maxOf(y - 2, 0)..minOf(oh - 1, y + 2)).any { ny ->
+                            (maxOf(x - 2, 0)..minOf(ow - 1, x + 2)).any { nx ->
+                                val nl = luminance(buf[ny * ow + nx])
+                                if (fgIsLight) nl >= maxOf(145, ringMedianLum + 55) else nl <= minOf(110, ringMedianLum - 55)
+                            }
+                        }
+                        if (!nearContrast) continue
+                    }
+                    // Directional interpolation from closest outer-ring vertical/horizontal boundary pixels
+                    val topEdge = buf[topRowPxOffset + x]
+                    val botEdge = buf[botRowPxOffset + x]
+                    val dx = x - margin
+                    val dy = y - margin
+                    val dTop = dy + 1
+                    val dBot = (ph - dy).coerceAtLeast(1)
+                    val dLeft = dx + 1
+                    val dRight = (pw - dx).coerceAtLeast(1)
+                    val invT = 1f / dTop
+                    val invB = 1f / dBot
+                    val invL = 1f / dLeft
+                    val invR = 1f / dRight
+                    val wSum = invT + invB + invL + invR
+                    val rr = ((Color.red(topEdge) * invT + Color.red(botEdge) * invB + Color.red(rowLeftPx) * invL + Color.red(rowRightPx) * invR) / wSum).roundToInt().coerceIn(0, 255)
+                    val gg = ((Color.green(topEdge) * invT + Color.green(botEdge) * invB + Color.green(rowLeftPx) * invL + Color.green(rowRightPx) * invR) / wSum).roundToInt().coerceIn(0, 255)
+                    val bb = ((Color.blue(topEdge) * invT + Color.blue(botEdge) * invB + Color.blue(rowLeftPx) * invL + Color.blue(rowRightPx) * invR) / wSum).roundToInt().coerceIn(0, 255)
+                    out[y * ow + x] = Color.rgb(rr, gg, bb)
+                }
+            }
+            bitmap.setPixels(out, 0, ow, outerL, outerT, ow, oh)
+            if (block.foregroundColor == null) {
+                block.foregroundColor = if (darkBackdrop) Color.WHITE else Color.BLACK
+            }
+            if (block.outlineColor == null) {
+                block.outlineColor = if (darkBackdrop) Color.BLACK else Color.WHITE
+            }
+        }
+        canvas.setBitmap(bitmap)
+    }
+
+    private fun luminance(color: Int): Int =
+        (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
 
     /**
      * Flood-fills only pixels matching the balloon's background fill [bg] starting inside [region],

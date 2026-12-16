@@ -108,6 +108,9 @@ object TranslationQualityGuard {
         "come", "run", "help", "really", "well", "right", "good", "bad", "fine", "sure",
         "okay", "got", "it", "yeah", "nope", "wow", "huh", "only", "me", "but", "nod",
         "freedom", "steadiness", "wealth", "daddy", "skill", "base", "relaxed", "eek",
+        "injury", "meet", "status", "level", "grade", "floor", "clear", "failed", "complete",
+        "attack", "defense", "quest", "hunter", "rank", "health", "mana", "damage", "report",
+        "warning", "danger", "normal", "ordinary", "different", "alive", "dead",
     )
 
     private const val MIN_WORDS_FOR_LANGUAGE_CHECK = 4

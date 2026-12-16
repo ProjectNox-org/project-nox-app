@@ -172,6 +172,29 @@ object DevicePerformanceTier {
     }
 
     /**
+     * All backgrounds listed in the Animated/GIF tab must continue animating smoothly (at least in
+     * [BackgroundAnimationMode.REDUCED]) even under MAX_PERFORMANCE or entry-level AUTO unless
+     * the user explicitly disabled animations.
+     */
+    fun resolveAnimationModeForStyle(
+        style: eu.kanade.domain.ui.model.AppBackgroundStyle,
+        profile: PerformanceProfile,
+        customMode: BackgroundAnimationMode,
+        animationsEnabled: Boolean,
+        context: Context,
+    ): BackgroundAnimationMode {
+        if (!animationsEnabled) return BackgroundAnimationMode.DISABLED
+        val base = resolveAnimationMode(profile, customMode, animationsEnabled, context)
+        val isAnimatedTabItem = style.category == eu.kanade.domain.ui.model.AppBackgroundCategory.ANIMATED ||
+            style == eu.kanade.domain.ui.model.AppBackgroundStyle.CUSTOM_GIF
+        return if (isAnimatedTabItem && base == BackgroundAnimationMode.DISABLED) {
+            BackgroundAnimationMode.REDUCED
+        } else {
+            base
+        }
+    }
+
+    /**
      * Resolves whether an explicitly user-selected custom GIF should animate.
      * Device tier classification (`AUTO`) or `MAX_PERFORMANCE` must never silently
      * freeze an explicit custom GIF into a static image; only explicit user actions

@@ -666,12 +666,14 @@ class Rodada053LiveAndSplitE2EAndroidTest {
         val translationPrefs = Injekt.get<TranslationPreferences>()
         val origEngine = translationPrefs.translationEngine().get()
         val origOcr = translationPrefs.ocrEngine().get()
+        val origConsent = translationPrefs.onlineTranslationConsentGranted().get()
         val origSfx = translationPrefs.translateSoundEffects().get()
         val origLive = translationPrefs.liveTranslateOnline().get()
 
         try {
             translationPrefs.ocrEngine().set(OcrEngineType.MEGA_OCR.ordinal)
             translationPrefs.translationEngine().set(TextTranslators.MEGA.ordinal)
+            translationPrefs.onlineTranslationConsentGranted().set(true)
             translationPrefs.translateSoundEffects().set(true)
             translationPrefs.liveTranslateOnline().set(true)
 
@@ -734,6 +736,7 @@ class Rodada053LiveAndSplitE2EAndroidTest {
         } finally {
             translationPrefs.translationEngine().set(origEngine)
             translationPrefs.ocrEngine().set(origOcr)
+            translationPrefs.onlineTranslationConsentGranted().set(origConsent)
             translationPrefs.translateSoundEffects().set(origSfx)
             translationPrefs.liveTranslateOnline().set(origLive)
         }

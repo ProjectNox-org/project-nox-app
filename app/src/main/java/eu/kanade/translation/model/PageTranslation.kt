@@ -12,6 +12,9 @@ data class PageTranslation(
     var serverPatches: List<ServerPatch> = emptyList(),
     var imageSha256: String? = null,
     var pipelineVersion: Int = 1,
+    var pipelineSignature: String? = null,
+    var mangaId: Long = 0L,
+    var pageIndex: Int = -1,
 ) {
     companion object {
         val EMPTY = PageTranslation()

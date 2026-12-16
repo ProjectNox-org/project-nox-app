@@ -455,7 +455,7 @@ class TelegramCloudE2ERoutingTest {
             every { exists() } answers { stagedTrans.exists() }
             every { delete() } answers { stagedTrans.delete() }
         }
-        mgr2.pendingUploads[1002L] = PendingUpload(
+        mgr2.pendingUploads[PendingUploadKey(-1006064564688L, 1002L)] = PendingUpload(
             file = uTrans,
             manga = manga,
             chapter = chapter,
@@ -467,7 +467,7 @@ class TelegramCloudE2ERoutingTest {
             chatId = -1006064564688L,
             topicTitle = "A Vilã Reverte a Ampulheta",
         )
-        mgr2.pendingUploads[1001L] = PendingUpload(
+        mgr2.pendingUploads[PendingUploadKey(-1006064564688L, 1001L)] = PendingUpload(
             file = uOrig,
             manga = manga,
             chapter = chapter,
@@ -523,7 +523,7 @@ class TelegramCloudE2ERoutingTest {
             every { exists() } returns true
             every { delete() } answers { bigLocal.delete() }
         }
-        mgr2.pendingUploads[1003L] = PendingUpload(
+        mgr2.pendingUploads[PendingUploadKey(-1006064564688L, 1003L)] = PendingUpload(
             file = uBig,
             manga = manga,
             chapter = chapter,

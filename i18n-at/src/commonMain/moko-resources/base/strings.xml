@@ -422,4 +422,8 @@
     <string name="translation_editor_split_vertical">Top / Bottom</string>
     <string name="translation_editor_audit_ref">Original OCR: %1$s
 Auto: %2$s</string>
+    <string name="pref_clear_live_translation_cache">Clear live translation cache</string>
+    <string name="pref_clear_live_translation_cache_sub">Cached size: %1$s • Reused automatically when downloading chapters</string>
+    <string name="pref_clear_live_translation_cache_done">Live translation cache cleared</string>
+    <string name="translation_editor_split_after">Split after \"%1$s\"</string>
 </resources>

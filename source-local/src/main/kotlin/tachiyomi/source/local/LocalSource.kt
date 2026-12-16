@@ -88,22 +88,30 @@ class LocalSource(
         }
 
         val baseFiles = fileSystem.getFilesInBaseDirectory()
-        val tListMs = (System.nanoTime() - t0) / 1_000_000L
-
-        var mangaDirs = baseFiles
-            // Filter out hidden files and unsupported standalone root files
+        val localEntries = baseFiles
             .filter {
                 !it.name.orEmpty().startsWith('.') &&
-                    (it.isDirectory || Archive.isSupported(it) || it.extension.equals("pdf", true) || it.extension.equals("epub", true))
+                    (
+                        it.isDirectory ||
+                            Archive.isSupported(it) ||
+                            it.extension.equals("pdf", true) ||
+                            it.extension.equals("epub", true) ||
+                            it.extension.orEmpty().lowercase() in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS
+                        )
             }
-            .distinctBy { it.name }
-            .filter {
+            .map { it.name.orEmpty() to it }
+        val localNovelEntries = fileSystem.getLocalNovelEntries()
+        val allEntries = (localEntries + localNovelEntries).distinctBy { it.first }
+        val tListMs = (System.nanoTime() - t0) / 1_000_000L
+
+        var mangaDirs = allEntries
+            .filter { (_, entry) ->
                 if (lastModifiedLimit == 0L && query.isBlank()) {
                     true
                 } else if (lastModifiedLimit == 0L) {
-                    it.name.orEmpty().contains(query, ignoreCase = true)
+                    entry.name.orEmpty().contains(query, ignoreCase = true)
                 } else {
-                    it.lastModified() >= lastModifiedLimit
+                    entry.lastModified() >= lastModifiedLimit
                 }
             }
 
@@ -111,16 +119,16 @@ class LocalSource(
             when (filter) {
                 is OrderBy.Popular -> {
                     mangaDirs = if (filter.state!!.ascending) {
-                        mangaDirs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.orEmpty() })
+                        mangaDirs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second.name.orEmpty() })
                     } else {
-                        mangaDirs.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name.orEmpty() })
+                        mangaDirs.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.second.name.orEmpty() })
                     }
                 }
                 is OrderBy.Latest -> {
                     mangaDirs = if (filter.state!!.ascending) {
-                        mangaDirs.sortedBy(UniFile::lastModified)
+                        mangaDirs.sortedBy { it.second.lastModified() }
                     } else {
-                        mangaDirs.sortedByDescending(UniFile::lastModified)
+                        mangaDirs.sortedByDescending { it.second.lastModified() }
                     }
                 }
                 else -> {
@@ -139,7 +147,7 @@ class LocalSource(
         val coversIndex = coverManager.buildCoversIndex(baseFiles)
 
         val mangas = pageEntries
-            .map { mangaDir ->
+            .map { (entryUrl, mangaDir) ->
                 async {
                     SManga.create().apply {
                         title = if (mangaDir.isDirectory) {
@@ -147,7 +155,7 @@ class LocalSource(
                         } else {
                             mangaDir.nameWithoutExtension.orEmpty().ifBlank { mangaDir.name.orEmpty() }
                         }
-                        url = mangaDir.name.orEmpty()
+                        url = entryUrl
 
                         // Try to find the cover without scanning baseDirectory per item
                         coverManager.findInEntry(mangaDir, coversIndex)?.let {
@@ -184,7 +192,8 @@ class LocalSource(
 
         // Augment manga details based on metadata files
         try {
-            val baseEntry = fileSystem.getBaseDirectory()?.findFile(manga.url)
+            val baseEntry = fileSystem.getMangaDirectory(manga.url)
+                ?: fileSystem.getBaseDirectory()?.findFile(manga.url)
                 ?: error("${manga.url} is not a valid local entry")
 
             if (!baseEntry.isDirectory) {
@@ -317,7 +326,8 @@ class LocalSource(
 
     // Chapters
     private suspend fun getChapterList(manga: SManga): List<SChapter> = withIOContext {
-        val rootEntry = fileSystem.getBaseDirectory()?.findFile(manga.url)
+        val rootEntry = fileSystem.getMangaDirectory(manga.url)
+            ?: fileSystem.getBaseDirectory()?.findFile(manga.url)
         val rawEntries: List<Pair<String, UniFile>> = when {
             rootEntry == null -> emptyList()
             rootEntry.isDirectory -> fileSystem.getChapterEntriesInMangaDirectory(manga.url)
@@ -328,26 +338,41 @@ class LocalSource(
             // Only keep supported formats
             .filterNot { (_, file) -> file.name.orEmpty().startsWith('.') }
             .filter { (_, file) ->
-                file.isDirectory ||
+                if (file.isFile) {
+                    val fileName = file.name.orEmpty()
+                    val ext = file.extension.orEmpty().lowercase()
+                    val isTextChapter = ext in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS &&
+                        !fileName.contains("traduzido", ignoreCase = true) &&
+                        !file.nameWithoutExtension.orEmpty().equals("details", ignoreCase = true)
                     Archive.isSupported(file) ||
-                    file.extension.equals("epub", true) ||
-                    file.extension.equals("pdf", true)
+                        file.extension.equals("epub", true) ||
+                        file.extension.equals("pdf", true) ||
+                        isTextChapter
+                } else {
+                    file.isDirectory
+                }
             }
 
         var isReflowableEpubSeries = false
         val chapters = supportedFiles.flatMap { (relPath, chapterFile) ->
-            val baseChapterUrl = if (rootEntry?.isDirectory == true) {
+            val rawChapterUrl = if (rootEntry?.isDirectory == true) {
                 "${manga.url}/$relPath"
             } else {
                 chapterFile.name.orEmpty()
             }
+            val isTextDir = chapterFile.isDirectory && resolveTextFileInsideChapterDir(chapterFile) != null
+            val baseChapterUrl = if (isTextDir) "$rawChapterUrl$LOCAL_TEXT_ANCHOR" else rawChapterUrl
             val baseName = if (chapterFile.isDirectory) {
                 chapterFile.name
             } else {
                 chapterFile.nameWithoutExtension
             }.orEmpty()
 
-            val format = Format.valueOf(chapterFile)
+            val format = if (isTextDir || chapterFile.extension.orEmpty().lowercase() in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS) {
+                null
+            } else {
+                Format.valueOf(chapterFile)
+            }
             if (format is Format.Epub) {
                 val epubBook = runCatching {
                     format.file.epubReader(context).use { epub ->
@@ -445,7 +470,9 @@ class LocalSource(
 
     fun getFormat(chapter: SChapter): Format {
         try {
-            val cleanUrl = chapter.url.substringBefore(EPUB_CHAPTER_ANCHOR)
+            val cleanUrl = chapter.url
+                .substringBefore(EPUB_CHAPTER_ANCHOR)
+                .substringBefore(LOCAL_TEXT_ANCHOR)
             val targetFile = fileSystem.resolveRelativeFile(cleanUrl)
             return targetFile?.let(Format.Companion::valueOf)
                 ?: throw Exception(context.stringResource(MR.strings.chapter_not_found))
@@ -454,6 +481,38 @@ class LocalSource(
         } catch (e: Exception) {
             throw e
         }
+    }
+
+    fun readLocalTextChapter(chapter: SChapter): String {
+        val cleanUrl = chapter.url
+            .substringBefore(EPUB_CHAPTER_ANCHOR)
+            .substringBefore(LOCAL_TEXT_ANCHOR)
+        val entry = fileSystem.resolveRelativeFile(cleanUrl)
+            ?: throw java.io.IOException(context.stringResource(MR.strings.chapter_not_found))
+        val targetFile = if (entry.isDirectory) {
+            resolveTextFileInsideChapterDir(entry)
+                ?: throw java.io.IOException(context.stringResource(MR.strings.chapter_not_found))
+        } else {
+            entry
+        }
+        return targetFile.openInputStream().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+    }
+
+    private fun resolveTextFileInsideChapterDir(dir: UniFile): UniFile? {
+        sequenceOf("chapter.txt", "chapter.html", "chapter.htm")
+            .mapNotNull(dir::findFile)
+            .firstOrNull { it.isFile }
+            ?.let { return it }
+        return dir.listFiles().orEmpty()
+            .filter {
+                it.isFile &&
+                    !it.name.orEmpty().startsWith('.') &&
+                    it.extension.orEmpty().lowercase() in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS &&
+                    !it.name.orEmpty().contains("traduzido", ignoreCase = true) &&
+                    !it.nameWithoutExtension.orEmpty().equals("details", ignoreCase = true)
+            }
+            .sortedWith { a, b -> a.name.orEmpty().compareToCaseInsensitiveNaturalOrder(b.name.orEmpty()) }
+            .firstOrNull()
     }
 
     /** True when the archive entry exists and its header identifies a supported image. */
@@ -516,6 +575,14 @@ class LocalSource(
         const val ID = 0L
         const val HELP_URL = "https://mihon.app/docs/guides/local-source/"
         const val EPUB_CHAPTER_ANCHOR = "#epub_ch="
+        const val LOCAL_TEXT_ANCHOR = "#local_text=1"
+
+        fun isLocalTextChapter(url: String): Boolean {
+            if (url.contains(LOCAL_TEXT_ANCHOR, ignoreCase = true)) return true
+            val clean = url.substringBefore('#').lowercase()
+            val ext = clean.substringAfterLast('.', "")
+            return ext in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS
+        }
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
     }

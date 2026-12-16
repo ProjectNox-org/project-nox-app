@@ -169,7 +169,7 @@ class TelegramCloudTopicAndTranslationTest {
         assertEquals(TelegramTranslationUploadMode.ORIGINAL, TelegramTranslationUploadMode.fromPref("original"))
         assertEquals(TelegramTranslationUploadMode.TRANSLATED, TelegramTranslationUploadMode.fromPref("TRANSLATED"))
         assertEquals(TelegramTranslationUploadMode.BOTH, TelegramTranslationUploadMode.fromPref("both"))
-        assertEquals(TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO, TelegramTranslationUploadMode.fromPref("bogus"))
+        assertEquals(TelegramTranslationUploadMode.ORIGINAL, TelegramTranslationUploadMode.fromPref("bogus"))
     }
 
     @Test

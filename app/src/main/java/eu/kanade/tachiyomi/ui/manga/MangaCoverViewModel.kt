@@ -135,13 +135,13 @@ class MangaCoverViewModel(
     fun editCover(context: Context, data: Uri) {
         val manga = state.value ?: return
         viewModelScope.launchIO {
-            context.contentResolver.openInputStream(data)?.use {
-                try {
-                    manga.editCover(Injekt.get(), it, updateManga, coverCache)
-                    notifyCoverUpdated(context)
-                } catch (e: Exception) {
-                    notifyFailedCoverUpdate(context, e)
+            try {
+                checkNotNull(context.contentResolver.openInputStream(data)).use {
+                    manga.editCover(Injekt.get(), it, updateManga, coverCache, context)
                 }
+                notifyCoverUpdated(context)
+            } catch (e: Exception) {
+                notifyFailedCoverUpdate(context, e)
             }
         }
     }

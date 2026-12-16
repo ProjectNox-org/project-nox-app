@@ -439,16 +439,17 @@ object NovelTranslator {
                         },
                     )
 
-                    if (outcome.complete && outcome.text.isNotBlank()) {
-                        translationCache[cacheKey] = outcome.text
+                    val completeResult = ensureCompleteTranslation(outcome.text, outcome.complete)
+                    if (completeResult.isNotBlank()) {
+                        translationCache[cacheKey] = completeResult
                         runCatching {
-                            writeTextAtomic(File(persistentDir, "$cacheKey.txt"), outcome.text)
+                            writeTextAtomic(File(persistentDir, "$cacheKey.txt"), completeResult)
                         }.onFailure { e ->
                             logcat(throwable = e) { "Failed to write persistent novel translation" }
                         }
                         inFlightListeners[cacheKey]?.forEach { listener -> runCatching { listener(100) } }
                     }
-                    outcome.text
+                    completeResult
                 } finally {
                     inFlightTranslations.remove(cacheKey)
                     inFlightListeners.remove(cacheKey)
@@ -456,6 +457,11 @@ object NovelTranslator {
             }
         }
         return deferred.await()
+    }
+
+    internal fun ensureCompleteTranslation(result: String, complete: Boolean): String {
+        if (!complete) throw IncompleteNovelTranslationException()
+        return result
     }
 
     internal data class DocumentTranslationOutcome(

@@ -747,4 +747,167 @@ class Issue47LivePipelineAndroidTest {
             telegramPrefs.cloudWorkDestinationsJson.set(origWorkDests)
         }
     }
+
+    @Test
+    fun stage2_rawDefaultAntiDedupAndCleanNotificationLifecycle(): Unit = runBlocking {
+        val botToken = InstrumentationRegistry.getArguments().getString("telegram_bot_token")?.trim().orEmpty()
+        Assume.assumeTrue("telegram_bot_token instrumentation arg required", botToken.isNotEmpty())
+
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val telegramPrefs = Injekt.get<TelegramPreferences>()
+        val cloudManager = Injekt.get<TelegramCloudManager>()
+        val storageManager = Injekt.get<tachiyomi.domain.storage.service.StorageManager>()
+
+        assertEquals("ORIGINAL", telegramPrefs.cloudTranslationUploadMode.defaultValue())
+
+        val origBotToken = telegramPrefs.botToken.get()
+        val origChatId = telegramPrefs.chatId.get()
+        val origForum = telegramPrefs.cloudChatIsForum.get()
+        val origOrganize = telegramPrefs.cloudTopicOrganizeMode.get()
+        val origMode = telegramPrefs.cloudTranslationUploadMode.get()
+        val origDeleteLocal = telegramPrefs.deleteLocalAfterUpload.get()
+        val origWorkDests = telegramPrefs.cloudWorkDestinationsJson.get()
+
+        val runTag = System.currentTimeMillis() % 100_000L
+        val seriesDirName = "Stage2E2E_$runTag"
+        val chapFileName = "Ch01_$runTag.cbz"
+        val chapDisplayName = "Cap. 01 ($runTag)"
+        val localBase = storageManager.getLocalSourceDirectory()
+        assertNotNull("LocalSource directory must exist", localBase)
+        val seriesDir = localBase!!.createDirectory(seriesDirName)!!
+        val chapUni = seriesDir.createFile(chapFileName)!!
+
+        val localManga = Manga.create().copy(
+            id = 9_900_000L + runTag,
+            source = 0L,
+            title = "Stage2 Telegram Audit $runTag",
+            url = seriesDirName,
+        )
+        val localChap = Chapter.create().copy(
+            id = 8_800_000L + runTag,
+            mangaId = localManga.id,
+            name = chapDisplayName,
+            url = "$seriesDirName/$chapFileName",
+        )
+
+        var uploadedSha256 = ""
+        try {
+            // Create genuine 2-page CBZ locally and compute SHA-256
+            val baos = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(baos).use { zip ->
+                for (p in 1..2) {
+                    val bmp = Bitmap.createBitmap(640, 900, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(bmp)
+                    c.drawColor(Color.WHITE)
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.BLACK
+                        textSize = 42f
+                        textAlign = Paint.Align.CENTER
+                    }
+                    c.drawText("STAGE 2 E2E PAGE $p ($runTag)", 320f, 450f, tp)
+                    val imgBytes = ByteArrayOutputStream().use { ob ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 90, ob)
+                        bmp.recycle()
+                        ob.toByteArray()
+                    }
+                    zip.putNextEntry(java.util.zip.ZipEntry("00$p.png"))
+                    zip.write(imgBytes)
+                    zip.closeEntry()
+                }
+            }
+            val cbzBytes = baos.toByteArray()
+            uploadedSha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(cbzBytes)
+                .joinToString("") { "%02x".format(it) }
+            targetContext.contentResolver.openOutputStream(chapUni.uri, "wt")!!.use { it.write(cbzBytes) }
+
+            telegramPrefs.botToken.set(botToken)
+            telegramPrefs.chatId.set(TEST_CHAT_ID)
+            telegramPrefs.cloudChatIsForum.set(true)
+            telegramPrefs.cloudTopicOrganizeMode.set(TelegramTopicOrganizeMode.MANUAL.name)
+            telegramPrefs.cloudTranslationUploadMode.set(TelegramTranslationUploadMode.ORIGINAL.name)
+            telegramPrefs.deleteLocalAfterUpload.set(false)
+            TelegramCloudDestination.recordKnownTopic(telegramPrefs, TEST_CHAT_ID, TEST_TOPIC_ID, TEST_TOPIC_TITLE)
+            TelegramCloudDestination.upsertWorkDestination(
+                telegramPrefs,
+                TelegramWorkDestination(
+                    mangaId = localManga.id,
+                    mangaTitle = localManga.title,
+                    chatId = TEST_CHAT_ID,
+                    topicId = TEST_TOPIC_ID,
+                    topicTitle = TEST_TOPIC_TITLE,
+                ),
+            )
+
+            val firstQueue = cloudManager.enqueueLocalChaptersUpload(
+                manga = localManga,
+                chapters = listOf(localChap),
+                skipDuplicates = true,
+                overrideTopicId = TEST_TOPIC_ID,
+            )
+            val firstId = firstQueue.single().id
+            assertEquals("PENDING", firstQueue.single().status)
+
+            val deadline = System.currentTimeMillis() + 60_000L
+            var terminalStatus = ""
+            while (System.currentTimeMillis() < deadline) {
+                val cur = cloudManager.localUploadQueue.value.firstOrNull { it.id == firstId }
+                if (cur != null && cur.status in setOf("COMPLETED", "FAILED", "CANCELLED", "SKIPPED_DUPLICATE")) {
+                    terminalStatus = cur.status
+                    break
+                }
+                delay(200)
+            }
+            assertEquals("Expected first upload to COMPLETE in Topic #2", "COMPLETED", terminalStatus)
+
+            val cloudEntry = cloudManager.getCloudIndex()
+                .firstOrNull { it.title == localManga.title }
+                ?.chapters
+                ?.firstOrNull { it.name == chapDisplayName }
+            assertNotNull("CloudIndex must record uploaded chapter", cloudEntry)
+            assertEquals(TEST_CHAT_ID_LONG, cloudEntry!!.chatId)
+            assertTrue("Uploaded messageId must be > 0", cloudEntry.messageId > 0L)
+
+            // Verify notification 889911 is finalized (never stuck ongoing=true at 100%)
+            delay(350)
+            val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("dumpsys notification --noredact")
+            val dumpsysText = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().readText()
+            val noxNotifBlock = dumpsysText.lineSequence()
+                .dropWhile { !it.contains("id=889911") }
+                .take(18)
+                .joinToString("\n")
+            assertFalse("Notification 889911 must NOT remain FLAG_ONGOING_EVENT after completion", noxNotifBlock.contains("FLAG_ONGOING_EVENT"))
+
+            // Repeat enqueue -> MUST be skipped cleanly by anti-duplication
+            val secondQueue = cloudManager.enqueueLocalChaptersUpload(
+                manga = localManga,
+                chapters = listOf(localChap),
+                skipDuplicates = true,
+                overrideTopicId = TEST_TOPIC_ID,
+            )
+            assertEquals("SKIPPED_DUPLICATE", secondQueue.single().status)
+
+            File(targetContext.getExternalFilesDir(null)!!, "stage2_tg_e2e.json").writeText(
+                JSONObject()
+                    .put("runTag", runTag)
+                    .put("mangaTitle", localManga.title)
+                    .put("chapterName", chapDisplayName)
+                    .put("messageId", cloudEntry.messageId)
+                    .put("chatId", cloudEntry.chatId)
+                    .put("sha256", uploadedSha256)
+                    .put("repeatStatus", secondQueue.single().status)
+                    .put("notifBlock", noxNotifBlock.take(300))
+                    .toString(2),
+            )
+        } finally {
+            runCatching { seriesDir.delete() }
+            telegramPrefs.botToken.set(origBotToken)
+            telegramPrefs.chatId.set(origChatId)
+            telegramPrefs.cloudChatIsForum.set(origForum)
+            telegramPrefs.cloudTopicOrganizeMode.set(origOrganize)
+            telegramPrefs.cloudTranslationUploadMode.set(origMode)
+            telegramPrefs.deleteLocalAfterUpload.set(origDeleteLocal)
+            telegramPrefs.cloudWorkDestinationsJson.set(origWorkDests)
+        }
+    }
 }

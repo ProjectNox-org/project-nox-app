@@ -422,4 +422,8 @@
     <string name="translation_editor_split_vertical">Trên / Dưới</string>
     <string name="translation_editor_audit_ref">OCR gốc: %1$s
 Tự động: %2$s</string>
+    <string name="pref_clear_live_translation_cache">Xóa bộ nhớ đệm dịch trực tiếp</string>
+    <string name="pref_clear_live_translation_cache_sub">Đang dùng: %1$s • Tự động dùng lại khi tải chương</string>
+    <string name="pref_clear_live_translation_cache_done">Đã xóa bộ nhớ đệm dịch trực tiếp</string>
+    <string name="translation_editor_split_after">Tách sau \"%1$s\"</string>
 </resources>

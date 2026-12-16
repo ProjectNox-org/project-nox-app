@@ -391,9 +391,10 @@ class LiveReaderTranslator(
             val refineLimiter = Semaphore(LiveRefinement.MAX_CONCURRENT)
             val refineJobs = ArrayList<Job>()
 
+            val pipelineSignature = LiveTranslationCache.computePipelineSignature(context, preferences)
             val workers = List(workerCount) {
                 launch(liveTranslateBgDispatcher) {
-                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT) }
+                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                     while (!allSettled()) {
                         if (paused.get()) {
                             delay(IDLE_RETRY_MS)
@@ -417,9 +418,15 @@ class LiveReaderTranslator(
                         var isTransientTimeout = false
                         var wasCancelledByFocusJump = false
                         var keepRefineFile: File? = null
+                        val inFlight = LiveTranslationInFlightRegistry.register(chapterId, page.index, fromLang, toLang)
+                        var settledResult: PageTranslation? = null
                         val pageJob = coroutineScope {
                             val jobHandle = launch {
                                 try {
+                                    // Pause prefetch work cleanly while active scrolling/fling is happening.
+                                    if (page.index != focus.value && isScrolling.value) {
+                                        withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
+                                    }
                                     if (!ensurePageStreamReady(page)) {
                                         isFailure = true
                                         isTransientTimeout = page.status !is Page.State.Error
@@ -432,6 +439,10 @@ class LiveReaderTranslator(
                                 val pageSha = page.stream?.let { s -> LiveTranslationCache.computeSha256Hex(s) }
                                 basePage.imageSha256 = pageSha
                                 basePage.pipelineVersion = LiveTranslationCache.CURRENT_PIPELINE_VERSION
+                                basePage.pipelineSignature = pipelineSignature
+                                basePage.mangaId = manga.id
+                                basePage.pageIndex = page.index
+                                settledResult = basePage
                                 own[page.index] = basePage
                                 val stitched = translated.stitch
                                 val spills = if (stitched != null) spillsOf(page.index, basePage, stitched) else emptyMap()
@@ -503,6 +514,14 @@ class LiveReaderTranslator(
                                 wasCancelledByFocusJump = jobHandle.isCancelled
                             } finally {
                                 activePageJobs.remove(page.index, jobHandle)
+                                LiveTranslationInFlightRegistry.complete(
+                                    chapterId = chapterId,
+                                    pageIndex = page.index,
+                                    from = fromLang,
+                                    to = toLang,
+                                    deferred = inFlight,
+                                    result = settledResult,
+                                )
                             }
                         }
                         if (!currentCoroutineContext().isActive) {
@@ -885,8 +904,8 @@ class LiveReaderTranslator(
                 priority = Thread.MIN_PRIORITY
             }
         }.asCoroutineDispatcher()
-        private const val SCROLL_YIELD_MS = 60L
-        private const val UI_SWAP_DEFER_MS = 60L
+        private const val SCROLL_YIELD_MS = 150L
+        private const val UI_SWAP_DEFER_MS = 180L
         private const val INTERACTIVE_PREFETCH_AHEAD = 3
         private const val INTERACTIVE_PREFETCH_BEHIND = 1
         private const val MAX_IMAGE_LOAD_ATTEMPTS = 3

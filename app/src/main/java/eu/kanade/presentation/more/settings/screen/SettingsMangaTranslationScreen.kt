@@ -20,6 +20,7 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.network.await
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.translation.TranslationConcurrencyController
 import eu.kanade.translation.TranslationQueueStore
 import eu.kanade.translation.api.ApiCredentialsStore
@@ -301,6 +302,7 @@ object SettingsMangaTranslationScreen : SearchableSettings {
     private fun getPrimaryAutomationAndLookGroup(
         translationPreferences: TranslationPreferences,
     ): Preference.PreferenceGroup {
+        val appContext = LocalContext.current
         return Preference.PreferenceGroup(
             title = stringResource(ATMR.strings.pref_group_layout_inpaint),
             preferenceItems = persistentListOf(
@@ -346,6 +348,23 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                         .associate { it.preferenceValue to it.label }
                         .toImmutableMap(),
                 ),
+                run {
+                    var cacheBytes by remember {
+                        mutableStateOf(
+                            eu.kanade.translation.live.LiveTranslationCache.totalCacheSizeBytes(appContext),
+                        )
+                    }
+                    val sizeMb = String.format(java.util.Locale.US, "%.1f MB", cacheBytes / (1024f * 1024f))
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(ATMR.strings.pref_clear_live_translation_cache),
+                        subtitle = stringResource(ATMR.strings.pref_clear_live_translation_cache_sub, sizeMb),
+                        onClick = {
+                            eu.kanade.translation.live.LiveTranslationCache.clearAll(appContext)
+                            cacheBytes = eu.kanade.translation.live.LiveTranslationCache.totalCacheSizeBytes(appContext)
+                            appContext.toast(ATMR.strings.pref_clear_live_translation_cache_done)
+                        },
+                    )
+                },
             ),
         )
     }

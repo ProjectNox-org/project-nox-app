@@ -65,7 +65,7 @@ enum class TelegramTranslationUploadMode {
 
     companion object {
         fun fromPref(raw: String): TelegramTranslationUploadMode =
-            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: TRANSLATED_WHEN_AUTO
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: ORIGINAL
     }
 }
 

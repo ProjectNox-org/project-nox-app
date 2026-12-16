@@ -82,15 +82,11 @@ object NovelEpubExporter {
                 if (cleanPlain.isBlank()) return@load emptyList()
 
                 val finalText = if (preferTranslated) {
-                    runCatching {
-                        NovelTranslator.translate(
-                            chapterId = chapter.id,
-                            text = cleanPlain,
-                            seriesTitle = manga.title,
-                        )
-                    }.onFailure { error ->
-                        logcat(LogPriority.WARN, error) { "Falha ao traduzir capítulo ${chapter.id} para exportação" }
-                    }.getOrDefault(cleanPlain)
+                    NovelTranslator.translate(
+                        chapterId = chapter.id,
+                        text = cleanPlain,
+                        seriesTitle = manga.title,
+                    )
                 } else {
                     cleanPlain
                 }

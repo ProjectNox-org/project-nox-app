@@ -160,8 +160,11 @@ object OpenCvPageInpainter {
                 bgBorderLuma >= 215 &&
                 block.regionType != TranslationBlock.REGION_TYPE_SFX
             val isUniformLightBlock = isKnownLightBubble ||
-                isUniformLightRing(rawPixels, pw, ph, 2, 2, pw - 3, ph - 3, blockRingBg, minMatchPct = 66)
-            var allRegionsUniformLight = isUniformLightBlock || allRegions.isNotEmpty()
+                (
+                    (block.balloonDetected || ringLuma >= 232) &&
+                        isUniformLightRing(rawPixels, pw, ph, 2, 2, pw - 3, ph - 3, blockRingBg, minMatchPct = 88)
+                    )
+            var allRegionsUniformLight = isUniformLightBlock && allRegions.isNotEmpty()
 
             for (r in allRegions) {
                 val rl = ((r.x * scaleX).roundToInt() - left - glyphGuard).coerceIn(minRelX, maxRelX)
@@ -176,7 +179,10 @@ object OpenCvPageInpainter {
                 } else {
                     rawBg
                 }
-                val isUniformLightBubble = isUniformLightBlock || isUniformLightRing(rawPixels, pw, ph, rl, rt, rr, rb, bg)
+                val isUniformLightBubble = isUniformLightBlock || (
+                    (block.balloonDetected || rawBgLuma >= 232) &&
+                        isUniformLightRing(rawPixels, pw, ph, rl, rt, rr, rb, bg, minMatchPct = 88)
+                    )
                 if (!isUniformLightBubble) {
                     allRegionsUniformLight = false
                 }
@@ -218,6 +224,9 @@ object OpenCvPageInpainter {
             if (!block.balloonDetected && !allRegionsUniformLight && coarseRatio > 0.34f) {
                 var darkInkCount = 0
                 var brightInkCount = 0
+                val ringMaxLuma = maxOf(ringLuma, 36)
+                val brightFloor = maxOf(138, ringMaxLuma + 52).coerceAtMost(212)
+                var adaptiveBrightCount = 0
                 for (r in allRegions) {
                     val rl = ((r.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin)
                     val rt = ((r.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin)
@@ -230,20 +239,29 @@ object OpenCvPageInpainter {
                             val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
                             if (lum < 85) darkInkCount++
                             if (lum > 218) brightInkCount++
+                            if (lum >= brightFloor) adaptiveBrightCount++
                         }
                     }
                 }
-                val preferBrightInk = (brightInkCount in 16..((pw * ph * 0.32f).toInt()) &&
-                    (block.foregroundColor == Color.WHITE || darkInkCount > (pw * ph * 0.32f).toInt() || brightInkCount >= darkInkCount * 0.45f))
+                val preferBrightInk = (
+                    brightInkCount in 16..((pw * ph * 0.36f).toInt()) ||
+                        (ringLuma < 90 && adaptiveBrightCount in 16..((pw * ph * 0.42f).toInt()))
+                    ) &&
+                    (
+                        block.foregroundColor == Color.WHITE ||
+                            darkInkCount > (pw * ph * 0.28f).toInt() ||
+                            maxOf(brightInkCount, adaptiveBrightCount) >= darkInkCount * 0.40f
+                        )
                 detectedBrightInk = preferBrightInk
                 val preferDarkInk = !preferBrightInk && darkInkCount in 16..((pw * ph * 0.32f).toInt())
+                val activeBrightCutoff = if (brightInkCount >= 16) 205 else brightFloor
                 if (preferBrightInk || preferDarkInk) {
                     java.util.Arrays.fill(maskBytes, 0.toByte())
                     for (r in allRegions) {
-                        val rl = ((r.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin)
-                        val rt = ((r.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin)
-                        val rr = (((r.x + r.width) * scaleX).roundToInt() - left).coerceIn(rl, pw - borderMargin)
-                        val rb = (((r.y + r.height) * scaleY).roundToInt() - top).coerceIn(rt, ph - borderMargin)
+                        val rl = ((r.x * scaleX).roundToInt() - left - 1).coerceIn(borderMargin, pw - borderMargin)
+                        val rt = ((r.y * scaleY).roundToInt() - top - 1).coerceIn(borderMargin, ph - borderMargin)
+                        val rr = (((r.x + r.width) * scaleX).roundToInt() - left + 1).coerceIn(rl, pw - borderMargin)
+                        val rb = (((r.y + r.height) * scaleY).roundToInt() - top + 1).coerceIn(rt, ph - borderMargin)
                         for (y in rt until rb) {
                             val rowOff = y * pw
                             for (x in rl until rr) {
@@ -254,7 +272,7 @@ object OpenCvPageInpainter {
                                 }
                                 val px = rawPixels[rowOff + x]
                                 val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                                if ((preferBrightInk && lum > 210) || (preferDarkInk && lum < 92)) {
+                                if ((preferBrightInk && lum >= activeBrightCutoff) || (preferDarkInk && lum < 92)) {
                                     maskBytes[rowOff + x] = 255.toByte()
                                 }
                             }
@@ -263,6 +281,7 @@ object OpenCvPageInpainter {
                     // For white outlined text over scenery (e.g. IMPOSSÍVEL / MOVE FASTER OR), expand dark outline halo
                     // cleanup radius to +/- 6px so bold outer strokes do not remain as ghost lettering behind translated text.
                     if (preferBrightInk) {
+                        val outlineMaxLum = minOf(52, (ringLuma * 0.55f).roundToInt().coerceAtLeast(18))
                         val brightSnapshot = maskBytes.copyOf()
                         for (y in borderMargin until ph - borderMargin) {
                             val rowOff = y * pw
@@ -270,12 +289,12 @@ object OpenCvPageInpainter {
                                 if (brightSnapshot[rowOff + x] != 0.toByte()) continue
                                 val px = rawPixels[rowOff + x]
                                 val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                                if (lum >= 115) continue
+                                if (lum >= outlineMaxLum) continue
                                 var nearBright = false
-                                val y0 = maxOf(0, y - 6)
-                                val y1 = minOf(ph - 1, y + 6)
-                                val x0 = maxOf(0, x - 6)
-                                val x1 = minOf(pw - 1, x + 6)
+                                val y0 = maxOf(0, y - 4)
+                                val y1 = minOf(ph - 1, y + 4)
+                                val x0 = maxOf(0, x - 4)
+                                val x1 = minOf(pw - 1, x + 4)
                                 for (ny in y0..y1) {
                                     val nOff = ny * pw
                                     for (nx in x0..x1) {
@@ -329,7 +348,12 @@ object OpenCvPageInpainter {
             }
 
             maskMat.put(0, 0, maskBytes)
-            val kernelSize = if (allRegionsUniformLight) 7.0 else if (symHRaw < 22f) 3.0 else 5.0
+            val kernelSize = when {
+                allRegionsUniformLight -> 7.0
+                !block.balloonDetected -> 3.0
+                symHRaw < 22f -> 3.0
+                else -> 5.0
+            }
             val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(kernelSize, kernelSize))
             try {
                 Imgproc.dilate(maskMat, maskMat, kernel)
@@ -372,7 +396,11 @@ object OpenCvPageInpainter {
                 } else {
                     chooseInpaintMethod(rawPixels, clearedMask, pw, ph)
                 }
-                val teleaRadius = if (allRegionsUniformLight) 7.0 else (symHRaw * 0.14).coerceIn(2.5, 6.0)
+                val teleaRadius = when {
+                    allRegionsUniformLight -> 7.0
+                    !block.balloonDetected -> (symHRaw * 0.10).coerceIn(2.0, 3.6)
+                    else -> (symHRaw * 0.14).coerceIn(2.5, 6.0)
+                }
                 Utils.bitmapToMat(subBmp, srcRgba)
                 Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
                 Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, inpaintMethod)

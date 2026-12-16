@@ -216,6 +216,16 @@ class WebtoonPageHolder(
         }
     }
 
+    internal fun refreshHorizontalMargins() {
+        val marginPx = viewer.recycler.sidePaddingPixels
+        frame.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            if (marginStart != marginPx || marginEnd != marginPx) {
+                marginStart = marginPx
+                marginEnd = marginPx
+            }
+        }
+    }
+
     override fun recycle() {
         loadJob?.cancel()
         loadJob = null

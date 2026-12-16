@@ -177,6 +177,15 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
             refreshAdapter()
         }
 
+        config.sidePaddingChangedListener = {
+            recycler.sidePaddingPercent = config.sidePadding
+            for (i in 0 until recycler.childCount) {
+                val child = recycler.getChildAt(i) ?: continue
+                (recycler.getChildViewHolder(child) as? WebtoonPageHolder)?.refreshHorizontalMargins()
+            }
+            recycler.requestLayout()
+        }
+
         config.themeChangedListener = {
             ActivityCompat.recreate(activity)
         }

@@ -643,23 +643,127 @@ class SpeechBubbleAnalyzer(
             }
         }
 
-        // 2. Per-row spans + 1D morphological smoothing (erode narrow tails/spikes, open horizontally)
+        // 2. Per-row spans + 2D Chamfer wall-clearance erosion for spiky/jagged/connected outlines.
+        // First compute raw spans to detect spiky/sawtooth perimeter jaggedness.
+        val rawSpanLeft = IntArray(h) { -1 }
+        val rawSpanRight = IntArray(h) { -1 }
+        val rawRowWidth = IntArray(h) { 0 }
+        for (ry in 0 until h) {
+            val off = ry * w
+            var bestL = 0
+            var bestR = -1
+            var curL = -1
+            for (rx in 0 until w) {
+                if (connected[off + rx]) {
+                    if (curL < 0) curL = rx
+                } else if (curL >= 0) {
+                    if (rx - 1 - curL > bestR - bestL) {
+                        bestL = curL
+                        bestR = rx - 1
+                    }
+                    curL = -1
+                }
+            }
+            if (curL >= 0 && w - 1 - curL > bestR - bestL) {
+                bestL = curL
+                bestR = w - 1
+            }
+            if (bestR >= bestL) {
+                rawSpanLeft[ry] = bestL
+                rawSpanRight[ry] = bestR
+                rawRowWidth[ry] = bestR - bestL + 1
+            }
+        }
+        var spikeTransitions = 0
+        var spikeMeasuredRows = 0
+        var prevRawL = -1
+        var prevRawR = -1
+        for (ry in 0 until h) {
+            if (rawRowWidth[ry] <= 0) continue
+            if (prevRawL >= 0) {
+                val edgeDelta = max(abs(rawSpanLeft[ry] - prevRawL), abs(rawSpanRight[ry] - prevRawR))
+                if (edgeDelta >= 3) spikeTransitions++
+                spikeMeasuredRows++
+            }
+            prevRawL = rawSpanLeft[ry]
+            prevRawR = rawSpanRight[ry]
+        }
+        val spikyWall = (spikeMeasuredRows >= 8 && spikeTransitions.toFloat() / spikeMeasuredRows >= 0.28f)
+        val wallDist = IntArray(w * h)
+        val infWall = 1_000_000
+        for (ry in 0 until h) {
+            val row = ry * w
+            for (rx in 0 until w) {
+                val idx = row + rx
+                if (!connected[idx]) {
+                    wallDist[idx] = 0
+                } else if (rx == 0 || ry == 0 || rx == w - 1 || ry == h - 1) {
+                    wallDist[idx] = 3
+                } else {
+                    var d = infWall
+                    d = minOf(d, wallDist[idx - 1] + 3)
+                    d = minOf(d, wallDist[idx - w] + 3)
+                    d = minOf(d, wallDist[idx - w - 1] + 4)
+                    d = minOf(d, wallDist[idx - w + 1] + 4)
+                    wallDist[idx] = d
+                }
+            }
+        }
+        for (ry in h - 2 downTo 1) {
+            val row = ry * w
+            for (rx in w - 2 downTo 1) {
+                val idx = row + rx
+                val cur = wallDist[idx]
+                if (cur <= 3) continue
+                var d = cur
+                d = minOf(d, wallDist[idx + 1] + 3)
+                d = minOf(d, wallDist[idx + w] + 3)
+                d = minOf(d, wallDist[idx + w - 1] + 4)
+                d = minOf(d, wallDist[idx + w + 1] + 4)
+                wallDist[idx] = d
+            }
+        }
+        val desiredErosionPx = when {
+            spikyWall && segmentedByPinch -> maxOf(5f, minOf(minOf(w, h) * 0.085f, symHeightPx * 0.34f)).roundToInt()
+            spikyWall -> maxOf(4f, minOf(minOf(w, h) * 0.075f, symHeightPx * 0.30f)).roundToInt()
+            segmentedByPinch -> maxOf(3f, minOf(minOf(w, h) * 0.055f, symHeightPx * 0.22f)).roundToInt()
+            else -> 0
+        }
+        val minRequiredSafePixels = max(16, (srcX1 - srcX0 + 1) * (srcY1 - srcY0 + 1) / 3)
+        var chosenThreshold = desiredErosionPx * 3
+        val safeInterior = BooleanArray(w * h)
+        if (desiredErosionPx > 0) {
+            while (chosenThreshold > 3) {
+                var count = 0
+                for (i in safeInterior.indices) {
+                    val ok = connected[i] && wallDist[i] >= chosenThreshold
+                    safeInterior[i] = ok
+                    if (ok) count++
+                }
+                if (count >= minRequiredSafePixels) break
+                chosenThreshold -= 3
+            }
+        }
+        if (chosenThreshold <= 3) {
+            System.arraycopy(connected, 0, safeInterior, 0, connected.size)
+        }
+
         val rowLeft = IntArray(h) { -1 }
         val rowRight = IntArray(h) { -1 }
         val rowSpan = IntArray(h) { 0 }
         for (ry in 0 until h) {
             val off = ry * w
             var l = 0
-            while (l < w && !connected[off + l]) l++
+            while (l < w && !safeInterior[off + l]) l++
             var r = w - 1
-            while (r >= l && !connected[off + r]) r--
+            while (r >= l && !safeInterior[off + r]) r--
             if (l <= r) {
-                // Keep longest contiguous horizontal segment if tails create two tiny islands
+                // Keep longest contiguous horizontal segment so spikes or tails never create side pockets.
                 var bestL = l
                 var bestR = l - 1
                 var curL = -1
                 for (rx in l..r) {
-                    if (connected[off + rx]) {
+                    if (safeInterior[off + rx]) {
                         if (curL < 0) curL = rx
                     } else if (curL >= 0) {
                         if (rx - 1 - curL > bestR - bestL) {
@@ -730,7 +834,7 @@ class SpeechBubbleAnalyzer(
                     val l = rowLeft[ry].coerceIn(0, w - 1)
                     val r = rowRight[ry].coerceIn(l, w - 1)
                     for (rx in l..r) {
-                        if (connected[ry * w + rx]) colBodySpan[rx]++
+                        if (safeInterior[ry * w + rx]) colBodySpan[rx]++
                     }
                 }
             }

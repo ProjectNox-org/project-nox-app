@@ -2475,4 +2475,13 @@
     <string name="tracker_webview_placeholder_default">Paste authentication token or session cookie...</string>
     <string name="tracker_webview_extract_failed_toast">Could not extract a valid token or session cookie.</string>
     <string name="tracker_webview_use_button">Use token</string>
+    <string name="tg_cloud_queue_skipped_badge">skipped</string>
+    <string name="tg_cloud_queue_state_pending">Pending</string>
+    <string name="tg_cloud_queue_state_translating">Translating pages</string>
+    <string name="tg_cloud_queue_state_packaging">Packaging file</string>
+    <string name="tg_cloud_queue_state_uploading">Uploading</string>
+    <string name="tg_cloud_queue_state_verifying">Verifying</string>
+    <string name="tg_cloud_queue_state_completed">Sent</string>
+    <string name="tg_cloud_queue_state_failed">Failed</string>
+    <string name="tg_cloud_queue_state_cancelled">Cancelled</string>
 </resources>

@@ -128,6 +128,11 @@ data class PendingUpload(
     val topicTitle: String = "",
 )
 
+internal data class PendingUploadKey(
+    val chatId: Long,
+    val messageId: Long,
+)
+
 private data class DeferredBothState(
     val originalCompleted: Boolean = false,
     val originalFailed: Boolean = false,
@@ -208,7 +213,28 @@ data class CloudChapter(
     val fileId: Int,
     val remoteFileId: String,
     val date: Long = System.currentTimeMillis(),
+    val chatId: Long = 0L,
 )
+
+internal data class TelegramDeletionBatch(
+    val chatId: Long,
+    val messageIds: List<Long>,
+)
+
+internal fun buildTelegramDeletionBatches(
+    chapters: List<CloudChapter>,
+    fallbackChatId: Long,
+): List<TelegramDeletionBatch>? {
+    val grouped = linkedMapOf<Long, MutableList<Long>>()
+    for (chapter in chapters) {
+        if (chapter.messageId == 0L) continue
+        val chatId = chapter.chatId.takeIf { it != 0L } ?: fallbackChatId
+        if (chatId == 0L) return null
+        val messageId = if (chapter.messageId in 1..1048575L) chapter.messageId shl 20 else chapter.messageId
+        grouped.getOrPut(chatId) { mutableListOf() }.add(messageId)
+    }
+    return grouped.map { (chatId, messageIds) -> TelegramDeletionBatch(chatId, messageIds) }
+}
 
 data class CloudManga(
     val title: String,
@@ -242,7 +268,13 @@ class TelegramCloudManager(
     private val apiId = 2040
     private val apiHash = "b18441a1ff607e10a989891a5462e627"
 
-    internal val pendingUploads = ConcurrentHashMap<Long, PendingUpload>()
+    internal val pendingUploads = ConcurrentHashMap<PendingUploadKey, PendingUpload>()
+
+    private fun removePendingUpload(chatId: Long, messageId: Long): PendingUpload? {
+        pendingUploads.remove(PendingUploadKey(chatId, messageId))?.let { return it }
+        val fallbackKey = pendingUploads.keys.firstOrNull { it.messageId == messageId } ?: return null
+        return pendingUploads.remove(fallbackKey)
+    }
     private val deferredTranslationUploads = ConcurrentHashMap<Pair<Long, Long>, DeferredTranslationUpload>()
     private val awaitingOriginalForBoth = ConcurrentHashMap<Pair<Long, Long>, DeferredBothState>()
     private val deferredPrefs by lazy {
@@ -634,6 +666,17 @@ class TelegramCloudManager(
         }
     }
 
+    private fun finishUploadNotification(title: String, text: String) {
+        showNotification(
+            title = title,
+            text = text,
+            progress = 0,
+            max = 0,
+            ongoing = false,
+            autoDismiss = true,
+        )
+    }
+
     override fun onResult(update: TdApi.Object?) {
         when (update) {
             is TdApi.UpdateAuthorizationState -> {
@@ -702,11 +745,11 @@ class TelegramCloudManager(
             }
             is TdApi.UpdateMessageSendSucceeded -> {
                 val oldMessageId = update.oldMessageId
-                val pending = pendingUploads.remove(oldMessageId)
-                cleanupStagedFile(pending?.tempFile)
                 val realMessage = update.message
                 val realMessageId = realMessage.id
                 val targetChatId = realMessage.chatId
+                val pending = removePendingUpload(targetChatId, oldMessageId)
+                cleanupStagedFile(pending?.tempFile)
                 val doc = (realMessage.content as? TdApi.MessageDocument)?.document?.document
                 val realFileId = doc?.id ?: 0
                 val realRemoteId = doc?.remote?.id ?: ""
@@ -714,7 +757,7 @@ class TelegramCloudManager(
                 val hasValidRemoteDocument = doc != null && docSize > 0L && realRemoteId.isNotBlank()
 
                 logcat(LogPriority.INFO) { "Upload finalizado pelo Telegram. Real ID: $realMessageId" }
-                showNotification("Nuvem Telegram", "Upload concluído!", autoDismiss = true)
+                finishUploadNotification("Nuvem Telegram", "Upload concluído!")
 
                 managerScope.launch {
                     val effectiveChapterName = if (pending?.chapter != null) {
@@ -732,9 +775,10 @@ class TelegramCloudManager(
                             fileId = realFileId,
                             remoteFileId = realRemoteId,
                             isNovel = pending.isNovel,
+                            chatId = targetChatId,
                         )
                     } else {
-                        updateMessageIdInIndex(oldMessageId, realMessageId, realFileId, realRemoteId)
+                        updateMessageIdInIndex(oldMessageId, realMessageId, realFileId, realRemoteId, targetChatId)
                     }
 
                     val bothKey = if (pending?.manga != null && pending.chapter != null) {
@@ -897,7 +941,8 @@ class TelegramCloudManager(
             }
             is TdApi.UpdateMessageSendFailed -> {
                 val messageId = update.oldMessageId
-                val pending = pendingUploads.remove(messageId)
+                val chatId = update.message.chatId
+                val pending = removePendingUpload(chatId, messageId)
                 cleanupStagedFile(pending?.tempFile)
                 if (pending?.manga != null && pending.chapter != null) {
                     val bKey = pending.manga.id to pending.chapter.id
@@ -919,7 +964,7 @@ class TelegramCloudManager(
                     }
                 }
                 logcat(LogPriority.ERROR) { "Falha confirmada pelo Telegram no envio da mensagem: $failReason" }
-                showNotification("Nuvem Telegram", "Erro no upload", autoDismiss = true)
+                finishUploadNotification("Nuvem Telegram", "Erro no upload")
                 if (pending != null) {
                     managerScope.launch {
                         pending.queueItemId?.let { qId ->
@@ -1009,6 +1054,7 @@ class TelegramCloudManager(
                             fileId = cObj.optInt("fileId", 0),
                             remoteFileId = cObj.optString("remoteFileId", ""),
                             date = cObj.optLong("date", 0L),
+                            chatId = cObj.optLong("chatId", 0L),
                         ),
                     )
                 }
@@ -1047,6 +1093,7 @@ class TelegramCloudManager(
                                 put("fileId", chap.fileId)
                                 put("remoteFileId", chap.remoteFileId)
                                 put("date", chap.date)
+                                put("chatId", chap.chatId)
                             },
                         )
                     }
@@ -1198,7 +1245,13 @@ class TelegramCloudManager(
             val tempIndex = File(context.cacheDir, "tg_remote_index_${System.currentTimeMillis()}.json")
             try {
                 if (downloadViaBotApi(remoteFileId, tempIndex)) {
-                    return@withContext parseIndexFile(tempIndex)
+                    return@withContext parseIndexFile(tempIndex)?.map { manga ->
+                        manga.copy(
+                            chapters = manga.chapters.map { chapter ->
+                                if (chapter.chatId == 0L) chapter.copy(chatId = targetChatId) else chapter
+                            }.toMutableList(),
+                        )
+                    }
                 }
             } finally {
                 tempIndex.delete()
@@ -1245,7 +1298,8 @@ class TelegramCloudManager(
         oldMessageId: Long,
         realMessageId: Long,
         fileId: Int,
-        remoteFileId: String
+        remoteFileId: String,
+        chatId: Long = 0L,
     ) = indexMutex.withLock {
         withContext(Dispatchers.IO) {
             val current = getCloudIndex().toMutableList()
@@ -1253,12 +1307,13 @@ class TelegramCloudManager(
             for (manga in current) {
                 for (i in manga.chapters.indices) {
                     val ch = manga.chapters[i]
-                    if (ch.messageId == oldMessageId) {
+                    if (ch.messageId == oldMessageId && (chatId == 0L || ch.chatId == 0L || ch.chatId == chatId)) {
                         manga.chapters[i] = ch.copy(
                             messageId = realMessageId,
                             fileId = if (fileId != 0) fileId else ch.fileId,
                             remoteFileId = if (remoteFileId.isNotBlank()) remoteFileId else ch.remoteFileId,
-                            date = System.currentTimeMillis()
+                            date = System.currentTimeMillis(),
+                            chatId = if (chatId != 0L) chatId else ch.chatId,
                         )
                         modified = true
                     }
@@ -1279,6 +1334,7 @@ class TelegramCloudManager(
         fileId: Int,
         remoteFileId: String,
         isNovel: Boolean = false,
+        chatId: Long = 0L,
     ) = indexMutex.withLock {
         withContext(Dispatchers.IO) {
             val current = getCloudIndex().toMutableList()
@@ -1314,7 +1370,8 @@ class TelegramCloudManager(
                 messageId = messageId,
                 fileId = fileId,
                 remoteFileId = remoteFileId,
-                date = System.currentTimeMillis()
+                date = System.currentTimeMillis(),
+                chatId = chatId,
             )
             if (existingIndex >= 0) {
                 val old = manga.chapters[existingIndex]
@@ -1323,7 +1380,8 @@ class TelegramCloudManager(
                     messageId = if (messageId != 0L) messageId else old.messageId,
                     fileId = if (fileId != 0) fileId else old.fileId,
                     remoteFileId = if (remoteFileId.isNotBlank()) remoteFileId else old.remoteFileId,
-                    date = System.currentTimeMillis()
+                    date = System.currentTimeMillis(),
+                    chatId = if (chatId != 0L) chatId else old.chatId,
                 )
             } else {
                 manga.chapters.add(chapterObj)
@@ -1338,45 +1396,122 @@ class TelegramCloudManager(
         }
     }
 
-    suspend fun deleteChapter(mangaTitle: String, chapter: CloudChapter): Boolean = withContext(Dispatchers.IO) {
-        val chatId = preferences.chatId.get().toLongOrNull() ?: 0L
-        if (chatId != 0L && chapter.messageId != 0L) {
-            val targetId = if (chapter.messageId in 1..1048575L) chapter.messageId shl 20 else chapter.messageId
-            try {
-                tdClient?.send(TdApi.DeleteMessages(chatId, longArrayOf(targetId), true)) { res ->
-                    logcat(LogPriority.INFO) { "DeleteMessages resultado: $res" }
+    private suspend fun awaitTdlibReady(timeoutMillis: Long = 15_000L): Boolean {
+        if (tdClient == null) initializeTdlib()
+        return withTimeoutOrNull(timeoutMillis) {
+            isAuthReady.first { it }
+            true
+        } ?: false
+    }
+
+    private suspend fun deleteTelegramMessages(chatId: Long, messageIds: List<Long>): Boolean {
+        if (chatId == 0L || messageIds.isEmpty()) return messageIds.isEmpty()
+        val client = tdClient
+        if (client != null && isAuthReady.value) {
+            val tdOk = try {
+                val result = suspendCancellableCoroutine<TdApi.Object?> { cont ->
+                    client.send(TdApi.DeleteMessages(chatId, messageIds.toLongArray(), true)) { response ->
+                        if (cont.isActive) cont.resume(response)
+                    }
                 }
+                result is TdApi.Ok
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e) { "Erro ao deletar mensagem no Telegram" }
+                logcat(LogPriority.ERROR, e) { "Falha ao solicitar exclusão de mensagens no Telegram" }
+                false
             }
+            if (tdOk) return true
         }
-        removeChapterFromIndex(mangaTitle, chapter.name)
+        val botToken = normalizedBotToken()
+        if (botToken.isNotBlank()) {
+            return deleteMessagesViaBotApi(chatId, messageIds, botToken)
+        }
+        return false
+    }
+
+    private suspend fun deleteMessagesViaBotApi(
+        chatId: Long,
+        messageIds: List<Long>,
+        botToken: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val client = Injekt.get<NetworkHelper>().client
+        for (rawId in messageIds) {
+            val botMsgId = if (rawId >= (1L shl 20) && (rawId and 0xFFFFFL) == 0L) rawId ushr 20 else rawId
+            val req = Request.Builder()
+                .url("$botBaseUrl/bot$botToken/deleteMessage?chat_id=$chatId&message_id=$botMsgId")
+                .get()
+                .build()
+            val deleted = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body.string()
+                    resp.isSuccessful && JSONObject(body).optBoolean("ok", false)
+                }
+            }.getOrDefault(false)
+            if (!deleted) return@withContext false
+        }
         true
     }
 
-    suspend fun deleteManga(mangaTitle: String): Boolean = indexMutex.withLock {
-        withContext(Dispatchers.IO) {
-            val chatId = preferences.chatId.get().toLongOrNull() ?: 0L
+    suspend fun deleteChapter(mangaTitle: String, chapter: CloudChapter): Boolean = withContext(Dispatchers.IO) {
+        val indexedChapter = indexMutex.withLock {
+            val manga = getCloudIndex().firstOrNull { it.title.equals(mangaTitle, ignoreCase = true) } ?: return@withLock null
+            manga.chapters.firstOrNull { it.name.equals(chapter.name, ignoreCase = true) }
+        } ?: return@withContext false
+
+        val fallbackChatId = TelegramCloudDestination
+            .resolveDestination(preferences, mangaTitle = mangaTitle)
+            ?.chatId ?: 0L
+        val batches = buildTelegramDeletionBatches(listOf(indexedChapter), fallbackChatId)
+            ?: return@withContext false
+        val hasBot = normalizedBotToken().isNotBlank()
+        if (batches.isNotEmpty() && !hasBot && !awaitTdlibReady(timeoutMillis = 15_000L)) {
+            return@withContext false
+        }
+        for (batch in batches) {
+            if (!deleteTelegramMessages(batch.chatId, batch.messageIds)) return@withContext false
+        }
+
+        indexMutex.withLock {
             val current = getCloudIndex().toMutableList()
-            val manga = current.find { it.title.equals(mangaTitle, ignoreCase = true) } ?: return@withContext false
-
-            if (chatId != 0L) {
-                val msgIds = manga.chapters.map { chap ->
-                    if (chap.messageId in 1..1048575L) chap.messageId shl 20 else chap.messageId
-                }.filter { it != 0L }.toLongArray()
-
-                if (msgIds.isNotEmpty()) {
-                    try {
-                        tdClient?.send(TdApi.DeleteMessages(chatId, msgIds, true)) { res ->
-                            logcat(LogPriority.INFO) { "DeleteMessages (manga completo) resultado: $res" }
-                        }
-                    } catch (e: Exception) {
-                        logcat(LogPriority.ERROR, e) { "Erro ao deletar mensagens no Telegram" }
-                    }
-                }
+            val manga = current.firstOrNull { it.title.equals(mangaTitle, ignoreCase = true) } ?: return@withLock true
+            val chapterIndex = manga.chapters.indexOfFirst { it.name.equals(chapter.name, ignoreCase = true) }
+            if (chapterIndex < 0) return@withLock true
+            val latestChapter = manga.chapters[chapterIndex]
+            if (latestChapter.messageId != indexedChapter.messageId || latestChapter.chatId != indexedChapter.chatId) {
+                return@withLock false
             }
+            manga.chapters.removeAt(chapterIndex)
+            if (manga.chapters.isEmpty()) current.remove(manga)
+            internalSaveCloudIndex(current)
+            true
+        }
+    }
 
-            current.remove(manga)
+    suspend fun deleteManga(mangaTitle: String): Boolean = withContext(Dispatchers.IO) {
+        val indexedManga = indexMutex.withLock {
+            getCloudIndex().firstOrNull { it.title.equals(mangaTitle, ignoreCase = true) }
+                ?.let { it.copy(chapters = it.chapters.toMutableList()) }
+        } ?: return@withContext false
+
+        val fallbackChatId = TelegramCloudDestination
+            .resolveDestination(preferences, mangaTitle = mangaTitle)
+            ?.chatId ?: 0L
+        val batches = buildTelegramDeletionBatches(indexedManga.chapters, fallbackChatId)
+            ?: return@withContext false
+        val hasBot = normalizedBotToken().isNotBlank()
+        if (batches.isNotEmpty() && !hasBot && !awaitTdlibReady(timeoutMillis = 15_000L)) {
+            return@withContext false
+        }
+        for (batch in batches) {
+            if (!deleteTelegramMessages(batch.chatId, batch.messageIds)) return@withContext false
+        }
+
+        indexMutex.withLock {
+            val current = getCloudIndex().toMutableList()
+            val latestManga = current.firstOrNull { it.title.equals(mangaTitle, ignoreCase = true) } ?: return@withLock true
+            if (latestManga.chapters != indexedManga.chapters) return@withLock false
+            current.remove(latestManga)
             internalSaveCloudIndex(current)
             true
         }
@@ -1510,9 +1645,7 @@ class TelegramCloudManager(
             TelegramTranslationUploadMode.ORIGINAL -> {
                 uploadChapter(manga, chapter, deferred.originalFile, allowDeleteLocal = true, isTranslated = false)
             }
-            TelegramTranslationUploadMode.TRANSLATED,
-            TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO,
-            -> {
+            TelegramTranslationUploadMode.TRANSLATED -> {
                 if (!translationSucceeded) {
                     recordTransferHistory(
                         CloudTransferRecord(
@@ -1559,8 +1692,25 @@ class TelegramCloudManager(
                     onVerifiedDeleteExtraFile = deferred.originalFile,
                 )
             }
-            TelegramTranslationUploadMode.BOTH -> {
+            TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO,
+            TelegramTranslationUploadMode.BOTH,
+            -> {
                 val pairKey = manga.id to chapter.id
+                if (mode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO && !translationSucceeded) {
+                    recordTransferHistory(
+                        CloudTransferRecord(
+                            id = "tr_fail_${manga.id}_${chapter.id}_${System.currentTimeMillis()}",
+                            title = manga.title,
+                            chapterName = "${chapter.name} [Traduzido]",
+                            status = "FAILED",
+                            sizeBytes = 0L,
+                            localPreserved = true,
+                            errorReason = "Tradução não concluída; capítulo original preservado localmente.",
+                            artifactKind = "TRANSLATED",
+                        ),
+                    )
+                    return
+                }
                 if (translationSucceeded) {
                     awaitingOriginalForBoth[pairKey] = DeferredBothState()
                 } else {
@@ -1963,6 +2113,7 @@ class TelegramCloudManager(
                                     messageId = botRes.messageId,
                                     fileId = botRes.fileId,
                                     remoteFileId = botRes.remoteFileId,
+                                    chatId = targetChatId,
                                 )
                                 val partSha = computeFileSha256OrEmpty(partFile).ifBlank { expectedSha }
                                 recordLocalSyncedHash(
@@ -2170,7 +2321,7 @@ class TelegramCloudManager(
 
                     tdClient?.send(sendMessageRequest) { result ->
                         if (result is TdApi.Message) {
-                            pendingUploads[result.id] = PendingUpload(
+                            pendingUploads[PendingUploadKey(result.chatId, result.id)] = PendingUpload(
                                 file = cbzFile,
                                 manga = manga,
                                 chapter = chapter,
@@ -2180,7 +2331,7 @@ class TelegramCloudManager(
                                 allowDeleteLocal = allowDeleteLocal,
                                 isTranslated = isTranslated,
                                 onVerifiedDeleteExtraFile = onVerifiedDeleteExtraFile,
-                                chatId = targetChatId,
+                                chatId = result.chatId,
                                 topicTitle = destination.topicTitle.orEmpty(),
                             )
                             val doc = (result.content as? TdApi.MessageDocument)?.document?.document
@@ -2195,6 +2346,7 @@ class TelegramCloudManager(
                                     messageId = result.id,
                                     fileId = fileId,
                                     remoteFileId = remoteId,
+                                    chatId = result.chatId,
                                 )
                             }
                             logcat(LogPriority.INFO) { "Mensagem despachada pro TDLib. ID = ${result.id}" }
@@ -2975,37 +3127,61 @@ class TelegramCloudManager(
             }
         }
 
-        // Checa em lotes de até 100 mensagens
+        // As mensagens podem estar em chats diferentes quando uma obra tem destino próprio.
         val deadChapters = mutableSetOf<Pair<String, String>>()
-        for (chunk in chaptersToCheck.chunked(100)) {
-            val ids = chunk.map { (_, chap) ->
-                if (chap.messageId in 1..1048575L) chap.messageId shl 20 else chap.messageId
-            }.toLongArray()
-
-            val res = suspendCancellableCoroutine<TdApi.Messages?> { cont ->
-                tdClient?.send(TdApi.GetMessages(targetChatId, ids)) { result ->
-                    if (result is TdApi.Messages) cont.resume(result)
-                    else cont.resume(null)
+        val chaptersByChat = chaptersToCheck.groupBy { (_, chapter) ->
+            chapter.chatId.takeIf { it != 0L } ?: targetChatId
+        }
+        for ((chatId, chaptersInChat) in chaptersByChat) {
+            if (chatId != targetChatId) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    val client = tdClient
+                    if (client == null) {
+                        if (cont.isActive) cont.resume(Unit)
+                    } else {
+                        client.send(TdApi.GetChat(chatId)) { _ ->
+                            client.send(TdApi.OpenChat(chatId)) { _ ->
+                                if (cont.isActive) cont.resume(Unit)
+                            }
+                        }
+                    }
                 }
             }
+            for (chunk in chaptersInChat.chunked(100)) {
+                val ids = chunk.map { (_, chap) ->
+                    if (chap.messageId in 1..1048575L) chap.messageId shl 20 else chap.messageId
+                }.toLongArray()
 
-            if (res != null) {
-                for ((index, msg) in res.messages.withIndex()) {
-                    if (index < chunk.size) {
-                        val (manga, chap) = chunk[index]
-                        if (msg == null || msg.id == 0L || msg.content !is TdApi.MessageDocument) {
-                            deadChapters.add(manga.title to chap.name)
-                            logcat(LogPriority.INFO) { "Capítulo confirmado como apagado no Telegram: ${manga.title} - ${chap.name}" }
-                        } else {
-                            val doc = (msg.content as TdApi.MessageDocument).document.document
-                            val updatedChap = chap.copy(
-                                messageId = msg.id,
-                                fileId = if (doc.id != 0) doc.id else chap.fileId,
-                                remoteFileId = if (doc.remote.id.isNotBlank()) doc.remote.id else chap.remoteFileId
-                            )
-                            val cIdx = manga.chapters.indexOf(chap)
-                            if (cIdx >= 0) {
-                                manga.chapters[cIdx] = updatedChap
+                val res = suspendCancellableCoroutine<TdApi.Messages?> { cont ->
+                    val client = tdClient
+                    if (client == null) {
+                        if (cont.isActive) cont.resume(null)
+                    } else {
+                        client.send(TdApi.GetMessages(chatId, ids)) { result ->
+                            if (cont.isActive) cont.resume(result as? TdApi.Messages)
+                        }
+                    }
+                }
+
+                if (res != null) {
+                    for ((index, msg) in res.messages.withIndex()) {
+                        if (index < chunk.size) {
+                            val (manga, chap) = chunk[index]
+                            if (msg == null || msg.id == 0L || msg.content !is TdApi.MessageDocument) {
+                                deadChapters.add(manga.title to chap.name)
+                                logcat(LogPriority.INFO) { "Capítulo confirmado como apagado no Telegram: ${manga.title} - ${chap.name}" }
+                            } else {
+                                val doc = (msg.content as TdApi.MessageDocument).document.document
+                                val updatedChap = chap.copy(
+                                    messageId = msg.id,
+                                    fileId = if (doc.id != 0) doc.id else chap.fileId,
+                                    remoteFileId = if (doc.remote.id.isNotBlank()) doc.remote.id else chap.remoteFileId,
+                                    chatId = msg.chatId,
+                                )
+                                val cIdx = manga.chapters.indexOf(chap)
+                                if (cIdx >= 0) {
+                                    manga.chapters[cIdx] = updatedChap
+                                }
                             }
                         }
                     }
@@ -3118,7 +3294,8 @@ class TelegramCloudManager(
                             name = capMatch,
                             messageId = msg.id,
                             fileId = content.document.document.id,
-                            remoteFileId = content.document.document.remote.id
+                            remoteFileId = content.document.document.remote.id,
+                            chatId = msg.chatId,
                         )
                         if (existingCapIndex >= 0) {
                             manga.chapters[existingCapIndex] = cloudCap
@@ -3222,7 +3399,7 @@ class TelegramCloudManager(
                         if (result is TdApi.Message) {
                             val uFile = UniFile.fromFile(txtFile)
                             if (uFile != null) {
-                                pendingUploads[result.id] = PendingUpload(
+                                pendingUploads[PendingUploadKey(result.chatId, result.id)] = PendingUpload(
                                     file = uFile,
                                     manga = manga,
                                     chapter = chapter,
@@ -3232,7 +3409,7 @@ class TelegramCloudManager(
                                     allowDeleteLocal = allowDeleteLocal,
                                     isTranslated = isTranslated,
                                     onVerifiedDeleteExtraFile = onVerifiedDeleteExtraFile,
-                                    chatId = targetChatId,
+                                    chatId = result.chatId,
                                     topicTitle = destination.topicTitle.orEmpty(),
                                 )
                             } else {
@@ -3251,6 +3428,7 @@ class TelegramCloudManager(
                                     fileId = fileId,
                                     remoteFileId = remoteId,
                                     isNovel = true,
+                                    chatId = result.chatId,
                                 )
                             }
                         } else if (result is TdApi.Error) {
@@ -4638,6 +4816,8 @@ class TelegramCloudManager(
         if (localQueueWorkerJob?.isActive == true) return
         localQueueWorkerJob = managerScope.launch {
             _isLocalQueueRunning.value = true
+            val notifTitle = runCatching { context.ctxStringResource(MR.strings.tg_cloud_notif_title) }
+                .getOrDefault("Telegram Cloud")
             try {
                 while (true) {
                     val next = _localUploadQueue.value.firstOrNull { it.status == "PENDING" } ?: break
@@ -4645,6 +4825,24 @@ class TelegramCloudManager(
                 }
             } finally {
                 _isLocalQueueRunning.value = false
+                val q = _localUploadQueue.value
+                val stillActive = q.any {
+                    it.status == "PENDING" || it.status == "TRANSLATING" || it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING"
+                }
+                if (!stillActive) {
+                    val done = q.count { it.status == "COMPLETED" }
+                    val skipped = q.count { it.status == "SKIPPED_DUPLICATE" }
+                    val failed = q.count { it.status == "FAILED" }
+                    val summary = when {
+                        failed > 0 && done == 0 -> "Falha no envio ($failed erro(s))"
+                        skipped > 0 && done == 0 -> "Nenhuma novidade ($skipped já na nuvem)"
+                        failed > 0 -> "Envio finalizado: $done enviados, $failed falharam"
+                        skipped > 0 -> "Envio concluído: $done enviados, $skipped duplicados ignorados"
+                        done > 0 -> "Envio concluído ($done capítulo(s))"
+                        else -> "Envio finalizado"
+                    }
+                    finishUploadNotification(notifTitle, summary)
+                }
             }
         }
     }
@@ -4653,10 +4851,11 @@ class TelegramCloudManager(
         localQueueWorkerJob?.cancel()
         localQueueWorkerJob = null
         _isLocalQueueRunning.value = false
+        finishUploadNotification("Nuvem Telegram", "Envio cancelado")
         managerScope.launch {
             localQueueMutex.withLock {
                 val updated = _localUploadQueue.value.map {
-                    if (it.status == "PENDING" || it.status == "PACKAGING" || it.status == "UPLOADING") {
+                    if (it.status == "PENDING" || it.status == "TRANSLATING" || it.status == "PACKAGING" || it.status == "UPLOADING") {
                         it.copy(status = "CANCELLED")
                     } else {
                         it
@@ -4689,7 +4888,11 @@ class TelegramCloudManager(
         managerScope.launch {
             localQueueMutex.withLock {
                 val updated = _localUploadQueue.value.filter {
-                    it.status == "PENDING" || it.status == "PACKAGING" || it.status == "UPLOADING" || it.status == "VERIFYING"
+                    it.status == "PENDING" ||
+                        it.status == "TRANSLATING" ||
+                        it.status == "PACKAGING" ||
+                        it.status == "UPLOADING" ||
+                        it.status == "VERIFYING"
                 }
                 _localUploadQueue.value = updated
                 saveLocalUploadQueue(updated)
@@ -4697,7 +4900,73 @@ class TelegramCloudManager(
         }
     }
 
+    private suspend fun ensureMaterializedTranslatedCbz(
+        item: LocalUploadQueueItem,
+        manga: Manga,
+        chapter: Chapter,
+        notifTitle: String,
+    ): File? {
+        buildMaterializedTranslatedCbz(manga, chapter)?.let { return it }
+        val manager = runCatching { Injekt.get<eu.kanade.translation.TranslationManager>() }.getOrNull()
+            ?: return null
+        updateLocalQueueItemStatus(
+            item.id,
+            "TRANSLATING",
+            progressPercent = 0,
+            stageDetail = "Traduzindo páginas...",
+        )
+        showNotification(
+            notifTitle,
+            "${item.mangaTitle} — ${item.chapterName} • Traduzindo páginas...",
+            progress = 0,
+            max = 100,
+            ongoing = true,
+        )
+        manager.translateChapter(
+            manga,
+            chapter,
+            eu.kanade.translation.TranslationRequestOrigin.USER_ACTION,
+        )
+        val deadline = System.currentTimeMillis() + 180_000L
+        var lastPct = -1
+        while (System.currentTimeMillis() < deadline) {
+            val status = manager.getChapterTranslationStatus(
+                chapter.id,
+                chapter.name,
+                chapter.scanlator,
+                manga.title,
+                manga.source,
+            )
+            val prog = manager.queueState.value.firstOrNull { it.chapter.id == chapter.id }?.progress
+            if (prog != null && prog.totalPages > 0) {
+                val pct = ((prog.completedPages * 100L) / prog.totalPages).toInt().coerceIn(0, 99)
+                if (pct != lastPct) {
+                    lastPct = pct
+                    val detail = "Traduzindo páginas (pág. ${prog.completedPages}/${prog.totalPages} • $pct%)"
+                    updateLocalQueueItemProgress(item.id, pct, 0L, detail)
+                    showNotification(
+                        notifTitle,
+                        "${item.mangaTitle} — ${item.chapterName} ($detail)",
+                        progress = pct,
+                        max = 100,
+                        ongoing = true,
+                    )
+                }
+            }
+            if (status == eu.kanade.translation.model.Translation.State.TRANSLATED && !manager.isRunning) {
+                break
+            }
+            if (status == eu.kanade.translation.model.Translation.State.ERROR && !manager.isRunning) {
+                return null
+            }
+            kotlinx.coroutines.delay(350L)
+        }
+        return buildMaterializedTranslatedCbz(manga, chapter)
+    }
+
     private suspend fun processSingleLocalQueueItem(item: LocalUploadQueueItem) {
+        val notifTitle = runCatching { context.ctxStringResource(MR.strings.tg_cloud_notif_title) }
+            .getOrDefault("Telegram Cloud")
         val botToken = normalizedBotToken()
         val hasGlobalChat = preferences.chatId.get().isNotBlank()
         if (botToken.isBlank() && (tdClient == null || !isAuthReady.value)) {
@@ -4750,20 +5019,28 @@ class TelegramCloudManager(
                 uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO ||
                 uploadMode == TelegramTranslationUploadMode.BOTH
             )
-        val builtTranslatedFile = if (wantTranslated) buildMaterializedTranslatedCbz(syntheticManga, syntheticChapter) else null
-        val shouldSendOriginal = uploadMode == TelegramTranslationUploadMode.ORIGINAL ||
-            uploadMode == TelegramTranslationUploadMode.BOTH ||
-            (uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO && builtTranslatedFile == null)
+        val builtTranslatedFile = if (wantTranslated) {
+            if (uploadMode == TelegramTranslationUploadMode.TRANSLATED || uploadMode == TelegramTranslationUploadMode.BOTH) {
+                ensureMaterializedTranslatedCbz(item, syntheticManga, syntheticChapter, notifTitle)
+            } else {
+                buildMaterializedTranslatedCbz(syntheticManga, syntheticChapter)
+            }
+        } else {
+            null
+        }
         val shouldSendTranslated = builtTranslatedFile != null && (
             uploadMode == TelegramTranslationUploadMode.TRANSLATED ||
                 uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO ||
                 uploadMode == TelegramTranslationUploadMode.BOTH
             )
+        val shouldSendOriginal = uploadMode == TelegramTranslationUploadMode.ORIGINAL ||
+            uploadMode == TelegramTranslationUploadMode.BOTH ||
+            uploadMode == TelegramTranslationUploadMode.TRANSLATED_WHEN_AUTO
         if (uploadMode == TelegramTranslationUploadMode.TRANSLATED && builtTranslatedFile == null) {
             updateLocalQueueItemStatus(
                 item.id,
                 "FAILED",
-                errorReason = "Capítulo ainda não possui páginas traduzidas pré-renderizadas.",
+                errorReason = "Não foi possível traduzir e empacotar as páginas do capítulo.",
             )
             return
         }
@@ -4772,9 +5049,17 @@ class TelegramCloudManager(
             if (shouldSendOriginal) add(false to null)
             if (shouldSendTranslated) add(true to builtTranslatedFile)
         }.ifEmpty { listOf(false to null) }
+        val pairedOriginalAndTranslated = variantsToSend.size >= 2
 
         val syncedHashes = loadLocalSyncedHashes()
-        val cloudIndex = getCloudIndex()
+        val prefetchChatId = TelegramCloudDestination
+            .resolveDestination(preferences, syntheticManga.id, syntheticManga.title)
+            ?.chatId ?: 0L
+        val cloudIndex = getCloudIndex().ifEmpty {
+            if (botToken.isNotBlank() && prefetchChatId != 0L) fetchRemoteIndexSnapshot(prefetchChatId).orEmpty() else emptyList()
+        }
+        var sentVariantsCount = 0
+        var skippedVariantsCount = 0
 
         for ((isTranslatedVariant, prebuiltFile) in variantsToSend) {
             val destination = resolveOrEnsureDestinationForUpload(
@@ -4795,19 +5080,51 @@ class TelegramCloudManager(
             val targetChatId = destination.chatId
             val targetTopicId = destination.topicId
             val effectiveChapterName = if (isTranslatedVariant) "${item.chapterName} [Traduzido]" else item.chapterName
-            val suffix = if (isTranslatedVariant) " [Traduzido]" else ""
+            val suffix = when {
+                isTranslatedVariant -> " [Traduzido]"
+                pairedOriginalAndTranslated -> " [Original]"
+                else -> ""
+            }
+            val captionChapterName = if (!isTranslatedVariant && pairedOriginalAndTranslated) {
+                "${item.chapterName} [Original]"
+            } else {
+                effectiveChapterName
+            }
 
             val (baseSha, baseSize) = runCatching {
                 if (prebuiltFile != null) computeFileSha256OrEmpty(prebuiltFile) to prebuiltFile.length()
                 else computeUniFileSha256(uFile)
             }.getOrDefault(item.contentHash to item.sizeBytes)
 
-            if (isAlreadySyncedInCloud(item.mangaTitle, effectiveChapterName, baseSha, baseSize, syncedHashes, cloudIndex)) {
+            val alreadyExistsRemoteOrSynced = isAlreadySyncedInCloud(
+                item.mangaTitle,
+                effectiveChapterName,
+                baseSha,
+                baseSize,
+                syncedHashes,
+                cloudIndex,
+                targetChatId,
+            )
+            if (alreadyExistsRemoteOrSynced) {
                 cleanupStagedFile(prebuiltFile)
+                skippedVariantsCount++
                 continue
             }
 
-            updateLocalQueueItemStatus(item.id, "PACKAGING", contentHash = baseSha, sizeBytes = baseSize)
+            updateLocalQueueItemStatus(
+                item.id,
+                "PACKAGING",
+                contentHash = baseSha,
+                sizeBytes = baseSize,
+                stageDetail = "Empacotando arquivo...",
+            )
+            showNotification(
+                notifTitle,
+                "${item.mangaTitle} — $captionChapterName • Empacotando...",
+                progress = 0,
+                max = 100,
+                ongoing = true,
+            )
 
             var fileToUpload: File? = null
             var isTemp = false
@@ -4871,6 +5188,11 @@ class TelegramCloudManager(
                     } else {
                         "$effectiveChapterName (Part ${partIdx + 1}/$totalParts)"
                     }
+                    val partCaptionName = if (totalParts == 1) {
+                        captionChapterName
+                    } else {
+                        "$captionChapterName (Part ${partIdx + 1}/$totalParts)"
+                    }
                     val delivered = dispatchLocalQueueFile(
                         item = item,
                         uFile = uFile,
@@ -4879,6 +5201,7 @@ class TelegramCloudManager(
                         fileToUpload = partFile,
                         cleanFilename = partFilename,
                         effectiveChapterName = partChapterName,
+                        captionChapterName = partCaptionName,
                         isTranslatedVariant = isTranslatedVariant,
                         targetChatId = targetChatId,
                         targetTopicId = targetTopicId,
@@ -4903,6 +5226,7 @@ class TelegramCloudManager(
                         return
                     }
                 }
+                sentVariantsCount++
                 if (uploadParts.size > 1 && fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)) {
                     cleanupStagedFile(fileToUpload)
                 }
@@ -4917,7 +5241,15 @@ class TelegramCloudManager(
             }
         }
         val finalState = _localUploadQueue.value.firstOrNull { it.id == item.id }?.status
-        if (finalState != "VERIFYING" && finalState != "FAILED" && finalState != "CANCELLED") {
+        if (sentVariantsCount == 0 && skippedVariantsCount > 0 && finalState != "FAILED" && finalState != "CANCELLED") {
+            updateLocalQueueItemStatus(
+                item.id,
+                "SKIPPED_DUPLICATE",
+                recoverable = true,
+                localPreserved = true,
+                stageDetail = "Já existe na nuvem (ignorado)",
+            )
+        } else if (finalState != "VERIFYING" && finalState != "FAILED" && finalState != "CANCELLED") {
             updateLocalQueueItemStatus(item.id, "COMPLETED", recoverable = true, localPreserved = true)
         }
     }
@@ -5038,6 +5370,7 @@ class TelegramCloudManager(
         fileToUpload: File,
         cleanFilename: String,
         effectiveChapterName: String,
+        captionChapterName: String = effectiveChapterName,
         isTranslatedVariant: Boolean,
         targetChatId: Long,
         targetTopicId: Long?,
@@ -5058,7 +5391,7 @@ class TelegramCloudManager(
         val sha = computeFileSha256OrEmpty(fileToUpload).ifBlank { baseSha }
         updateLocalQueueItemStatus(item.id, "UPLOADING", contentHash = sha, sizeBytes = totalChapterBytes)
         val isNovelFile = fileToUpload.extension.equals("epub", true) || fileToUpload.extension.equals("txt", true)
-        val textCaption = buildUploadCaption(item.mangaTitle, effectiveChapterName)
+        val textCaption = buildUploadCaption(item.mangaTitle, captionChapterName)
         val notifTitle = runCatching { context.ctxStringResource(MR.strings.tg_cloud_notif_title) }
             .getOrDefault("Telegram Cloud")
         val partPrefix = if (totalParts > 1) "Part ${partIndex + 1}/$totalParts • " else ""
@@ -5083,7 +5416,7 @@ class TelegramCloudManager(
                         updateLocalQueueItemProgress(item.id, pct, cumulative, "$partPrefix$wMb / $tMb MB ($pct%)")
                         showNotification(
                             notifTitle,
-                            "${item.mangaTitle} — ${item.chapterName} ($partPrefix$pct% • $wMb/$tMb MB)",
+                            "${item.mangaTitle} — $captionChapterName ($partPrefix$pct% • $wMb/$tMb MB)",
                             progress = pct,
                             max = 100,
                             ongoing = true,
@@ -5101,6 +5434,7 @@ class TelegramCloudManager(
                     fileId = botRes.fileId,
                     remoteFileId = botRes.remoteFileId,
                     isNovel = isNovelFile,
+                    chatId = targetChatId,
                 )
                 recordLocalSyncedHash(
                     LocalSyncedHashRecord(
@@ -5170,7 +5504,7 @@ class TelegramCloudManager(
         }
 
         if (sendRes is TdApi.Message) {
-            pendingUploads[sendRes.id] = PendingUpload(
+            pendingUploads[PendingUploadKey(sendRes.chatId, sendRes.id)] = PendingUpload(
                 file = uFile,
                 manga = syntheticManga,
                 chapter = syntheticChapter,
@@ -5181,7 +5515,7 @@ class TelegramCloudManager(
                 expectedSha256 = sha,
                 queueItemId = item.id,
                 topicId = targetTopicId,
-                chatId = targetChatId,
+                chatId = sendRes.chatId,
                 topicTitle = topicTitle,
             )
             updateLocalQueueItemStatus(item.id, "VERIFYING")
@@ -5266,25 +5600,32 @@ class TelegramCloudManager(
             sizeBytes: Long,
             syncedHashes: List<LocalSyncedHashRecord>,
             cloudIndex: List<CloudManga>,
+            targetChatId: Long = 0L,
         ): Boolean {
+            val normSeries = TelegramDocumentClassifier.normalizeSeriesKey(seriesTitle)
+            val normChap = TelegramDocumentClassifier.normalizeSearchKey(chapterName)
+            val cloudSeries = cloudIndex.firstOrNull {
+                TelegramDocumentClassifier.normalizeSeriesKey(it.title) == normSeries
+            }
+            if (cloudSeries != null && cloudSeries.chapters.any {
+                    TelegramDocumentClassifier.normalizeSearchKey(it.name) == normChap &&
+                        (targetChatId == 0L || it.chatId == 0L || it.chatId == targetChatId) &&
+                        (it.messageId != 0L || it.remoteFileId.isNotBlank())
+                }
+            ) {
+                return true
+            }
             val key = buildLocalDedupKey(seriesTitle, chapterName)
             if (sha256.isNotBlank() && sizeBytes > 0L) {
                 val matchedRecord = syncedHashes.firstOrNull {
                     it.dedupKey == key && it.sha256 == sha256 && it.sizeBytes == sizeBytes
                 }
-                if (matchedRecord != null) {
-                    val cloudSeries = cloudIndex.firstOrNull {
-                        TelegramDocumentClassifier.normalizeSeriesKey(it.title) ==
-                            TelegramDocumentClassifier.normalizeSeriesKey(seriesTitle)
+                if (matchedRecord != null && cloudSeries != null && cloudSeries.chapters.any {
+                        TelegramDocumentClassifier.normalizeSearchKey(it.name) == normChap ||
+                            it.remoteFileId == matchedRecord.remoteFileId
                     }
-                    if (cloudSeries != null && cloudSeries.chapters.any {
-                            TelegramDocumentClassifier.normalizeSearchKey(it.name) ==
-                                TelegramDocumentClassifier.normalizeSearchKey(chapterName) ||
-                                it.remoteFileId == matchedRecord.remoteFileId
-                        }
-                    ) {
-                        return true
-                    }
+                ) {
+                    return true
                 }
             }
             return false

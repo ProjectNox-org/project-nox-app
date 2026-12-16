@@ -427,7 +427,7 @@ class MegaTranslator(
                 }
             }
             val offlineClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
-                seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
+                seqIdx to block.copy(text = preparedGlossaryInputs[idx], translation = "")
             }
             translateSubsetWithEngine(
                 engine = obtainMlKit(strictOffline || !isOnlineFn()),
@@ -437,8 +437,23 @@ class MegaTranslator(
                 context = scopedContext,
             )
             offlineClones.forEachIndexed { idx, (_, clone) ->
-                if (clone.translation.isNotBlank()) {
-                    toTranslateBlocks[idx].second.translation = clone.translation
+                val rawCand = clone.translation
+                if (rawCand.isNotBlank()) {
+                    val preparedSrc = preparedGlossaryInputs[idx]
+                    val fixed = if (MegaTranslatorConsensus.shouldEscalateForVerification(preparedSrc, rawCand, fromLang, toLang) &&
+                        !strictOffline &&
+                        isOnlineFn()
+                    ) {
+                        val fallbackRes = runCatching {
+                            val gClone = toTranslateBlocks[idx].second.copy(text = preparedSrc, translation = "")
+                            translateSubsetWithEngine(obtainGoogle(), listOf(toTranslateBlocks[idx].first to gClone), blockPageKeys, pageDimensions, scopedContext)
+                            gClone.translation
+                        }.getOrNull()
+                        fallbackRes?.takeIf { it.isNotBlank() } ?: rawCand
+                    } else {
+                        rawCand
+                    }
+                    toTranslateBlocks[idx].second.translation = fixed
                 }
             }
             finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mlkit_offline")

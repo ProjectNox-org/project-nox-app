@@ -85,6 +85,8 @@ object LocaleHelper {
         val clean = raw.trim().removePrefix("\u200e").removePrefix("\u200f")
         if (clean.isEmpty()) return ""
         return when (clean.lowercase(Locale.ROOT)) {
+            SourcesViewModel.LAST_USED_KEY -> SourcesViewModel.LAST_USED_KEY
+            SourcesViewModel.PINNED_KEY -> SourcesViewModel.PINNED_KEY
             "all" -> "all"
             "other" -> "other"
             "zh-cn", "zh_cn", "zh-hans" -> "zh-CN"
@@ -129,6 +131,12 @@ object LocaleHelper {
      * Returns display name of a string language code formatted in the active app locale.
      */
     fun getSourceDisplayName(lang: String?, context: Context): String {
+        if (lang.equals(SourcesViewModel.LAST_USED_KEY, ignoreCase = true)) {
+            return context.stringResource(MR.strings.last_used_source)
+        }
+        if (lang.equals(SourcesViewModel.PINNED_KEY, ignoreCase = true)) {
+            return context.stringResource(MR.strings.pinned_sources)
+        }
         val canonical = lang?.let(::canonicalizeLanguageCode)
         return when (canonical) {
             SourcesViewModel.LAST_USED_KEY -> context.stringResource(MR.strings.last_used_source)

@@ -424,4 +424,8 @@
     <string name="translation_editor_split_vertical">上 / 下</string>
     <string name="translation_editor_audit_ref">元のOCR: %1$s
 自動: %2$s</string>
+    <string name="pref_clear_live_translation_cache">ライブ翻訳キャッシュを削除</string>
+    <string name="pref_clear_live_translation_cache_sub">使用中: %1$s • 章のダウンロード時に自動再利用されます</string>
+    <string name="pref_clear_live_translation_cache_done">ライブ翻訳キャッシュを削除しました</string>
+    <string name="translation_editor_split_after">「%1$s」の後で分割</string>
 </resources>

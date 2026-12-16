@@ -141,7 +141,8 @@ fun NoxAppBackground(
     val effectiveMode = if (animationsOverride == false) {
         BackgroundAnimationMode.DISABLED
     } else {
-        DevicePerformanceTier.resolveAnimationMode(
+        DevicePerformanceTier.resolveAnimationModeForStyle(
+            style = style,
             profile = savedProfile,
             customMode = savedAnimMode,
             animationsEnabled = userAnimate,

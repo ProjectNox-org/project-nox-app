@@ -2480,4 +2480,13 @@
     <string name="tracker_webview_placeholder_default">Pega el token de autenticación o cookie de sesión...</string>
     <string name="tracker_webview_extract_failed_toast">No se pudo extraer un token o cookie válido.</string>
     <string name="tracker_webview_use_button">Usar token</string>
+    <string name="tg_cloud_queue_skipped_badge">omitidos</string>
+    <string name="tg_cloud_queue_state_pending">Pendiente</string>
+    <string name="tg_cloud_queue_state_translating">Traduciendo páginas</string>
+    <string name="tg_cloud_queue_state_packaging">Empaquetando archivo</string>
+    <string name="tg_cloud_queue_state_uploading">Subiendo</string>
+    <string name="tg_cloud_queue_state_verifying">Verificando</string>
+    <string name="tg_cloud_queue_state_completed">Enviado</string>
+    <string name="tg_cloud_queue_state_failed">Error</string>
+    <string name="tg_cloud_queue_state_cancelled">Cancelado</string>
 </resources>

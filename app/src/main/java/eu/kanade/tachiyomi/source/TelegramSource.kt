@@ -462,7 +462,9 @@ class TelegramSource(
         val cloudManga = index.find { it.title == mangaTitle } ?: return@withContext emptyList()
         val cloudChapter = cloudManga.chapters.find { it.name == chapterName } ?: return@withContext emptyList()
 
-        val chatId = preferences.chatId.get().toLongOrNull() ?: return@withContext emptyList()
+        val chatId = cloudChapter.chatId.takeIf { it != 0L }
+            ?: preferences.chatId.get().toLongOrNull()
+            ?: return@withContext emptyList()
 
         telegramCloudManager.showNotification("Telegram", "Baixando capítulo da nuvem...", ongoing = true)
         val downloadedPath = telegramCloudManager.downloadChapterFile(mangaTitle, cloudChapter, chatId)

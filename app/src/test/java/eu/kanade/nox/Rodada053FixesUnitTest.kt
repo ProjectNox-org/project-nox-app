@@ -844,7 +844,17 @@ class Rodada053FixesUnitTest {
             angle = 0f,
             confidence = 0.92f,
         )
+        val denseCrispBlocks = List(7) { idx ->
+            crispBlock.copy(y = 100f + idx * 70f)
+        }
         assertFalse(
+            MegaOcrConsensus.needsSecondaryCrossCheck(
+                blocks = denseCrispBlocks,
+                language = TextRecognizerLanguage.ENGLISH,
+                fastLive = true,
+            ),
+        )
+        assertTrue(
             MegaOcrConsensus.needsSecondaryCrossCheck(
                 blocks = listOf(crispBlock),
                 language = TextRecognizerLanguage.ENGLISH,

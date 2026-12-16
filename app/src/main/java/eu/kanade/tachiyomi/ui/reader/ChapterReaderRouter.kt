@@ -21,7 +21,9 @@ object ChapterReaderRouter {
     }
 
     fun isNovelOrReflowableEpub(source: Source?, chapterUrl: String): Boolean {
-        return source is INovelSource || isLocalReflowableEpub(chapterUrl)
+        return source is INovelSource ||
+            isLocalReflowableEpub(chapterUrl) ||
+            (source is LocalSource && LocalSource.isLocalTextChapter(chapterUrl))
     }
 
     fun newReaderIntent(

@@ -173,11 +173,22 @@ class NoxRodada023UnitTest {
                 cloudIndex,
             ),
         )
-        // Same series & chapter name, DIFFERENT SHA-256 -> NOT duplicate!
-        assertFalse(
+        // Same series & chapter already present in cloud index -> anti-duplication prevents re-upload even on SHA mismatch
+        assertTrue(
             TelegramCloudManager.isAlreadySyncedInCloud(
                 "Solo Leveling",
                 "Capítulo 01",
+                "different_sha_999",
+                5_000_000L,
+                synced,
+                cloudIndex,
+            ),
+        )
+        // Same series, NEW chapter absent from cloud index -> NOT duplicate!
+        assertFalse(
+            TelegramCloudManager.isAlreadySyncedInCloud(
+                "Solo Leveling",
+                "Capítulo 02",
                 "different_sha_999",
                 5_000_000L,
                 synced,

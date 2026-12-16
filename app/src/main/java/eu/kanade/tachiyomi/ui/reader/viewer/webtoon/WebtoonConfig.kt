@@ -37,6 +37,8 @@ class WebtoonConfig(
     var sidePadding = 0
         private set
 
+    var sidePaddingChangedListener: (() -> Unit)? = null
+
     var doubleTapZoom = true
         private set
 
@@ -49,7 +51,7 @@ class WebtoonConfig(
             .register({ imageCropBorders = it }, { imagePropertyChangedListener?.invoke() })
 
         readerPreferences.webtoonSidePadding
-            .register({ sidePadding = it }, { imagePropertyChangedListener?.invoke() })
+            .register({ sidePadding = it }, { sidePaddingChangedListener?.invoke() })
 
         readerPreferences.navigationModeWebtoon
             .register({ navigationMode = it }, { updateNavigation(it) })

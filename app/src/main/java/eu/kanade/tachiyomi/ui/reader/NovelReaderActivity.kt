@@ -819,6 +819,9 @@ class NovelReaderActivity : ComponentActivity() {
                             val localText = NovelDownloadManager.getDownloadedChapterText(state.chapter.mangaId, state.chapter.id)
                             rawText = when {
                                 localText != null -> localText
+                                sourceObj is LocalSource && LocalSource.isLocalTextChapter(state.chapter.url) -> {
+                                    sourceObj.readLocalTextChapter(state.chapter.toSChapter())
+                                }
                                 sourceObj is LocalSource && state.chapter.url.contains(LocalSource.EPUB_CHAPTER_ANCHOR) -> {
                                     val format = sourceObj.getFormat(state.chapter.toSChapter())
                                     if (format !is Format.Epub) {
@@ -921,9 +924,10 @@ class NovelReaderActivity : ComponentActivity() {
                                     state.translatedBlocks = transBlocks
                                     state.isTranslating = false
                                 }
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
                                 withContext(Dispatchers.Main) {
                                     state.isTranslating = false
+                                    toast(e.message ?: this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_translate_chapter))
                                 }
                             }
                         } else {
@@ -2468,7 +2472,7 @@ class NovelReaderActivity : ComponentActivity() {
                                 onClick = {
                                     val currentManga = manga ?: return@OutlinedButton
                                     showSettingsDialog = false
-                                    toast("Gerando EPUB...")
+                                    toast(this@NovelReaderActivity.getString(MR.strings.novel_generating_epub.resourceId))
                                     val fallbackMap = loadedChapters.mapNotNull { item ->
                                         val content = if (isTranslated && !item.translatedText.isNullOrBlank()) {
                                             item.translatedText
