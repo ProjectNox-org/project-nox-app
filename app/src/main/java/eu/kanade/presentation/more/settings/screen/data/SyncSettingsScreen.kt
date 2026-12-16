@@ -35,6 +35,31 @@ import eu.kanade.tachiyomi.data.sync.SyncManager
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.pref_sync
+import tachiyomi.i18n.pref_sync_enable
+import tachiyomi.i18n.pref_sync_in_progress
+import tachiyomi.i18n.pref_sync_last
+import tachiyomi.i18n.pref_sync_never
+import tachiyomi.i18n.pref_sync_now
+import tachiyomi.i18n.pref_sync_on_app_start
+import tachiyomi.i18n.pref_sync_on_chapter_read
+import tachiyomi.i18n.pref_sync_provider_s3
+import tachiyomi.i18n.pref_sync_provider_syncyomi
+import tachiyomi.i18n.pref_sync_provider_webdav
+import tachiyomi.i18n.pref_sync_s3_access_key
+import tachiyomi.i18n.pref_sync_s3_bucket
+import tachiyomi.i18n.pref_sync_s3_endpoint
+import tachiyomi.i18n.pref_sync_s3_object
+import tachiyomi.i18n.pref_sync_s3_region
+import tachiyomi.i18n.pref_sync_s3_secret_key
+import tachiyomi.i18n.pref_sync_syncyomi_host
+import tachiyomi.i18n.pref_sync_syncyomi_token
+import tachiyomi.i18n.pref_sync_webdav_folder
+import tachiyomi.i18n.pref_sync_webdav_password
+import tachiyomi.i18n.pref_sync_webdav_url
+import tachiyomi.i18n.pref_sync_webdav_username
+import tachiyomi.i18n.sync_complete
+import tachiyomi.i18n.sync_failed
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
@@ -154,7 +179,10 @@ class SyncSettingsScreen : Screen() {
                 if (provider == SyncPreferences.SYNC_SYNCYOMI) {
                     OutlinedTextField(
                         value = yomiHost,
-                        onValueChange = { yomiHost = it; preferences.syncYomiHost().set(it) },
+                        onValueChange = {
+                            yomiHost = it
+                            preferences.syncYomiHost().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_syncyomi_host)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -162,7 +190,10 @@ class SyncSettingsScreen : Screen() {
                     )
                     OutlinedTextField(
                         value = yomiToken,
-                        onValueChange = { yomiToken = it; preferences.syncYomiToken().set(it) },
+                        onValueChange = {
+                            yomiToken = it
+                            preferences.syncYomiToken().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_syncyomi_token)) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
@@ -173,7 +204,10 @@ class SyncSettingsScreen : Screen() {
                 if (provider == SyncPreferences.SYNC_S3) {
                     OutlinedTextField(
                         value = s3Endpoint,
-                        onValueChange = { s3Endpoint = it; preferences.s3Endpoint().set(it) },
+                        onValueChange = {
+                            s3Endpoint = it
+                            preferences.s3Endpoint().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_s3_endpoint)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -181,35 +215,50 @@ class SyncSettingsScreen : Screen() {
                     )
                     OutlinedTextField(
                         value = s3Bucket,
-                        onValueChange = { s3Bucket = it; preferences.s3Bucket().set(it) },
+                        onValueChange = {
+                            s3Bucket = it
+                            preferences.s3Bucket().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_s3_bucket)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = s3Region,
-                        onValueChange = { s3Region = it; preferences.s3Region().set(it) },
+                        onValueChange = {
+                            s3Region = it
+                            preferences.s3Region().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_s3_region)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = s3Object,
-                        onValueChange = { s3Object = it; preferences.s3ObjectKey().set(it) },
+                        onValueChange = {
+                            s3Object = it
+                            preferences.s3ObjectKey().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_s3_object)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = s3AccessKey,
-                        onValueChange = { s3AccessKey = it; preferences.s3AccessKey().set(it) },
+                        onValueChange = {
+                            s3AccessKey = it
+                            preferences.s3AccessKey().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_s3_access_key)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = s3SecretKey,
-                        onValueChange = { s3SecretKey = it; preferences.s3SecretKey().set(it) },
+                        onValueChange = {
+                            s3SecretKey = it
+                            preferences.s3SecretKey().set(it)
+                        },
                         label = { Text(stringResource(MR.strings.pref_sync_s3_secret_key)) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),

@@ -56,11 +56,51 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import tachiyomi.domain.discord.DiscordPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_ok
+import tachiyomi.i18n.action_reset
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.pref_discord_account_group
+import tachiyomi.i18n.at.pref_discord_advanced_group
+import tachiyomi.i18n.at.pref_discord_connect_btn
+import tachiyomi.i18n.at.pref_discord_connect_summary
+import tachiyomi.i18n.at.pref_discord_cover_backdrop_blur
+import tachiyomi.i18n.at.pref_discord_cover_backdrop_dark
+import tachiyomi.i18n.at.pref_discord_cover_backdrop_title
+import tachiyomi.i18n.at.pref_discord_custom_message
+import tachiyomi.i18n.at.pref_discord_custom_message_summary
+import tachiyomi.i18n.at.pref_discord_disconnect
+import tachiyomi.i18n.at.pref_discord_preview_title
+import tachiyomi.i18n.at.pref_discord_show_navigation
+import tachiyomi.i18n.at.pref_discord_show_navigation_summary
+import tachiyomi.i18n.at.pref_discord_show_timestamp
+import tachiyomi.i18n.at.pref_discord_show_timestamp_summary
+import tachiyomi.i18n.at.pref_discord_status
+import tachiyomi.i18n.at.pref_discord_status_dnd
+import tachiyomi.i18n.at.pref_discord_status_idle
+import tachiyomi.i18n.at.pref_discord_status_online
+import tachiyomi.i18n.at.pref_discord_switch_account
+import tachiyomi.i18n.pref_category_discord
+import tachiyomi.i18n.pref_discord_enabled
+import tachiyomi.i18n.pref_discord_enabled_summary
+import tachiyomi.i18n.pref_discord_freeze_pause
+import tachiyomi.i18n.pref_discord_freeze_pause_summary
+import tachiyomi.i18n.pref_discord_hide_incognito
+import tachiyomi.i18n.pref_discord_hide_nsfw
+import tachiyomi.i18n.pref_discord_hide_nsfw_summary
+import tachiyomi.i18n.pref_discord_media_group
+import tachiyomi.i18n.pref_discord_privacy_group
+import tachiyomi.i18n.pref_discord_show_anime
+import tachiyomi.i18n.pref_discord_show_cover
+import tachiyomi.i18n.pref_discord_show_cover_summary
+import tachiyomi.i18n.pref_discord_show_manga
+import tachiyomi.i18n.pref_discord_show_novel
+import tachiyomi.i18n.pref_discord_show_progress
+import tachiyomi.i18n.pref_discord_show_title
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 
 object SettingsDiscordScreen : SearchableSettings {
 
@@ -266,7 +306,9 @@ object SettingsDiscordScreen : SearchableSettings {
                     ),
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(ATMR.strings.pref_discord_custom_message),
-                        subtitle = customMessage.ifBlank { stringResource(ATMR.strings.pref_discord_custom_message_summary) },
+                        subtitle = customMessage.ifBlank {
+                            stringResource(ATMR.strings.pref_discord_custom_message_summary)
+                        },
                         onClick = { showCustomMessageDialog = true },
                     ),
                 ),
@@ -296,8 +338,10 @@ object SettingsDiscordScreen : SearchableSettings {
                         preference = preferences.coverBackdropStyle(),
                         title = stringResource(ATMR.strings.pref_discord_cover_backdrop_title),
                         entries = persistentMapOf(
-                            DiscordCoverBackdropStyle.AMBIENT_BLUR.name to stringResource(ATMR.strings.pref_discord_cover_backdrop_blur),
-                            DiscordCoverBackdropStyle.NEUTRAL_DARK.name to stringResource(ATMR.strings.pref_discord_cover_backdrop_dark),
+                            DiscordCoverBackdropStyle.AMBIENT_BLUR.name to
+                                stringResource(ATMR.strings.pref_discord_cover_backdrop_blur),
+                            DiscordCoverBackdropStyle.NEUTRAL_DARK.name to
+                                stringResource(ATMR.strings.pref_discord_cover_backdrop_dark),
                         ),
                     ),
                 ),
@@ -414,7 +458,13 @@ private fun DiscordConnectedAccountCard(
                 onClick = onDisconnect,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
-                Text("Sair", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                Text(
+                    "Sair",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -517,14 +567,44 @@ private fun DiscordPresencePreviewCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val chipPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                OutlinedButton(onClick = onSimulateManga, modifier = Modifier.weight(1f), contentPadding = chipPadding) {
-                    Text("Mangá", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(
+                    onClick = onSimulateManga,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = chipPadding,
+                ) {
+                    Text(
+                        "Mangá",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                OutlinedButton(onClick = onSimulateAnimePaused, modifier = Modifier.weight(1f), contentPadding = chipPadding) {
-                    Text("Anime", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(
+                    onClick = onSimulateAnimePaused,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = chipPadding,
+                ) {
+                    Text(
+                        "Anime",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                OutlinedButton(onClick = onSimulateNovel, modifier = Modifier.weight(1f), contentPadding = chipPadding) {
-                    Text("Novel %", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(
+                    onClick = onSimulateNovel,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = chipPadding,
+                ) {
+                    Text(
+                        "Novel %",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

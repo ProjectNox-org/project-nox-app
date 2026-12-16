@@ -18,14 +18,9 @@ import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.extension.util.ExtensionOriginStore
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.runBlocking
-import mihon.domain.extension.model.ExtensionStore
-import mihon.domain.extension.model.displayRepoName
-import mihon.domain.extension.repository.ExtensionStoreRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,12 +30,18 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
+import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.model.displayRepoName
+import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.extension_api_error
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Locale
@@ -84,6 +85,7 @@ class ExtensionManager(
     private val sourceIconBitmapCache = LruCache<Long, ImageBitmap>(128)
     private val missingSourceIconIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     private val availableRefreshMutex = kotlinx.coroutines.sync.Mutex()
+
     @Volatile
     private var cachedConfiguredStores: List<ExtensionStore> = emptyList()
 
@@ -437,7 +439,10 @@ class ExtensionManager(
      *
      * @param extension The extension to be registered.
      */
-    private fun invalidateExtensionCaches(pkgName: String, sources: List<eu.kanade.tachiyomi.source.Source> = emptyList()) {
+    private fun invalidateExtensionCaches(
+        pkgName: String,
+        sources: List<eu.kanade.tachiyomi.source.Source> = emptyList(),
+    ) {
         iconMap.remove(pkgName)
         sources.forEach { src ->
             runCatching {

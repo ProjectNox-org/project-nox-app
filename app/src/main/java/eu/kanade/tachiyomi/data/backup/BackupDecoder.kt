@@ -11,6 +11,9 @@ import okio.gzip
 import okio.source
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.invalid_backup_file_json
+import tachiyomi.i18n.invalid_backup_file_missing_manga
+import tachiyomi.i18n.invalid_backup_file_unknown
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
@@ -75,7 +78,9 @@ class BackupDecoder(
             if (read <= 0) break
             total += read
             if (total > MAX_DECOMPRESSED_BACKUP_BYTES) {
-                throw IOException("Backup exceeds maximum allowed decompressed size ($MAX_DECOMPRESSED_BACKUP_BYTES bytes)")
+                throw IOException(
+                    "Backup exceeds maximum allowed decompressed size ($MAX_DECOMPRESSED_BACKUP_BYTES bytes)",
+                )
             }
             out.write(chunk, 0, read)
         }

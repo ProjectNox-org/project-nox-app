@@ -17,7 +17,17 @@ import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel_all
+import tachiyomi.i18n.action_resume
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.action_show_anime
+import tachiyomi.i18n.aniyomi.action_stop
+import tachiyomi.i18n.aniyomi.download_notifier_download_paused_episodes
+import tachiyomi.i18n.aniyomi.download_paused
+import tachiyomi.i18n.aniyomi.episode_downloading_progress
+import tachiyomi.i18n.download_notifier_downloader_title
+import tachiyomi.i18n.download_notifier_unknown_error
+import tachiyomi.i18n.update_check_notification_download_in_progress
 import uy.kohesive.injekt.injectLazy
 import java.util.regex.Pattern
 

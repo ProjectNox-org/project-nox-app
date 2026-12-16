@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import eu.kanade.tachiyomi.util.system.setUserAgent
 import eu.kanade.tachiyomi.util.system.toast
+import tachiyomi.i18n.information_webview_required
 import okhttp3.Headers
 import okhttp3.Interceptor
 import okhttp3.Request

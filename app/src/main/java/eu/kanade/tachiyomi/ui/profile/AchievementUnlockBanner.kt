@@ -46,11 +46,14 @@ import eu.kanade.domain.gamification.AchievementRarity
 import eu.kanade.domain.gamification.NoxGamificationManager
 import eu.kanade.domain.gamification.UnlockBannerEvent
 import kotlinx.coroutines.delay
-import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.ach_unlock_banner_group
+import tachiyomi.i18n.ach_unlock_banner_normal
+import tachiyomi.i18n.ach_unlock_banner_rare
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 
 @Composable
 fun AchievementUnlockBannerHost(
@@ -151,7 +154,10 @@ private fun AchievementUnlockBannerCard(
                             stringResource(MR.strings.ach_unlock_banner_normal)
                         }
                     }
-                    is UnlockBannerEvent.Group -> stringResource(MR.strings.ach_unlock_banner_group, event.achievements.size)
+                    is UnlockBannerEvent.Group -> stringResource(
+                        MR.strings.ach_unlock_banner_group,
+                        event.achievements.size,
+                    )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

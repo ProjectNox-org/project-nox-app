@@ -17,6 +17,12 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_settings
+import tachiyomi.i18n.pref_crop_borders
+import tachiyomi.i18n.reader_auto_scroll_pause
+import tachiyomi.i18n.reader_auto_scroll_start
+import tachiyomi.i18n.rotation_type
+import tachiyomi.i18n.viewer
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

@@ -9,6 +9,11 @@ import androidx.compose.ui.graphics.Color
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_bookmark
+import tachiyomi.i18n.action_open_in_browser
+import tachiyomi.i18n.action_open_in_web_view
+import tachiyomi.i18n.action_remove_bookmark
+import tachiyomi.i18n.action_share
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

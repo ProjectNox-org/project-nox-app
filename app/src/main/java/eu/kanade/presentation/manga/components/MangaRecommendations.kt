@@ -25,6 +25,8 @@ import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.MangaPreviewCard
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.manga_recommendations
+import tachiyomi.i18n.manga_recommendations_empty
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -103,4 +105,3 @@ fun MangaRecommendations(
         }
     }
 }
-

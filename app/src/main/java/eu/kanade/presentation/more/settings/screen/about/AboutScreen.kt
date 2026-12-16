@@ -49,6 +49,17 @@ import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.app_name
+import tachiyomi.i18n.check_for_updates
+import tachiyomi.i18n.licenses
+import tachiyomi.i18n.pref_category_about
+import tachiyomi.i18n.privacy_policy
+import tachiyomi.i18n.report_issue
+import tachiyomi.i18n.suggest_improvement
+import tachiyomi.i18n.update_check_eol
+import tachiyomi.i18n.update_check_no_new_updates
+import tachiyomi.i18n.version
+import tachiyomi.i18n.whats_new
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -167,7 +178,9 @@ object AboutScreen : Screen() {
                     TextPreferenceWidget(
                         title = stringResource(MR.strings.report_issue),
                         onPreferenceClick = {
-                            uriHandler.openUri("https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml")
+                            uriHandler.openUri(
+                                "https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml",
+                            )
                         },
                     )
                 }
@@ -176,7 +189,9 @@ object AboutScreen : Screen() {
                     TextPreferenceWidget(
                         title = stringResource(MR.strings.suggest_improvement),
                         onPreferenceClick = {
-                            uriHandler.openUri("https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml")
+                            uriHandler.openUri(
+                                "https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml",
+                            )
                         },
                     )
                 }

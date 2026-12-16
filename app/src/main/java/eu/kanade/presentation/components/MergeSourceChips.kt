@@ -24,6 +24,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.browse.components.SourceIcon
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.merge_sources_all
+import tachiyomi.i18n.merge_sources_split_action
+import tachiyomi.i18n.merge_sources_split_confirm
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

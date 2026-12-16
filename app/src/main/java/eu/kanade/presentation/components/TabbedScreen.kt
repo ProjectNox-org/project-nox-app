@@ -34,9 +34,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -55,6 +55,7 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import kotlinx.coroutines.launch
+import tachiyomi.i18n.label_more
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.TabText
 import tachiyomi.presentation.core.i18n.stringResource

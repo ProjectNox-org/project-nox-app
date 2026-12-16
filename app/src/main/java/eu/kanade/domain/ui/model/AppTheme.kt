@@ -2,6 +2,53 @@ package eu.kanade.domain.ui.model
 
 import dev.icerock.moko.resources.StringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.label_default
+import tachiyomi.i18n.theme_aurora
+import tachiyomi.i18n.theme_aurora_prime
+import tachiyomi.i18n.theme_autumn
+import tachiyomi.i18n.theme_catppuccin
+import tachiyomi.i18n.theme_catppuccin_frappe
+import tachiyomi.i18n.theme_catppuccin_latte
+import tachiyomi.i18n.theme_catppuccin_macchiato
+import tachiyomi.i18n.theme_catppuccin_mocha
+import tachiyomi.i18n.theme_cloudflare
+import tachiyomi.i18n.theme_cottoncandy
+import tachiyomi.i18n.theme_doom
+import tachiyomi.i18n.theme_dracula
+import tachiyomi.i18n.theme_event_horizon
+import tachiyomi.i18n.theme_everforest
+import tachiyomi.i18n.theme_greenapple
+import tachiyomi.i18n.theme_gruvbox_dark
+import tachiyomi.i18n.theme_gruvbox_light
+import tachiyomi.i18n.theme_kanagawa
+import tachiyomi.i18n.theme_lattice_protocol
+import tachiyomi.i18n.theme_lavender
+import tachiyomi.i18n.theme_matrix
+import tachiyomi.i18n.theme_midnightdusk
+import tachiyomi.i18n.theme_mocha
+import tachiyomi.i18n.theme_monet
+import tachiyomi.i18n.theme_monochrome
+import tachiyomi.i18n.theme_nebula_tide
+import tachiyomi.i18n.theme_neon
+import tachiyomi.i18n.theme_nord
+import tachiyomi.i18n.theme_nox_obsidian_purple
+import tachiyomi.i18n.theme_onyx
+import tachiyomi.i18n.theme_onyx_gold
+import tachiyomi.i18n.theme_orchid
+import tachiyomi.i18n.theme_rose_pine
+import tachiyomi.i18n.theme_sakura_noir
+import tachiyomi.i18n.theme_sapphire
+import tachiyomi.i18n.theme_solarized_dark
+import tachiyomi.i18n.theme_solarized_light
+import tachiyomi.i18n.theme_strawberrydaiquiri
+import tachiyomi.i18n.theme_tako
+import tachiyomi.i18n.theme_tealturquoise
+import tachiyomi.i18n.theme_tidalwave
+import tachiyomi.i18n.theme_tokyonight
+import tachiyomi.i18n.theme_twilight
+import tachiyomi.i18n.theme_void_red
+import tachiyomi.i18n.theme_yinyang
+import tachiyomi.i18n.theme_yotsuba
 
 enum class AppTheme(val titleRes: StringResource?) {
     NOX_OBSIDIAN_PURPLE(MR.strings.theme_nox_obsidian_purple),

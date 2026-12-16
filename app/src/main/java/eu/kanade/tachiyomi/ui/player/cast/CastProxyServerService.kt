@@ -22,6 +22,7 @@ import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.pref_cast_server
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 

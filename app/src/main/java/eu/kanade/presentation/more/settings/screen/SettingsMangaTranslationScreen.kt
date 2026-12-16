@@ -35,15 +35,101 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.tasks.await
-import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.domain.translation.TranslationLlmProvider
 import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.dialog_action_tutorial
+import tachiyomi.i18n.at.language_auto
+import tachiyomi.i18n.at.language_chinese
+import tachiyomi.i18n.at.language_english
+import tachiyomi.i18n.at.language_japanese
+import tachiyomi.i18n.at.language_korean
+import tachiyomi.i18n.at.pref_allow_paid_fallback
+import tachiyomi.i18n.at.pref_allow_paid_fallback_sub
+import tachiyomi.i18n.at.pref_auto_translate_charging
+import tachiyomi.i18n.at.pref_auto_translate_charging_sub
+import tachiyomi.i18n.at.pref_auto_translate_download
+import tachiyomi.i18n.at.pref_auto_translate_download_sub
+import tachiyomi.i18n.at.pref_auto_translate_parallel
+import tachiyomi.i18n.at.pref_auto_translate_parallel_1
+import tachiyomi.i18n.at.pref_auto_translate_parallel_10
+import tachiyomi.i18n.at.pref_auto_translate_parallel_12
+import tachiyomi.i18n.at.pref_auto_translate_parallel_2
+import tachiyomi.i18n.at.pref_auto_translate_parallel_3
+import tachiyomi.i18n.at.pref_auto_translate_parallel_4
+import tachiyomi.i18n.at.pref_auto_translate_parallel_5
+import tachiyomi.i18n.at.pref_auto_translate_parallel_6
+import tachiyomi.i18n.at.pref_auto_translate_parallel_8
+import tachiyomi.i18n.at.pref_auto_translate_parallel_auto
+import tachiyomi.i18n.at.pref_auto_translate_queue_status
+import tachiyomi.i18n.at.pref_auto_translate_sources
+import tachiyomi.i18n.at.pref_auto_translate_wifi
+import tachiyomi.i18n.at.pref_auto_translate_wifi_sub
+import tachiyomi.i18n.at.pref_balloon_contour_fitting
+import tachiyomi.i18n.at.pref_balloon_contour_fitting_sub
+import tachiyomi.i18n.at.pref_engine_max_output
+import tachiyomi.i18n.at.pref_engine_temperature
+import tachiyomi.i18n.at.pref_group_advanced
+import tachiyomi.i18n.at.pref_group_download_auto_translate
+import tachiyomi.i18n.at.pref_group_engine
+import tachiyomi.i18n.at.pref_group_layout_inpaint
+import tachiyomi.i18n.at.pref_group_ocr
+import tachiyomi.i18n.at.pref_group_offline_fallback
+import tachiyomi.i18n.at.pref_group_setup
+import tachiyomi.i18n.at.pref_hybrid_inpainting
+import tachiyomi.i18n.at.pref_hybrid_inpainting_sub
+import tachiyomi.i18n.at.pref_inpainter_aot_sub
+import tachiyomi.i18n.at.pref_inpainter_aot_title
+import tachiyomi.i18n.at.pref_manga_translation_title
+import tachiyomi.i18n.at.pref_ocr_active_engine
+import tachiyomi.i18n.at.pref_ocr_azure_endpoint
+import tachiyomi.i18n.at.pref_ocr_azure_key
+import tachiyomi.i18n.at.pref_ocr_custom_endpoint
+import tachiyomi.i18n.at.pref_ocr_custom_key
+import tachiyomi.i18n.at.pref_ocr_custom_model
+import tachiyomi.i18n.at.pref_ocr_gemini_key
+import tachiyomi.i18n.at.pref_ocr_gemini_model
+import tachiyomi.i18n.at.pref_ocr_google_vision_key
+import tachiyomi.i18n.at.pref_ocr_google_vision_key_sub
+import tachiyomi.i18n.at.pref_ocr_order_auto
+import tachiyomi.i18n.at.pref_ocr_order_ltr
+import tachiyomi.i18n.at.pref_ocr_order_rtl
+import tachiyomi.i18n.at.pref_ocr_perf_auto
+import tachiyomi.i18n.at.pref_ocr_perf_lite
+import tachiyomi.i18n.at.pref_ocr_perf_quality
+import tachiyomi.i18n.at.pref_ocr_performance_profile
+import tachiyomi.i18n.at.pref_ocr_reading_order
+import tachiyomi.i18n.at.pref_ocr_space_key
+import tachiyomi.i18n.at.pref_ocr_space_key_sub
+import tachiyomi.i18n.at.pref_ocr_space_v1
+import tachiyomi.i18n.at.pref_ocr_space_v2
+import tachiyomi.i18n.at.pref_ocr_space_version
+import tachiyomi.i18n.at.pref_online_consent_sub
+import tachiyomi.i18n.at.pref_online_consent_title
+import tachiyomi.i18n.at.pref_reader_font
+import tachiyomi.i18n.at.pref_strict_offline
+import tachiyomi.i18n.at.pref_strict_offline_sub
+import tachiyomi.i18n.at.pref_translate_from
+import tachiyomi.i18n.at.pref_translate_sound_effects
+import tachiyomi.i18n.at.pref_translate_sound_effects_summary
+import tachiyomi.i18n.at.pref_translate_to
+import tachiyomi.i18n.at.pref_translation_advanced_entry
+import tachiyomi.i18n.at.pref_translation_advanced_entry_sub
+import tachiyomi.i18n.at.pref_translation_api_manager_summary
+import tachiyomi.i18n.at.pref_translation_api_manager_title
+import tachiyomi.i18n.at.pref_translation_engine_catalog_summary
+import tachiyomi.i18n.at.pref_translation_engine_catalog_title
+import tachiyomi.i18n.at.pref_translation_fallback
+import tachiyomi.i18n.at.pref_translation_missing_offline_pack_sub
+import tachiyomi.i18n.at.pref_translation_offline_models_summary
+import tachiyomi.i18n.at.pref_translation_offline_models_title
+import tachiyomi.i18n.at.pref_translator_active
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import tachiyomi.core.common.preference.Preference as PreferenceData
 
 object SettingsMangaTranslationScreen : SearchableSettings {
 
@@ -113,7 +199,8 @@ object SettingsMangaTranslationScreen : SearchableSettings {
         val translatorIdx by translationPreferences.translationEngine().collectAsState()
         var targetOfflinePackMissing by remember { mutableStateOf(false) }
         LaunchedEffect(toLangRaw, translatorIdx) {
-            val isLocalTranslator = (TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MLKIT) == TextTranslators.MLKIT
+            val isLocalTranslator =
+                (TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MLKIT) == TextTranslators.MLKIT
             if (!isLocalTranslator) {
                 targetOfflinePackMissing = false
                 return@LaunchedEffect
@@ -218,7 +305,9 @@ object SettingsMangaTranslationScreen : SearchableSettings {
             add(
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_translator_active),
-                    subtitle = "${localizedTranslatorLabel(selectedEngine)} • ${localizedEngineModeBadge(catalogEntry.isLocalOffline)}",
+                    subtitle = "${localizedTranslatorLabel(
+                        selectedEngine,
+                    )} • ${localizedEngineModeBadge(catalogEntry.isLocalOffline)}",
                     onClick = onOpenTranslatorSelector,
                 ),
             )
@@ -243,7 +332,9 @@ object SettingsMangaTranslationScreen : SearchableSettings {
             add(
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_ocr_active_engine),
-                    subtitle = "${localizedOcrEngineLabel(activeOcr)} • ${localizedEngineModeBadge(activeRating.isLocalOffline)}",
+                    subtitle = "${localizedOcrEngineLabel(
+                        activeOcr,
+                    )} • ${localizedEngineModeBadge(activeRating.isLocalOffline)}",
                     widget = ocrGuide?.let { guide ->
                         {
                             IconButton(onClick = { onOpenTutorial(guide) }) {

@@ -5,6 +5,8 @@ import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.translation.api.ApiProviderGuide
 import eu.kanade.translation.api.ApiProviderMetadata
@@ -15,14 +17,65 @@ import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslationFallbackEngine
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.toImmutableMap
-import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.domain.translation.TranslationLlmProvider
 import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.dialog_action_tutorial
+import tachiyomi.i18n.at.dialog_badge_api_key
+import tachiyomi.i18n.at.dialog_badge_free
+import tachiyomi.i18n.at.dialog_badge_offline
+import tachiyomi.i18n.at.dialog_local_offline_free
+import tachiyomi.i18n.at.dialog_online_api_section
+import tachiyomi.i18n.at.language_auto
+import tachiyomi.i18n.at.language_chinese
+import tachiyomi.i18n.at.language_english
+import tachiyomi.i18n.at.language_japanese
+import tachiyomi.i18n.at.language_korean
+import tachiyomi.i18n.at.ocr_auto_smart_local
+import tachiyomi.i18n.at.ocr_azure_vision_api
+import tachiyomi.i18n.at.ocr_custom_vision_api
+import tachiyomi.i18n.at.ocr_dbnet_hybrid
+import tachiyomi.i18n.at.ocr_gemini_vision_api
+import tachiyomi.i18n.at.ocr_google_vision_api
+import tachiyomi.i18n.at.ocr_mlkit
+import tachiyomi.i18n.at.ocr_paddle_v6_local
+import tachiyomi.i18n.at.ocr_space_api
+import tachiyomi.i18n.at.pref_azure_key
+import tachiyomi.i18n.at.pref_azure_key_sub
+import tachiyomi.i18n.at.pref_azure_region
+import tachiyomi.i18n.at.pref_custom_openai_key
+import tachiyomi.i18n.at.pref_custom_openai_model
+import tachiyomi.i18n.at.pref_custom_openai_url
+import tachiyomi.i18n.at.pref_deepl_api_key
+import tachiyomi.i18n.at.pref_deepseek_key
+import tachiyomi.i18n.at.pref_deepseek_model
+import tachiyomi.i18n.at.pref_engine_api_key
+import tachiyomi.i18n.at.pref_engine_model
+import tachiyomi.i18n.at.pref_engine_model_novel
+import tachiyomi.i18n.at.pref_engine_tutorial_title
+import tachiyomi.i18n.at.pref_gemini_models
+import tachiyomi.i18n.at.pref_groq_models
+import tachiyomi.i18n.at.pref_libre_key
+import tachiyomi.i18n.at.pref_libre_url
+import tachiyomi.i18n.at.pref_mymemory_email
+import tachiyomi.i18n.at.pref_mymemory_email_sub
+import tachiyomi.i18n.at.pref_sub_deepl_api_key
+import tachiyomi.i18n.at.pref_sub_engine_api_key
+import tachiyomi.i18n.at.pref_target_lang_auto_app
+import tachiyomi.i18n.at.translation_fallback_none
+import tachiyomi.i18n.at.translator_azure
+import tachiyomi.i18n.at.translator_custom_openai
+import tachiyomi.i18n.at.translator_deepl
+import tachiyomi.i18n.at.translator_deepseek
+import tachiyomi.i18n.at.translator_gemini
+import tachiyomi.i18n.at.translator_google
+import tachiyomi.i18n.at.translator_groq
+import tachiyomi.i18n.at.translator_libretranslate
+import tachiyomi.i18n.at.translator_mlkit
+import tachiyomi.i18n.at.translator_mymemory
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import tachiyomi.core.common.preference.Preference as PreferenceData
 
 internal enum class TranslationEngineSetting {
     LLM_API_KEY,

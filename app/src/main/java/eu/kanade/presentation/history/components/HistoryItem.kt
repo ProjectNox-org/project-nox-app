@@ -32,7 +32,11 @@ import eu.kanade.tachiyomi.util.lang.toTimestampString
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_delete
+import tachiyomi.i18n.add_to_library
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.recent_anime_time
+import tachiyomi.i18n.recent_manga_time
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt

@@ -70,15 +70,18 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.loader.PdfDocumentSession
-import tachiyomi.core.common.Constants
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import tachiyomi.core.common.i18n.stringResource as ctxStringResource
+import tachiyomi.core.common.Constants
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_bar_up_description
+import tachiyomi.i18n.doc_action_add_library
+import tachiyomi.i18n.pdf_render_error
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.math.roundToInt
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 
 /**
  * Direct standalone PDF viewer for external `content://` or `file://` files opened with "Read now".
@@ -220,7 +223,12 @@ class ExternalPdfActivity : ComponentActivity() {
                                 LazyColumn(
                                     state = listState,
                                     userScrollEnabled = zoomScale <= 1.05f,
-                                    contentPadding = PaddingValues(top = 120.dp, bottom = 96.dp, start = 8.dp, end = 8.dp),
+                                    contentPadding = PaddingValues(
+                                        top = 120.dp,
+                                        bottom = 96.dp,
+                                        start = 8.dp,
+                                        end = 8.dp,
+                                    ),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -306,7 +314,9 @@ class ExternalPdfActivity : ComponentActivity() {
                                         IconButton(onClick = { finish() }) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                                contentDescription = stringResource(MR.strings.action_bar_up_description),
+                                                contentDescription = stringResource(
+                                                    MR.strings.action_bar_up_description,
+                                                ),
                                             )
                                         }
                                     },
@@ -345,10 +355,16 @@ class ExternalPdfActivity : ComponentActivity() {
                                                     result.onSuccess { mangaId ->
                                                         toast("Adicionado à biblioteca local")
                                                         startActivity(
-                                                            Intent(this@ExternalPdfActivity, MainActivity::class.java).apply {
+                                                            Intent(
+                                                                this@ExternalPdfActivity,
+                                                                MainActivity::class.java,
+                                                            ).apply {
                                                                 action = Constants.SHORTCUT_MANGA
                                                                 putExtra(Constants.MANGA_EXTRA, mangaId)
-                                                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                addFlags(
+                                                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                                                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                                                                )
                                                             },
                                                         )
                                                         finish()

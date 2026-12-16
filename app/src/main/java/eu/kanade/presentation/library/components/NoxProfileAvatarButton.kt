@@ -29,6 +29,7 @@ import coil3.compose.AsyncImage
 import eu.kanade.domain.gamification.NoxGamificationManager
 import eu.kanade.tachiyomi.ui.profile.NoxShowcaseScreen
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.label_showcase
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get

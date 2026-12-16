@@ -61,6 +61,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.browse
+import tachiyomi.i18n.browse_media_anime
+import tachiyomi.i18n.browse_media_manga
+import tachiyomi.i18n.browse_media_novel
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt

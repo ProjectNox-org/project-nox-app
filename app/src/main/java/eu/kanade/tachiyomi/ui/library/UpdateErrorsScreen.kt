@@ -25,6 +25,10 @@ import eu.kanade.domain.library.UpdateErrorEntry
 import eu.kanade.domain.library.UpdateErrorPreferences
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import tachiyomi.i18n.pref_update_errors_empty
+import tachiyomi.i18n.pref_update_errors
+import tachiyomi.i18n.action_retry
+import tachiyomi.i18n.action_clear
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

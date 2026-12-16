@@ -46,6 +46,10 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.ui.player.TrackNode
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.hoster_video_count
+import tachiyomi.i18n.aniyomi.player_hoster_failed
+import tachiyomi.i18n.aniyomi.player_hoster_tap_to_load
+import tachiyomi.i18n.aniyomi.player_sheets_qualities_title
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.pluralStringResource

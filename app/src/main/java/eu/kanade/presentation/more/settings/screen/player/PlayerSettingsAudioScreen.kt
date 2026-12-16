@@ -10,6 +10,12 @@ import eu.kanade.tachiyomi.ui.player.settings.AudioChannels
 import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
 import kotlinx.collections.immutable.toImmutableMap
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.pref_player_audio
+import tachiyomi.i18n.aniyomi.pref_player_audio_boost_cap
+import tachiyomi.i18n.aniyomi.pref_player_audio_channels
+import tachiyomi.i18n.aniyomi.pref_player_audio_lang
+import tachiyomi.i18n.aniyomi.pref_player_audio_pitch_correction
+import tachiyomi.i18n.aniyomi.pref_player_audio_pitch_correction_summary
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt

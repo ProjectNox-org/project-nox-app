@@ -90,6 +90,14 @@ import tachiyomi.core.common.Constants
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_delete
+import tachiyomi.i18n.action_filter
+import tachiyomi.i18n.action_save
+import tachiyomi.i18n.latest
+import tachiyomi.i18n.popular
+import tachiyomi.i18n.saved_search_name
+import tachiyomi.i18n.saved_search_save
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource

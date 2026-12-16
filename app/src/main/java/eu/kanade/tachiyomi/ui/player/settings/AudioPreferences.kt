@@ -4,6 +4,11 @@ import dev.icerock.moko.resources.StringResource
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.pref_player_audio_channels_auto
+import tachiyomi.i18n.aniyomi.pref_player_audio_channels_auto_safe
+import tachiyomi.i18n.aniyomi.pref_player_audio_channels_mono
+import tachiyomi.i18n.aniyomi.pref_player_audio_channels_reverse_stereo
+import tachiyomi.i18n.aniyomi.pref_player_audio_channels_stereo
 
 class AudioPreferences(
     private val preferenceStore: PreferenceStore,

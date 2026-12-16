@@ -10,6 +10,8 @@ import eu.kanade.tachiyomi.util.view.popupMenu
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.episode_download_progress
+import tachiyomi.i18n.update_check_notification_download_in_progress
 
 /**
  * Class used to hold the data of a download.

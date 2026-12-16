@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.core.security
 
 import dev.icerock.moko.resources.StringResource
+import tachiyomi.i18n.pref_incognito_mode
+import tachiyomi.i18n.lock_never
+import tachiyomi.i18n.lock_always
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum

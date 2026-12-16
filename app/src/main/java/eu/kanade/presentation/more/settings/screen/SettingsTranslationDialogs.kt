@@ -43,6 +43,42 @@ import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslatorEngineCatalog
 import eu.kanade.translation.translator.TranslatorEngineRatingInfo
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.common_no
+import tachiyomi.i18n.at.common_yes
+import tachiyomi.i18n.at.dialog_action_close
+import tachiyomi.i18n.at.dialog_action_details
+import tachiyomi.i18n.at.dialog_action_tutorial
+import tachiyomi.i18n.at.dialog_badge_api_key
+import tachiyomi.i18n.at.dialog_badge_free
+import tachiyomi.i18n.at.dialog_badge_offline
+import tachiyomi.i18n.at.dialog_badge_online
+import tachiyomi.i18n.at.dialog_badge_recommended
+import tachiyomi.i18n.at.dialog_catalog_ocr_header
+import tachiyomi.i18n.at.dialog_catalog_title
+import tachiyomi.i18n.at.dialog_catalog_translator_header
+import tachiyomi.i18n.at.dialog_detail_category
+import tachiyomi.i18n.at.dialog_detail_cons
+import tachiyomi.i18n.at.dialog_detail_hardware
+import tachiyomi.i18n.at.dialog_detail_ja_vert
+import tachiyomi.i18n.at.dialog_detail_ko
+import tachiyomi.i18n.at.dialog_detail_latin
+import tachiyomi.i18n.at.dialog_detail_methodology
+import tachiyomi.i18n.at.dialog_detail_pricing
+import tachiyomi.i18n.at.dialog_detail_pros
+import tachiyomi.i18n.at.dialog_detail_quality
+import tachiyomi.i18n.at.dialog_detail_recommended
+import tachiyomi.i18n.at.dialog_detail_speed
+import tachiyomi.i18n.at.dialog_detail_status
+import tachiyomi.i18n.at.dialog_detail_support_flags
+import tachiyomi.i18n.at.dialog_detail_zh
+import tachiyomi.i18n.at.dialog_local_offline_free
+import tachiyomi.i18n.at.dialog_online_api_disclaimer
+import tachiyomi.i18n.at.dialog_online_api_section
+import tachiyomi.i18n.at.dialog_online_consent_accept
+import tachiyomi.i18n.at.dialog_online_consent_body
+import tachiyomi.i18n.at.dialog_online_consent_title
+import tachiyomi.i18n.at.dialog_select_ocr_title
+import tachiyomi.i18n.at.dialog_select_translator_title
 import tachiyomi.presentation.core.i18n.stringResource
 
 internal fun ocrTypeToProviderId(type: OcrEngineType): String? = when (type) {
@@ -242,7 +278,9 @@ fun TranslatorEngineSelectorDialog(
                         CompactEngineChoiceRow(
                             title = localizedTranslatorLabel(engineEnum),
                             subtitle = info.formattedScore,
-                            badge = "${stringResource(ATMR.strings.dialog_badge_offline)} · ${stringResource(ATMR.strings.dialog_badge_free)}",
+                            badge = "${stringResource(
+                                ATMR.strings.dialog_badge_offline,
+                            )} · ${stringResource(ATMR.strings.dialog_badge_free)}",
                             selected = engineEnum == selectedEngine,
                             onSelect = {
                                 onSelect(engineEnum)
@@ -407,21 +445,57 @@ fun OcrEngineDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(stringResource(ATMR.strings.dialog_detail_category, info.categoryLabel), style = MaterialTheme.typography.labelMedium)
-                Text(stringResource(ATMR.strings.dialog_detail_status, info.measurementStatus), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_hardware, info.hardwareProfile), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_category, info.categoryLabel),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_status, info.measurementStatus),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_hardware, info.hardwareProfile),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 HorizontalDivider()
-                Text(stringResource(ATMR.strings.dialog_detail_latin, info.latinSupport), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_ja_vert, info.japaneseVerticalSupport), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_ko, info.koreanSupport), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_zh, info.chineseSupport), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_pricing, info.pricingSummary), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_latin, info.latinSupport),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_ja_vert, info.japaneseVerticalSupport),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_ko, info.koreanSupport),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_zh, info.chineseSupport),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_pricing, info.pricingSummary),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 HorizontalDivider()
-                Text(stringResource(ATMR.strings.dialog_detail_methodology), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_methodology),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Text(info.methodologySummary, style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_pros), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_pros),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 info.pros.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-                Text(stringResource(ATMR.strings.dialog_detail_cons), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_cons),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 info.cons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
                 Text(
                     text = stringResource(ATMR.strings.dialog_detail_recommended, info.recommendedFor),
@@ -462,10 +536,22 @@ fun TranslatorEngineDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(stringResource(ATMR.strings.dialog_detail_status, info.measurementStatus), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_quality, info.qualityNote), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_speed, info.speedNote), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_pricing, info.pricingSummary), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_status, info.measurementStatus),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_quality, info.qualityNote),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_speed, info.speedNote),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_pricing, info.pricingSummary),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Text(
                     text = stringResource(
                         ATMR.strings.dialog_detail_support_flags,
@@ -475,9 +561,17 @@ fun TranslatorEngineDetailDialog(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 HorizontalDivider()
-                Text(stringResource(ATMR.strings.dialog_detail_pros), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_pros),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 info.pros.forEach { Text("+ $it", style = MaterialTheme.typography.bodySmall) }
-                Text(stringResource(ATMR.strings.dialog_detail_cons), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(ATMR.strings.dialog_detail_cons),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 info.cons.forEach { Text("- $it", style = MaterialTheme.typography.bodySmall) }
                 Text(
                     text = stringResource(ATMR.strings.dialog_detail_recommended, info.recommendedFor),
@@ -539,10 +633,22 @@ fun EngineComparisonCatalogDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(ocr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(ocr.categoryLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    ocr.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    ocr.categoryLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Text(ocr.formattedScore, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                ocr.formattedScore,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
@@ -569,10 +675,22 @@ fun EngineComparisonCatalogDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(tr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(tr.pricingSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    tr.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    tr.pricingSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Text(tr.formattedScore, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                tr.formattedScore,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }

@@ -15,6 +15,8 @@ import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.util.formatEpisodeNumber
 import tachiyomi.domain.anime.model.Anime
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.display_mode_episode
+import tachiyomi.i18n.aniyomi.label_anime
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource

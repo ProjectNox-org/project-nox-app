@@ -5,6 +5,11 @@ import eu.kanade.translation.translator.GroqModelInfo
 import eu.kanade.translation.translator.GroqModelsCatalog
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.groq_models_empty
+import tachiyomi.i18n.at.groq_models_error
+import tachiyomi.i18n.at.groq_models_loading
+import tachiyomi.i18n.at.groq_models_missing_key_hint
+import tachiyomi.i18n.at.groq_models_title
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

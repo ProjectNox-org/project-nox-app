@@ -47,6 +47,9 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.browse_media_anime
+import tachiyomi.i18n.browse_media_manga
+import tachiyomi.i18n.browse_media_novel
 import tachiyomi.presentation.core.i18n.stringResource
 
 /**

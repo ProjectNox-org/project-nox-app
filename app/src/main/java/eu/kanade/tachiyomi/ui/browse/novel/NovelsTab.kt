@@ -33,6 +33,12 @@ import eu.kanade.presentation.components.TabContent
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_filter
+import tachiyomi.i18n.empty_screen
+import tachiyomi.i18n.extensionStores
+import tachiyomi.i18n.label_extensions
+import tachiyomi.i18n.no_results_found
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen

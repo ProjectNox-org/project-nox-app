@@ -40,7 +40,13 @@ import eu.kanade.translation.model.Translation
 import eu.kanade.translation.model.TranslationProgress
 import eu.kanade.translation.model.TranslationStage
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_delete
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.manga_translate
+import tachiyomi.i18n.at.translation_action_resume
+import tachiyomi.i18n.at.translation_action_retry_now
+import tachiyomi.i18n.chapter_error
 import tachiyomi.presentation.core.components.material.IconButtonTokens
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.secondaryItemAlpha

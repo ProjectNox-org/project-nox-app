@@ -17,6 +17,8 @@ import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalNovelSearchScreen
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_global_search
+import tachiyomi.i18n.label_sources
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

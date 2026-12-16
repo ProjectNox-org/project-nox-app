@@ -36,6 +36,10 @@ import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.internal_error
+import tachiyomi.i18n.label_recent_updates
+import tachiyomi.i18n.update_already_running
+import tachiyomi.i18n.updating_library
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -84,7 +88,9 @@ data object UpdatesTab : Tab {
                 scope.launch {
                     val intent = withIOContext {
                         val manga = Injekt.get<GetManga>().await(it.update.mangaId)
-                        val chapter = Injekt.get<tachiyomi.domain.chapter.interactor.GetChapter>().await(it.update.chapterId)
+                        val chapter = Injekt.get<tachiyomi.domain.chapter.interactor.GetChapter>().await(
+                            it.update.chapterId,
+                        )
                         val source = manga?.let { m -> Injekt.get<SourceManager>().get(m.source) }
                         if (chapter != null) {
                             eu.kanade.tachiyomi.ui.reader.ChapterReaderRouter.newReaderIntent(

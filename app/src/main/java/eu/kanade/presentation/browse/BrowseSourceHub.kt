@@ -39,6 +39,11 @@ import eu.kanade.presentation.components.MangaPreviewCard
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_search
+import tachiyomi.i18n.action_see_more
+import tachiyomi.i18n.feed_empty
+import tachiyomi.i18n.latest
+import tachiyomi.i18n.popular
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

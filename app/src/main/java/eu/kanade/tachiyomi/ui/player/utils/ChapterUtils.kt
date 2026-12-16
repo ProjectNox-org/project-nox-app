@@ -6,6 +6,10 @@ import eu.kanade.tachiyomi.animesource.model.ChapterType
 import eu.kanade.tachiyomi.animesource.model.TimeStamp
 import eu.kanade.tachiyomi.ui.player.controls.components.IndexedSegment
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_chapter_type_ending
+import tachiyomi.i18n.aniyomi.player_chapter_type_mixedop
+import tachiyomi.i18n.aniyomi.player_chapter_type_opening
+import tachiyomi.i18n.aniyomi.player_chapter_type_recap
 import kotlin.math.abs
 
 class ChapterUtils {

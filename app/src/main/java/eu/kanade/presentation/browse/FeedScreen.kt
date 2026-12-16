@@ -45,6 +45,16 @@ import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.tachiyomi.ui.browse.feed.FeedViewModel
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_retry
+import tachiyomi.i18n.action_see_more
+import tachiyomi.i18n.feed_configure
+import tachiyomi.i18n.feed_customize_hint
+import tachiyomi.i18n.feed_empty
+import tachiyomi.i18n.feed_entries
+import tachiyomi.i18n.feed_failed_sources
+import tachiyomi.i18n.feed_load_more
+import tachiyomi.i18n.feed_use_sources
+import tachiyomi.i18n.in_library
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource

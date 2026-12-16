@@ -35,6 +35,9 @@ import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.ui.history.HistoryTab
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.label_recent_manga
+import tachiyomi.i18n.label_recent_updates
+import tachiyomi.i18n.label_recents
 import tachiyomi.presentation.core.i18n.stringResource
 
 /**

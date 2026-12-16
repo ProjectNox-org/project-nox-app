@@ -73,6 +73,10 @@ import tachiyomi.domain.episode.model.Episode
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.download_queue_size_warning
+import tachiyomi.i18n.aniyomi.video_list_empty_error
+import tachiyomi.i18n.app_name
+import tachiyomi.i18n.download_insufficient_space
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy

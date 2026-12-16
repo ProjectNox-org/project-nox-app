@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import mihon.domain.extension.model.RepoFilterOption
 import mihon.domain.extension.model.shortenRepoLabel
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.ext_group_by_repo
+import tachiyomi.i18n.at.ext_repo_all
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

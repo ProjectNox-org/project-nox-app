@@ -14,6 +14,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.all
+import tachiyomi.i18n.browse_media_anime
+import tachiyomi.i18n.browse_media_manga
+import tachiyomi.i18n.browse_media_novel
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

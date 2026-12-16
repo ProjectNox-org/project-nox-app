@@ -43,7 +43,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.groq_models_badge_free
+import tachiyomi.i18n.at.groq_models_badge_recommended
+import tachiyomi.i18n.at.groq_models_refresh
+import tachiyomi.i18n.at.groq_models_retry
+import tachiyomi.i18n.at.groq_models_search
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState

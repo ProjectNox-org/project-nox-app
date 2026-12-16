@@ -36,6 +36,8 @@ import tachiyomi.domain.manga.repository.EntryMediaTypeRepository
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.merge.MergeGroupRepository
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.create_backup_file_error
+import tachiyomi.i18n.empty_backup_error
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File

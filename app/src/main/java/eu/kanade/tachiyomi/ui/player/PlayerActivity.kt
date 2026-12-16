@@ -118,6 +118,16 @@ import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.background_updated
+import tachiyomi.i18n.aniyomi.mpv_media_title
+import tachiyomi.i18n.aniyomi.no_hosters
+import tachiyomi.i18n.aniyomi.no_next_episode
+import tachiyomi.i18n.aniyomi.share_screenshot_info
+import tachiyomi.i18n.aniyomi.thumbnail_updated
+import tachiyomi.i18n.cover_updated
+import tachiyomi.i18n.notification_cover_update_failed
+import tachiyomi.i18n.notification_first_add_to_library
+import tachiyomi.i18n.picture_saved
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Calendar
@@ -1623,8 +1633,9 @@ class PlayerActivity : BaseActivity() {
 
     // AM (DISCORD) -->
     private fun updateDiscordRPC(exitingPlayer: Boolean) {
-        val manager = runCatching { Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>() }.getOrNull()
-            ?: return
+        val manager =
+            runCatching { Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>() }.getOrNull()
+                ?: return
         if (exitingPlayer) {
             manager.restoreLastNavigationPresence(isIncognito = viewModel.incognitoMode)
             return

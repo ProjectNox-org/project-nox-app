@@ -31,6 +31,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +50,10 @@ import eu.kanade.tachiyomi.data.telegram.drive.TelegramDriveFile
 import eu.kanade.tachiyomi.data.telegram.drive.TelegramDriveManager
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.pref_telegram_drive
+import tachiyomi.i18n.telegram_drive_empty
+import tachiyomi.i18n.telegram_drive_upload
 import tachiyomi.presentation.core.i18n.stringResource
-import androidx.compose.runtime.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 

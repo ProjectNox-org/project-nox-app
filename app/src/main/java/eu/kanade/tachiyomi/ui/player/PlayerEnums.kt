@@ -22,6 +22,34 @@ import eu.kanade.tachiyomi.ui.player.settings.DecoderPreferences
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_sheets_deband_cpu
+import tachiyomi.i18n.aniyomi.player_sheets_deband_gpu
+import tachiyomi.i18n.aniyomi.player_sheets_deband_grain
+import tachiyomi.i18n.aniyomi.player_sheets_deband_iterations
+import tachiyomi.i18n.aniyomi.player_sheets_deband_none
+import tachiyomi.i18n.aniyomi.player_sheets_deband_range
+import tachiyomi.i18n.aniyomi.player_sheets_deband_threshold
+import tachiyomi.i18n.aniyomi.player_sheets_filters_Saturation
+import tachiyomi.i18n.aniyomi.player_sheets_filters_brightness
+import tachiyomi.i18n.aniyomi.player_sheets_filters_contrast
+import tachiyomi.i18n.aniyomi.player_sheets_filters_gamma
+import tachiyomi.i18n.aniyomi.player_sheets_filters_hue
+import tachiyomi.i18n.aniyomi.rotation_reverse_landscape
+import tachiyomi.i18n.aniyomi.rotation_sensor_landscape
+import tachiyomi.i18n.aniyomi.rotation_sensor_portrait
+import tachiyomi.i18n.aniyomi.rotation_video
+import tachiyomi.i18n.aniyomi.single_action_custom
+import tachiyomi.i18n.aniyomi.single_action_none
+import tachiyomi.i18n.aniyomi.single_action_playpause
+import tachiyomi.i18n.aniyomi.single_action_seek
+import tachiyomi.i18n.aniyomi.single_action_switch
+import tachiyomi.i18n.aniyomi.video_crop_screen
+import tachiyomi.i18n.aniyomi.video_fit_screen
+import tachiyomi.i18n.aniyomi.video_stretch_screen
+import tachiyomi.i18n.rotation_free
+import tachiyomi.i18n.rotation_landscape
+import tachiyomi.i18n.rotation_portrait
+import tachiyomi.i18n.rotation_reverse_portrait
 
 /**
  * Results of the set as cover feature.

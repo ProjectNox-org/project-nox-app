@@ -31,10 +31,28 @@ import eu.kanade.tachiyomi.data.telegram.TelegramUploadNamingMode
 import kotlinx.collections.immutable.persistentMapOf
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.pref_enable_telegram_cloud
+import tachiyomi.i18n.pref_enable_telegram_cloud_summary
+import tachiyomi.i18n.pref_telegram_auto_sync_local_source
+import tachiyomi.i18n.pref_telegram_auto_sync_local_source_summary
+import tachiyomi.i18n.pref_telegram_bot_token
+import tachiyomi.i18n.pref_telegram_bot_token_summary
+import tachiyomi.i18n.pref_telegram_chat_id
+import tachiyomi.i18n.pref_telegram_chat_id_summary
+import tachiyomi.i18n.pref_telegram_cloud
+import tachiyomi.i18n.pref_telegram_cloud_manager
+import tachiyomi.i18n.pref_telegram_delete_local
+import tachiyomi.i18n.pref_telegram_drive
+import tachiyomi.i18n.pref_telegram_drive_summary
+import tachiyomi.i18n.pref_telegram_restore_to_local_source
+import tachiyomi.i18n.pref_telegram_restore_to_local_source_summary
+import tachiyomi.i18n.tg_cloud_delete_local_safe_summary
+import tachiyomi.i18n.tg_cloud_wizard_title
+import tachiyomi.i18n.tg_view_tutorial
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 
 object SettingsTelegramCloudScreen : SearchableSettings {
 
@@ -106,7 +124,8 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                 preference = preferences.cloudUploadNamingMode,
                 title = "Nomenclatura dos arquivos enviados",
                 entries = persistentMapOf(
-                    TelegramUploadNamingMode.PRESERVE_ORIGINAL.name to "Preservar nome original limpo (sem prefixos técnicos)",
+                    TelegramUploadNamingMode.PRESERVE_ORIGINAL.name to
+                        "Preservar nome original limpo (sem prefixos técnicos)",
                     TelegramUploadNamingMode.AUTO_ORGANIZED.name to "Organizado automático ({obra} - {capítulo}.{ext})",
                     TelegramUploadNamingMode.CUSTOM_TEMPLATE.name to "Modelo personalizado",
                 ),

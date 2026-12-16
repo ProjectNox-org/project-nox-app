@@ -40,6 +40,11 @@ import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.ui.history.HistoryViewModel
 import eu.kanade.tachiyomi.util.lang.toLocalDate
+import tachiyomi.i18n.pref_clear_history
+import tachiyomi.i18n.no_results_found
+import tachiyomi.i18n.label_more
+import tachiyomi.i18n.information_no_recent_manga
+import tachiyomi.i18n.history
 import kotlinx.datetime.LocalDate
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.source.service.SourceManager
