@@ -136,8 +136,7 @@ Utilize o canal adequado ao tipo de solicitação:
 - **Problemas no aplicativo (crashes, leitor, player, interface, tradução):** abra um relato usando o formulário oficial em [**Reportar bug (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml).
 - **Sugestões de recursos no aplicativo:** envie em [**Sugerir melhoria (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml).
 - **Falhas de segurança:** envie de forma privada pelos [**Avisos de Segurança do repositório**](https://github.com/ProjectNox-org/project-nox-app/security/advisories/new).
-- **Pedidos de novas extensões ou sites que pararam de funcionar:** não são problemas do aplicativo — utilize a central [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests) e acompanhe pelo [**Project Nox Tracker**](https://projectnox-org.github.io/project-nox-tracker/).
-- **Portal oficial da organização:** [**projectnox-org.github.io**](https://projectnox-org.github.io/).
+- **Pedidos de novas extensões ou sites que pararam de funcionar:** não são problemas do aplicativo — utilize a central [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests).
 
 ### Informações técnicas
 
@@ -314,8 +313,7 @@ Use the appropriate channel depending on your request:
 - **App bugs (crashes, reader, player, UI, translation):** open an issue using [**Report a bug (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml).
 - **App feature suggestions:** submit via [**Suggest an improvement (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml).
 - **Security vulnerabilities:** report privately through [**Repository Security Advisories**](https://github.com/ProjectNox-org/project-nox-app/security/advisories/new).
-- **Extension requests or broken websites:** these belong outside the main app repo — use [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests) and track progress on the [**Project Nox Tracker**](https://projectnox-org.github.io/project-nox-tracker/).
-- **Official portal:** [**projectnox-org.github.io**](https://projectnox-org.github.io/).
+- **Extension requests or broken websites:** these belong outside the main app repo — use [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests).
 
 ### Technical details
 
