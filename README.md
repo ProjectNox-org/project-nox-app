@@ -19,14 +19,6 @@
   <a href="https://github.com/ProjectNox-org/project-nox-app/releases">Baixar no GitHub / Releases</a>
 </p>
 
-<p align="center">
-  <a href="https://livepix.gg/projectnox" target="_blank" rel="noopener noreferrer">
-    <img src="https://img.shields.io/badge/%E2%99%A1%20Apoiar%20o%20Project%20Nox-6D28D9?style=for-the-badge" alt="♡ Apoiar o Project Nox">
-  </a>
-  <br>
-  <sub>O Project Nox é mantido com o apoio da comunidade. Sua contribuição ajuda a custear nossa infraestrutura, apoiar a equipe e os colaboradores, e manter todo o ecossistema ativo, gratuito e sem anúncios.</sub>
-</p>
-
 ---
 
 ## 🇧🇷 Português (Brasil)
@@ -96,7 +88,7 @@ O aplicativo é desenvolvido como fork do [**Yomotsu**](https://github.com/kirit
 - **Planos de fundo personalizados:** fundos cósmicos e shaders animados, ilustrações estáticas e importação de imagens próprias em **PNG** e **GIF**.
 - **Organização da biblioteca:** modos de grade (incluindo grade densa), lista única opcional, categorias por mídia, tags/badges configuráveis e agrupamento dinâmico.
 
-#### Discord Rich Presence
+#### Rich Presence
 
 - Exibição de atividade de leitura, reprodução e navegação para mangás, animes (com pausa do cronômetro quando o player é pausado), novels e telas do aplicativo.
 - Controles granulares de privacidade para ocultar obras +18 (NSFW), respeitar o Modo Incógnito e controlar exibição de título, progresso e capas com enquadramento 1:1.
@@ -273,7 +265,7 @@ The app is built as a fork of [**Yomotsu**](https://github.com/kiritsuguxs/yomot
 - **Custom backgrounds:** animated cosmic/shader backgrounds, static artwork, and custom user-selected **PNG** and **GIF** backgrounds.
 - **Library organization:** flexible grid modes (including dense grid), optional single-list view, per-media categories, configurable badges, and dynamic grouping.
 
-#### Discord Rich Presence
+#### Rich Presence
 
 - Displays reading, playback, and navigation activity for manga, anime (freezing elapsed time when paused), novels, and app navigation screens.
 - Granular privacy controls to suppress +18 (NSFW) works, respect Incognito mode, and toggle title, progress, and 1:1 framed covers.
