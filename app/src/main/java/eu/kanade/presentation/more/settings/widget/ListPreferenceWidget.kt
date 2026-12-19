@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
+import tachiyomi.presentation.core.components.noxRadioButtonColors
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
@@ -100,6 +101,7 @@ private fun DialogRow(
         RadioButton(
             selected = isSelected,
             onClick = null,
+            colors = noxRadioButtonColors(),
         )
         Text(
             text = label,

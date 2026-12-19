@@ -33,7 +33,7 @@ class WebtoonConfig(
     private fun scheduleSidePaddingChange() {
         sidePaddingDebounceJob?.cancel()
         sidePaddingDebounceJob = configScope.launch {
-            delay(80L)
+            delay(100L)
             sidePaddingChangedListener?.invoke()
         }
     }
@@ -41,7 +41,7 @@ class WebtoonConfig(
     private fun scheduleImagePropertyChange() {
         imagePropertyDebounceJob?.cancel()
         imagePropertyDebounceJob = configScope.launch {
-            delay(80L)
+            delay(100L)
             imagePropertyChangedListener?.invoke()
         }
     }

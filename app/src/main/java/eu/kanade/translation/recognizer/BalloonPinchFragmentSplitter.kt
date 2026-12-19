@@ -29,7 +29,7 @@ internal object BalloonPinchFragmentSplitter {
         val scaleY = bitmap.height / pageHeight.toFloat()
         val out = ArrayList<OcrTextBlock>(blocks.size + 4)
         for (block in blocks) {
-            if (block.dbnetCleanupMask != null || block.fragments.size < 2) {
+            if (block.fragments.size < 2) {
                 out += block
             } else {
                 val sorted = block.fragments
@@ -95,6 +95,7 @@ internal object BalloonPinchFragmentSplitter {
             val gapY = lTop - uBottom
             val centerShift = abs(uCenterX - lCenterX)
             val minW = min(uWidth, lWidth)
+            val symH = maxOf(upper.last().symbolHeight, lower.first().symbolHeight, 12f)
             val bgColor = sampleInteriorBg(bitmap, uLeft, uTop, uRight, uBottom, scaleX, scaleY)
                 ?: sampleInteriorBg(bitmap, lLeft, lTop, lRight, lBottom, scaleX, scaleY)
 
@@ -126,12 +127,17 @@ internal object BalloonPinchFragmentSplitter {
             // Scan rows between uBottom and lTop on the actual bitmap for dark barriers or interior pinch waists.
             val yStart = (uBottom * scaleY).roundToInt().coerceIn(0, bh - 1)
             val yEnd = (lTop * scaleY).roundToInt().coerceIn(yStart, bh - 1)
-            val unionBx0 = ((min(uLeft, lLeft) - 20f) * scaleX).roundToInt().coerceIn(0, bw - 1)
-            val unionBx1 = ((max(uRight, lRight) + 20f) * scaleX).roundToInt().coerceIn(unionBx0, bw - 1)
+            val unionBx0 = ((min(uLeft, lLeft) - 60f) * scaleX).roundToInt().coerceIn(0, bw - 1)
+            val unionBx1 = ((max(uRight, lRight) + 60f) * scaleX).roundToInt().coerceIn(unionBx0, bw - 1)
             val overlapBx0 = (max(uLeft, lLeft) * scaleX).roundToInt().coerceIn(0, bw - 1)
             val overlapBx1 = (min(uRight, lRight) * scaleX).roundToInt().coerceIn(0, bw - 1)
 
-            // Criterion (c): dark outline divider spanning >= 35% of the horizontal overlap
+            // Criterion (c): dark outline divider spanning >= 35% of the horizontal overlap, or >= 2 curved intrusion rows
+            // between staggered white/dark connected lobes after a completed sentence.
+            val lastClosedSentence = upper.last().text.trimEnd()
+                .dropLastWhile { it in "\"'”’)]}" }
+                .lastOrNull()?.let { it in charArrayOf('.', '!', '?', '…') } == true
+            var intruderRows = 0
             if (overlapBx1 > overlapBx0 + 4) {
                 val bgLuma = luma(bgColor)
                 val overlapW = (overlapBx1 - overlapBx0 + 1).toFloat()
@@ -139,30 +145,46 @@ internal object BalloonPinchFragmentSplitter {
                     var barrierPx = 0
                     for (bx in overlapBx0..overlapBx1) {
                         val px = bitmap.getPixel(bx, by)
-                        if (abs(luma(px) - bgLuma) >= 65 && colorDistSq(px, bgColor) > 4200) {
+                        if (abs(luma(px) - bgLuma) >= 55 && colorDistSq(px, bgColor) > 3200) {
                             barrierPx++
                         }
                     }
                     if (barrierPx / overlapW >= 0.35f) {
                         return k
                     }
+                    if (barrierPx >= max(6, (overlapW * 0.08f).roundToInt())) {
+                        intruderRows++
+                    }
                 }
             }
 
-            // Criterion (b): balloon-interior row pinch waist < 72% of smaller lobe width
+            // Criterion (d): separated stacked/staggered white-gutter speech chambers after sentence end
+            if (gapY >= symH * 2.1f && lastClosedSentence &&
+                (gapY >= symH * 3.0f || centerShift > minW * 0.14f || intruderRows >= 2)
+            ) {
+                return k
+            }
+
+            // Criterion (b): balloon-interior row pinch waist < 78% of smaller lobe width
+            // Require a meaningful vertical gap (or horizontal lobe shift) so tight same-paragraph
+            // lines never split mid-sentence due to 1-2px row-span jitter.
+            if (gapY < symH * 0.65f && centerShift <= minW * 0.25f) continue
             val uMidY = (((uTop + uBottom) * 0.5f) * scaleY).roundToInt().coerceIn(0, bh - 1)
             val lMidY = (((lTop + lBottom) * 0.5f) * scaleY).roundToInt().coerceIn(0, bh - 1)
             val uSpan = measureInteriorSpanAtRow(bitmap, uMidY, (uLeft * scaleX).roundToInt().coerceIn(0, bw - 1), (uRight * scaleX).roundToInt().coerceIn(0, bw - 1), unionBx0, unionBx1, bgColor)
             val lSpan = measureInteriorSpanAtRow(bitmap, lMidY, (lLeft * scaleX).roundToInt().coerceIn(0, bw - 1), (lRight * scaleX).roundToInt().coerceIn(0, bw - 1), unionBx0, unionBx1, bgColor)
             val minLobeSpan = min(uSpan, lSpan)
             if (minLobeSpan >= 24) {
-                val midX = (((uCenterX + lCenterX) * 0.5f) * scaleX).roundToInt().coerceIn(unionBx0, unionBx1)
+                val ySpan = (yEnd - yStart).coerceAtLeast(1).toFloat()
                 var minPinchSpan = Int.MAX_VALUE
                 for (by in yStart..yEnd) {
+                    val t = (by - yStart) / ySpan
+                    val interpCx = uCenterX + (lCenterX - uCenterX) * t
+                    val midX = (interpCx * scaleX).roundToInt().coerceIn(unionBx0, unionBx1)
                     val rowSpan = measureInteriorSpanAtRow(bitmap, by, midX - 8, midX + 8, unionBx0, unionBx1, bgColor)
                     if (rowSpan < minPinchSpan) minPinchSpan = rowSpan
                 }
-                if (minPinchSpan < minLobeSpan * 0.72f) {
+                if (minPinchSpan < minLobeSpan * 0.78f) {
                     return k
                 }
             }

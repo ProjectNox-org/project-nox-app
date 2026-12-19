@@ -86,6 +86,11 @@ internal object SeriesProperNounProtector {
     private val labelFieldNamePattern = Regex(
         """(?im)\b(?:NAME|HUNTER|PLAYER|ALIAS)\s*[:：]\s*([A-Za-z][A-Za-z-]{1,18}(?:\s+[A-Za-z][A-Za-z-]{2,18}){0,2})""",
     )
+    private val standaloneVocativeGivenNameRegex = Regex("""^\s*([A-Za-z]{3,12})\s*[!?.…]+\s*$""")
+    private val vocativeGivenNames = setOf(
+        "leo", "max", "ken", "jin", "kai", "rex", "ace", "eve", "ivy", "jay",
+        "roy", "ben", "bob", "tom", "sam", "dan", "tim", "aria", "celia",
+    )
     private val rpgRankPattern = Regex(
         """(?i)\b(EX|SSS|SS|[SABCDEF])\s*-\s*RANK\b""",
     )
@@ -269,6 +274,14 @@ internal object SeriesProperNounProtector {
                     continue
                 }
                 addProtectedMapping(rawTok, toDisplayName(rawTok))
+            }
+
+            val standaloneVocativeMatch = standaloneVocativeGivenNameRegex.matchEntire(clean)
+            if (standaloneVocativeMatch != null) {
+                val rawTok = standaloneVocativeMatch.groupValues[1]
+                if (rawTok.lowercase(Locale.ROOT) in vocativeGivenNames) {
+                    addProtectedMapping(rawTok, toDisplayName(rawTok), "vocative_given_name")
+                }
             }
 
             // Skip generic capitalized mid-sentence extraction in ALL-CAPS shouting blocks.

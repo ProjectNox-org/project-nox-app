@@ -183,11 +183,6 @@ object SettingsTelegramCloudScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.CustomPreference(
-                title = stringResource(MR.strings.tg_cloud_work_dests_title_plain),
-            ) {
-                TelegramWorkDestinationsCard(preferences = preferences)
-            },
-            Preference.PreferenceItem.CustomPreference(
                 title = stringResource(MR.strings.tg_cloud_advanced_settings),
             ) {
                 OutlinedButton(
@@ -218,6 +213,11 @@ object SettingsTelegramCloudScreen : SearchableSettings {
         if (!showAdvanced) return coreItems
 
         return coreItems + listOf(
+            Preference.PreferenceItem.CustomPreference(
+                title = stringResource(MR.strings.tg_cloud_work_dests_title_plain),
+            ) {
+                TelegramWorkDestinationsCard(preferences = preferences)
+            },
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.tg_cloud_advanced_settings),
                 preferenceItems = persistentListOf(

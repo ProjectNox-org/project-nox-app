@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,7 @@ fun ReaderBottomBar(
             Icon(
                 painter = painterResource(if (cropEnabled) R.drawable.ic_crop_24dp else R.drawable.ic_crop_off_24dp),
                 contentDescription = stringResource(MR.strings.pref_crop_borders),
+                tint = if (cropEnabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
             )
         }
 
@@ -70,6 +72,7 @@ fun ReaderBottomBar(
                             MR.strings.reader_auto_scroll_start
                         },
                     ),
+                    tint = if (autoScrollEnabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -78,6 +81,7 @@ fun ReaderBottomBar(
             Icon(
                 imageVector = Icons.Outlined.Settings,
                 contentDescription = stringResource(MR.strings.action_settings),
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }

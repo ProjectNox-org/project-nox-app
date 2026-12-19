@@ -106,7 +106,14 @@ data object LibraryTab : Tab {
 
         val uiPreferences = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
         val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
-        val selectedMedia by uiPreferences.lastUsedLibraryMedia.collectAsState()
+        val hideNovels by uiPreferences.hideNovels.collectAsState()
+        val rawSelectedMedia by uiPreferences.lastUsedLibraryMedia.collectAsState()
+        val selectedMedia = if (hideNovels && rawSelectedMedia == "Novel") "Manga" else rawSelectedMedia
+        LaunchedEffect(hideNovels, rawSelectedMedia) {
+            if (hideNovels && rawSelectedMedia == "Novel") {
+                uiPreferences.lastUsedLibraryMedia.set("Manga")
+            }
+        }
         val seriesMergingEnabled by libraryPreferences.seriesMergingEnabled.collectAsState()
 
         val viewModel = viewModel<LibraryViewModel>()

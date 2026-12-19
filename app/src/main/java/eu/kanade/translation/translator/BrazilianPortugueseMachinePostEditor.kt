@@ -18,6 +18,15 @@ internal fun postEditMachineTranslation(
     if (standaloneFemaleSourceRegex.matches(source)) {
         return preserveLeadingCase(edited.ifBlank { source }, "Feminino")
     }
+    standaloneVocativeNameRegex.matchEntire(source)?.let { m ->
+        val rawName = m.groupValues[1]
+        val punct = m.groupValues[2]
+        if (rawName.equals("LEO", ignoreCase = true) &&
+            edited.trim().matches(Regex("""(?iu)^le[ãa]o[!?.…]*$"""))
+        ) {
+            return preserveLeadingCase(rawName, "Leo") + punct
+        }
+    }
     if (injuryGradeSequenceSourceRegex.matches(source)) {
         val grades = injuryGradePairRegex.findAll(source).map { it.groupValues[1].uppercase() }.toList()
         if (grades.isNotEmpty()) {
@@ -71,6 +80,16 @@ internal fun postEditMachineTranslation(
     edited = Regex("""(\p{L})(["“])(?=\p{L})""").replace(edited, "$1 $2")
     edited = spacedPunctuationRegex.replace(edited, "$1")
     edited = multiSpaceRegex.replace(edited, " ").trim()
+    val srcTrim = source.trimEnd()
+    if (edited.isNotEmpty() && edited.last().isLetterOrDigit()) {
+        val trailingPunct = when {
+            srcTrim.endsWith("?!") || srcTrim.endsWith("!?") -> "?!"
+            srcTrim.endsWith("!") -> "!"
+            srcTrim.endsWith("?") -> "?"
+            else -> ""
+        }
+        if (trailingPunct.isNotEmpty()) edited += trailingPunct
+    }
     return edited
 }
 
@@ -147,6 +166,7 @@ private val ptEuVocabReplacements: List<Pair<Regex, (MatchResult) -> String>> = 
 
 private val standaloneMaleSourceRegex = Regex("""(?i)^\s*male\s*$""")
 private val standaloneFemaleSourceRegex = Regex("""(?i)^\s*female\s*$""")
+private val standaloneVocativeNameRegex = Regex("""(?i)^\s*(leo)\s*([!?.…]+)\s*$""")
 private val injuryGradePairRegex = Regex("""(?i)\binjury\s+(EX|SSS|SS|[SABCDEF])\b""")
 private val injuryGradeSequenceSourceRegex = Regex("""(?i)^\s*(?:injury\s+(?:EX|SSS|SS|[SABCDEF])\s*)+$""")
 private val standaloneISeeSourceRegex = Regex("""(?iu)^\s*(?:i\s+see|see\?*|なるほど)[.!…]*\s*$""")

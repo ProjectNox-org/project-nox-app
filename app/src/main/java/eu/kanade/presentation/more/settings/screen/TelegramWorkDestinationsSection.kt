@@ -37,6 +37,7 @@ import eu.kanade.tachiyomi.data.telegram.TelegramCloudDestination
 import eu.kanade.tachiyomi.data.telegram.TelegramWorkDestination
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.noxFilterChipColors
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 
@@ -198,6 +199,7 @@ internal fun TelegramWorkDestinationsCard(
                                         err = null
                                         topicField = t.topicId.toString()
                                     },
+                                    colors = noxFilterChipColors(),
                                     label = {
                                         Text(
                                             t.title.ifBlank { "#${t.topicId}" },

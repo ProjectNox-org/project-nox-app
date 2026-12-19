@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.components.noxSwitchColors
 
 @Composable
 fun SwitchPreference(
@@ -49,6 +50,7 @@ fun SwitchPreference(
         Switch(
             checked = value,
             onCheckedChange = null,
+            colors = noxSwitchColors(),
         )
     }
 }

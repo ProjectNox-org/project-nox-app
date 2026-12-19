@@ -92,7 +92,16 @@ class SpeechBubbleAnalyzer(
             balloonInstanceRegions.isNotEmpty() || balloonInstanceKeys.isNotEmpty()
         val resolvedFallbackLayout = if (detectedLayout == null && overlayColor != null) {
             val constrained = constrainToVisibleBoundary(fallbackLayout, block.sourceRegion(), overlayColor, originalSources)
-            if (constrained.width >= block.width * 0.85f && constrained.height >= block.height * 0.85f) {
+            val src = block.sourceRegion()
+            val maxShiftX = max(12f, block.width * 0.18f)
+            val maxShiftY = max(12f, block.height * 0.18f)
+            val centerShiftX = abs((constrained.x + constrained.width * 0.5f) - (src.x + src.width * 0.5f))
+            val centerShiftY = abs((constrained.y + constrained.height * 0.5f) - (src.y + src.height * 0.5f))
+            if (constrained.width >= block.width * 0.85f &&
+                constrained.height >= block.height * 0.85f &&
+                centerShiftX <= maxShiftX &&
+                centerShiftY <= maxShiftY
+            ) {
                 constrained
             } else {
                 fallbackLayout
@@ -1087,10 +1096,10 @@ class SpeechBubbleAnalyzer(
         val sourceLeft = toBitmapX(source.x); val sourceRight = toBitmapX(source.x + source.width); val sourceTop = toBitmapY(source.y); val sourceBottom = toBitmapY(source.y + source.height)
         val horizontalReach = maxOf(block.width * 1.6f, block.symWidth * 14f, pageWidth * 0.32f)
         val verticalReach = maxOf(block.height * 1.8f, block.symHeight * BALLOON_VERTICAL_REACH_IN_GLYPHS)
-        val left = scanAxis(sourceLeft - 1, toBitmapX(source.x - horizontalReach), -1, bitmap.width - 1) { verticalMatchRatio(it, sourceTop, sourceBottom, backgroundColor) }
-        val right = scanAxis(sourceRight + 1, toBitmapX(source.x + source.width + horizontalReach), 1, bitmap.width - 1) { verticalMatchRatio(it, sourceTop, sourceBottom, backgroundColor) }
-        val top = scanAxis(sourceTop - 1, toBitmapY(source.y - verticalReach), -1, bitmap.height - 1) { horizontalMatchRatio(it, sourceLeft, sourceRight, backgroundColor) }
-        val bottom = scanAxis(sourceBottom + 1, toBitmapY(source.y + source.height + verticalReach), 1, bitmap.height - 1) { horizontalMatchRatio(it, sourceLeft, sourceRight, backgroundColor) }
+        val left = scanAxisForBalloon(sourceLeft - 1, toBitmapX(source.x - horizontalReach), -1, bitmap.width - 1, backgroundColor) { verticalMatchRatio(it, sourceTop, sourceBottom, backgroundColor) }
+        val right = scanAxisForBalloon(sourceRight + 1, toBitmapX(source.x + source.width + horizontalReach), 1, bitmap.width - 1, backgroundColor) { verticalMatchRatio(it, sourceTop, sourceBottom, backgroundColor) }
+        val top = scanAxisForBalloon(sourceTop - 1, toBitmapY(source.y - verticalReach), -1, bitmap.height - 1, backgroundColor) { horizontalMatchRatio(it, sourceLeft, sourceRight, backgroundColor) }
+        val bottom = scanAxisForBalloon(sourceBottom + 1, toBitmapY(source.y + source.height + verticalReach), 1, bitmap.height - 1, backgroundColor) { horizontalMatchRatio(it, sourceLeft, sourceRight, backgroundColor) }
         if (listOf(left, right, top, bottom).count(ScanResult::foundBoundary) < MIN_REQUIRED_BOUNDARIES) return null
         val fallback = block.defaultLayoutRegion(pageWidth.toFloat(), pageHeight.toFloat())
         val fallbackLeft = toBitmapX(fallback.x); val fallbackRight = toBitmapX(fallback.x + fallback.width); val fallbackTop = toBitmapY(fallback.y); val fallbackBottom = toBitmapY(fallback.y + fallback.height)
@@ -1198,29 +1207,6 @@ class SpeechBubbleAnalyzer(
                 peerLeft <= ownRight && peerRight >= ownLeft && peerTop <= ownBottom && peerBottom >= ownTop
             }
             if (overlapsOwnText) return@mapNotNull null
-
-            // Never split adjacent single-column stacked paragraph lines of the same oval column into two bubbles,
-            // while STILL allowing multi-line / horizontally shifted figure-8 lobes (like p11) to reach pinch-chord analysis.
-            val symPx = (toBitmapY(block.symHeight) - toBitmapY(0f)).coerceAtLeast(10).toFloat()
-            val sameColumnStackedLine = sourceBounds.any { own ->
-                val ownL = own[0] - left
-                val ownT = own[1] - top
-                val ownR = own[2] - left
-                val ownB = own[3] - top
-                val ownW = (ownR - ownL).coerceAtLeast(1)
-                val ownH = (ownB - ownT).coerceAtLeast(1)
-                val peerW = (peerRight - peerLeft).coerceAtLeast(1)
-                val peerH = (peerBottom - peerTop).coerceAtLeast(1)
-                val hOverlap = (minOf(ownR, peerRight) - maxOf(ownL, peerLeft)).coerceAtLeast(0)
-                val vGap = maxOf(0, maxOf(ownT, peerTop) - minOf(ownB, peerBottom))
-                val centerShift = kotlin.math.abs(((ownL + ownR) * 0.5f) - ((peerLeft + peerRight) * 0.5f))
-                ownH <= symPx * 2.2f &&
-                    peerH <= symPx * 2.2f &&
-                    vGap <= symPx * 1.15f &&
-                    hOverlap >= minOf(ownW, peerW) * 0.60f &&
-                    centerShift <= minOf(ownW, peerW) * 0.22f
-            }
-            if (sameColumnStackedLine) return@mapNotNull null
 
             val centerX = (peerLeft + peerRight) * 0.5f
             val centerY = (peerTop + peerBottom) * 0.5f
@@ -1778,7 +1764,16 @@ class SpeechBubbleAnalyzer(
                             abs(rectCx - bodyCenterX) / width.coerceAtLeast(1) +
                                 abs(rectCy - bodyCenterY) / height.coerceAtLeast(1)
                             ).coerceIn(0f, 1f)
-                        area * (1f - 0.12f * distNorm)
+                        val rPageLeft = fromBitmapX(left + rectangleLeft)
+                        val rPageTop = fromBitmapY(top + rectangleTop)
+                        val rPageRight = rPageLeft + rectW / scaleX
+                        val rPageBot = rPageTop + rectH / scaleY
+                        val xCov = (minOf(rPageRight, source.x + source.width) - maxOf(rPageLeft, source.x)) /
+                            source.width.coerceAtLeast(1f)
+                        val yCov = (minOf(rPageBot, source.y + source.height) - maxOf(rPageTop, source.y)) /
+                            source.height.coerceAtLeast(1f)
+                        val srcCoverageBoost = if (xCov >= 0.75f && yCov >= 0.75f) 1.15f else 1f
+                        area * (1f - 0.26f * distNorm) * srcCoverageBoost
                     }
                     if (area > 0 && score > bestScore && containsRequiredSource) {
                         bestScore = score
@@ -1791,6 +1786,15 @@ class SpeechBubbleAnalyzer(
                 if (x < width) stack[size++] = x
             }
         }
+        if (!containSource && (best.width < source.width * 0.85f || best.height < source.height * 0.85f)) {
+            val cover = TranslationRegion(
+                minOf(best.x, source.x),
+                minOf(best.y, source.y),
+                maxOf(best.x + best.width, source.x + source.width) - minOf(best.x, source.x),
+                maxOf(best.y + best.height, source.y + source.height) - minOf(best.y, source.y),
+            )
+            return cover.clamped(pageWidth.toFloat(), pageHeight.toFloat())
+        }
         return best
     }
 
@@ -1798,6 +1802,26 @@ class SpeechBubbleAnalyzer(
         var coordinate = start.coerceIn(0, maximum); val safeLimit = limit.coerceIn(0, maximum); var lastMatch = coordinate; var consecutiveMisses = 0
         while (if (step < 0) coordinate >= safeLimit else coordinate <= safeLimit) {
             if (matchRatio(coordinate) >= MIN_BACKGROUND_RATIO) { lastMatch = coordinate; consecutiveMisses = 0 } else if (++consecutiveMisses >= REQUIRED_BOUNDARY_LINES) return ScanResult(lastMatch, true)
+            coordinate += step
+        }
+        return ScanResult(lastMatch, false)
+    }
+    private fun scanAxisForBalloon(start: Int, limit: Int, step: Int, maximum: Int, backgroundColor: Int, matchRatio: (Int) -> Float): ScanResult {
+        val isNearWhite = luminance(backgroundColor) >= 235
+        if (!isNearWhite) return scanAxis(start, limit, step, maximum, matchRatio)
+        var coordinate = start.coerceIn(0, maximum)
+        val safeLimit = limit.coerceIn(0, maximum)
+        var lastMatch = coordinate
+        var consecutiveMisses = 0
+        while (if (step < 0) coordinate >= safeLimit else coordinate <= safeLimit) {
+            val ratio = matchRatio(coordinate)
+            if (ratio >= MIN_BACKGROUND_RATIO) {
+                lastMatch = coordinate
+                consecutiveMisses = 0
+            } else {
+                val threshold = if (ratio <= 0.42f) 1 else REQUIRED_BOUNDARY_LINES
+                if (++consecutiveMisses >= threshold) return ScanResult(lastMatch, true)
+            }
             coordinate += step
         }
         return ScanResult(lastMatch, false)
@@ -1900,6 +1924,9 @@ class SpeechBubbleAnalyzer(
             "twang", "wham", "whirr", "whoosh", "zap", "zip", "zoom",
         )
 
+        private val EXPRESSIVE_DIALOGUE_EXCLAMATION_REGEX =
+            Regex("""(?i)^(?:wo+w+|whoa+|no+|ye+s+|wa+i+t+|sto+p+|he+y+|o+h+|a+h+|u+g+h+)$""")
+
         fun isTrueLexicalSfx(rawText: String): Boolean {
             val trimmed = rawText.trim()
             if (trimmed.isEmpty()) return false
@@ -1907,6 +1934,9 @@ class SpeechBubbleAnalyzer(
             val words = trimmed.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
             if (words.isEmpty() || words.size > 2) return false
             if (KANA_OR_HANGUL_SFX_REGEX.matches(trimmed)) return true
+            if (words.size == 1 && trimmed.contains('!') && EXPRESSIVE_DIALOGUE_EXCLAMATION_REGEX.matches(words[0])) {
+                return false
+            }
             if (words.size == 1 && PURE_REPEATED_SFX_REGEX.matches(words[0])) return true
             return words.all { it in EXPLICIT_LATIN_SFX }
         }

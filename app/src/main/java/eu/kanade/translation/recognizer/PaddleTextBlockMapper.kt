@@ -13,7 +13,12 @@ object PaddleTextBlockMapper {
         sourceLanguage: TextRecognizerLanguage? = null,
     ): OcrTextBlock? {
         val rawNormalized = text.trim()
-        val normalizedText = normalizeLatinLookalikes(rawNormalized, sourceLanguage)
+        val latinNormalized = normalizeLatinLookalikes(rawNormalized, sourceLanguage)
+        val normalizedText = if (sourceLanguage == TextRecognizerLanguage.ENGLISH) {
+            MlKitOcrEngine.normalizeRecognizedEnglishText(latinNormalized)
+        } else {
+            latinNormalized
+        }
         if (normalizedText.isEmpty() || points.size < REQUIRED_POINT_COUNT) return null
         if (!confidence.isFinite() || confidence < MIN_CONFIDENCE) return null
         if (isRepetitiveHallucination(normalizedText)) return null

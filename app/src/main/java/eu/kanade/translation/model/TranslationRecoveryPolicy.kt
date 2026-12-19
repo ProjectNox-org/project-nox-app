@@ -6,7 +6,7 @@ import kotlin.math.abs
 internal object TranslationRecoveryPolicy {
 
     private val watermarkRegex = Regex(
-        pattern = """(?i)\b(rtmth|scanlations?|martialscans|redicestudio|(?:realm|flame|asura|void|reaper|luminous|leviatans?|reset|drake|immortal|colored)\s*[-_]?\s*(?:scans?|manga)|discord(?:\.gg)?/[a-z0-9_]+|www\.\S+\.(?:com|net|org|io|me|gg)|https?://\S+)\b""",
+        pattern = """(?i)\b(rtmth|nexcomic|scanlations?|martialscans|redicestudio|(?:realm|flame|asura|void|reaper|luminous|leviatans?|reset|drake|immortal|colored)\s*[-_]?\s*(?:scans?|manga)|discord(?:\.gg)?/[a-z0-9_]+|www\.\S+\.(?:com|net|org|io|me|gg)|https?://\S+)\b""",
     )
 
     private val roleTagCreditRegex = Regex(
@@ -61,6 +61,14 @@ internal object TranslationRecoveryPolicy {
         "quality checker",
         "quality control",
         "verificador de qualidade",
+        "read this chapter at",
+        "for faster updates",
+        "read on ",
+        "support & join",
+        "support& join",
+        "cleaner/redrawer",
+        "please support the mangaka",
+        "d&c webtoon",
     )
 
     fun isWatermarkOrCredit(text: String): Boolean {

@@ -29,13 +29,17 @@
 -keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_text_bundled_common.** { *; }
 
-# From extensions-lib
--keep,allowoptimization class eu.kanade.tachiyomi.network.interceptor.RateLimitInterceptorKt { public protected *; }
--keep,allowoptimization class eu.kanade.tachiyomi.network.interceptor.SpecificHostRateLimitInterceptorKt { public protected *; }
--keep,allowoptimization class eu.kanade.tachiyomi.network.NetworkHelper { public protected *; }
--keep,allowoptimization class eu.kanade.tachiyomi.network.OkHttpExtensionsKt { public protected *; }
--keep,allowoptimization class eu.kanade.tachiyomi.network.RequestsKt { public protected *; }
--keep,allowoptimization class eu.kanade.tachiyomi.AppInfo { public protected *; }
+# From extensions-lib (sem allowoptimization: R8 full mode pode remover getters como HttpException.getCode()I)
+-keep class eu.kanade.tachiyomi.network.interceptor.RateLimitInterceptorKt { public protected *; }
+-keep class eu.kanade.tachiyomi.network.interceptor.SpecificHostRateLimitInterceptorKt { public protected *; }
+-keep class eu.kanade.tachiyomi.network.NetworkHelper { public protected *; }
+-keep class eu.kanade.tachiyomi.network.OkHttpExtensionsKt { public protected *; }
+-keep class eu.kanade.tachiyomi.network.RequestsKt { public protected *; }
+-keep class eu.kanade.tachiyomi.network.HttpException { *; }
+-keep class eu.kanade.tachiyomi.network.ProgressListener { *; }
+-keep class eu.kanade.tachiyomi.network.JavaScriptEngine { *; }
+-keep class eu.kanade.tachiyomi.network.AndroidCookieJar { *; }
+-keep class eu.kanade.tachiyomi.AppInfo { public protected *; }
 -keep class eu.kanade.tachiyomi.animesource.** { *; }
 -keep interface eu.kanade.tachiyomi.animesource.** { *; }
 -keep class * implements eu.kanade.tachiyomi.animesource.AnimeSource { *; }

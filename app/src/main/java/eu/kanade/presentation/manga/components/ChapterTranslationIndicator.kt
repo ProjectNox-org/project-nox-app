@@ -49,6 +49,8 @@ enum class ChapterTranslationAction {
     START,
     RESUME,
     CANCEL,
+    EXPORT_CBZ,
+    SHARE_CBZ,
     DELETE,
 }
 
@@ -272,9 +274,23 @@ private fun TranslatedIndicator(
             imageVector = Icons.Outlined.Translate,
             contentDescription = null,
             modifier = Modifier.size(IndicatorSize),
-            tint = MaterialTheme.colorScheme.primary,
+            tint = MaterialTheme.colorScheme.tertiary,
         )
         DropdownMenu(expanded = isMenuExpanded, onDismissRequest = { isMenuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text(text = stringResource(MR.strings.action_export_translated_cbz)) },
+                onClick = {
+                    onClick(ChapterTranslationAction.EXPORT_CBZ)
+                    isMenuExpanded = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(MR.strings.action_share_translated_cbz)) },
+                onClick = {
+                    onClick(ChapterTranslationAction.SHARE_CBZ)
+                    isMenuExpanded = false
+                },
+            )
             DropdownMenuItem(
                 text = { Text(text = stringResource(MR.strings.action_delete)) },
                 onClick = {

@@ -478,13 +478,32 @@ object BalloonTextShaper {
                         line == k &&
                         k >= 2 &&
                         n > k &&
-                        ((endIdx - startIdx == 1 && words[startIdx].length <= 4) || fillRatio < 0.30f)
+                        ((endIdx - startIdx == 1 && (words[startIdx].length <= 4 || words[startIdx].lowercase() in SHORT_ORPHAN_CLITICS)) || fillRatio < 0.30f)
                     ) {
-                        0.45f
+                        if (endIdx - startIdx == 1 && words[startIdx].lowercase() in SHORT_ORPHAN_CLITICS) 0.72f else 0.45f
                     } else {
                         0f
                     }
-                    val cost = prevCost + (slack * slack) + (0.18f * fillDiff * fillDiff) + orphanPenalty
+                    val trailingConnectorPenalty = if (
+                        line < k &&
+                        endIdx - startIdx >= 2 &&
+                        words[endIdx - 1].uppercase() in TRAILING_CONNECTORS
+                    ) {
+                        0.28f
+                    } else {
+                        0f
+                    }
+                    val loneCliticPrepositionPenalty = if (
+                        line in 2 until k &&
+                        endIdx - startIdx == 1 &&
+                        words[startIdx].lowercase() in SHORT_ORPHAN_CLITICS
+                    ) {
+                        0.55f
+                    } else {
+                        0f
+                    }
+                    val cost = prevCost + (slack * slack) + (0.35f * fillDiff * fillDiff) +
+                        orphanPenalty + trailingConnectorPenalty + loneCliticPrepositionPenalty
                     if (cost < dp[line][endIdx]) {
                         dp[line][endIdx] = cost
                         prev[line][endIdx] = startIdx
@@ -613,4 +632,12 @@ object BalloonTextShaper {
         }
         return rawTokens
     }
+
+    private val SHORT_ORPHAN_CLITICS = setOf(
+        "de", "da", "do", "em", "se", "para", "por", "com", "que", "e", "o", "a", "um", "uma",
+    )
+
+    private val TRAILING_CONNECTORS = setOf(
+        "A", "O", "E", "À", "OS", "AS", "UM", "DE", "DO", "DA", "EM", "NO", "NA", "QUE", "POR", "COM", "SE", "ME", "TE", "LHE",
+    )
 }

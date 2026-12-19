@@ -10,6 +10,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +38,7 @@ import java.net.URI
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 enum class TelegramOrganizeMode {
@@ -378,6 +382,7 @@ class TelegramExtensionManager(
     private val fileIdToDocKey = ConcurrentHashMap<Int, String>()
     private val downloadSpeedSamples = ConcurrentHashMap<String, Pair<Long, Long>>() // docKey -> (timestampMs, downloadedBytes)
     private val activeDownloadLocks = ConcurrentHashMap<String, Mutex>()
+    private val lastTopicSyncAt = ConcurrentHashMap<String, Long>()
     private val authResetMutex = Mutex()
     @Volatile
     private var lastSubmittedPhoneMasked: String = ""
@@ -879,7 +884,7 @@ class TelegramExtensionManager(
 
         val recommendedScope = when {
             res.isForum && topicId != null -> TelegramImportScope.SINGLE_TOPIC
-            res.isForum && topics.isNotEmpty() -> TelegramImportScope.SELECTED_TOPICS
+            res.isForum -> TelegramImportScope.FULL_GROUP_TOPICS
             res.chatKind == TelegramChatKind.CHANNEL -> TelegramImportScope.MULTI_WORK_AUTO
             else -> TelegramImportScope.MULTI_WORK_AUTO
         }
@@ -1160,7 +1165,7 @@ class TelegramExtensionManager(
                 },
                 organizeMode = defaultOrganizeMode().name,
                 importScope = if (accountChat.isForum) {
-                    TelegramImportScope.SELECTED_TOPICS.name
+                    TelegramImportScope.FULL_GROUP_TOPICS.name
                 } else {
                     TelegramImportScope.MULTI_WORK_AUTO.name
                 },
@@ -1328,8 +1333,49 @@ class TelegramExtensionManager(
                 val topicTitleMap = discoveredTopics.associate { it.forumTopicId to it.title }
                 val existingByMsgId = current.docs.associateBy { it.messageId }
 
-                val topicMetadataMap = mutableMapOf<Int, ExtractedTopicMetadata>()
-                val topicCoverPaths = mutableMapOf<Int, String>()
+                val resolvedTitle = when {
+                    effectiveScope == TelegramImportScope.SINGLE_TOPIC && resolvedTopicId != null ->
+                        topicTitleMap[resolvedTopicId]?.takeIf { it.isNotBlank() }
+                            ?: current.targetTopicTitle.takeIf { it.isNotBlank() }
+                            ?: resolution.chatTitle
+                    else -> resolution.chatTitle
+                        .takeIf { it.isNotBlank() && it.toLongOrNull() == null }
+                        ?: current.title
+                }
+
+                // Phase 1 (< 2s): publish all discovered work topics to catalog immediately before per-topic hydration.
+                val phase1Channel = current.copy(
+                    chatId = resolution.chatId,
+                    title = resolvedTitle,
+                    chatKind = resolution.chatKind.name,
+                    isForum = resolution.isForum,
+                    importScope = effectiveScope.name,
+                    targetTopicId = resolvedTopicId,
+                    targetTopicTitle = resolvedTopicId?.let { topicTitleMap[it] }.orEmpty().ifBlank { current.targetTopicTitle },
+                    selectedTopicIds = if (effectiveScope == TelegramImportScope.SINGLE_TOPIC && resolvedTopicId != null) {
+                        listOf(resolvedTopicId)
+                    } else {
+                        current.selectedTopicIds
+                    },
+                    discoveredTopics = discoveredTopics,
+                    status = "READY",
+                    errorDetail = "",
+                    lastSyncAt = System.currentTimeMillis(),
+                )
+                if (resolution.isForum && discoveredTopics.isNotEmpty()) {
+                    updateChannelAndReconcile(
+                        updated = phase1Channel,
+                        linkResolveMs = tResolveMs,
+                        topicFetchMs = tTopicMs,
+                        indexStartMs = System.currentTimeMillis(),
+                    )
+                }
+
+                val topicMetadataMap = ConcurrentHashMap<Int, ExtractedTopicMetadata>()
+                val topicCoverPaths = ConcurrentHashMap<Int, String>()
+                val existingCoverByTopic = _works.value
+                    .filter { it.channelId == current.id && it.topicId != null && it.customCoverPath.isNotBlank() }
+                    .associate { it.topicId!! to it.customCoverPath }
                 val fetchedDocs = mutableListOf<TelegramChannelDoc>()
 
                 if (resolution.isForum && effectiveScope in setOf(
@@ -1347,39 +1393,133 @@ class TelegramExtensionManager(
                         else -> emptyList()
                     }
 
-                    targetTopics.forEachIndexed { idx, topicId ->
-                        val topicName = topicTitleMap[topicId]
-                            ?: current.targetTopicTitle.takeIf { topicId == resolvedTopicId }
-                            ?: (sendTdObject(TdApi.GetForumTopic(resolution.chatId, topicId)) as? TdApi.ForumTopic)?.info?.name.orEmpty()
+                    if (targetTopics.size > 3) {
+                        // Phase 2 (Forum groups): menu cover backfill + bounded parallel (6) opening-post hydration.
+                        val menuTopics = discoveredTopics.filter { it.isMenuOrAdmin && !it.isGeneral }
+                        val menuCoverMap = if (menuTopics.isNotEmpty()) {
+                            fetchMenuTopicCoverMap(resolution.chatId, menuTopics.map { it.forumTopicId })
+                        } else {
+                            emptyMap()
+                        }
+                        val hydrateLimiter = Semaphore(6)
+                        val processedCounter = AtomicInteger(0)
+                        val flushMutex = Mutex()
+                        val docsLock = Mutex()
+                        val totalCount = targetTopics.size
 
-                        _syncProgress.value = TelegramSyncProgress(
-                            channelId = current.id,
-                            channelTitle = current.title,
-                            stageLabel = topicName.ifBlank { "Tópico #$topicId" },
-                            processedTopics = idx + 1,
-                            totalTopics = targetTopics.size,
-                            docsFound = fetchedDocs.size,
-                        )
+                        coroutineScope {
+                            targetTopics.map { topicId ->
+                                async(Dispatchers.IO) {
+                                    hydrateLimiter.withPermit {
+                                        val topicName = topicTitleMap[topicId]
+                                            ?: current.targetTopicTitle.takeIf { topicId == resolvedTopicId }
+                                            ?: ""
+                                        val (openingDocs, presentation) = fetchForumTopicOpeningPresentation(
+                                            chatId = resolution.chatId,
+                                            topicId = topicId,
+                                            topicTitle = topicName,
+                                            existingByMsgId = existingByMsgId,
+                                        )
+                                        val menuHint = menuCoverMap[topicId]
+                                        val resolvedMeta = if (
+                                            presentation.metadata.title.isBlank() && !menuHint?.second.isNullOrBlank()
+                                        ) {
+                                            presentation.metadata.copy(title = menuHint!!.second)
+                                        } else {
+                                            presentation.metadata
+                                        }
+                                        topicMetadataMap[topicId] = resolvedMeta
 
-                        val (docs, presentation) = fetchForumTopicDocumentsAndPresentation(
-                            chatId = resolution.chatId,
-                            topicId = topicId,
-                            topicTitle = topicName,
-                            existingByMsgId = existingByMsgId,
-                        )
-                        fetchedDocs.addAll(docs)
-                        topicMetadataMap[topicId] = presentation.metadata
+                                        val existingCover = existingCoverByTopic[topicId]
+                                            ?.takeIf { File(it).exists() }
+                                        val coverFileId = presentation.coverPhotoFileId ?: menuHint?.first
+                                        if (existingCover == null && coverFileId != null) {
+                                            val coverPath = downloadLightweightCover(
+                                                workKey = "${current.id}_topic_$topicId",
+                                                fileId = coverFileId,
+                                            )
+                                            if (!coverPath.isNullOrBlank()) {
+                                                topicCoverPaths[topicId] = coverPath
+                                            }
+                                        }
 
-                        // Lightweight cover download (photo thumbnail only, never CBZ!)
-                        val coverFileId = presentation.coverPhotoFileId
-                        if (coverFileId != null) {
-                            val coverPath = downloadLightweightCover(
-                                workKey = "${current.id}_topic_$topicId",
-                                fileId = coverFileId,
-                            )
-                            if (!coverPath.isNullOrBlank()) {
-                                topicCoverPaths[topicId] = coverPath
-                            }
+                                        if (openingDocs.isNotEmpty()) {
+                                            docsLock.withLock { fetchedDocs.addAll(openingDocs) }
+                                        }
+
+                                        val doneCount = processedCounter.incrementAndGet()
+                                        _syncProgress.value = TelegramSyncProgress(
+                                            channelId = current.id,
+                                            channelTitle = current.title,
+                                            stageLabel = topicName.ifBlank { "Tópico #$topicId" },
+                                            processedTopics = doneCount,
+                                            totalTopics = totalCount,
+                                            docsFound = fetchedDocs.size,
+                                        )
+                                        if (doneCount % 12 == 0) {
+                                            flushMutex.withLock {
+                                                val snapshotDocs = docsLock.withLock {
+                                                    (fetchedDocs + current.docs).distinctBy { it.messageId }.sortedBy { it.messageId }
+                                                }
+                                                updateChannelAndReconcile(
+                                                    updated = phase1Channel.copy(docs = snapshotDocs),
+                                                    topicMetadataMap = topicMetadataMap.toMap(),
+                                                    topicCoverPaths = topicCoverPaths.toMap(),
+                                                    linkResolveMs = tResolveMs,
+                                                    topicFetchMs = System.currentTimeMillis() - tTopicsStart,
+                                                    indexStartMs = System.currentTimeMillis(),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    } else {
+                        val limiter = Semaphore(3)
+                        val processedCounter = AtomicInteger(0)
+                        val docsLock = Mutex()
+                        coroutineScope {
+                            targetTopics.map { topicId ->
+                                async(Dispatchers.IO) {
+                                    limiter.withPermit {
+                                        val topicName = topicTitleMap[topicId]
+                                            ?: current.targetTopicTitle.takeIf { topicId == resolvedTopicId }
+                                            ?: (sendTdObject(TdApi.GetForumTopic(resolution.chatId, topicId)) as? TdApi.ForumTopic)?.info?.name.orEmpty()
+                                        val (docs, presentation) = fetchForumTopicDocumentsAndPresentation(
+                                            chatId = resolution.chatId,
+                                            topicId = topicId,
+                                            topicTitle = topicName,
+                                            existingByMsgId = existingByMsgId,
+                                        )
+                                        docsLock.withLock { fetchedDocs.addAll(docs) }
+                                        topicMetadataMap[topicId] = presentation.metadata
+
+                                        val existingCover = existingCoverByTopic[topicId]
+                                            ?.takeIf { File(it).exists() }
+                                        val coverFileId = presentation.coverPhotoFileId
+                                        if (existingCover == null && coverFileId != null) {
+                                            val coverPath = downloadLightweightCover(
+                                                workKey = "${current.id}_topic_$topicId",
+                                                fileId = coverFileId,
+                                            )
+                                            if (!coverPath.isNullOrBlank()) {
+                                                topicCoverPaths[topicId] = coverPath
+                                            }
+                                        }
+                                        val doneCount = processedCounter.incrementAndGet()
+                                        _syncProgress.value = TelegramSyncProgress(
+                                            channelId = current.id,
+                                            channelTitle = current.title,
+                                            stageLabel = topicName.ifBlank { "Tópico #$topicId" },
+                                            processedTopics = doneCount,
+                                            totalTopics = targetTopics.size,
+                                            docsFound = fetchedDocs.size,
+                                        )
+                                        lastTopicSyncAt["${current.id}_$topicId"] = System.currentTimeMillis()
+                                    }
+                                }
+                            }.awaitAll()
                         }
                     }
                 } else {
@@ -1402,30 +1542,7 @@ class TelegramExtensionManager(
                     .distinctBy { it.messageId }
                     .sortedBy { it.messageId }
 
-                val resolvedTitle = when {
-                    effectiveScope == TelegramImportScope.SINGLE_TOPIC && resolvedTopicId != null ->
-                        topicTitleMap[resolvedTopicId]?.takeIf { it.isNotBlank() }
-                            ?: current.targetTopicTitle.takeIf { it.isNotBlank() }
-                            ?: resolution.chatTitle
-                    else -> resolution.chatTitle
-                        .takeIf { it.isNotBlank() && it.toLongOrNull() == null }
-                        ?: current.title
-                }
-
-                val updated = current.copy(
-                    chatId = resolution.chatId,
-                    title = resolvedTitle,
-                    chatKind = resolution.chatKind.name,
-                    isForum = resolution.isForum,
-                    importScope = effectiveScope.name,
-                    targetTopicId = resolvedTopicId,
-                    targetTopicTitle = resolvedTopicId?.let { topicTitleMap[it] }.orEmpty().ifBlank { current.targetTopicTitle },
-                    selectedTopicIds = if (effectiveScope == TelegramImportScope.SINGLE_TOPIC && resolvedTopicId != null) {
-                        listOf(resolvedTopicId)
-                    } else {
-                        current.selectedTopicIds
-                    },
-                    discoveredTopics = discoveredTopics,
+                val updated = phase1Channel.copy(
                     syncCursorMsgId = mergedDocs.maxOfOrNull { it.messageId } ?: current.syncCursorMsgId,
                     status = "READY",
                     errorDetail = "",
@@ -1435,10 +1552,10 @@ class TelegramExtensionManager(
 
                 updateChannelAndReconcile(
                     updated = updated,
-                    topicMetadataMap = topicMetadataMap,
-                    topicCoverPaths = topicCoverPaths,
+                    topicMetadataMap = topicMetadataMap.toMap(),
+                    topicCoverPaths = topicCoverPaths.toMap(),
                     linkResolveMs = tResolveMs,
-                    topicFetchMs = tTopicMs,
+                    topicFetchMs = System.currentTimeMillis() - tTopicsStart,
                     indexStartMs = tIndexStart,
                 )
                 updated to newDocsCount
@@ -1462,12 +1579,129 @@ class TelegramExtensionManager(
         totalNew
     }
 
-    suspend fun syncWorkChannelIncremental(workId: String): Pair<TelegramWorkEntry?, Int> {
+    fun shouldRefreshWorkTopic(workId: String, ttlMs: Long = 3_000L): Boolean {
+        val work = _works.value.firstOrNull { it.id == workId } ?: return false
+        val key = "${work.channelId}_${work.topicId ?: -1}"
+        val lastAt = lastTopicSyncAt[key] ?: 0L
+        return System.currentTimeMillis() - lastAt > ttlMs
+    }
+
+    private val activeTopicSyncLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+    /**
+     * Phase 3: On-demand incremental chapter & metadata sync for a single forum topic (~0.3-1.5s),
+     * avoiding full-channel rescan of 100+ topics when the user opens or refreshes one series.
+     * Supports non-forum channels via fast tail-history incremental fetch.
+     */
+    suspend fun syncSingleTopicForWork(
+        workId: String,
+        forceRefresh: Boolean = false,
+    ): Pair<TelegramWorkEntry?, Int> = withContext(Dispatchers.IO) {
         ensureCatalogLoaded()
-        val work = _works.value.firstOrNull { it.id == workId } ?: return null to 0
-        val (_, added) = syncChannelWithCount(work.channelId)
-        val refreshed = _works.value.firstOrNull { it.id == workId }
-        return refreshed to added
+        val work = _works.value.firstOrNull { it.id == workId } ?: return@withContext null to 0
+        val current = _channels.value.firstOrNull { it.id == work.channelId } ?: return@withContext work to 0
+        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+            return@withContext work to 0
+        }
+        val topicId = work.topicId
+        val lockKey = "${current.id}_${topicId ?: -1}"
+        val topicMutex = activeTopicSyncLocks.getOrPut(lockKey) { Mutex() }
+        topicMutex.withLock {
+            if (!forceRefresh) {
+                val lastAt = lastTopicSyncAt[lockKey] ?: 0L
+                if (System.currentTimeMillis() - lastAt < 3_000L) {
+                    return@withLock _works.value.firstOrNull { it.id == workId } to 0
+                }
+            }
+            val resolution = resolveChat(current)
+            if (resolution.chatId == 0L) return@withLock work to 0
+
+            val existingByMsgId = current.docs.associateBy { it.messageId }
+            if (topicId == null) {
+                // Fast incremental tail-history fetch for non-forum channels
+                val tailDocs = mutableListOf<TelegramChannelDoc>()
+                val dummySnippets = mutableListOf<String>()
+                var fromMsgId = 0L
+                outer@ for (pageIdx in 0 until 4) {
+                    val res = sendTdObject(TdApi.GetChatHistory(resolution.chatId, fromMsgId, 0, 100, false))
+                    val history = res as? TdApi.Messages ?: break
+                    val msgs = history.messages ?: break
+                    if (msgs.isEmpty()) break
+                    var newInPage = 0
+                    for (msg in msgs) {
+                        fromMsgId = msg.id
+                        if (existingByMsgId.containsKey(msg.id)) continue
+                        val (_, isNew) = extractMessagePresentationAndDoc(
+                            msg = msg,
+                            topicId = 0,
+                            topicTitle = "",
+                            existingByMsgId = existingByMsgId,
+                            textSnippets = dummySnippets,
+                            currentCoverFileId = null,
+                            collectedDocs = tailDocs,
+                        )
+                        if (isNew) newInPage++
+                    }
+                    if (newInPage == 0 && existingByMsgId.isNotEmpty()) break@outer
+                }
+                lastTopicSyncAt[lockKey] = System.currentTimeMillis()
+                if (tailDocs.isEmpty()) return@withLock _works.value.firstOrNull { it.id == workId } to 0
+                val latestChannel = _channels.value.firstOrNull { it.id == work.channelId } ?: current
+                val mergedDocs = (tailDocs + latestChannel.docs)
+                    .distinctBy { it.messageId }
+                    .sortedBy { it.messageId }
+                updateChannelAndReconcile(
+                    updated = latestChannel.copy(
+                        chatId = resolution.chatId,
+                        status = "READY",
+                        docs = mergedDocs,
+                        syncCursorMsgId = mergedDocs.maxOfOrNull { it.messageId } ?: latestChannel.syncCursorMsgId,
+                    ),
+                )
+                return@withLock _works.value.firstOrNull { it.id == workId } to tailDocs.size
+            }
+
+            val (docs, presentation) = fetchForumTopicDocumentsAndPresentation(
+                chatId = resolution.chatId,
+                topicId = topicId,
+                topicTitle = work.title,
+                existingByMsgId = existingByMsgId,
+            )
+            val newDocsCount = docs.count { !existingByMsgId.containsKey(it.messageId) }
+            val coverPaths = mutableMapOf<Int, String>()
+            val coverNeedsDownload = work.customCoverPath.isBlank() || !File(work.customCoverPath).exists()
+            val coverFileId = presentation.coverPhotoFileId
+            if (coverNeedsDownload && coverFileId != null) {
+                val coverPath = downloadLightweightCover("${current.id}_topic_$topicId", coverFileId)
+                if (!coverPath.isNullOrBlank()) {
+                    coverPaths[topicId] = coverPath
+                }
+            }
+            val latestChannel = _channels.value.firstOrNull { it.id == work.channelId } ?: current
+            val mergedDocs = (docs + latestChannel.docs)
+                .distinctBy { it.messageId }
+                .sortedBy { it.messageId }
+            val updatedChannel = latestChannel.copy(
+                chatId = resolution.chatId,
+                status = "READY",
+                docs = mergedDocs,
+                syncCursorMsgId = mergedDocs.maxOfOrNull { it.messageId } ?: latestChannel.syncCursorMsgId,
+            )
+            updateChannelAndReconcile(
+                updated = updatedChannel,
+                topicMetadataMap = mapOf(topicId to presentation.metadata),
+                topicCoverPaths = coverPaths,
+            )
+            lastTopicSyncAt[lockKey] = System.currentTimeMillis()
+            _works.value.firstOrNull { it.id == workId } to newDocsCount
+        }
+    }
+
+    suspend fun syncWorkChannelIncremental(
+        workId: String,
+        forceRefresh: Boolean = false,
+    ): Pair<TelegramWorkEntry?, Int> {
+        return syncSingleTopicForWork(workId, forceRefresh = forceRefresh)
     }
 
     private fun inferEffectiveImportScope(
@@ -1482,11 +1716,7 @@ class TelegramExtensionManager(
                 TelegramImportScope.FULL_GROUP_TOPICS,
                 TelegramImportScope.MANUAL,
                 -> declared
-                else -> if (resolution.topicId != null || current.targetTopicId != null) {
-                    TelegramImportScope.SINGLE_TOPIC
-                } else {
-                    TelegramImportScope.SELECTED_TOPICS
-                }
+                else -> resolveDefaultForumScope(resolution.topicId != null || current.targetTopicId != null)
             }
         }
         return declared ?: when (parseOrganizeMode(current.organizeMode)) {
@@ -1722,6 +1952,200 @@ class TelegramExtensionManager(
         return Result.success(topics.distinctBy { it.forumTopicId })
     }
 
+    private fun extractPreferredPhotoFileId(content: TdApi.MessagePhoto): Int? {
+        val sizes = content.photo?.sizes ?: return null
+        return sizes.firstOrNull { it.type == "x" }?.photo?.id
+            ?: sizes.firstOrNull { it.type == "m" }?.photo?.id
+            ?: sizes.lastOrNull()?.photo?.id
+    }
+
+    private fun extractMessagePresentationAndDoc(
+        msg: TdApi.Message,
+        topicId: Int,
+        topicTitle: String,
+        existingByMsgId: Map<Long, TelegramChannelDoc>,
+        textSnippets: MutableList<String>,
+        currentCoverFileId: Int?,
+        collectedDocs: MutableList<TelegramChannelDoc>,
+    ): Pair<Int?, Boolean> {
+        var coverPhotoFileId = currentCoverFileId
+        var isNewDoc = false
+        when (val content = msg.content) {
+            is TdApi.MessageDocument -> {
+                val doc = content.document
+                val name = doc.fileName.orEmpty()
+                val mime = doc.mimeType.orEmpty()
+                if (TelegramDocumentClassifier.isSupportedDocument(name, mime)) {
+                    val prev = existingByMsgId[msg.id]
+                    if (prev == null) isNewDoc = true
+                    val captionText = content.caption?.text.orEmpty()
+                    if (captionText.isNotBlank() && captionText.length >= 20) {
+                        textSnippets.add(captionText)
+                    }
+                    val parsed = TelegramDocumentClassifier.extractDocInfo(
+                        fileName = name.ifBlank { "document_${msg.id}" },
+                        caption = captionText,
+                        topicName = topicTitle,
+                    )
+                    collectedDocs.add(
+                        TelegramChannelDoc(
+                            messageId = msg.id,
+                            fileId = doc.document.id,
+                            fileName = name.ifBlank { "document_${msg.id}" },
+                            mimeType = mime,
+                            sizeBytes = doc.document.size,
+                            caption = captionText,
+                            dateEpochMillis = if (msg.date > 0) msg.date.toLong() * 1000L else (prev?.dateEpochMillis ?: 0L),
+                            localPath = prev?.localPath,
+                            assignedWorkId = prev?.assignedWorkId,
+                            customTitle = prev?.customTitle,
+                            customChapterNumber = prev?.customChapterNumber,
+                            excluded = prev?.excluded ?: false,
+                            topicId = topicId,
+                            topicTitle = topicTitle,
+                            isRange = parsed.isRange,
+                            chapterEnd = parsed.chapterEnd,
+                            isAmbiguousSeries = false,
+                            formatExt = parsed.formatExt,
+                            languageHint = parsed.languageHint,
+                            internalSubChapters = prev?.internalSubChapters.orEmpty(),
+                        ),
+                    )
+                }
+            }
+            is TdApi.MessagePhoto -> {
+                val cap = content.caption?.text.orEmpty()
+                if (cap.isNotBlank()) textSnippets.add(cap)
+                val hasMetaCaption = cap.contains("sinopse", true) ||
+                    cap.contains("gênero", true) ||
+                    cap.contains("genero", true) ||
+                    cap.contains("capítulo", true) ||
+                    cap.contains("título", true) ||
+                    cap.contains("manhwa", true) ||
+                    cap.contains("manga", true) ||
+                    cap.contains("novel", true) ||
+                    msg.isPinned ||
+                    textSnippets.size <= 4
+                if (coverPhotoFileId == null && hasMetaCaption) {
+                    coverPhotoFileId = extractPreferredPhotoFileId(content)
+                }
+            }
+            is TdApi.MessageText -> {
+                val txt = content.text?.text.orEmpty()
+                if (txt.isNotBlank()) textSnippets.add(txt)
+            }
+            else -> Unit
+        }
+        return coverPhotoFileId to isNewDoc
+    }
+
+    /**
+     * Scans Menu/Catalog topics once per sync (limit 100 messages per Menu topic) to build
+     * a quick `(topicId -> Pair(photoFileId, cleanTitle))` backfill map.
+     */
+    private suspend fun fetchMenuTopicCoverMap(
+        chatId: Long,
+        menuTopicIds: List<Int>,
+    ): Map<Int, Pair<Int?, String>> {
+        val result = ConcurrentHashMap<Int, Pair<Int?, String>>()
+        val limiter = Semaphore(4)
+        coroutineScope {
+            menuTopicIds.map { menuId ->
+                async(Dispatchers.IO) {
+                    limiter.withPermit {
+                        val res = sendTdObject(TdApi.GetForumTopicHistory(chatId, menuId, 0L, 0, 100)) as? TdApi.Messages
+                        val msgs = res?.messages ?: return@withPermit
+                        for (msg in msgs) {
+                            val photo = msg.content as? TdApi.MessagePhoto ?: continue
+                            val caption = photo.caption?.text.orEmpty()
+                            val parsed = TelegramDocumentClassifier.parseMenuCoverLink(caption) ?: continue
+                            val photoId = extractPreferredPhotoFileId(photo)
+                            result.putIfAbsent(parsed.first, photoId to parsed.second)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        return result
+    }
+
+    /**
+     * Fast opening-presentation fetch (1-2 lightweight calls per topic): checks pinned messages and
+     * oldest topic messages (`fromMessageId = 1L, offset = -14, limit = 15`), falling back to recent
+     * messages only when opening calls return neither metadata nor cover.
+     */
+    private suspend fun fetchForumTopicOpeningPresentation(
+        chatId: Long,
+        topicId: Int,
+        topicTitle: String,
+        existingByMsgId: Map<Long, TelegramChannelDoc>,
+    ): Pair<List<TelegramChannelDoc>, TopicPresentationBundle> {
+        val collectedDocs = mutableListOf<TelegramChannelDoc>()
+        val textSnippets = mutableListOf<String>()
+        var coverPhotoFileId: Int? = null
+
+        val pinnedRes = sendTdObject(
+            TdApi.SearchChatMessages(
+                chatId,
+                TdApi.MessageTopicForum(topicId),
+                "",
+                null,
+                0L,
+                0,
+                10,
+                TdApi.SearchMessagesFilterPinned(),
+            ),
+        ) as? TdApi.FoundChatMessages
+        pinnedRes?.messages?.forEach { msg ->
+            val (nextCover, _) = extractMessagePresentationAndDoc(
+                msg = msg,
+                topicId = topicId,
+                topicTitle = topicTitle,
+                existingByMsgId = existingByMsgId,
+                textSnippets = textSnippets,
+                currentCoverFileId = coverPhotoFileId,
+                collectedDocs = collectedDocs,
+            )
+            coverPhotoFileId = nextCover
+        }
+
+        val oldestRes = sendTdObject(TdApi.GetForumTopicHistory(chatId, topicId, 1L, -14, 15)) as? TdApi.Messages
+        oldestRes?.messages?.sortedBy { it.id }?.forEach { msg ->
+            val (nextCover, _) = extractMessagePresentationAndDoc(
+                msg = msg,
+                topicId = topicId,
+                topicTitle = topicTitle,
+                existingByMsgId = existingByMsgId,
+                textSnippets = textSnippets,
+                currentCoverFileId = coverPhotoFileId,
+                collectedDocs = collectedDocs,
+            )
+            coverPhotoFileId = nextCover
+        }
+
+        if (textSnippets.isEmpty() && coverPhotoFileId == null) {
+            val recentRes = sendTdObject(TdApi.GetForumTopicHistory(chatId, topicId, 0L, 0, 12)) as? TdApi.Messages
+            recentRes?.messages?.sortedBy { it.id }?.forEach { msg ->
+                val (nextCover, _) = extractMessagePresentationAndDoc(
+                    msg = msg,
+                    topicId = topicId,
+                    topicTitle = topicTitle,
+                    existingByMsgId = existingByMsgId,
+                    textSnippets = textSnippets,
+                    currentCoverFileId = coverPhotoFileId,
+                    collectedDocs = collectedDocs,
+                )
+                coverPhotoFileId = nextCover
+            }
+        }
+
+        val topicMeta = TelegramDocumentClassifier.parseTopicPresentation(
+            messageTexts = textSnippets,
+            fallbackTopicTitle = topicTitle,
+        )
+        return collectedDocs.distinctBy { it.messageId } to TopicPresentationBundle(topicMeta, coverPhotoFileId)
+    }
+
     private suspend fun fetchForumTopicDocumentsAndPresentation(
         chatId: Long,
         topicId: Int,
@@ -1731,94 +2155,77 @@ class TelegramExtensionManager(
         val collectedDocs = mutableListOf<TelegramChannelDoc>()
         val textSnippets = mutableListOf<String>()
         var coverPhotoFileId: Int? = null
+
+        val pinnedRes = sendTdObject(
+            TdApi.SearchChatMessages(
+                chatId,
+                TdApi.MessageTopicForum(topicId),
+                "",
+                null,
+                0L,
+                0,
+                10,
+                TdApi.SearchMessagesFilterPinned(),
+            ),
+        ) as? TdApi.FoundChatMessages
+        pinnedRes?.messages?.forEach { msg ->
+            val (nextCover, _) = extractMessagePresentationAndDoc(
+                msg = msg,
+                topicId = topicId,
+                topicTitle = topicTitle,
+                existingByMsgId = existingByMsgId,
+                textSnippets = textSnippets,
+                currentCoverFileId = coverPhotoFileId,
+                collectedDocs = collectedDocs,
+            )
+            coverPhotoFileId = nextCover
+        }
+
+        val oldestRes = sendTdObject(TdApi.GetForumTopicHistory(chatId, topicId, 1L, -14, 15)) as? TdApi.Messages
+        oldestRes?.messages?.sortedBy { it.id }?.forEach { msg ->
+            val (nextCover, _) = extractMessagePresentationAndDoc(
+                msg = msg,
+                topicId = topicId,
+                topicTitle = topicTitle,
+                existingByMsgId = existingByMsgId,
+                textSnippets = textSnippets,
+                currentCoverFileId = coverPhotoFileId,
+                collectedDocs = collectedDocs,
+            )
+            coverPhotoFileId = nextCover
+        }
+
         var fromMsgId = 0L
         var consecutiveKnownPages = 0
 
-        repeat(12) { pageIdx ->
+        for (pageIdx in 0 until 12) {
             val res = sendTdObject(TdApi.GetForumTopicHistory(chatId, topicId, fromMsgId, 0, 100))
             if (res is TdApi.Error && res.code == 429) {
                 delay(1500)
-                return@repeat
+                continue
             }
-            val history = res as? TdApi.Messages ?: return@repeat
-            val msgs = history.messages ?: return@repeat
-            if (msgs.isEmpty()) return@repeat
+            val history = res as? TdApi.Messages ?: break
+            val msgs = history.messages ?: break
+            if (msgs.isEmpty()) break
 
             var newDocsInPage = 0
             for (msg in msgs) {
                 fromMsgId = msg.id
-                when (val content = msg.content) {
-                    is TdApi.MessageDocument -> {
-                        val doc = content.document
-                        val name = doc.fileName.orEmpty()
-                        val mime = doc.mimeType.orEmpty()
-                        if (TelegramDocumentClassifier.isSupportedDocument(name, mime)) {
-                            val prev = existingByMsgId[msg.id]
-                            if (prev == null) newDocsInPage++
-                            val captionText = content.caption?.text.orEmpty()
-                            if (captionText.isNotBlank() && captionText.length >= 40) {
-                                textSnippets.add(captionText)
-                            }
-                            val parsed = TelegramDocumentClassifier.extractDocInfo(
-                                fileName = name.ifBlank { "document_${msg.id}" },
-                                caption = captionText,
-                                topicName = topicTitle,
-                            )
-                            collectedDocs.add(
-                                TelegramChannelDoc(
-                                    messageId = msg.id,
-                                    fileId = doc.document.id,
-                                    fileName = name.ifBlank { "document_${msg.id}" },
-                                    mimeType = mime,
-                                    sizeBytes = doc.document.size,
-                                    caption = captionText,
-                                    dateEpochMillis = if (msg.date > 0) msg.date.toLong() * 1000L else (prev?.dateEpochMillis ?: 0L),
-                                    localPath = prev?.localPath,
-                                    assignedWorkId = prev?.assignedWorkId,
-                                    customTitle = prev?.customTitle,
-                                    customChapterNumber = prev?.customChapterNumber,
-                                    excluded = prev?.excluded ?: false,
-                                    topicId = topicId,
-                                    topicTitle = topicTitle,
-                                    isRange = parsed.isRange,
-                                    chapterEnd = parsed.chapterEnd,
-                                    isAmbiguousSeries = false,
-                                    formatExt = parsed.formatExt,
-                                    languageHint = parsed.languageHint,
-                                    internalSubChapters = prev?.internalSubChapters.orEmpty(),
-                                ),
-                            )
-                        }
-                    }
-                    is TdApi.MessagePhoto -> {
-                        val cap = content.caption?.text.orEmpty()
-                        if (cap.isNotBlank()) textSnippets.add(cap)
-                        // Only adopt photo as cover if it carries metadata caption OR no cover chosen yet for pinned/oldest item.
-                        val hasMetaCaption = cap.contains("sinopse", true) ||
-                            cap.contains("gênero", true) ||
-                            cap.contains("genero", true) ||
-                            cap.contains("capítulo", true) ||
-                            cap.contains("título", true) ||
-                            msg.isPinned ||
-                            textSnippets.size <= 3
-                        if (coverPhotoFileId == null && hasMetaCaption) {
-                            val sizes = content.photo?.sizes
-                            val preferred = sizes?.firstOrNull { it.type == "x" }
-                                ?: sizes?.firstOrNull { it.type == "m" }
-                                ?: sizes?.lastOrNull()
-                            coverPhotoFileId = preferred?.photo?.id
-                        }
-                    }
-                    is TdApi.MessageText -> {
-                        val txt = content.text?.text.orEmpty()
-                        if (txt.isNotBlank()) textSnippets.add(txt)
-                    }
-                    else -> Unit
-                }
+                val (nextCover, isNewDoc) = extractMessagePresentationAndDoc(
+                    msg = msg,
+                    topicId = topicId,
+                    topicTitle = topicTitle,
+                    existingByMsgId = existingByMsgId,
+                    textSnippets = textSnippets,
+                    currentCoverFileId = coverPhotoFileId,
+                    collectedDocs = collectedDocs,
+                )
+                coverPhotoFileId = nextCover
+                if (isNewDoc) newDocsInPage++
             }
-            if (pageIdx >= 1 && newDocsInPage == 0 && existingByMsgId.isNotEmpty()) {
+            if (newDocsInPage == 0 && existingByMsgId.any { it.value.topicId == topicId }) {
                 consecutiveKnownPages++
-                if (consecutiveKnownPages >= 2) return@repeat
+                if (consecutiveKnownPages >= 1 && pageIdx >= 0) break
             } else {
                 consecutiveKnownPages = 0
             }
@@ -2549,7 +2956,8 @@ class TelegramExtensionManager(
         stateMutex.withLock {
             val intermediateChannels = _channels.value.map { if (it.id == updated.id) updated else it }
             val updatedWorks = withContext(Dispatchers.Default) {
-                reconcileChannelWorks(updated, _works.value, topicMetadataMap, topicCoverPaths)
+                val base = reconcileChannelWorks(updated, _works.value, topicMetadataMap, topicCoverPaths)
+                mergeDiscoveredForumTopicWorks(updated, base, _works.value, topicMetadataMap, topicCoverPaths)
             }
             val indexingMs = System.currentTimeMillis() - indexStartMs
             val worksCount = updatedWorks.count { it.channelId == updated.id }
@@ -2565,6 +2973,118 @@ class TelegramExtensionManager(
             val newChannels = intermediateChannels.map { if (it.id == finalChannel.id) finalChannel else it }
             updateAndPublishLocked(newChannels, updatedWorks)
         }
+    }
+
+    /**
+     * Ensures Phase 1 & Phase 2 forum topics appear immediately in catalog (with extracted metadata
+     * & covers) even before chapter documents are fetched on demand (Phase 3).
+     */
+    private fun mergeDiscoveredForumTopicWorks(
+        channel: TelegramChannelSource,
+        baseWorks: List<TelegramWorkEntry>,
+        previousWorks: List<TelegramWorkEntry>,
+        topicMetadataMap: Map<Int, ExtractedTopicMetadata>,
+        topicCoverPaths: Map<Int, String>,
+    ): List<TelegramWorkEntry> {
+        if (!channel.isForum || channel.discoveredTopics.isEmpty()) return baseWorks
+        val scope = runCatching { TelegramImportScope.valueOf(channel.importScope) }.getOrNull()
+        val allowedTopicIds: Set<Int> = when (scope) {
+            TelegramImportScope.SINGLE_TOPIC -> setOfNotNull(channel.targetTopicId ?: channel.selectedTopicIds.firstOrNull())
+            TelegramImportScope.SELECTED_TOPICS -> channel.selectedTopicIds.toSet()
+            TelegramImportScope.FULL_GROUP_TOPICS -> channel.discoveredTopics
+                .filterNot { it.isGeneral || it.isMenuOrAdmin || TelegramDocumentClassifier.isAdminOrMenuTopicName(it.title) }
+                .map { it.forumTopicId }
+                .toSet()
+            else -> return baseWorks
+        }
+        if (allowedTopicIds.isEmpty()) return baseWorks
+
+        val topicById = channel.discoveredTopics.associateBy { it.forumTopicId }
+        val prevByTopicId = previousWorks
+            .filter { it.channelId == channel.id && it.topicId != null }
+            .associateBy { it.topicId!! }
+        val emittedTopics = baseWorks
+            .filter { it.channelId == channel.id && it.topicId != null }
+            .map { it.topicId!! }
+            .toMutableSet()
+
+        val result = ArrayList<TelegramWorkEntry>(baseWorks.size + allowedTopicIds.size)
+        for (w in baseWorks) {
+            if (w.channelId == channel.id && w.topicId != null && w.topicId in allowedTopicIds) {
+                val meta = topicMetadataMap[w.topicId]
+                val coverPath = topicCoverPaths[w.topicId]
+                val enriched = if (meta != null || coverPath != null) {
+                    applyTopicMetadataToWork(w, meta, coverPath)
+                } else {
+                    w
+                }
+                result.add(enriched)
+            } else {
+                result.add(w)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        for (topicId in allowedTopicIds) {
+            if (topicId in emittedTopics) continue
+            val summary = topicById[topicId] ?: continue
+            val meta = topicMetadataMap[topicId]
+            val coverPath = topicCoverPaths[topicId]
+            val prev = prevByTopicId[topicId]
+            if (prev != null) {
+                result.add(applyTopicMetadataToWork(prev, meta, coverPath))
+            } else {
+                val seriesKey = "topic_$topicId"
+                result.add(
+                    TelegramWorkEntry(
+                        id = "tgwork_${channel.id}_${seriesKey.hashCode().toUInt()}",
+                        channelId = channel.id,
+                        seriesKey = seriesKey,
+                        mediaType = meta?.mediaType ?: "MANGA",
+                        title = meta?.title?.takeIf { it.isNotBlank() } ?: summary.title,
+                        description = meta?.description.orEmpty(),
+                        author = meta?.author.orEmpty(),
+                        artist = meta?.artist.orEmpty(),
+                        genres = meta?.genres.orEmpty(),
+                        tags = meta?.genres.orEmpty(),
+                        status = meta?.status ?: SManga.UNKNOWN,
+                        customCoverPath = coverPath.orEmpty(),
+                        topicId = topicId,
+                        metadataOrigin = (meta?.origin ?: MetadataOrigin.TOPIC_MESSAGE).name,
+                        language = meta?.language.orEmpty(),
+                        expectedChapters = meta?.expectedChapters,
+                        isAdult = meta?.isAdult == true || summary.title.contains("+18"),
+                        updatedAt = now,
+                    ),
+                )
+            }
+            emittedTopics.add(topicId)
+        }
+        return result
+    }
+
+    private fun applyTopicMetadataToWork(
+        work: TelegramWorkEntry,
+        meta: ExtractedTopicMetadata?,
+        coverPath: String?,
+    ): TelegramWorkEntry {
+        val edited = work.userEditedFields
+        return work.copy(
+            title = if ("title" !in edited && !meta?.title.isNullOrBlank()) meta!!.title else work.title,
+            description = if ("description" !in edited && !meta?.description.isNullOrBlank()) meta!!.description else work.description,
+            author = if ("author" !in edited && !meta?.author.isNullOrBlank()) meta!!.author else work.author,
+            artist = if ("artist" !in edited && !meta?.artist.isNullOrBlank()) meta!!.artist else work.artist,
+            genres = if ("genres" !in edited && !meta?.genres.isNullOrEmpty()) meta!!.genres else work.genres,
+            tags = if ("tags" !in edited && !meta?.genres.isNullOrEmpty()) meta!!.genres else work.tags,
+            status = if ("status" !in edited && meta != null && meta.status != SManga.UNKNOWN) meta.status else work.status,
+            mediaType = if (meta != null) meta.mediaType else work.mediaType,
+            language = if (!meta?.language.isNullOrBlank()) meta!!.language else work.language,
+            expectedChapters = meta?.expectedChapters ?: work.expectedChapters,
+            isAdult = work.isAdult || (meta?.isAdult == true),
+            customCoverPath = if ("cover" !in edited && !coverPath.isNullOrBlank()) coverPath else work.customCoverPath,
+            metadataOrigin = if (meta != null) meta.origin.name else work.metadataOrigin,
+            updatedAt = System.currentTimeMillis(),
+        )
     }
 
     private fun parseOrganizeMode(raw: String): TelegramOrganizeMode = runCatching {
@@ -2885,6 +3405,9 @@ class TelegramExtensionManager(
     }
 
     companion object {
+        fun resolveDefaultForumScope(hasExplicitTopicId: Boolean): TelegramImportScope =
+            if (hasExplicitTopicId) TelegramImportScope.SINGLE_TOPIC else TelegramImportScope.FULL_GROUP_TOPICS
+
         private const val CURRENT_SCHEMA_VERSION = 3
         private const val SINGLE_SERIES_KEY = "__channel_single__"
         private const val UNASSIGNED_KEY = "__unassigned__"

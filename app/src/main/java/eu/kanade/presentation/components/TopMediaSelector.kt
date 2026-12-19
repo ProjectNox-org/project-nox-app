@@ -60,14 +60,17 @@ fun TopMediaSelector(
     selectedMedia: String,
     onSelectMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
+    showNovels: Boolean = true,
 ) {
     val layoutStyle = LocalAppLayoutStyle.current
-    val items = remember {
-        listOf(
-            MediaItem("Manga", MR.strings.browse_media_manga, Icons.Outlined.MenuBook),
-            MediaItem("Anime", MR.strings.browse_media_anime, Icons.Outlined.Movie),
-            MediaItem("Novel", MR.strings.browse_media_novel, Icons.Outlined.AutoStories),
-        )
+    val items = remember(showNovels) {
+        buildList {
+            add(MediaItem("Manga", MR.strings.browse_media_manga, Icons.Outlined.MenuBook))
+            add(MediaItem("Anime", MR.strings.browse_media_anime, Icons.Outlined.Movie))
+            if (showNovels) {
+                add(MediaItem("Novel", MR.strings.browse_media_novel, Icons.Outlined.AutoStories))
+            }
+        }
     }
 
     when (layoutStyle) {

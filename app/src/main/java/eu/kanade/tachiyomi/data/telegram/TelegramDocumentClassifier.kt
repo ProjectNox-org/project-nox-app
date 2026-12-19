@@ -142,8 +142,12 @@ object TelegramDocumentClassifier {
     private val PURE_NUMBER_ONLY_REGEX = Regex("""^\d+(?:[.,]\d+)?$""")
 
     // Caption metadata patterns
+    private val LEADING_DECOR_REGEX = Regex("""^[^\p{L}\p{N}#@]+""")
+    private val DIVIDER_LINE_REGEX = Regex("""^[═─━\-_*=~•·.\s]{4,}$""")
+    private val URL_TOKEN_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val MENU_LINK_REGEX = Regex("""https?://t\.me/(?:c/\d+|[A-Za-z0-9_]{3,})/(\d+)(?:\?\S*)?""", RegexOption.IGNORE_CASE)
     private val CAPTION_KEY_VALUE_REGEX = Regex(
-        """^(?:[📖📚🎬🏷️🗓️🌐📊📄📝✨🔸▪️•*-]+\s*)?(t[íi]tulo|nome|obra|title|autor|author|roteiro|arte|artista|artist|desenho|g[êe]neros?|genres?|tags?|ano|lan[çc]amento|year|idioma|language|status|situa[çc][ãa]o|cap[íi]tulos|chapters|sinopse|descri[çc][ãa]o|synopsis|description|media|tipo)\s*:\s*(.+)$""",
+        """^(t[íi]tulo|nome|obra|title|manhwa|mang[áa]|manhua|novel|light\s*novel|web\s*novel|webtoon|hq|quadrinho|autor|author|roteiro|arte|artista|artist|desenho|g[êe]neros?|genres?|tags?|ano|lan[çc]amento|year|idioma|language|status|situa[çc][ãa]o|cap[íi]tulos?|chapters?|sinopse|descri[çc][ãa]o|synopsis|description|media|tipo)\s*:\s*(.*)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -358,14 +362,32 @@ object TelegramDocumentClassifier {
         var isAdult = fallbackTopicTitle.contains("+18") || fallbackTopicTitle.contains("18+")
         var foundStructuredMeta = false
 
+        val hashtags = mutableListOf<String>()
+        var explicitMediaType: String? = null
         val combinedLines = messageTexts
             .flatMap { it.lines() }
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
-        for (line in combinedLines) {
+        for (rawLine in combinedLines) {
+            if (DIVIDER_LINE_REGEX.matches(rawLine)) {
+                inSynopsisBlock = false
+                continue
+            }
+            val line = rawLine.replace(LEADING_DECOR_REGEX, "").trim()
+            if (line.isEmpty()) continue
             if (line.contains("+18") || line.contains("nsfw", ignoreCase = true) || line.contains("adulto", ignoreCase = true)) {
                 isAdult = true
+            }
+            if (line.startsWith("#")) {
+                inSynopsisBlock = false
+                TAG_HASH_REGEX.findAll(line).forEach { m ->
+                    val cleanedTag = m.value.removePrefix("#").trim(',', '.', ';', ':')
+                    if (cleanedTag.length >= 2 && !cleanedTag.matches(PURE_NUMBER_ONLY_REGEX)) {
+                        hashtags.add(cleanedTag.replace('_', ' '))
+                    }
+                }
+                continue
             }
             val kv = CAPTION_KEY_VALUE_REGEX.matchEntire(line)
             if (kv != null) {
@@ -374,27 +396,36 @@ object TelegramDocumentClassifier {
                 inSynopsisBlock = false
                 foundStructuredMeta = true
                 when (key) {
-                    "titulo", "nome", "obra", "title" -> {
+                    "titulo", "nome", "obra", "title", "manhwa", "manga", "manhua", "novel", "light novel", "web novel", "webtoon", "hq", "quadrinho" -> {
                         if (value.isNotBlank() && !value.matches(PURE_NUMBER_ONLY_REGEX)) {
                             title = value
+                        }
+                        if (key in setOf("novel", "light novel", "web novel")) {
+                            explicitMediaType = "NOVEL"
+                        } else if (key in setOf("manhwa", "manga", "manhua", "webtoon", "hq", "quadrinho")) {
+                            explicitMediaType = explicitMediaType ?: "MANGA"
                         }
                     }
                     "autor", "author", "roteiro" -> if (value.isNotBlank()) author = value
                     "arte", "artista", "artist", "desenho" -> if (value.isNotBlank()) artist = value
                     "generos", "genero", "genres", "genre", "tags", "tag" -> {
-                        genres += value.split(',', '|', '•', '/')
-                            .map { it.trim() }
-                            .filter { it.isNotBlank() && !it.startsWith("#") }
+                        genres += value.split(',', '|', '•', '/', ';')
+                            .map { it.trim().removePrefix("#").trim() }
+                            .filter { it.isNotBlank() && !it.matches(PURE_NUMBER_ONLY_REGEX) }
                     }
                     "ano", "lancamento", "year" -> {
                         year = Regex("""\b(19\d{2}|20\d{2})\b""").find(value)?.groupValues?.get(1)?.toIntOrNull()
                     }
                     "idioma", "language" -> if (value.isNotBlank()) language = value
-                    "capitulos", "chapters" -> {
+                    "capitulo", "capitulos", "chapter", "chapters" -> {
                         expectedChapters = Regex("""(\d+)""").find(value)?.groupValues?.get(1)?.toIntOrNull()
                     }
                     "status", "situacao" -> {
                         status = parseStatusString(value)
+                    }
+                    "media", "tipo" -> {
+                        val normMedia = normalizeSearchKey(value)
+                        if (normMedia.contains("novel")) explicitMediaType = "NOVEL"
                     }
                     "sinopse", "descricao", "synopsis", "description" -> {
                         inSynopsisBlock = true
@@ -402,12 +433,15 @@ object TelegramDocumentClassifier {
                     }
                 }
             } else if (inSynopsisBlock) {
-                if (!line.startsWith("#") && !line.startsWith("http")) {
-                    descLines.add(line)
+                if (!line.startsWith("#") && !line.startsWith("http", ignoreCase = true) && !DIVIDER_LINE_REGEX.matches(rawLine)) {
+                    descLines.add(rawLine)
                 } else {
                     inSynopsisBlock = false
                 }
             }
+        }
+        if (hashtags.isNotEmpty()) {
+            genres += hashtags
         }
 
         // If no explicit "Sinopse:" label existed, grab longest informative paragraph (>60 chars) as synopsis if present.
@@ -423,7 +457,7 @@ object TelegramDocumentClassifier {
             }
         }
 
-        val mediaType = when {
+        val mediaType = explicitMediaType ?: when {
             containsAny(combinedLines, listOf("novel", "light novel", "web novel")) -> "NOVEL"
             else -> "MANGA"
         }
@@ -452,6 +486,25 @@ object TelegramDocumentClassifier {
             isMenuOrAdmin = isMenu,
             origin = origin,
         )
+    }
+
+    /**
+     * Parses Menu/Index photo captions such as:
+     * "O Psicopata do Murim\nhttps://t.me/LeitoresSuperiores/17462"
+     * returning `(topicId, cleanedTitle)` when a valid Telegram topic link is present.
+     */
+    fun parseMenuCoverLink(caption: String): Pair<Int, String>? {
+        if (caption.isBlank()) return null
+        val match = MENU_LINK_REGEX.find(caption) ?: return null
+        val topicId = match.groupValues.getOrNull(1)?.toIntOrNull()?.takeIf { it > 1 } ?: return null
+        val cleanedLines = caption
+            .lines()
+            .map { it.replace(URL_TOKEN_REGEX, "").replace(LEADING_DECOR_REGEX, "").trim() }
+            .filter { it.isNotBlank() && !DIVIDER_LINE_REGEX.matches(it) && !it.startsWith("#") }
+        val title = cleanedLines.firstOrNull { line ->
+            line.length >= 2 && !line.matches(PURE_NUMBER_ONLY_REGEX)
+        } ?: return null
+        return topicId to title
     }
 
     /**

@@ -90,6 +90,9 @@ class UiPreferences(
         lowConcurrencyMode.set(false)
         themeDarkAmoled.set(false)
         customAccentHex.set("")
+        hideNovels.set(false)
+        hideFeedTab.set(false)
+        moveHistoryToMore.set(false)
     }
 
     val relativeTime: Preference<Boolean> = preferenceStore.getBoolean("relative_time_v2", true)
@@ -111,6 +114,12 @@ class UiPreferences(
     val lastUsedLibraryMedia: Preference<String> = preferenceStore.getString("last_used_library_media", "Manga")
 
     val lastUsedBrowseMedia: Preference<String> = preferenceStore.getString("last_used_browse_media", "Manga")
+
+    val hideNovels: Preference<Boolean> = preferenceStore.getBoolean("pref_hide_novels", false)
+
+    val hideFeedTab: Preference<Boolean> = preferenceStore.getBoolean("pref_hide_feed_tab", false)
+
+    val moveHistoryToMore: Preference<Boolean> = preferenceStore.getBoolean("pref_move_history_to_more", false)
 
     companion object {
         fun dateFormat(format: String, locale: Locale = Locale.getDefault()): DateTimeFormatter = when (format) {

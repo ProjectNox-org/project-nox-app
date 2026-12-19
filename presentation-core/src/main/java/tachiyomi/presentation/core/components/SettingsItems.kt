@@ -22,16 +22,24 @@ import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.DisabledByDefault
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxColors
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonColors
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -44,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -65,6 +74,60 @@ import tachiyomi.presentation.core.util.secondaryItemAlpha
 object SettingsItemsPaddings {
     val Horizontal = 24.dp
     val Vertical = 10.dp
+}
+
+@Composable
+fun noxSwitchColors(): SwitchColors {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDarkSurface) {
+        SwitchDefaults.colors(
+            checkedTrackColor = MaterialTheme.colorScheme.primary,
+            checkedThumbColor = MaterialTheme.colorScheme.tertiary,
+        )
+    } else {
+        SwitchDefaults.colors()
+    }
+}
+
+@Composable
+fun noxCheckboxColors(): CheckboxColors {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDarkSurface) {
+        CheckboxDefaults.colors(
+            checkedColor = MaterialTheme.colorScheme.primary,
+            checkmarkColor = MaterialTheme.colorScheme.tertiary,
+            uncheckedColor = MaterialTheme.colorScheme.outline,
+        )
+    } else {
+        CheckboxDefaults.colors()
+    }
+}
+
+@Composable
+fun noxRadioButtonColors(): RadioButtonColors {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDarkSurface) {
+        RadioButtonDefaults.colors(
+            selectedColor = MaterialTheme.colorScheme.tertiary,
+            unselectedColor = MaterialTheme.colorScheme.outline,
+        )
+    } else {
+        RadioButtonDefaults.colors()
+    }
+}
+
+@Composable
+fun noxFilterChipColors(): SelectableChipColors {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDarkSurface) {
+        FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.tertiary,
+        )
+    } else {
+        FilterChipDefaults.filterChipColors()
+    }
 }
 
 @Composable
@@ -153,6 +216,7 @@ fun CheckboxItem(label: String, checked: Boolean, onClick: () -> Unit) {
             Checkbox(
                 checked = checked,
                 onCheckedChange = null,
+                colors = noxCheckboxColors(),
             )
         },
         onClick = onClick,
@@ -167,6 +231,7 @@ fun RadioItem(label: String, selected: Boolean, onClick: () -> Unit) {
             RadioButton(
                 selected = selected,
                 onClick = null,
+                colors = noxRadioButtonColors(),
             )
         },
         onClick = onClick,
@@ -370,8 +435,11 @@ fun TriStateItem(
             tint = if (!enabled || state == TriState.DISABLED) {
                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = stateAlpha)
             } else {
-                when (onClick) {
-                    null -> MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
+                val darkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                when {
+                    onClick == null -> MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
+                    darkSurface && state == TriState.ENABLED_IS -> MaterialTheme.colorScheme.tertiary
+                    darkSurface && state == TriState.ENABLED_NOT -> MaterialTheme.colorScheme.error
                     else -> MaterialTheme.colorScheme.primary
                 }
             },

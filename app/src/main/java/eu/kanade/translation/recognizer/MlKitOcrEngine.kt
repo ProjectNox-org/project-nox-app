@@ -306,8 +306,15 @@ class MlKitOcrEngine(
                     .flatMap { it.symbols }
                     .mapNotNull { it.boundingBox }
                     .filter { it.width() > 0 && it.height() > 0 }
+                val widthsSorted = symbols.map { it.width().toFloat() }.sorted()
+                val medianSymW = if (widthsSorted.isNotEmpty()) widthsSorted[widthsSorted.size / 2] else 8f
+                val rebuiltLineText = if (language == TextRecognizerLanguage.ENGLISH) {
+                    rebuildEnglishLineFromSymbols(line, medianSymW)
+                } else {
+                    line.text
+                }
                 MlKitLineInput(
-                    text = cleanEnglishNoise(line.text),
+                    text = cleanEnglishNoise(rebuiltLineText),
                     x = lineBounds.left.toFloat(),
                     y = lineBounds.top.toFloat(),
                     width = lineBounds.width().toFloat(),
@@ -394,23 +401,104 @@ class MlKitOcrEngine(
 
     private fun elapsedMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / NANOS_PER_MILLISECOND
 
-    private fun cleanEnglishNoise(raw: String): String {
-        if (language != TextRecognizerLanguage.ENGLISH || raw.isBlank()) return raw
-        val splitExt = EXTENDED_LATIN_BEFORE_CAPS_REGEX.replace(raw, " ")
-        val deAccented = Normalizer.normalize(splitExt, Normalizer.Form.NFD)
-            .replace(COMBINING_MARKS_REGEX, "")
-        val repairedPronoun = L_HYPHEN_PRONOUN_REGEX.replace(deAccented, "I ")
-        return HYPHEN_JOINED_SHORT_WORD_REGEX.replace(repairedPronoun, " ")
+    private fun rebuildEnglishLineFromSymbols(line: Text.Line, medianSymWidth: Float): String {
+        val gapThreshold = maxOf(2f, medianSymWidth * 0.28f)
+        val out = StringBuilder()
+        var prevElementRight: Int? = null
+        for (element in line.elements) {
+            val eBox = element.boundingBox
+            if (out.isNotEmpty() && !out.last().isWhitespace()) {
+                out.append(' ')
+            }
+            val syms = element.symbols
+            if (syms.size <= 1) {
+                out.append(element.text)
+                if (eBox != null) prevElementRight = eBox.right
+                continue
+            }
+            var prevRight = prevElementRight
+            for (idx in syms.indices) {
+                val sym = syms[idx]
+                val sText = sym.text
+                val box = sym.boundingBox
+                val ch = sText.firstOrNull()
+                val prevChar = out.lastOrNull()
+                if (idx > 0 && prevRight != null && box != null &&
+                    ch != null && prevChar != null && !prevChar.isWhitespace() &&
+                    ch !in NO_SPACE_BEFORE_CHARS && prevChar !in NO_SPACE_AFTER_CHARS
+                ) {
+                    val gap = box.left - prevRight
+                    if (gap > gapThreshold) {
+                        out.append(' ')
+                    }
+                }
+                out.append(sText)
+                if (box != null) prevRight = box.right
+            }
+            if (eBox != null) prevElementRight = eBox.right
+        }
+        val rebuilt = out.toString().trim()
+        return rebuilt.ifEmpty { line.text }
     }
 
-    private companion object {
+    private fun cleanEnglishNoise(raw: String): String {
+        if (language != TextRecognizerLanguage.ENGLISH || raw.isBlank()) return raw
+        return normalizeRecognizedEnglishText(raw)
+    }
+
+    internal companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MLKIT_TILE_MAX_SIDE = 4096
         const val MLKIT_MIN_TILE_WIDTH = 1024
+        private val NO_SPACE_BEFORE_CHARS = setOf('\'', '’', '-', '.', ',', '!', '?', ':', ';', '…', ')', ']', '"', '”')
+        private val NO_SPACE_AFTER_CHARS = setOf('\'', '’', '-', '(', '[', '"', '“')
         private val EXTENDED_LATIN_BEFORE_CAPS_REGEX = Regex("""(?<=[\u1E00-\u1EFF])(?=[A-Z]{2,})""")
         private val COMBINING_MARKS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
         private val L_HYPHEN_PRONOUN_REGEX = Regex("""(?<=^|[\s"'(])[lL1|]-(?=\p{Lu}{2,}\b)""")
         private val HYPHEN_JOINED_SHORT_WORD_REGEX =
             Regex("""(?<=\b[A-Z]{2,8})-(?=(?:MY|TO|ME|UP|IN|ON|OF|AT|BY|SO|HE|WE|IS|IT|BE|AS|DO|OUT|OFF)\b)""")
+        private val MLIST_OCR_REGEX = Regex("""\bMLIST\b""")
+        private val MINLITES_OCR_REGEX = Regex("""\bMINLITES\b""")
+        private val SPURIOUS_EQUALS_REGEX = Regex("""(?i)\b([a-z]{1,4})=([a-z]{1,4})\b""")
+        private val STANDALONE_IM_REGEX = Regex("""(?<=^|[\s,])IM(?=\s+[A-Z])""")
+        private val I_GLUED_VERB_REGEX = Regex(
+            """(?<![A-Z])I(?=(?:CONTACTED|SINCERELY|SWEAR|THINK|GUESS|PROMISE|APOLOGIZE|BELIEVE|REMEMBER|WONDER|HEARD|LEFT|PLAN|SAID|HAVE|NEED|WANT|KNOW|DIDN'T|CAN'T|WON'T|HAVEN'T)\b)""",
+        )
+        private val WAS_SURNAME_REGEX = Regex("""(?<![A-Z])(WAS)(?=(?:KIM|SUNG|JIN|LEE|PARK|CHOI)[A-Z]{2,}(?:'S)?(?![A-Z]))""")
+        private val EAST_ASIAN_GLUED_SURNAME_REGEX = Regex("""(?<![A-Z])(KIM|SUNG|LEE|PARK|CHOI)(?=[A-Z]{4,}(?:'S)?(?![A-Z]))""")
+        private val KNOWN_GLUED_CAPS_MAP = mapOf(
+            "HESAIDIT" to "HE SAID IT",
+            "SOI" to "SO I",
+            "SOHARD" to "SO HARD",
+            "THEMIGHTY" to "THE MIGHTY",
+            "WEHAVE" to "WE HAVE",
+            "DOYOU" to "DO YOU",
+            "AREYOU" to "ARE YOU",
+            "IFYOU" to "IF YOU",
+            "RELEASETHEM" to "RELEASE THEM",
+            "SHOULDSIMPLY" to "SHOULD SIMPLY",
+            "EVIDENCEBY" to "EVIDENCE BY",
+            "FORENSICSERVICES" to "FORENSIC SERVICES",
+            "ANDASKHIM" to "AND ASK HIM",
+        )
+
+        internal fun normalizeRecognizedEnglishText(raw: String): String {
+            if (raw.isBlank()) return raw
+            val splitExt = EXTENDED_LATIN_BEFORE_CAPS_REGEX.replace(raw, " ")
+            val deAccented = Normalizer.normalize(splitExt, Normalizer.Form.NFD)
+                .replace(COMBINING_MARKS_REGEX, "")
+            val repairedPronoun = L_HYPHEN_PRONOUN_REGEX.replace(deAccented, "I ")
+            val splitHyphens = HYPHEN_JOINED_SHORT_WORD_REGEX.replace(repairedPronoun, " ")
+            val cleanEquals = SPURIOUS_EQUALS_REGEX.replace(splitHyphens, "$1 $2")
+            val mlistFixed = MLIST_OCR_REGEX.replace(cleanEquals, "MUST")
+            val minlitesFixed = MINLITES_OCR_REGEX.replace(mlistFixed, "MINUTES")
+            val imFixed = STANDALONE_IM_REGEX.replace(minlitesFixed, "I'M")
+            val knownCompounds = KNOWN_GLUED_CAPS_MAP.entries.fold(imFixed) { acc, (k, v) ->
+                Regex("""(?<![A-Z])$k(?![A-Z])""").replace(acc, v)
+            }
+            val splitLeadingI = I_GLUED_VERB_REGEX.replace(knownCompounds, "I ")
+            val splitWasSurname = WAS_SURNAME_REGEX.replace(splitLeadingI, "$1 ")
+            return EAST_ASIAN_GLUED_SURNAME_REGEX.replace(splitWasSurname, "$1 ")
+        }
     }
 }

@@ -42,10 +42,37 @@ abstract class ViewerConfig(readerPreferences: ReaderPreferences, private val sc
     var dualPageRotateToFitInvert = false
         protected set
 
+    var imageEnhancementConfig = ImageEnhancementConfig()
+        protected set
+
     abstract var navigator: ViewerNavigation
         protected set
 
     init {
+        readerPreferences.levelsWhitePoint
+            .register({ imageEnhancementConfig = imageEnhancementConfig.copy(whitePoint = it) })
+        readerPreferences.levelsMidtoneGamma
+            .register(
+                { imageEnhancementConfig = imageEnhancementConfig.copy(midtoneGamma = it) },
+                { imagePropertyChangedListener?.invoke() },
+            )
+        readerPreferences.levelsBlackPoint
+            .register({ imageEnhancementConfig = imageEnhancementConfig.copy(blackPoint = it) })
+        readerPreferences.imageSharpening
+            .register(
+                { imageEnhancementConfig = imageEnhancementConfig.copy(sharpening = it) },
+                { imagePropertyChangedListener?.invoke() },
+            )
+        readerPreferences.imageDenoise
+            .register(
+                { imageEnhancementConfig = imageEnhancementConfig.copy(denoise = it) },
+                { imagePropertyChangedListener?.invoke() },
+            )
+        readerPreferences.imageAdaptiveBinarization
+            .register(
+                { imageEnhancementConfig = imageEnhancementConfig.copy(adaptiveBinarization = it) },
+                { imagePropertyChangedListener?.invoke() },
+            )
         readerPreferences.readWithLongTap
             .register({ longTapEnabled = it })
 

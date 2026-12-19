@@ -148,7 +148,7 @@ class MegaTranslatorTest {
         strictEngine.translate(p1, ComicTranslationContext("Test Series", "Ch 1"))
         assertEquals(0, onlineCalled)
         assertEquals(1, offlineCalled)
-        assertEquals("Tradução local", p1["1.jpg"]!!.blocks.single().translation)
+        assertEquals("Tradução local!", p1["1.jpg"]!!.blocks.single().translation)
 
         val unconsentedEngine = MegaTranslator(
             fromLang = TextRecognizerLanguage.ENGLISH,

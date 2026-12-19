@@ -1,11 +1,23 @@
 package eu.kanade.presentation.reader.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.alpha
 import androidx.core.graphics.blue
 import androidx.core.graphics.green
@@ -17,6 +29,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SliderItem
+import tachiyomi.presentation.core.components.noxFilterChipColors
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 
@@ -109,6 +122,7 @@ internal fun ColumnScope.ColorFilterPage(viewModel: ReaderSettingsViewModel) {
                     selected = colorFilterMode == index,
                     onClick = { viewModel.preferences.colorFilterMode.set(index) },
                     label = { Text(stringResource(it.first)) },
+                    colors = noxFilterChipColors(),
                 )
             }
         }
@@ -122,6 +136,126 @@ internal fun ColumnScope.ColorFilterPage(viewModel: ReaderSettingsViewModel) {
         label = stringResource(MR.strings.pref_inverted_colors),
         pref = viewModel.preferences.invertedColors,
     )
+
+    val whitePoint by viewModel.preferences.levelsWhitePoint.collectAsState()
+    val midtoneGamma by viewModel.preferences.levelsMidtoneGamma.collectAsState()
+    val blackPoint by viewModel.preferences.levelsBlackPoint.collectAsState()
+    val sharpening by viewModel.preferences.imageSharpening.collectAsState()
+    val denoise by viewModel.preferences.imageDenoise.collectAsState()
+    val adaptiveBinarization by viewModel.preferences.imageAdaptiveBinarization.collectAsState()
+    val anyEnhancementActive = whitePoint != 0 || midtoneGamma != 0 || blackPoint != 0 ||
+        sharpening != 0 || denoise != 0 || adaptiveBinarization != 0
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(MR.strings.pref_image_levels_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+                if (anyEnhancementActive) {
+                    TextButton(
+                        onClick = {
+                            viewModel.preferences.levelsWhitePoint.set(0)
+                            viewModel.preferences.levelsMidtoneGamma.set(0)
+                            viewModel.preferences.levelsBlackPoint.set(0)
+                            viewModel.preferences.imageSharpening.set(0)
+                            viewModel.preferences.imageDenoise.set(0)
+                            viewModel.preferences.imageAdaptiveBinarization.set(0)
+                        },
+                    ) {
+                        Text(text = stringResource(MR.strings.action_reset))
+                    }
+                }
+            }
+            SliderItem(
+                value = whitePoint,
+                valueRange = 0..100,
+                steps = 0,
+                label = stringResource(MR.strings.pref_levels_white_point),
+                valueString = "$whitePoint%",
+                onChange = { viewModel.preferences.levelsWhitePoint.set(it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            SliderItem(
+                value = midtoneGamma,
+                valueRange = -100..100,
+                steps = 0,
+                label = stringResource(MR.strings.pref_levels_midtone_gamma),
+                valueString = "$midtoneGamma",
+                onChange = { viewModel.preferences.levelsMidtoneGamma.set(it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            SliderItem(
+                value = blackPoint,
+                valueRange = 0..100,
+                steps = 0,
+                label = stringResource(MR.strings.pref_levels_black_point),
+                valueString = "$blackPoint%",
+                onChange = { viewModel.preferences.levelsBlackPoint.set(it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Text(
+                text = stringResource(MR.strings.pref_image_processing_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            SliderItem(
+                value = sharpening,
+                valueRange = 0..100,
+                steps = 0,
+                label = stringResource(MR.strings.pref_image_sharpening),
+                valueString = "$sharpening",
+                onChange = { viewModel.preferences.imageSharpening.set(it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            SliderItem(
+                value = denoise,
+                valueRange = 0..100,
+                steps = 0,
+                label = stringResource(MR.strings.pref_image_denoise),
+                valueString = "$denoise",
+                onChange = { viewModel.preferences.imageDenoise.set(it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            SliderItem(
+                value = adaptiveBinarization,
+                valueRange = 0..100,
+                steps = 0,
+                label = stringResource(MR.strings.pref_image_adaptive_binarization),
+                valueString = "$adaptiveBinarization",
+                onChange = { viewModel.preferences.imageAdaptiveBinarization.set(it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        }
+    }
 }
 
 private fun getColorValue(currentColor: Int, color: Int, mask: Long, bitShift: Int): Int {

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.GetApp
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Settings
@@ -61,6 +62,8 @@ fun MoreScreen(
     onDownloadedOnlyChange: (Boolean) -> Unit,
     incognitoMode: Boolean,
     onIncognitoModeChange: (Boolean) -> Unit,
+    showHistoryEntry: Boolean = false,
+    onClickHistory: () -> Unit = {},
     onClickDownloadQueue: () -> Unit,
     animeDownloadQueueStateProvider: () -> DownloadQueueState,
     onClickAnimeDownloadQueue: () -> Unit,
@@ -142,6 +145,13 @@ fun MoreScreen(
                     }
                     item {
                         TadamiMoreGroupCard(title = stringResource(MR.strings.more_management)) {
+                            if (showHistoryEntry) {
+                                TextPreferenceWidget(
+                                    title = stringResource(MR.strings.label_recent_manga),
+                                    icon = Icons.Outlined.History,
+                                    onPreferenceClick = onClickHistory,
+                                )
+                            }
                             TextPreferenceWidget(
                                 title = stringResource(MR.strings.label_showcase),
                                 subtitle = stringResource(MR.strings.showcase_summary),
@@ -213,6 +223,15 @@ fun MoreScreen(
                         }
                     }
 
+                    if (showHistoryEntry) {
+                        item {
+                            TextPreferenceWidget(
+                                title = stringResource(MR.strings.label_recent_manga),
+                                icon = Icons.Outlined.History,
+                                onPreferenceClick = onClickHistory,
+                            )
+                        }
+                    }
                     item {
                         TextPreferenceWidget(
                             title = stringResource(MR.strings.label_showcase),

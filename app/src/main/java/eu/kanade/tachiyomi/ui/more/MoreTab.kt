@@ -26,7 +26,19 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.animedownload.AnimeDownloadQueueScreen
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
+import eu.kanade.tachiyomi.ui.history.HistoryTab
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
+import eu.kanade.presentation.util.Screen
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.Modifier
 import eu.kanade.tachiyomi.ui.stats.StatsScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +77,10 @@ data object MoreTab : Tab {
         val viewModel = viewModel<MoreViewModel>()
         val downloadQueueState by viewModel.downloadQueueState.collectAsState()
         val animeDownloadQueueState by viewModel.animeDownloadQueueState.collectAsState()
+        val uiPreferences = androidx.compose.runtime.remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
+        val moveHistoryToMore by uiPreferences.moveHistoryToMore.changes().collectAsState(
+            initial = uiPreferences.moveHistoryToMore.get(),
+        )
 
         MoreScreen(
             downloadQueueStateProvider = { downloadQueueState },
@@ -73,6 +89,8 @@ data object MoreTab : Tab {
             onDownloadedOnlyChange = { viewModel.downloadedOnly = it },
             incognitoMode = viewModel.incognitoMode,
             onIncognitoModeChange = { viewModel.incognitoMode = it },
+            showHistoryEntry = moveHistoryToMore,
+            onClickHistory = { navigator.push(HistoryRouteScreen) },
             onClickDownloadQueue = { navigator.push(DownloadQueueScreen) },
             onClickAnimeDownloadQueue = { navigator.push(AnimeDownloadQueueScreen) },
             onClickCategories = { navigator.push(CategoryScreen()) },
@@ -139,4 +157,30 @@ sealed interface DownloadQueueState {
     data object Stopped : DownloadQueueState
     data class Paused(val pending: Int) : DownloadQueueState
     data class Downloading(val pending: Int) : DownloadQueueState
+}
+
+object HistoryRouteScreen : Screen() {
+    @Suppress("unused")
+    private fun readResolve(): Any = HistoryRouteScreen
+
+    @Composable
+    override fun Content() {
+        val navigator = LocalNavigator.currentOrThrow
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(MR.strings.label_recent_manga)) },
+                    navigationIcon = {
+                        IconButton(onClick = { navigator.pop() }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Box(modifier = Modifier.padding(padding)) {
+                HistoryTab.Content()
+            }
+        }
+    }
 }

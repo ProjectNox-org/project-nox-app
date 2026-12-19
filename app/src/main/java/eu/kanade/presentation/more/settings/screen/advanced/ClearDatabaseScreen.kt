@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.presentation.core.components.noxSwitchColors
 import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.core.common.util.lang.toLong
 import tachiyomi.core.common.util.lang.withNonCancellableContext
@@ -97,6 +98,7 @@ class ClearDatabaseScreen : Screen() {
                                     Switch(
                                         checked = keepReadManga,
                                         onCheckedChange = { keepReadManga = it },
+                                        colors = noxSwitchColors(),
                                     )
                                 }
                                 if (!keepReadManga) {

@@ -173,6 +173,18 @@ class ReaderPreferences(
 
     val invertedColors: Preference<Boolean> = preferenceStore.getBoolean("pref_inverted_colors", false)
 
+    val levelsWhitePoint: Preference<Int> = preferenceStore.getInt("pref_levels_white_point", 0)
+
+    val levelsMidtoneGamma: Preference<Int> = preferenceStore.getInt("pref_levels_midtone_gamma", 0)
+
+    val levelsBlackPoint: Preference<Int> = preferenceStore.getInt("pref_levels_black_point", 0)
+
+    val imageSharpening: Preference<Int> = preferenceStore.getInt("pref_image_sharpening", 0)
+
+    val imageDenoise: Preference<Int> = preferenceStore.getInt("pref_image_denoise", 0)
+
+    val imageAdaptiveBinarization: Preference<Int> = preferenceStore.getInt("pref_image_adaptive_binarization", 0)
+
     // endregion
 
     // region Controls

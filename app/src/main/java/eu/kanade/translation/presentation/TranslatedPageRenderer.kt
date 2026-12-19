@@ -42,11 +42,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+data class OverlayPatch(
+    val destRectImg: RectF,
+    val bitmap: Bitmap,
+)
+
 /**
- * Off-UI pre-recorded translation overlay Picture + retained small patch bitmaps.
+ * Off-UI pre-rasterized translation overlay patches (with Picture fallback).
  *
- * Rendered once per page on a background dispatcher and replayed directly by [WebtoonTranslationOverlayView]
- * in `<0.1ms` per frame without inflating Jetpack Compose views on the RecyclerView main thread.
+ * Rendered once per page on a background dispatcher into tight viewport-culled ARGB_8888 bitmaps
+ * and blitted directly by [WebtoonTranslationOverlayView] without inflating Jetpack Compose views
+ * or replaying Skia vector display lists during Webtoon scroll.
  */
 data class PreparedTranslationOverlay(
     val imgWidth: Float,
@@ -54,6 +60,7 @@ data class PreparedTranslationOverlay(
     val picture: Picture,
     val blocksRendered: Int,
     val retainedBitmaps: List<Bitmap> = emptyList(),
+    val patches: List<OverlayPatch> = emptyList(),
 )
 
 /**
@@ -185,38 +192,206 @@ object TranslatedPageRenderer {
             }.getOrNull()
         }
 
-        val recordW = (sourceBitmap?.width ?: pageW.roundToInt()).coerceAtLeast(1)
-        val recordH = (sourceBitmap?.height ?: pageH.roundToInt()).coerceAtLeast(1)
+        val recordW = (sourceBitmap?.width ?: min(1080f, pageW).roundToInt()).coerceAtLeast(1)
+        val recordH = (sourceBitmap?.height ?: (pageH * (recordW.toFloat() / pageW)).roundToInt()).coerceAtLeast(1)
         val scaleX = recordW.toFloat() / pageW
         val scaleY = recordH.toFloat() / pageH
-        val picture = Picture()
-        val retainBitmaps = ArrayList<Bitmap>()
+        val patches = ArrayList<OverlayPatch>()
+        val tempRetained = ArrayList<Bitmap>()
         var renderedCount = 0
         try {
-            val canvas = picture.beginRecording(recordW, recordH)
-            renderedCount = renderInternal(
-                context = context,
-                bitmap = sourceBitmap,
-                canvas = canvas,
-                page = page,
-                pageW = pageW,
-                pageH = pageH,
-                scaleX = scaleX,
-                scaleY = scaleY,
-                options = options,
-                experimentalMaskValid = experimentalMaskValid,
-                retainBitmaps = retainBitmaps,
-            ).blocksRendered
-            picture.endRecording()
+            val resolvedLayouts = TranslationLayoutCollisionResolver.resolveLayoutsAndContours(
+                page.blocks,
+                pageW,
+                pageH,
+            )
+            data class PlannedEntry(
+                val index: Int,
+                val block: TranslationBlock,
+                val cleanText: String,
+                val region: TranslationRegion,
+                val leftFracs: List<Float>,
+                val rightFracs: List<Float>,
+                val boxRect: RectF,
+                val plan: PlannedText?,
+                val approxBounds: RectF,
+            )
+            val entries = ArrayList<PlannedEntry>(page.blocks.size)
+            val padPx = 28f
+            page.blocks.forEachIndexed { index, block ->
+                val cleanText = normalizeTranslationText(block.translation)
+                val resolved = resolvedLayouts.getOrNull(index)
+                val region = (resolved?.region ?: block.resolvedLayoutRegion(pageW, pageH)).clamped(pageW, pageH)
+                if (cleanText.isEmpty()) {
+                    if (block.eraseOnly && !block.aotPatchBase64.isNullOrBlank()) {
+                        val b = RectF(
+                            (region.x * scaleX - padPx).coerceAtLeast(0f),
+                            (region.y * scaleY - padPx).coerceAtLeast(0f),
+                            (region.x + region.width) * scaleX + padPx,
+                            (region.y + region.height) * scaleY + padPx,
+                        )
+                        entries += PlannedEntry(index, block, cleanText, region, block.contourLeftFractions, block.contourRightFractions, b, null, b)
+                    }
+                    return@forEachIndexed
+                }
+                if (shouldSkipIdenticalNonSpeechRender(block, cleanText)) return@forEachIndexed
+                if (block.captionOnly && !block.layoutCustomized) {
+                    val estW = max(region.width * 1.25f, 180f) * scaleX
+                    val estH = max(region.height * 1.5f, 96f) * scaleY
+                    val cx = (region.x + region.width * 0.5f) * scaleX
+                    val top = (region.y + region.height + 6f) * scaleY
+                    val b = RectF(
+                        (cx - estW * 0.5f - padPx).coerceAtLeast(0f),
+                        (top - 12f).coerceAtLeast(0f),
+                        (cx + estW * 0.5f + padPx).coerceAtMost(recordW.toFloat()),
+                        (top + estH + padPx).coerceAtMost(recordH.toFloat()),
+                    )
+                    entries += PlannedEntry(index, block, cleanText, region, emptyList(), emptyList(), b, null, b)
+                    return@forEachIndexed
+                }
+                val leftFracs = resolved?.contourLeftFractions?.takeIf { it.isNotEmpty() } ?: block.contourLeftFractions
+                val rightFracs = resolved?.contourRightFractions?.takeIf { it.isNotEmpty() } ?: block.contourRightFractions
+                val boxRect = RectF(
+                    region.x * scaleX,
+                    region.y * scaleY,
+                    (region.x + region.width) * scaleX,
+                    (region.y + region.height) * scaleY,
+                )
+                val plan = planBlockText(
+                    context = context,
+                    block = block,
+                    cleanText = cleanText,
+                    region = region,
+                    leftFracs = leftFracs,
+                    rightFracs = rightFracs,
+                    scaleX = scaleX,
+                    scaleY = scaleY,
+                    options = options,
+                )
+                val srcTinyImpossible = !block.layoutCustomized &&
+                    (block.width * scaleX < 28f || block.height * scaleY < 22f)
+                val isTinyImpossibleBox = srcTinyImpossible ||
+                    boxRect.width() < 36f ||
+                    boxRect.height() < 30f ||
+                    TranslationBlockFitGuard.isSmallPreserveCandidate(
+                        block,
+                        boxRect.width().roundToInt(),
+                        boxRect.height().roundToInt(),
+                    )
+                if (plan == null || srcTinyImpossible || (!plan.fitsInsideBubble && (isTinyImpossibleBox || !block.balloonDetected))) {
+                    return@forEachIndexed
+                }
+                val b = RectF(boxRect)
+                for (src in block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }) {
+                    b.union(
+                        src.x * scaleX - padPx,
+                        src.y * scaleY - padPx,
+                        (src.x + src.width) * scaleX + padPx,
+                        (src.y + src.height) * scaleY + padPx,
+                    )
+                }
+                b.inset(-padPx, -padPx)
+                b.intersect(0f, 0f, recordW.toFloat(), recordH.toFloat())
+                if (b.width() >= 4f && b.height() >= 4f) {
+                    entries += PlannedEntry(index, block, cleanText, region, leftFracs, rightFracs, boxRect, plan, b)
+                }
+            }
+
+            // Cluster nearby blocks vertically/spatially so connected double balloons preserve strict
+            // two-pass rendering (all cleanups first, then all texts) inside compact tight bitmaps.
+            val mergeGap = 36f
+            val sortedEntries = entries.sortedBy { it.approxBounds.top }
+            val clusters = ArrayList<Pair<RectF, MutableList<PlannedEntry>>>()
+            for (entry in sortedEntries) {
+                val targetCluster = clusters.firstOrNull { (rect, _) ->
+                    val expanded = RectF(rect).apply { inset(-mergeGap, -mergeGap) }
+                    RectF.intersects(expanded, entry.approxBounds)
+                }
+                if (targetCluster != null) {
+                    targetCluster.first.union(entry.approxBounds)
+                    targetCluster.second += entry
+                } else {
+                    clusters += RectF(entry.approxBounds) to mutableListOf(entry)
+                }
+            }
+
+            val capScale = min(1f, 2_400_000f / (clusters.sumOf { (r, _) -> r.width().toDouble() * r.height().toDouble() }.coerceAtLeast(1.0).toFloat()))
+            for ((clusterRect, clusterEntries) in clusters) {
+                val x0 = floor(clusterRect.left).toInt().coerceIn(0, recordW - 1)
+                val y0 = floor(clusterRect.top).toInt().coerceIn(0, recordH - 1)
+                val x1 = ceil(clusterRect.right).toInt().coerceIn(x0 + 1, recordW)
+                val y1 = ceil(clusterRect.bottom).toInt().coerceIn(y0 + 1, recordH)
+                val cw = (x1 - x0).coerceAtLeast(1)
+                val ch = (y1 - y0).coerceAtLeast(1)
+                val bmpW = (cw * capScale).roundToInt().coerceAtLeast(1)
+                val bmpH = (ch * capScale).roundToInt().coerceAtLeast(1)
+                val patchBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                val patchCanvas = Canvas(patchBmp)
+                if (capScale < 0.999f) {
+                    patchCanvas.scale(bmpW.toFloat() / cw.toFloat(), bmpH.toFloat() / ch.toFloat())
+                }
+                patchCanvas.translate(-x0.toFloat(), -y0.toFloat())
+
+                for (entry in clusterEntries) {
+                    if (entry.cleanText.isEmpty() && entry.block.eraseOnly) {
+                        drawBlockCleanupOnly(sourceBitmap, patchCanvas, entry.block, entry.region, pageW, pageH, scaleX, scaleY, experimentalMaskValid, tempRetained)
+                    } else if (entry.plan != null) {
+                        drawBlockCleanup(
+                            bitmap = sourceBitmap,
+                            canvas = patchCanvas,
+                            block = entry.block,
+                            region = entry.region,
+                            leftFracs = entry.leftFracs,
+                            rightFracs = entry.rightFracs,
+                            pageW = pageW,
+                            pageH = pageH,
+                            scaleX = scaleX,
+                            scaleY = scaleY,
+                            experimentalMaskValid = experimentalMaskValid,
+                            retainBitmaps = tempRetained,
+                        )
+                    }
+                }
+                for (entry in clusterEntries) {
+                    if (entry.cleanText.isEmpty()) continue
+                    if (entry.block.captionOnly && !entry.block.layoutCustomized) {
+                        drawCaptionPill(
+                            context = context,
+                            canvas = patchCanvas,
+                            block = entry.block,
+                            cleanText = entry.cleanText,
+                            pageW = pageW,
+                            pageH = pageH,
+                            scaleX = scaleX,
+                            scaleY = scaleY,
+                            options = options,
+                            pageCanvasW = recordW.toFloat(),
+                            pageCanvasH = recordH.toFloat(),
+                        )
+                        renderedCount++
+                    } else if (entry.plan != null) {
+                        drawPlannedText(patchCanvas, entry.block, entry.boxRect, entry.plan, options)
+                        renderedCount++
+                    }
+                }
+                patches += OverlayPatch(
+                    destRectImg = RectF(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat()),
+                    bitmap = patchBmp,
+                )
+            }
         } finally {
             sourceBitmap?.recycle()
+            for (tmp in tempRetained) {
+                if (!tmp.isRecycled) tmp.recycle()
+            }
         }
         return PreparedTranslationOverlay(
             imgWidth = recordW.toFloat(),
             imgHeight = recordH.toFloat(),
-            picture = picture,
+            picture = Picture(),
             blocksRendered = renderedCount,
-            retainedBitmaps = retainBitmaps,
+            retainedBitmaps = emptyList(),
+            patches = patches,
         )
     }
 
@@ -810,22 +985,29 @@ object TranslatedPageRenderer {
             strokePaint?.textSize = (strokePaint?.textSize ?: plan.fontSizePx) * heightScale
         }
         val effLineH = plan.lineHeightPx * heightScale
-        val effSingleInkH = fillPaint.fontMetrics.let { (it.descent - it.ascent).coerceAtLeast(fillPaint.textSize * 0.85f) }
-        val actualInkH = (((plan.lines.size - 1).coerceAtLeast(0) * effLineH) + effSingleInkH).coerceAtLeast(1f)
-        // Compensate ascent/descent cap-height whitespace so ALL-CAPS text centers optically inside bubbles.
-        val opticalTopAdjust = (fillPaint.fontMetrics.descent * 0.22f)
+        val capBounds = Rect()
+        fillPaint.getTextBounds("HÁÇ", 0, 3, capBounds)
+        val fmEff = fillPaint.fontMetrics
+        val topWhitespace = if (capBounds.height() > 0) {
+            (-fmEff.ascent + capBounds.top).coerceAtLeast(0f)
+        } else {
+            (-fmEff.ascent * 0.18f).coerceAtLeast(0f)
+        }
+        val visibleSingleInkH = capBounds.height().toFloat().coerceAtLeast(fillPaint.textSize * 0.65f)
+        val visibleBlockH = (((plan.lines.size - 1).coerceAtLeast(0) * effLineH) + visibleSingleInkH).coerceAtLeast(1f)
         val visualCenterYFraction = if (plan.useContourSlices) {
             BalloonTextShaper.computeVisualCenterYFraction(plan.leftFracs, plan.rightFracs)
         } else {
             0.5f
         }
-        val maxStartOffset = (boxH - vertPad - actualInkH).coerceAtLeast(0f)
-        val minStartOffset = vertPad.coerceAtMost(maxStartOffset)
-        val startY = targetRect.top + opticalTopAdjust + if (plan.useContourSlices) {
-            (visualCenterYFraction * boxH - actualInkH * 0.5f).coerceIn(minStartOffset, maxStartOffset)
+        val maxInkTopOffset = (boxH - vertPad - visibleBlockH).coerceAtLeast(0f)
+        val minInkTopOffset = vertPad.coerceAtMost(maxInkTopOffset)
+        val desiredInkTop = if (plan.useContourSlices) {
+            (visualCenterYFraction * boxH - visibleBlockH * 0.5f).coerceIn(minInkTopOffset, maxInkTopOffset)
         } else {
-            ((boxH - actualInkH) * 0.5f).coerceIn(minStartOffset, maxStartOffset)
+            ((boxH - visibleBlockH) * 0.5f).coerceIn(minInkTopOffset, maxInkTopOffset)
         }
+        val startY = targetRect.top + desiredInkTop - topWhitespace
 
         var minLeft = Float.POSITIVE_INFINITY
         var minTop = Float.POSITIVE_INFINITY
@@ -972,7 +1154,91 @@ object TranslatedPageRenderer {
                     val bytes = Base64.decode(cleanup.patchBase64, Base64.DEFAULT)
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }.getOrNull()
-                if (decoded != null) {
+                val bg = block.backgroundColor
+                val solidDarkBubble = bg != null &&
+                    !block.layoutCustomized &&
+                    bitmap != null &&
+                    luminance(bg) <= 85
+                var handledSolidDark = false
+                if (solidDarkBubble && decoded != null && decoded.width >= 3 && decoded.height >= 3) {
+                    val cleanFill = sampleCleanDarkFillColor(bitmap!!, region, block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }, scaleX, scaleY) ?: bg!!
+                    val bgR = Color.red(cleanFill)
+                    val bgG = Color.green(cleanFill)
+                    val bgB = Color.blue(cleanFill)
+                    val bgLum = luminance(cleanFill)
+                    var maxChanDiff = 0
+                    var sumLumDiff = 0
+                    val sampleFracs = floatArrayOf(0.2f, 0.5f, 0.8f)
+                    for (fy in sampleFracs) {
+                        val sy = (decoded.height * fy).toInt().coerceIn(0, decoded.height - 1)
+                        for (fx in sampleFracs) {
+                            val sx = (decoded.width * fx).toInt().coerceIn(0, decoded.width - 1)
+                            val px = decoded.getPixel(sx, sy)
+                            maxChanDiff = maxOf(
+                                maxChanDiff,
+                                abs(Color.red(px) - bgR),
+                                abs(Color.green(px) - bgG),
+                                abs(Color.blue(px) - bgB),
+                            )
+                            sumLumDiff += abs(luminance(px) - bgLum)
+                        }
+                    }
+                    if (bgLum <= 85 && (maxChanDiff > 12 || sumLumDiff > 8 * 9)) {
+                        val safeX = max(4f, block.symHeight * 0.20f)
+                        val safeY = max(4f, block.symHeight * 0.22f)
+                        val rects = (block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) } + cleanup.region).map { s ->
+                            RectF(
+                                (s.x - safeX).coerceAtLeast(0f) * scaleX,
+                                (s.y - safeY).coerceAtLeast(0f) * scaleY,
+                                min(pageW, s.x + s.width + safeX) * scaleX,
+                                min(pageH, s.y + s.height + safeY) * scaleY,
+                            )
+                        }
+                        handledSolidDark = erasePatchesInsideBalloonInterior(
+                            bitmap = bitmap!!,
+                            canvas = canvas,
+                            bg = cleanFill,
+                            region = region,
+                            scaleX = scaleX,
+                            scaleY = scaleY,
+                            patchRects = rects,
+                            retainBitmaps = retainBitmaps,
+                        )
+                    }
+                }
+                if (handledSolidDark) {
+                    decoded?.recycle()
+                } else if (decoded != null) {
+                    if (block.balloonDetected && !block.layoutCustomized && bitmap != null && block.backgroundColor != null) {
+                        val cr = cleanup.region
+                        val safeX = max(4f, block.symHeight * 0.18f)
+                        val safeY = max(4f, block.symHeight * 0.20f)
+                        val uncoveredSources = block.sourceRegions.filter { s ->
+                            s.x < cr.x - 1.5f ||
+                                s.y < cr.y - 1.5f ||
+                                s.x + s.width > cr.x + cr.width + 1.5f ||
+                                s.y + s.height > cr.y + cr.height + 1.5f
+                        }.map { s ->
+                            RectF(
+                                (s.x - safeX).coerceAtLeast(0f) * scaleX,
+                                (s.y - safeY).coerceAtLeast(0f) * scaleY,
+                                min(pageW, s.x + s.width + safeX) * scaleX,
+                                min(pageH, s.y + s.height + safeY) * scaleY,
+                            )
+                        }
+                        if (uncoveredSources.isNotEmpty()) {
+                            erasePatchesInsideBalloonInterior(
+                                bitmap = bitmap,
+                                canvas = canvas,
+                                bg = block.backgroundColor!!,
+                                region = region,
+                                scaleX = scaleX,
+                                scaleY = scaleY,
+                                patchRects = uncoveredSources,
+                                retainBitmaps = retainBitmaps,
+                            )
+                        }
+                    }
                     val dst = RectF(
                         cleanup.region.x * scaleX,
                         cleanup.region.y * scaleY,
@@ -1016,8 +1282,13 @@ object TranslatedPageRenderer {
                 }
                 val bg = block.backgroundColor ?: if (block.balloonDetected) Color.WHITE else return
                 if (Color.alpha(bg) == 0) return
+                val effectiveBg = if (bitmap != null && !block.layoutCustomized && luminance(bg) <= 85) {
+                    sampleCleanDarkFillColor(bitmap, region, block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }, scaleX, scaleY) ?: bg
+                } else {
+                    bg
+                }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = bg
+                    color = effectiveBg
                     style = Paint.Style.FILL
                 }
                 val hasContours = block.balloonDetected &&
@@ -1028,7 +1299,8 @@ object TranslatedPageRenderer {
                 val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
                 val boundaryMeasured = block.geometryVersion >= eu.kanade.translation.model.CURRENT_TRANSLATION_GEOMETRY_VERSION &&
                     block.backgroundColor != null
-                val minSafePad = if (block.balloonDetected && !block.layoutCustomized) max(2.5f, block.symHeight * 0.10f) else 0f
+                val minSafePadX = if (block.balloonDetected && !block.layoutCustomized) max(5f, block.symHeight * 0.22f) else 0f
+                val minSafePadY = if (block.balloonDetected && !block.layoutCustomized) max(5f, block.symHeight * 0.24f) else 0f
                 val patchRects = cleanup.patches.mapIndexed { idx, patch ->
                     val r = patch.region
                     val src = sources.getOrNull(idx)
@@ -1039,10 +1311,10 @@ object TranslatedPageRenderer {
                         block.balloonDetected -> max(block.symWidth * 0.35f, (pageW * 0.006f).coerceAtLeast(4f))
                         else -> (pageW * 0.003f).coerceAtLeast(2f)
                     }
-                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 1.5f) minSafePad else max(basePad, minSafePad)
-                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 1.5f) minSafePad else max(basePad, minSafePad)
-                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 1.5f) minSafePad else max(basePad, minSafePad)
-                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 1.5f) minSafePad else max(basePad, minSafePad)
+                    val padL = if (boundaryMeasured && src != null && src.x - r.x < 1.5f) minSafePadX else max(basePad, minSafePadX)
+                    val padR = if (boundaryMeasured && src != null && (r.x + r.width) - (src.x + src.width) < 1.5f) minSafePadX else max(basePad, minSafePadX)
+                    val padT = if (boundaryMeasured && src != null && src.y - r.y < 1.5f) minSafePadY else max(basePad, minSafePadY)
+                    val padB = if (boundaryMeasured && src != null && (r.y + r.height) - (src.y + src.height) < 1.5f) minSafePadY else max(basePad, minSafePadY)
                     RectF(
                         (r.x - padL).coerceAtLeast(0f) * scaleX,
                         (r.y - padT).coerceAtLeast(0f) * scaleY,
@@ -1057,7 +1329,7 @@ object TranslatedPageRenderer {
                     erasePatchesInsideBalloonInterior(
                         bitmap = bitmap,
                         canvas = canvas,
-                        bg = bg,
+                        bg = effectiveBg,
                         region = region,
                         scaleX = scaleX,
                         scaleY = scaleY,
@@ -1125,12 +1397,13 @@ object TranslatedPageRenderer {
         val w = bitmap.width
         val h = bitmap.height
         if (w < 8 || h < 8) return
-        val margin = 3
+        val margin = 4
+        val srcPad = max(3, (block.symHeight * scaleY * 0.18f).roundToInt()).coerceAtMost(12)
         for (src in sources) {
-            val l = (src.x * scaleX).roundToInt().coerceIn(margin, w - margin - 1)
-            val t = (src.y * scaleY).roundToInt().coerceIn(margin, h - margin - 1)
-            val r = ((src.x + src.width) * scaleX).roundToInt().coerceIn(l + 1, w - margin)
-            val b = ((src.y + src.height) * scaleY).roundToInt().coerceIn(t + 1, h - margin)
+            val l = (src.x * scaleX - srcPad).roundToInt().coerceIn(margin, w - margin - 1)
+            val t = (src.y * scaleY - srcPad).roundToInt().coerceIn(margin, h - margin - 1)
+            val r = ((src.x + src.width) * scaleX + srcPad).roundToInt().coerceIn(l + 1, w - margin)
+            val b = ((src.y + src.height) * scaleY + srcPad).roundToInt().coerceIn(t + 1, h - margin)
             val pw = r - l
             val ph = b - t
             if (pw < 4 || ph < 4) continue
@@ -1157,48 +1430,76 @@ object TranslatedPageRenderer {
             val darkBackdrop = ringMedianLum < 120
             val fgIsLight = block.foregroundColor?.let { luminance(it) > 150 } ?: darkBackdrop
 
-            val out = if (retainBitmaps != null) IntArray(ow * oh) else buf.copyOf()
+            val bgRGrid = IntArray(ow * oh)
+            val bgGGrid = IntArray(ow * oh)
+            val bgBGrid = IntArray(ow * oh)
+            val glyphMask = BooleanArray(ow * oh)
+            val topRowPxOffset = (margin - 1) * ow
+            val botRowPxOffset = (oh - margin) * ow
             for (y in margin until oh - margin) {
-                val topPx = buf[y.coerceAtMost(margin - 1) * ow]
                 val rowLeftPx = buf[y * ow + (margin - 1)]
                 val rowRightPx = buf[y * ow + (ow - margin)]
-                val topRowPxOffset = (margin - 1) * ow
-                val botRowPxOffset = (oh - margin) * ow
+                val dy = y - margin
+                val invT = 1f / (dy + 1)
+                val invB = 1f / (ph - dy).coerceAtLeast(1)
                 for (x in margin until ow - margin) {
-                    val px = buf[y * ow + x]
-                    val lum = luminance(px)
-                    val isGlyph = if (fgIsLight) {
-                        lum >= maxOf(130, ringMedianLum + 42)
-                    } else {
-                        lum <= minOf(125, ringMedianLum - 42)
-                    }
-                    if (!isGlyph) {
-                        val nearContrast = (maxOf(y - 2, 0)..minOf(oh - 1, y + 2)).any { ny ->
-                            (maxOf(x - 2, 0)..minOf(ow - 1, x + 2)).any { nx ->
-                                val nl = luminance(buf[ny * ow + nx])
-                                if (fgIsLight) nl >= maxOf(145, ringMedianLum + 55) else nl <= minOf(110, ringMedianLum - 55)
-                            }
-                        }
-                        if (!nearContrast) continue
-                    }
-                    // Directional interpolation from closest outer-ring vertical/horizontal boundary pixels
+                    val idx = y * ow + x
+                    val px = buf[idx]
                     val topEdge = buf[topRowPxOffset + x]
                     val botEdge = buf[botRowPxOffset + x]
                     val dx = x - margin
-                    val dy = y - margin
-                    val dTop = dy + 1
-                    val dBot = (ph - dy).coerceAtLeast(1)
-                    val dLeft = dx + 1
-                    val dRight = (pw - dx).coerceAtLeast(1)
-                    val invT = 1f / dTop
-                    val invB = 1f / dBot
-                    val invL = 1f / dLeft
-                    val invR = 1f / dRight
+                    val invL = 1f / (dx + 1)
+                    val invR = 1f / (pw - dx).coerceAtLeast(1)
                     val wSum = invT + invB + invL + invR
                     val rr = ((Color.red(topEdge) * invT + Color.red(botEdge) * invB + Color.red(rowLeftPx) * invL + Color.red(rowRightPx) * invR) / wSum).roundToInt().coerceIn(0, 255)
                     val gg = ((Color.green(topEdge) * invT + Color.green(botEdge) * invB + Color.green(rowLeftPx) * invL + Color.green(rowRightPx) * invR) / wSum).roundToInt().coerceIn(0, 255)
                     val bb = ((Color.blue(topEdge) * invT + Color.blue(botEdge) * invB + Color.blue(rowLeftPx) * invL + Color.blue(rowRightPx) * invR) / wSum).roundToInt().coerceIn(0, 255)
-                    out[y * ow + x] = Color.rgb(rr, gg, bb)
+                    bgRGrid[idx] = rr
+                    bgGGrid[idx] = gg
+                    bgBGrid[idx] = bb
+
+                    val lum = luminance(px)
+                    val localBgLum = (rr * 299 + gg * 587 + bb * 114) / 1000
+                    val refLum = if (fgIsLight) minOf(ringMedianLum, localBgLum) else maxOf(ringMedianLum, localBgLum)
+                    val lumHit = if (fgIsLight) {
+                        lum >= maxOf(115, refLum + 32)
+                    } else {
+                        lum <= minOf(135, refLum - 32)
+                    }
+                    val dr = Color.red(px) - rr
+                    val dg = Color.green(px) - gg
+                    val db = Color.blue(px) - bb
+                    val chromaHit = (dr * dr + dg * dg + db * db) >= 2200
+                    if (lumHit || chromaHit) {
+                        glyphMask[idx] = true
+                    }
+                }
+            }
+
+            val haloRadius = if (darkBackdrop) 3 else 2
+            val out = if (retainBitmaps != null) IntArray(ow * oh) else buf.copyOf()
+            for (y in margin until oh - margin) {
+                for (x in margin until ow - margin) {
+                    val idx = y * ow + x
+                    var erase = glyphMask[idx]
+                    if (!erase) {
+                        val nyMin = maxOf(margin, y - haloRadius)
+                        val nyMax = minOf(oh - margin - 1, y + haloRadius)
+                        val nxMin = maxOf(margin, x - haloRadius)
+                        val nxMax = minOf(ow - margin - 1, x + haloRadius)
+                        loop@ for (ny in nyMin..nyMax) {
+                            val rowOff = ny * ow
+                            for (nx in nxMin..nxMax) {
+                                if (glyphMask[rowOff + nx]) {
+                                    erase = true
+                                    break@loop
+                                }
+                            }
+                        }
+                    }
+                    if (erase) {
+                        out[idx] = Color.rgb(bgRGrid[idx], bgGGrid[idx], bgBGrid[idx])
+                    }
                 }
             }
             if (retainBitmaps != null) {
@@ -1231,6 +1532,65 @@ object TranslatedPageRenderer {
 
     private fun luminance(color: Int): Int =
         (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
+
+    /**
+     * Samples the true median RGB of clean dark non-glyph background pixels around the block's
+     * source regions so solid/near-black speech bubbles are erased seamlessly without navy tinting
+     * or smudged AOT halos. Returns null when the interior is not uniformly dark (std > 18).
+     */
+    private fun sampleCleanDarkFillColor(
+        bitmap: Bitmap,
+        region: TranslationRegion,
+        sources: List<TranslationRegion>,
+        scaleX: Float,
+        scaleY: Float,
+    ): Int? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8) return null
+        val rs = ArrayList<Int>(64)
+        val gs = ArrayList<Int>(64)
+        val bs = ArrayList<Int>(64)
+        val lums = ArrayList<Int>(64)
+        fun collect(px: Int) {
+            if ((px ushr 24 and 0xFF) < 180) return
+            val lum = luminance(px)
+            if (lum > 110) return // skip light text strokes
+            rs += Color.red(px)
+            gs += Color.green(px)
+            bs += Color.blue(px)
+            lums += lum
+        }
+        val pad = 4
+        for (src in sources) {
+            val l = (src.x * scaleX - pad).roundToInt().coerceIn(0, w - 1)
+            val t = (src.y * scaleY - pad).roundToInt().coerceIn(0, h - 1)
+            val r = ((src.x + src.width) * scaleX + pad).roundToInt().coerceIn(l, w - 1)
+            val b = ((src.y + src.height) * scaleY + pad).roundToInt().coerceIn(t, h - 1)
+            val stepX = max(1, (r - l) / 8)
+            val stepY = max(1, (b - t) / 6)
+            for (x in l..r step stepX) {
+                collect(bitmap.getPixel(x, t))
+                collect(bitmap.getPixel(x, b))
+            }
+            for (y in t..b step stepY) {
+                collect(bitmap.getPixel(l, y))
+                collect(bitmap.getPixel(r, y))
+            }
+        }
+        if (lums.size < 10) return null
+        val mean = lums.average()
+        val variance = lums.sumOf { (it - mean) * (it - mean) } / lums.size
+        val std = kotlin.math.sqrt(variance)
+        if (std > 18.0) return null
+        rs.sort()
+        gs.sort()
+        bs.sort()
+        lums.sort()
+        val medLum = lums[lums.size / 2]
+        if (medLum > 85) return null
+        return Color.rgb(rs[rs.size / 2], gs[gs.size / 2], bs[bs.size / 2])
+    }
 
     /**
      * Flood-fills only pixels matching the balloon's background fill [bg] starting inside [region],
@@ -1637,6 +1997,8 @@ object TranslatedPageRenderer {
         scaleX: Float,
         scaleY: Float,
         options: RenderOptions,
+        pageCanvasW: Float = canvas.width.toFloat(),
+        pageCanvasH: Float = canvas.height.toFloat(),
     ): RectF {
         val isRtl = TranslationScriptHelper.containsArabicOrRtl(cleanText)
         val typeface = TranslationTypeFonts.typefaceFor(
@@ -1667,9 +2029,9 @@ object TranslatedPageRenderer {
         val pillW = min(captionMaxW, (0 until staticLayout.lineCount).maxOfOrNull { staticLayout.getLineWidth(it) } ?: captionMaxW) + padX * 2f
         val pillH = staticLayout.height + padY * 2f
         val left = ((region.x + region.width * 0.5f) * scaleX - pillW * 0.5f)
-            .coerceIn(8f, (bitmapWidth(canvas) - pillW - 8f).coerceAtLeast(8f))
+            .coerceIn(8f, (pageCanvasW - pillW - 8f).coerceAtLeast(8f))
         val top = ((region.y + region.height + 6f) * scaleY)
-            .coerceIn(8f, (bitmapHeight(canvas) - pillH - 8f).coerceAtLeast(8f))
+            .coerceIn(8f, (pageCanvasH - pillH - 8f).coerceAtLeast(8f))
         val pillRect = RectF(left, top, left + pillW, top + pillH)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(204, 15, 15, 20)

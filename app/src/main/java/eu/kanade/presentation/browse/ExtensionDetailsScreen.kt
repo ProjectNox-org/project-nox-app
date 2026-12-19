@@ -28,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import tachiyomi.presentation.core.components.noxSwitchColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -377,6 +378,7 @@ private fun DetailsHeader(
                     Switch(
                         checked = extIncognitoMode,
                         onCheckedChange = onExtIncognitoChange,
+                        colors = noxSwitchColors(),
                         modifier = Modifier.padding(start = TrailingWidgetBuffer),
                     )
                 }
@@ -463,6 +465,7 @@ private fun SourceSwitchPreference(
                 Switch(
                     checked = source.enabled,
                     onCheckedChange = null,
+                    colors = noxSwitchColors(),
                     modifier = Modifier.padding(start = TrailingWidgetBuffer),
                 )
             }

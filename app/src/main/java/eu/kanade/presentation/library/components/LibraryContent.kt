@@ -41,6 +41,9 @@ import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.presentation.core.components.material.PullRefresh
+import tachiyomi.presentation.core.util.collectAsState
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.seconds
 
 private val TrueSelectorVisibleState = mutableStateOf(true)
@@ -229,9 +232,12 @@ private fun LibraryHeaderOverlay(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (showMediaSelector) {
+                    val uiPrefs = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
+                    val hideNovels by uiPrefs.hideNovels.collectAsState()
                     TopMediaSelector(
                         selectedMedia = selectedMedia,
                         onSelectMedia = onSelectMedia,
+                        showNovels = !hideNovels,
                     )
                 }
                 if (showPageTabs) {

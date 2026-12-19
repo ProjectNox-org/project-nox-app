@@ -2,8 +2,12 @@ package eu.kanade.presentation.more.settings.screen
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
@@ -47,6 +51,7 @@ import java.util.concurrent.TimeUnit
 import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.domain.translation.TranslationLlmProvider
 import tachiyomi.domain.translation.TranslationPreferences
+import tachiyomi.i18n.MR
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -74,6 +79,45 @@ object SettingsMangaTranslationScreen : SearchableSettings {
         var showOcrSelector by remember { mutableStateOf(false) }
         var showTranslatorSelector by remember { mutableStateOf(false) }
         var tutorialGuide by remember { mutableStateOf<ApiProviderGuide?>(null) }
+        var showSaveDirectCbzWarning by remember { mutableStateOf(false) }
+
+        if (showSaveDirectCbzWarning) {
+            AlertDialog(
+                onDismissRequest = { showSaveDirectCbzWarning = false },
+                icon = {
+                    androidx.compose.material3.Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                    )
+                },
+                title = {
+                    Text(
+                        text = stringResource(MR.strings.pref_save_translation_directly_in_cbz_warning_title),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                    )
+                },
+                text = { Text(text = stringResource(MR.strings.pref_save_translation_directly_in_cbz_warning_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            translationPreferences.saveTranslationDirectlyInCbz().set(true)
+                            showSaveDirectCbzWarning = false
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(MR.strings.pref_save_translation_directly_in_cbz_confirm),
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSaveDirectCbzWarning = false }) {
+                        Text(text = stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
 
         llmModelPickerTarget?.let { (provider, targetPreference) ->
             val apiKey by translationPreferences.llmApiKey(provider).collectAsState()
@@ -163,7 +207,10 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                 onOpenModels = { navigator.push(SettingsOcrModelsScreen) },
                 onOpenTutorial = { tutorialGuide = it },
             ),
-            getPrimaryAutomationAndLookGroup(translationPreferences),
+            getPrimaryAutomationAndLookGroup(
+                translationPreferences = translationPreferences,
+                onRequestEnableDirectCbzBake = { showSaveDirectCbzWarning = true },
+            ),
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(ATMR.strings.pref_translation_advanced_entry),
                 subtitle = stringResource(ATMR.strings.pref_translation_advanced_entry_sub),
@@ -301,6 +348,7 @@ object SettingsMangaTranslationScreen : SearchableSettings {
     @Composable
     private fun getPrimaryAutomationAndLookGroup(
         translationPreferences: TranslationPreferences,
+        onRequestEnableDirectCbzBake: () -> Unit,
     ): Preference.PreferenceGroup {
         val appContext = LocalContext.current
         return Preference.PreferenceGroup(
@@ -320,6 +368,19 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                     preference = translationPreferences.preRenderDownloadedTranslations(),
                     title = stringResource(ATMR.strings.pref_prerender_downloaded_translations),
                     subtitle = stringResource(ATMR.strings.pref_prerender_downloaded_translations_sub),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.saveTranslationDirectlyInCbz(),
+                    title = stringResource(MR.strings.pref_save_translation_directly_in_cbz),
+                    subtitle = stringResource(MR.strings.pref_save_translation_directly_in_cbz_sub),
+                    onValueChanged = { nextValue ->
+                        if (nextValue && !translationPreferences.saveTranslationDirectlyInCbz().get()) {
+                            onRequestEnableDirectCbzBake()
+                            false
+                        } else {
+                            true
+                        }
+                    },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = translationPreferences.balloonContourFitting(),

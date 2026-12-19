@@ -15,6 +15,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SliderItem
+import tachiyomi.presentation.core.components.noxFilterChipColors
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -53,6 +54,7 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
                 selected = readerTheme == value,
                 onClick = { viewModel.preferences.readerTheme.set(value) },
                 label = { Text(stringResource(labelRes)) },
+                colors = noxFilterChipColors(),
             )
         }
     }
@@ -80,6 +82,7 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
                     }
                 },
                 label = { Text(stringResource(position.stringRes)) },
+                colors = noxFilterChipColors(),
             )
         }
     }
@@ -98,6 +101,7 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
                         viewModel.preferences.verticalNavigator.set(newModes)
                     },
                     label = { Text(stringResource(mode.stringRes)) },
+                    colors = noxFilterChipColors(),
                 )
             }
         }
@@ -183,6 +187,7 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
                     selected = flashColor == value,
                     onClick = { flashColorPref.set(value) },
                     label = { Text(stringResource(labelRes)) },
+                    colors = noxFilterChipColors(),
                 )
             }
         }

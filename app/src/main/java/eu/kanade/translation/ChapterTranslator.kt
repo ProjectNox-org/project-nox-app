@@ -1439,6 +1439,16 @@ class ChapterTranslator(
             fileMutex.withLock {
                 saveTranslatedPages(translationMangaDir, saveFile, pages)
             }
+            if (runCatching { translationPreferences.saveTranslationDirectlyInCbz().get() }.getOrDefault(false)) {
+                runCatching {
+                    Injekt.get<TranslatedCbzExporter>().bakeTranslationIntoDownloadedCbzAtomic(
+                        translation.manga,
+                        translation.chapter,
+                    )
+                }.onFailure { err ->
+                    logcat(LogPriority.WARN, err) { "Atomic CBZ bake failed for ${translation.chapter.name}" }
+                }
+            }
             OcrChapterCheckpointStore.clear(context, translation.chapter.id)
             autoResumeAttemptsByChapter.remove(translation.chapter.id)
             translation.updateProgress(
@@ -2536,13 +2546,20 @@ class ChapterTranslator(
         }
         val translation = PageTranslation(imgWidth = width.toFloat(), imgHeight = height.toFloat())
         for (block in blocks) {
+            val normalizedBlockText = if (block.text.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+                block.text.none { it in '\u3040'..'\u9FFF' || it in '\uAC00'..'\uD7AF' }
+            ) {
+                eu.kanade.translation.recognizer.MlKitOcrEngine.normalizeRecognizedEnglishText(block.text)
+            } else {
+                block.text
+            }
             translation.blocks.add(
                 TranslationBlock(
-                    text = block.text, width = block.width, height = block.height,
+                    text = normalizedBlockText, width = block.width, height = block.height,
                     symWidth = block.symbolWidth, symHeight = block.symbolHeight, angle = block.angle,
                     x = block.x, y = block.y,
                     dbnetCleanupMask = block.dbnetCleanupMask,
-                    sourceTexts = listOf(block.text.trim()),
+                    sourceTexts = listOf(normalizedBlockText.trim()),
                     serverBalloon = block.balloonIndex,
                     serverPanel = block.panel,
                     readingOrder = block.readingOrder,

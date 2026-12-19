@@ -67,6 +67,16 @@ object TranslationBlockGrouper {
         }
         if (stackedWithoutSharedColumn(a, b)) return false
         if (areSteppedRectangularBoxes(a, b)) return false
+        // Prevent side-by-side double-balloon text columns (common in B&W manga) from braiding together.
+        run {
+            val vOverlap = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
+            val minH = minOf(a.height, b.height).coerceAtLeast(1f)
+            val hGap = maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f)
+            val symWRef = maxOf(a.symWidth, b.symWidth, 12f)
+            if (vOverlap >= minH * 0.30f && hGap >= symWRef * 2.1f && !shareSameConfirmedBalloonInstance(a, b)) {
+                return false
+            }
+        }
 
         val diagonallySeparated = areDiagonallySeparatedSources(a, b)
         val staggeredLobes = areStaggeredLobes(a, b)
@@ -184,12 +194,16 @@ object TranslationBlockGrouper {
                 val candidateCenterY = candidate.y + candidate.height / 2f
                 val centerIsInside = candidateCenterX in detectedLayout.x..(detectedLayout.x + detectedLayout.width) && candidateCenterY in detectedLayout.y..(detectedLayout.y + detectedLayout.height)
                 val overlapsDetected = intersectionArea(candidate.sourceRegion(), detectedLayout) > 0f
-                if (centerIsInside || (!diagonallySeparated && overlapsDetected)) return true
+                val candOverlapFrac = intersectionArea(candidate.sourceRegion(), detectedLayout) /
+                    (candidate.width.coerceAtLeast(1f) * candidate.height.coerceAtLeast(1f))
+                val differentCase = differentLetteringCase(a.text, b.text)
+                if (centerIsInside || (!diagonallySeparated && overlapsDetected && !differentCase && candOverlapFrac >= 0.15f)) return true
                 val verticalGapPx = maxOf(a.y - (b.y + b.height), b.y - (a.y + a.height), 0f)
                 val horizOverlap = (minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)).coerceAtLeast(0f)
                 val horizRatio = horizOverlap / minOf(a.width, b.width).coerceAtLeast(1f)
                 val maxLineGap = maxOf(a.symHeight, b.symHeight, 12f) * 0.85f
                 if (!diagonallySeparated &&
+                    !differentCase &&
                     horizRatio >= 0.45f &&
                     verticalGapPx <= maxLineGap &&
                     colorsAreCompatible(a.backgroundColor, b.backgroundColor)
@@ -200,6 +214,7 @@ object TranslationBlockGrouper {
             return shareSameConfirmedBalloonInstance(a, b) && !diagonallySeparated && visualSizeCompatible
         }
         if (staggeredFinishedLobes) return false
+        if (!openEnded && textVerticalGap > lineStepH * 1.9f) return false
         val horizOverlapNonBalloon = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
         val vertOverlapNonBalloon = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
         val minNonBalloonH = minOf(a.height, b.height).coerceAtLeast(1f)
@@ -561,15 +576,19 @@ object TranslationBlockGrouper {
     }
 
     internal fun differentLetteringCase(a: String, b: String): Boolean {
-        fun shares(t: String): Pair<Float, Float>? {
+        fun stats(t: String): Triple<Int, Float, Float>? {
             val letters = t.filter { it.isLetter() && (it.isUpperCase() || it.isLowerCase()) }
-            if (letters.length < 6) return null
+            if (letters.length < 3) return null
             val upper = letters.count { it.isUpperCase() }.toFloat() / letters.length
-            return upper to (1f - upper)
+            return Triple(letters.length, upper, 1f - upper)
         }
-        val (upA, lowA) = shares(a) ?: return false
-        val (upB, lowB) = shares(b) ?: return false
-        return (upA >= 0.9f && lowB >= 0.4f) || (upB >= 0.9f && lowA >= 0.4f)
+        val (lenA, upA, lowA) = stats(a) ?: return false
+        val (lenB, upB, lowB) = stats(b) ?: return false
+        if (lenA >= 6 && lenB >= 6) {
+            return (upA >= 0.9f && lowB >= 0.4f) || (upB >= 0.9f && lowA >= 0.4f)
+        }
+        return (lenA >= 8 && upA >= 0.92f && lowB >= 0.35f) ||
+            (lenB >= 8 && upB >= 0.92f && lowA >= 0.35f)
     }
 
     private fun stackedWithoutSharedColumn(a: TranslationBlock, b: TranslationBlock): Boolean {

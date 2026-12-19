@@ -978,10 +978,21 @@ class ReaderActivity : BaseActivity() {
      */
     private inner class ReaderConfig {
 
-        private fun getCombinedPaint(grayscale: Boolean, invertedColors: Boolean): Paint {
+        private fun getCombinedPaint(
+            grayscale: Boolean,
+            invertedColors: Boolean,
+            whitePoint: Int = 0,
+            blackPoint: Int = 0,
+        ): Paint {
             return Paint().apply {
                 colorFilter = ColorMatrixColorFilter(
                     ColorMatrix().apply {
+                        if (whitePoint != 0 || blackPoint != 0) {
+                            postConcat(
+                                eu.kanade.tachiyomi.ui.reader.viewer.ReaderImageEnhancer
+                                    .buildLevelsColorMatrix(whitePoint, blackPoint),
+                            )
+                        }
                         if (grayscale) {
                             setSaturation(0f)
                         }
@@ -1036,9 +1047,18 @@ class ReaderActivity : BaseActivity() {
             combine(
                 readerPreferences.grayscale.changes(),
                 readerPreferences.invertedColors.changes(),
-            ) { grayscale, invertedColors -> grayscale to invertedColors }
-                .onEach { (grayscale, invertedColors) ->
-                    setLayerPaint(grayscale, invertedColors)
+                readerPreferences.levelsWhitePoint.changes(),
+                readerPreferences.levelsBlackPoint.changes(),
+            ) { grayscale, invertedColors, wp, bp ->
+                listOf(grayscale, invertedColors, wp, bp)
+            }
+                .onEach { vals ->
+                    setLayerPaint(
+                        grayscale = vals[0] as Boolean,
+                        invertedColors = vals[1] as Boolean,
+                        whitePoint = vals[2] as Int,
+                        blackPoint = vals[3] as Int,
+                    )
                 }
                 .launchIn(lifecycleScope)
 
@@ -1128,8 +1148,14 @@ class ReaderActivity : BaseActivity() {
 
             viewModel.setBrightnessOverlayValue(value)
         }
-        private fun setLayerPaint(grayscale: Boolean, invertedColors: Boolean) {
-            val paint = if (grayscale || invertedColors) getCombinedPaint(grayscale, invertedColors) else null
+        private fun setLayerPaint(
+            grayscale: Boolean,
+            invertedColors: Boolean,
+            whitePoint: Int = 0,
+            blackPoint: Int = 0,
+        ) {
+            val active = grayscale || invertedColors || whitePoint != 0 || blackPoint != 0
+            val paint = if (active) getCombinedPaint(grayscale, invertedColors, whitePoint, blackPoint) else null
             binding.viewerContainer.setLayerType(LAYER_TYPE_HARDWARE, paint)
         }
     }

@@ -44,6 +44,7 @@ fun LabeledCheckbox(
             checked = checked,
             onCheckedChange = null,
             enabled = enabled,
+            colors = noxCheckboxColors(),
         )
 
         Text(text = label)

@@ -235,26 +235,20 @@ class PagerPageHolder(
     }
 
     private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
-        if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(imageSource)
+        val base = when {
+            viewer.config.dualPageRotateToFit -> rotateDualPage(imageSource)
+            !viewer.config.dualPageSplit -> imageSource
+            page is InsertPage -> splitInHalf(imageSource)
+            !ImageUtil.isWideImage(imageSource) -> imageSource
+            else -> {
+                onPageSplit(page)
+                splitInHalf(imageSource)
+            }
         }
-
-        if (!viewer.config.dualPageSplit) {
-            return imageSource
-        }
-
-        if (page is InsertPage) {
-            return splitInHalf(imageSource)
-        }
-
-        val isDoublePage = ImageUtil.isWideImage(imageSource)
-        if (!isDoublePage) {
-            return imageSource
-        }
-
-        onPageSplit(page)
-
-        return splitInHalf(imageSource)
+        return eu.kanade.tachiyomi.ui.reader.viewer.ReaderImageEnhancer.enhanceStreamIfNeeded(
+            base,
+            viewer.config.imageEnhancementConfig,
+        )
     }
 
     private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {

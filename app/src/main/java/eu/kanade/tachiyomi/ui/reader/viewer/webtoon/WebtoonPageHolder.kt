@@ -193,8 +193,7 @@ class WebtoonPageHolder(
                 translationsView?.renderOverlay = false
                 attachOrUpdateOverlayView(expectedPage, prepared)
             } else {
-                overlayView?.let { frame.removeView(it) }
-                overlayView = null
+                overlayView?.clearOverlay()
                 translationsView?.renderOverlay = true
                 translationsView?.refreshContent(tr)
             }
@@ -309,8 +308,7 @@ class WebtoonPageHolder(
     private fun clearTranslationsView() {
         overlayPrepareJob?.cancel()
         overlayPrepareJob = null
-        overlayView?.let { frame.removeView(it) }
-        overlayView = null
+        overlayView?.clearOverlay()
         translationsView?.let { frame.removeView(it) }
         translationsView = null
         translationPageIndex = null
@@ -411,15 +409,18 @@ class WebtoonPageHolder(
     }
 
     private fun process(imageSource: BufferedSource): BufferedSource {
-        if (viewer.config.dualPageRotateToFit) return rotateDualPage(imageSource)
-        if (viewer.config.dualPageSplit) {
-            val isDoublePage = ImageUtil.isWideImage(imageSource)
-            if (isDoublePage) {
+        val base = when {
+            viewer.config.dualPageRotateToFit -> rotateDualPage(imageSource)
+            viewer.config.dualPageSplit && ImageUtil.isWideImage(imageSource) -> {
                 val upperSide = if (viewer.config.dualPageInvert) ImageUtil.Side.LEFT else ImageUtil.Side.RIGHT
-                return ImageUtil.splitAndMerge(imageSource, upperSide)
+                ImageUtil.splitAndMerge(imageSource, upperSide)
             }
+            else -> imageSource
         }
-        return imageSource
+        return eu.kanade.tachiyomi.ui.reader.viewer.ReaderImageEnhancer.enhanceStreamIfNeeded(
+            base,
+            viewer.config.imageEnhancementConfig,
+        )
     }
 
     private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {

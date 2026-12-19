@@ -266,6 +266,10 @@ class StorageManager(
         return baseDir?.createDirectory(TRANSLATION_PATH)
     }
 
+    fun getExportsDirectory(): UniFile? {
+        return baseDir?.createDirectory(EXPORTS_PATH)
+    }
+
     fun getMpvDirectory(): UniFile? {
         return ensureMpvDirectoriesMigrated()
     }
@@ -297,6 +301,7 @@ private const val LOCAL_ANIMESOURCE_PATH = "localanime"
 
 // TachiyomiAT
 private const val TRANSLATION_PATH = "translations"
+private const val EXPORTS_PATH = "exports"
 
 private const val MPV_PATH = "mpv"
 private const val SCRIPTS_PATH = "scripts"

@@ -167,6 +167,7 @@ class TelegramExtensionScreen : Screen() {
         var topicPickerLoading by remember { mutableStateOf(false) }
         var fullExtTopicTitle by remember { mutableStateOf<String?>(null) }
         var expandedChannelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var advancedChannelIds by remember { mutableStateOf<Set<String>>(emptySet()) }
         var editingWork by remember { mutableStateOf<TelegramWorkEntry?>(null) }
         var editingDocTarget by remember { mutableStateOf<Pair<String, TelegramChannelDoc>?>(null) }
         var pickerTargetWorkId by remember { mutableStateOf<String?>(null) }
@@ -466,43 +467,86 @@ class TelegramExtensionScreen : Screen() {
                                             }
                                         }
 
-                                        FlowRow(
-                                            modifier = Modifier.padding(top = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        val showChannelAdvanced = channel.id in advancedChannelIds
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
                                             if (channel.isForum) {
-                                                FilterChip(
-                                                    selected = true,
-                                                    onClick = {
-                                                        topicPickerChannel = channel
-                                                        if (channel.discoveredTopics.isEmpty()) {
-                                                            topicPickerLoading = true
-                                                            scope.launch {
-                                                                manager.fetchForumTopicsForChannel(channel.id)
-                                                                topicPickerLoading = false
-                                                                topicPickerChannel = manager.channels.value.firstOrNull { it.id == channel.id }
-                                                            }
-                                                        }
-                                                    },
-                                                    leadingIcon = { Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                                    label = { Text(stringResource(MR.strings.tg_ext_select_topics, channel.selectedTopicIds.size), style = MaterialTheme.typography.labelSmall) },
+                                                Text(
+                                                    text = stringResource(MR.strings.tg_ext_all_topics_auto_badge),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.weight(1f),
                                                 )
+                                            } else {
+                                                Spacer(modifier = Modifier.weight(1f))
                                             }
-                                            TelegramOrganizeMode.entries.forEach { mode ->
-                                                val modeLabel = when (mode) {
-                                                    TelegramOrganizeMode.AUTO -> stringResource(MR.strings.tg_ext_mode_auto)
-                                                    TelegramOrganizeMode.SINGLE_WORK -> stringResource(MR.strings.tg_ext_mode_single)
-                                                    TelegramOrganizeMode.MULTI_WORK -> stringResource(MR.strings.tg_ext_mode_multi)
-                                                }
-                                                FilterChip(
-                                                    selected = channel.organizeMode == mode.name,
-                                                    onClick = { manager.setChannelOrganizeMode(channel.id, mode) },
-                                                    label = { Text(modeLabel, style = MaterialTheme.typography.labelSmall) },
+                                            TextButton(
+                                                onClick = {
+                                                    advancedChannelIds = if (showChannelAdvanced) {
+                                                        advancedChannelIds - channel.id
+                                                    } else {
+                                                        advancedChannelIds + channel.id
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (showChannelAdvanced) {
+                                                            MR.strings.tg_cloud_advanced_toggle_hide
+                                                        } else {
+                                                            MR.strings.tg_cloud_advanced_toggle_show
+                                                        },
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
                                                 )
                                             }
                                         }
 
-                                        if (channel.docs.isNotEmpty() || ambiguousList.isNotEmpty()) {
+                                        if (showChannelAdvanced) {
+                                            FlowRow(
+                                                modifier = Modifier.padding(top = 4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (channel.isForum) {
+                                                    FilterChip(
+                                                        selected = true,
+                                                        onClick = {
+                                                            topicPickerChannel = channel
+                                                            if (channel.discoveredTopics.isEmpty()) {
+                                                                topicPickerLoading = true
+                                                                scope.launch {
+                                                                    manager.fetchForumTopicsForChannel(channel.id)
+                                                                    topicPickerLoading = false
+                                                                    topicPickerChannel = manager.channels.value.firstOrNull { it.id == channel.id }
+                                                                }
+                                                            }
+                                                        },
+                                                        leadingIcon = { Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                                        label = { Text(stringResource(MR.strings.tg_ext_select_topics, channel.selectedTopicIds.size), style = MaterialTheme.typography.labelSmall) },
+                                                    )
+                                                }
+                                                TelegramOrganizeMode.entries.forEach { mode ->
+                                                    val modeLabel = when (mode) {
+                                                        TelegramOrganizeMode.AUTO -> stringResource(MR.strings.tg_ext_mode_auto)
+                                                        TelegramOrganizeMode.SINGLE_WORK -> stringResource(MR.strings.tg_ext_mode_single)
+                                                        TelegramOrganizeMode.MULTI_WORK -> stringResource(MR.strings.tg_ext_mode_multi)
+                                                    }
+                                                    FilterChip(
+                                                        selected = channel.organizeMode == mode.name,
+                                                        onClick = { manager.setChannelOrganizeMode(channel.id, mode) },
+                                                        label = { Text(modeLabel, style = MaterialTheme.typography.labelSmall) },
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (showChannelAdvanced && (channel.docs.isNotEmpty() || ambiguousList.isNotEmpty())) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -865,7 +909,7 @@ class TelegramExtensionScreen : Screen() {
             val parsedPreview = remember(link) { TelegramExtensionManager.parseTelegramReference(link) }
             var inspecting by remember { mutableStateOf(false) }
             var inspection by remember { mutableStateOf<TelegramLinkInspection?>(null) }
-            var chosenScope by remember { mutableStateOf(TelegramImportScope.MULTI_WORK_AUTO) }
+            var chosenScope by remember { mutableStateOf(TelegramImportScope.FULL_GROUP_TOPICS) }
             var selectedTopicIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
             var topicFilter by remember { mutableStateOf("") }
             var hideAdminTopics by remember { mutableStateOf(true) }
@@ -1128,7 +1172,7 @@ class TelegramExtensionScreen : Screen() {
             var chosenScope by remember(activeTopicCh.id) {
                 mutableStateOf(
                     runCatching { TelegramImportScope.valueOf(activeTopicCh.importScope) }
-                        .getOrDefault(TelegramImportScope.SELECTED_TOPICS),
+                        .getOrDefault(TelegramImportScope.FULL_GROUP_TOPICS),
                 )
             }
 
@@ -1285,15 +1329,7 @@ class TelegramExtensionScreen : Screen() {
                                                 scope.launch {
                                                     val added = manager.addJoinedChat(chat)
                                                     showJoinedChatsDialog = false
-                                                    if (chat.isForum) {
-                                                        topicPickerChannel = added
-                                                        topicPickerLoading = true
-                                                        manager.fetchForumTopicsForChannel(added.id)
-                                                        topicPickerLoading = false
-                                                        topicPickerChannel = manager.channels.value.firstOrNull { it.id == added.id }
-                                                    } else {
-                                                        manager.syncChannelWithCount(added.id)
-                                                    }
+                                                    manager.syncChannelWithCount(added.id)
                                                 }
                                             },
                                         shape = RoundedCornerShape(10.dp),

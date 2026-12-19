@@ -36,6 +36,8 @@ import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.components.noxFilterChipColors
+import tachiyomi.presentation.core.components.noxSwitchColors
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -118,6 +120,7 @@ class SyncSettingsScreen : Screen() {
                             enabled = it
                             preferences.syncService().set(if (it) provider else SyncPreferences.SYNC_NONE)
                         },
+                        colors = noxSwitchColors(),
                     )
                 }
 
@@ -132,6 +135,7 @@ class SyncSettingsScreen : Screen() {
                             if (enabled) preferences.syncService().set(SyncPreferences.SYNC_WEBDAV)
                         },
                         label = { Text(stringResource(MR.strings.pref_sync_provider_webdav)) },
+                        colors = noxFilterChipColors(),
                     )
                     FilterChip(
                         selected = provider == SyncPreferences.SYNC_SYNCYOMI,
@@ -140,6 +144,7 @@ class SyncSettingsScreen : Screen() {
                             if (enabled) preferences.syncService().set(SyncPreferences.SYNC_SYNCYOMI)
                         },
                         label = { Text(stringResource(MR.strings.pref_sync_provider_syncyomi)) },
+                        colors = noxFilterChipColors(),
                     )
                     FilterChip(
                         selected = provider == SyncPreferences.SYNC_S3,
@@ -148,6 +153,7 @@ class SyncSettingsScreen : Screen() {
                             if (enabled) preferences.syncService().set(SyncPreferences.SYNC_S3)
                         },
                         label = { Text(stringResource(MR.strings.pref_sync_provider_s3)) },
+                        colors = noxFilterChipColors(),
                     )
                 }
 
@@ -288,6 +294,7 @@ class SyncSettingsScreen : Screen() {
                             syncOnStart = it
                             preferences.syncOnAppStart().set(it)
                         },
+                        colors = noxSwitchColors(),
                     )
                 }
 
@@ -306,6 +313,7 @@ class SyncSettingsScreen : Screen() {
                             syncOnRead = it
                             preferences.syncOnChapterRead().set(it)
                         },
+                        colors = noxSwitchColors(),
                     )
                 }
 

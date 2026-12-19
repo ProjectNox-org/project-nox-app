@@ -170,6 +170,7 @@ fun MangaScreen(
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
     onMarkPreviousAsReadClicked: (Chapter) -> Unit,
     onMultiDeleteClicked: (List<Chapter>) -> Unit,
+    onExportTranslatedChaptersClicked: ((List<ChapterList.Item>) -> Unit)? = null,
 
     // For chapter swipe
     onChapterSwipe: (ChapterList.Item, LibraryPreferences.ChapterSwipeAction) -> Unit,
@@ -738,6 +739,7 @@ fun MangaScreen(
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
             onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
             onMultiDeleteClicked = onMultiDeleteClicked,
+            onExportTranslatedChaptersClicked = onExportTranslatedChaptersClicked,
             onChapterSwipe = onChapterSwipe,
             onChapterSelected = onChapterSelected,
             onAllChapterSelected = onAllChapterSelected,
@@ -786,6 +788,7 @@ fun MangaScreen(
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
             onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
             onMultiDeleteClicked = onMultiDeleteClicked,
+            onExportTranslatedChaptersClicked = onExportTranslatedChaptersClicked,
             onChapterSwipe = onChapterSwipe,
             onChapterSelected = onChapterSelected,
             onAllChapterSelected = onAllChapterSelected,
@@ -848,6 +851,7 @@ private fun MangaScreenSmallImpl(
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
     onMarkPreviousAsReadClicked: (Chapter) -> Unit,
     onMultiDeleteClicked: (List<Chapter>) -> Unit,
+    onExportTranslatedChaptersClicked: ((List<ChapterList.Item>) -> Unit)? = null,
 
     // For chapter swipe
     onChapterSwipe: (ChapterList.Item, LibraryPreferences.ChapterSwipeAction) -> Unit,
@@ -939,6 +943,7 @@ private fun MangaScreenSmallImpl(
                 onDownloadChapter = onDownloadChapter,
                 onTranslationChapter = onTranslationChapter,
                 onMultiDeleteClicked = onMultiDeleteClicked,
+                onExportTranslatedChaptersClicked = onExportTranslatedChaptersClicked,
                 fillFraction = 1f,
             )
         },
@@ -1166,6 +1171,7 @@ fun MangaScreenLargeImpl(
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
     onMarkPreviousAsReadClicked: (Chapter) -> Unit,
     onMultiDeleteClicked: (List<Chapter>) -> Unit,
+    onExportTranslatedChaptersClicked: ((List<ChapterList.Item>) -> Unit)? = null,
 
     // For swipe actions
     onChapterSwipe: (ChapterList.Item, LibraryPreferences.ChapterSwipeAction) -> Unit,
@@ -1252,6 +1258,7 @@ fun MangaScreenLargeImpl(
                 onDownloadChapter = onDownloadChapter,
                 onTranslationChapter = onTranslationChapter,
                 onMultiDeleteClicked = onMultiDeleteClicked,
+                onExportTranslatedChaptersClicked = onExportTranslatedChaptersClicked,
                 fillFraction = 0.5f,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1441,6 +1448,7 @@ private fun SharedMangaBottomActionMenu(
     onDownloadChapter: ((List<ChapterList.Item>, ChapterDownloadAction) -> Unit)?,
     onTranslationChapter: ((ChapterList.Item, ChapterTranslationAction) -> Unit)?,
     onMultiDeleteClicked: (List<Chapter>) -> Unit,
+    onExportTranslatedChaptersClicked: ((List<ChapterList.Item>) -> Unit)? = null,
     fillFraction: Float,
     modifier: Modifier = Modifier,
 ) {
@@ -1479,6 +1487,13 @@ private fun SharedMangaBottomActionMenu(
                 it.downloadState == Download.State.DOWNLOADED &&
                     it.translationState == Translation.State.NOT_TRANSLATED
             }
+        },
+        onExportTranslatedCbzClicked = {
+            val translated = selected.filter { it.translationState == Translation.State.TRANSLATED }
+            onExportTranslatedChaptersClicked!!.invoke(translated)
+        }.takeIf {
+            onExportTranslatedChaptersClicked != null &&
+                selected.fastAny { it.translationState == Translation.State.TRANSLATED }
         },
         onDeleteClicked = {
             onMultiDeleteClicked(selected.fastMap { it.chapter })

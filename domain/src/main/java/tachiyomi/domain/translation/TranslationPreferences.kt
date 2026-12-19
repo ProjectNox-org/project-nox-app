@@ -32,6 +32,7 @@ class TranslationPreferences(
     fun keepStylizedOriginal() = preferenceStore.getBoolean("nox_keep_stylized_original", true)
     fun fontPerBalloonType() = preferenceStore.getBoolean("nox_font_per_balloon_type", true)
     fun blendLetteringIntoArt() = preferenceStore.getBoolean("nox_blend_lettering_into_art", false)
+    fun saveTranslationDirectlyInCbz() = preferenceStore.getBoolean("nox_save_translation_directly_in_cbz", false)
     fun autoTranslateNovels() = preferenceStore.getBoolean("auto_translate_novels", true)
     fun novelTranslationEngine() = preferenceStore.getInt("novel_translation_engine", 10)
     fun novelTranslateFromLanguage() = preferenceStore.getString("novel_translate_language_from", AUTO_SOURCE_LANGUAGE)

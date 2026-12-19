@@ -82,7 +82,34 @@ object SettingsAppearanceScreen : SearchableSettings {
 
         return listOf(
             getThemeGroup(uiPreferences = uiPreferences),
+            getNavigationVisibilityGroup(uiPreferences = uiPreferences),
             getDisplayGroup(uiPreferences = uiPreferences),
+        )
+    }
+
+    @Composable
+    private fun getNavigationVisibilityGroup(
+        uiPreferences: UiPreferences,
+    ): Preference.PreferenceGroup {
+        return Preference.PreferenceGroup(
+            title = stringResource(MR.strings.pref_category_navigation_visibility),
+            preferenceItems = listOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.hideNovels,
+                    title = stringResource(MR.strings.pref_hide_novels),
+                    subtitle = stringResource(MR.strings.pref_hide_novels_summary),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.hideFeedTab,
+                    title = stringResource(MR.strings.pref_hide_feed_tab),
+                    subtitle = stringResource(MR.strings.pref_hide_feed_tab_summary),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.moveHistoryToMore,
+                    title = stringResource(MR.strings.pref_move_history_to_more),
+                    subtitle = stringResource(MR.strings.pref_move_history_to_more_summary),
+                ),
+            ),
         )
     }
 

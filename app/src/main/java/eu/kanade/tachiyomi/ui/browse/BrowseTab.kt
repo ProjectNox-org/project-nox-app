@@ -98,7 +98,15 @@ data object BrowseTab : Tab {
     @Composable
     override fun Content() {
         val uiPreferences = androidx.compose.runtime.remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
-        val selectedMedia by uiPreferences.lastUsedBrowseMedia.collectAsState()
+        val hideNovels by uiPreferences.hideNovels.collectAsState()
+        val hideFeedTab by uiPreferences.hideFeedTab.collectAsState()
+        val rawSelectedMedia by uiPreferences.lastUsedBrowseMedia.collectAsState()
+        val selectedMedia = if (hideNovels && rawSelectedMedia == "Novel") "Manga" else rawSelectedMedia
+        LaunchedEffect(hideNovels, rawSelectedMedia) {
+            if (hideNovels && rawSelectedMedia == "Novel") {
+                uiPreferences.lastUsedBrowseMedia.set("Manga")
+            }
+        }
 
         val context = LocalContext.current
 
@@ -124,14 +132,22 @@ data object BrowseTab : Tab {
             else -> extensionsTab(extensionsViewModel)
         }
 
-        val state = rememberPagerState { 4 }
+        val tabsCount = if (hideFeedTab) 3 else 4
+        val state = rememberPagerState { tabsCount }
+        LaunchedEffect(tabsCount) {
+            if (state.currentPage >= tabsCount) {
+                state.scrollToPage((tabsCount - 1).coerceAtLeast(0))
+            }
+        }
 
-        val tabs = listOf(
-            activeSourcesTab,
-            activeExtensionsTab,
-            migrateSourceTab(selectedMedia),
-            feedTab(selectedMedia, isActive = state.currentPage == 3, feedViewModel = feedViewModel),
-        )
+        val tabs = buildList {
+            add(activeSourcesTab)
+            add(activeExtensionsTab)
+            add(migrateSourceTab(selectedMedia))
+            if (!hideFeedTab) {
+                add(feedTab(selectedMedia, isActive = state.currentPage == 3, feedViewModel = feedViewModel))
+            }
+        }
 
         var isTopContentVisible by rememberSaveable { mutableStateOf(true) }
 
@@ -207,21 +223,22 @@ data object BrowseTab : Tab {
             },
             tabs = tabs,
             state = state,
-            searchQuery = when (state.currentPage) {
+            searchQuery = when {
                 // Sources (page 0) and Extensions (page 1) manage their own single inline SourcesSearchBox
                 // below the tabs so typing never mirrors or opens the top bar search.
-                3 -> feedSearchQuery
+                !hideFeedTab && state.currentPage == 3 -> feedSearchQuery
                 else -> null
             },
             onChangeSearchQuery = { query ->
-                when (state.currentPage) {
-                    3 -> feedViewModel.search(query)
+                if (!hideFeedTab && state.currentPage == 3) {
+                    feedViewModel.search(query)
                 }
             },
             topContent = {
                 TopMediaSelector(
                     selectedMedia = selectedMedia,
                     onSelectMedia = { uiPreferences.lastUsedBrowseMedia.set(it) },
+                    showNovels = !hideNovels,
                 )
             },
             nestedScrollConnection = nestedScrollConnection,

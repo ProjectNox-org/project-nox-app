@@ -155,9 +155,14 @@ object HomeScreen : Screen() {
         val uiPreferences = remember { Injekt.get<UiPreferences>() }
         val basePreferences = remember { Injekt.get<BasePreferences>() }
         val layoutStyle by uiPreferences.layoutStyle.collectAsState()
+        val moveHistoryToMore by uiPreferences.moveHistoryToMore.collectAsState()
         val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
         val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
-        val activeTabs = if (layoutStyle == AppLayoutStyle.YOKAI) YOKAI_TABS else TABS
+        val activeTabs = when {
+            layoutStyle == AppLayoutStyle.YOKAI -> YOKAI_TABS
+            moveHistoryToMore -> TABS.filterNot { it == HistoryTab }
+            else -> TABS
+        }
 
         var showYokaiOverflow by remember { mutableStateOf(false) }
         val downloadedOnly by basePreferences.downloadedOnly.collectAsState()
@@ -181,7 +186,7 @@ object HomeScreen : Screen() {
                         .updateAppNavigationPresence(appScreen, isIncognito = incognitoMode)
                 }
             }
-            LaunchedEffect(layoutStyle) {
+            LaunchedEffect(layoutStyle, moveHistoryToMore) {
                 if (layoutStyle == AppLayoutStyle.YOKAI &&
                     (
                         tabNavigator.current == UpdatesTab || tabNavigator.current == HistoryTab ||
@@ -192,6 +197,8 @@ object HomeScreen : Screen() {
                     tabNavigator.current = if (tabNavigator.current == MoreTab) LibraryTab else RecentsTab
                 } else if (layoutStyle != AppLayoutStyle.YOKAI && tabNavigator.current == RecentsTab) {
                     tabNavigator.current = UpdatesTab
+                } else if (layoutStyle != AppLayoutStyle.YOKAI && moveHistoryToMore && tabNavigator.current == HistoryTab) {
+                    tabNavigator.current = LibraryTab
                 }
             }
 

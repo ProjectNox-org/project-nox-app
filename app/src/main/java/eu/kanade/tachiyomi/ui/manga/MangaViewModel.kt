@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.manga
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -1432,6 +1433,12 @@ class MangaViewModel(
                     },
                 )
             }
+            ChapterTranslationAction.EXPORT_CBZ -> {
+                exportTranslatedChaptersToCbz(listOf(item), shareAfter = false)
+            }
+            ChapterTranslationAction.SHARE_CBZ -> {
+                exportTranslatedChaptersToCbz(listOf(item), shareAfter = true)
+            }
             ChapterTranslationAction.DELETE -> {
                 viewModelScope.launchNonCancellable {
                     try {
@@ -1466,6 +1473,80 @@ class MangaViewModel(
                 }
             }
         }
+    }
+
+    fun exportTranslatedChaptersToCbz(
+        items: List<ChapterList.Item>,
+        shareAfter: Boolean = false,
+    ) {
+        val state = successState ?: return
+        val targets = items.filter { it.translationState == Translation.State.TRANSLATED }
+        if (targets.isEmpty()) return
+        viewModelScope.launchIO {
+            val exporter = Injekt.get<eu.kanade.translation.TranslatedCbzExporter>()
+            snackbarHostState.showSnackbar(
+                message = context.stringResource(MR.strings.export_cbz_in_progress),
+                duration = SnackbarDuration.Short,
+            )
+            val results = mutableListOf<eu.kanade.translation.TranslatedCbzExporter.ExportResult>()
+            for (item in targets) {
+                val targetManga = resolveMangaFor(item.chapter.mangaId) ?: state.manga
+                runCatching {
+                    exporter.exportTranslatedCbz(targetManga, item.chapter)
+                }.getOrNull()?.let(results::add)
+            }
+            toggleAllSelection(false)
+            if (results.isEmpty()) {
+                snackbarHostState.showSnackbar(context.stringResource(MR.strings.export_cbz_failed))
+                return@launchIO
+            }
+            if (shareAfter) {
+                launchShareCbzIntent(results)
+                return@launchIO
+            }
+            val msg = if (results.size == 1) {
+                context.stringResource(MR.strings.export_cbz_success_single, results.first().displayPath)
+            } else {
+                context.stringResource(MR.strings.export_cbz_success_multi, results.size, results.first().displayPath.substringBeforeLast('/'))
+            }
+            val snackbarResult = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = if (results.any { it.shareUri != null }) {
+                    context.stringResource(MR.strings.action_share)
+                } else {
+                    null
+                },
+                duration = SnackbarDuration.Long,
+            )
+            if (snackbarResult == SnackbarResult.ActionPerformed) {
+                launchShareCbzIntent(results)
+            }
+        }
+    }
+
+    private suspend fun launchShareCbzIntent(
+        results: List<eu.kanade.translation.TranslatedCbzExporter.ExportResult>,
+    ) = withUIContext {
+        val uris = results.mapNotNull { it.shareUri }
+        if (uris.isEmpty()) return@withUIContext
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.comicbook+zip"
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "application/vnd.comicbook+zip"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        val chooser = Intent.createChooser(intent, context.stringResource(MR.strings.action_share_translated_cbz)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+            .onFailure { logcat(LogPriority.WARN, it) { "Failed launching CBZ share chooser" } }
     }
 
     fun toggleAutomaticTranslation() {

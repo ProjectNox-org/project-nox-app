@@ -35,6 +35,7 @@ import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SliderItem
 import tachiyomi.presentation.core.components.SortItem
 import tachiyomi.presentation.core.components.TriStateItem
+import tachiyomi.presentation.core.components.noxFilterChipColors
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 
@@ -235,12 +236,14 @@ private fun ColumnScope.DisplayPage(
                 selected = displayMode == mode,
                 onClick = { viewModel.setDisplayMode(mode) },
                 label = { Text(stringResource(titleRes)) },
+                colors = noxFilterChipColors(),
             )
         }
         FilterChip(
             selected = displayMode == LibraryDisplayMode.YokaiGrid,
             onClick = { viewModel.setDisplayMode(LibraryDisplayMode.YokaiGrid) },
             label = { Text(stringResource(MR.strings.action_display_yokai_grid)) },
+            colors = noxFilterChipColors(),
         )
     }
 

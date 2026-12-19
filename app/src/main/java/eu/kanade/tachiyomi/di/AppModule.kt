@@ -149,6 +149,7 @@ class AppModule(
         // TachiyomiAT
         addSingletonFactory { TranslationProvider(app) }
         addSingletonFactory { TranslationManager(app) }
+        addSingletonFactory { eu.kanade.translation.TranslatedCbzExporter(app) }
         addSingletonFactory { eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager(get(), appContext = app) }
 
         addSingletonFactory { TrackerManager() }
