@@ -18,10 +18,15 @@ import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.presentation.PagerTranslationsView
+import eu.kanade.translation.presentation.PreparedOverlayCache
+import eu.kanade.translation.presentation.TranslatedPageRenderer
+import eu.kanade.translation.presentation.WebtoonTranslationOverlayView
 import eu.kanade.translation.presentation.WebtoonTranslationsView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -56,6 +61,8 @@ class PagerPageHolder(
     // TachiyomiAT
     private var showTranslations = true
     private var translationsView: PagerTranslationsView? = null
+    private var nativeOverlayView: WebtoonTranslationOverlayView? = null
+    private var overlayPrepareJob: Job? = null
     private val reusableTranslationCoord = PointF()
 
     /**
@@ -91,14 +98,17 @@ class PagerPageHolder(
             showTranslations = it
             if (changed && page.translatedStream != null) {
                 translationsView?.let { v -> removeView(v); translationsView = null }
+                nativeOverlayView?.clearOverlay()
                 setImage()
             } else if (it) {
-                if (translationsView == null && page.translation != null && page.translatedStream == null) {
+                nativeOverlayView?.setRenderOverlay(true)
+                if (nativeOverlayView?.currentOverlay == null && translationsView == null && page.translation != null && page.translatedStream == null) {
                     addTranslationsView(force = true)
                 } else {
                     translationsView?.show()
                 }
             } else {
+                nativeOverlayView?.setRenderOverlay(false)
                 translationsView?.hide()
             }
         }.launchIn(scope)
@@ -110,6 +120,11 @@ class PagerPageHolder(
     @SuppressLint("ClickableViewAccessibility")
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        if (loadJob?.isActive == true || overlayPrepareJob?.isActive == true) {
+            PreparedOverlayCache.recordCancelledOnRecycle()
+        }
+        overlayPrepareJob?.cancel()
+        overlayPrepareJob = null
         loadJob?.cancel()
         loadJob = null
         scope.cancel()
@@ -400,6 +415,36 @@ class PagerPageHolder(
         }
     }
 
+    private fun ensureNativeOverlayView(): WebtoonTranslationOverlayView {
+        nativeOverlayView?.let { return it }
+        return WebtoonTranslationOverlayView(context).also { v ->
+            nativeOverlayView = v
+            v.pivotX = 0f
+            v.pivotY = 0f
+            addView(v, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+    }
+
+    private fun overlayCacheKey(): String =
+        "${page.chapter.chapter.id ?: page.chapter.hashCode()}:${page.index}:v${page.renderedVersion}:${font.name}"
+
+    private fun attachPreparedNativeOverlay(prepared: eu.kanade.translation.presentation.PreparedTranslationOverlay) {
+        val view = ensureNativeOverlayView()
+        val refW = (this.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).coerceAtLeast(1)
+        val targetH = if (prepared.imgWidth > 0f && prepared.imgHeight > 0f) {
+            (refW * (prepared.imgHeight / prepared.imgWidth)).toInt().coerceAtLeast(1)
+        } else {
+            MATCH_PARENT
+        }
+        val lp = view.layoutParams
+        if (lp == null || lp.width != refW || lp.height != targetH) {
+            view.layoutParams = LayoutParams(refW, targetH)
+        }
+        view.setPreparedOverlay(prepared)
+        view.setRenderOverlay(showTranslations)
+        (pageView as? SubsamplingScaleImageView)?.let(::updateTranslationCoords)
+    }
+
     // TachiyomiAT
     private fun addTranslationsView(
         force: Boolean = false,
@@ -409,12 +454,43 @@ class PagerPageHolder(
         if (!force && showTranslations && page.translatedStream != null) {
             removeView(translationsView)
             translationsView = null
+            nativeOverlayView?.clearOverlay()
             return
         }
         removeView(translationsView)
+        translationsView = null
+        val tr = page.translation!!
+        // Fast path: use off-UI prepared native overlay with zero Compose/StaticLayout recomposition on pinch-to-zoom.
+        if (renderOverlay && !force && tr.blocks.isNotEmpty()) {
+            val cacheKey = overlayCacheKey()
+            val cached = page.preparedLiveOverlay ?: PreparedOverlayCache.get(context, cacheKey)?.also { page.preparedLiveOverlay = it }
+            if (cached != null) {
+                attachPreparedNativeOverlay(cached)
+                return
+            }
+            overlayPrepareJob?.cancel()
+            val options = TranslatedPageRenderer.RenderOptions(font = font)
+            overlayPrepareJob = scope.launch {
+                val prepared = withContext(Dispatchers.Default) {
+                    TranslatedPageRenderer.prepareLiveOverlay(
+                        context = context,
+                        page = tr,
+                        openSourceStream = page.stream,
+                        options = options,
+                    )
+                }
+                if (prepared != null && prepared.blocksRendered > 0) {
+                    page.preparedLiveOverlay = prepared
+                    PreparedOverlayCache.put(context, cacheKey, prepared)
+                    attachPreparedNativeOverlay(prepared)
+                }
+            }
+            return
+        }
+        nativeOverlayView?.clearOverlay()
         translationsView = PagerTranslationsView(
             context = context,
-            translation = page.translation!!,
+            translation = tr,
             font = font,
             editor = page.translationEditor,
         ).apply {
@@ -460,6 +536,19 @@ class PagerPageHolder(
         if (!vi.isReady || vi.scale <= 0f) return
         if (page.translation == null || (page.renderedTranslationReady && showTranslations)) return
         val coords = vi.sourceToViewCoord(0f, 0f, reusableTranslationCoord)
+        val overlay = nativeOverlayView
+        val prepared = overlay?.currentOverlay
+        if (overlay != null && prepared != null && coords != null && overlay.width > 0 && prepared.imgWidth > 0f) {
+            val sWidth = vi.sWidth.toFloat().coerceAtLeast(1f)
+            val viewImgScale = (sWidth * vi.scale) / overlay.width.toFloat()
+            overlay.pivotX = 0f
+            overlay.pivotY = 0f
+            overlay.translationX = coords.x
+            overlay.translationY = coords.y
+            overlay.scaleX = viewImgScale
+            overlay.scaleY = viewImgScale
+            return
+        }
         if (coords != null) {
             val prev = translationsView?.viewTLState?.value
             if (prev == null || kotlin.math.abs(prev.x - coords.x) > 0.5f || kotlin.math.abs(prev.y - coords.y) > 0.5f) {

@@ -47,6 +47,51 @@ internal class ComicTextBubbleDetector(context: Context) : Closeable {
         val ortSession = getSession(modelFile) ?: return@runCatching emptyList()
         val inputName = imageInputName ?: return@runCatching emptyList()
 
+        // Tile tall webtoon strips vertically so bubbles aren't squashed horizontally into 640x640 blurs.
+        if (bitmap.height > (bitmap.width * 2.2f).toInt()) {
+            val scaleX = pageWidth.toFloat() / bitmap.width.coerceAtLeast(1)
+            val scaleY = pageHeight.toFloat() / bitmap.height.coerceAtLeast(1)
+            val tileH = (bitmap.width * 1.5f).toInt().coerceIn(320, bitmap.height)
+            val overlap = (tileH * 0.16f).toInt().coerceAtLeast(48)
+            val step = (tileH - overlap).coerceAtLeast(1)
+            val all = ArrayList<Detection>()
+            var top = 0
+            while (top < bitmap.height) {
+                val bottom = (top + tileH).coerceAtMost(bitmap.height)
+                val sliceH = bottom - top
+                if (sliceH <= 8) break
+                val slice = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, sliceH)
+                val sliceDets = try {
+                    detectSingle(ortSession, inputName, slice, bitmap.width, sliceH)
+                } finally {
+                    if (slice !== bitmap) slice.recycle()
+                }
+                for (det in sliceDets) {
+                    all += det.copy(
+                        box = RectF(
+                            det.box.left * scaleX,
+                            (det.box.top + top) * scaleY,
+                            det.box.right * scaleX,
+                            (det.box.bottom + top) * scaleY,
+                        ),
+                    )
+                }
+                if (bottom >= bitmap.height) break
+                top += step
+            }
+            return@runCatching nonMaxSuppression(all, IOU_NMS_THRESHOLD)
+        }
+
+        detectSingle(ortSession, inputName, bitmap, pageWidth, pageHeight)
+    }.getOrDefault(emptyList())
+
+    private fun detectSingle(
+        ortSession: OrtSession,
+        inputName: String,
+        bitmap: Bitmap,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): List<Detection> {
         val scaled = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(INPUT_SIZE * INPUT_SIZE)
         val inputValues = FloatArray(pixels.size * 3)
@@ -94,7 +139,7 @@ internal class ComicTextBubbleDetector(context: Context) : Closeable {
             val outputs = ortSession.run(feeds)
             try {
                 val raw = parseOutputs(outputs, pageWidth, pageHeight, usedOrigSizes = origName != null)
-                nonMaxSuppression(raw, IOU_NMS_THRESHOLD)
+                return nonMaxSuppression(raw, IOU_NMS_THRESHOLD)
             } finally {
                 outputs.close()
             }
@@ -102,7 +147,7 @@ internal class ComicTextBubbleDetector(context: Context) : Closeable {
             sizeTensor?.close()
             imageTensor.close()
         }
-    }.getOrDefault(emptyList())
+    }
 
     private fun parseOutputs(
         outputs: OrtSession.Result,

@@ -1081,6 +1081,99 @@ class TelegramExtensionManager(
     }
 
     /**
+     * Downloads a single intact document (including >20 MB files) for Telegram Cloud using
+     * the shared user TDLib session (`tdClient`).
+     */
+    suspend fun downloadFileForCloud(
+        fileId: Int,
+        remoteFileId: String = "",
+        timeoutMs: Long = 300_000L,
+    ): File? = withContext(Dispatchers.IO) {
+        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+            return@withContext null
+        }
+
+        suspend fun attemptDownload(targetFileId: Int): Pair<Boolean, File?> {
+            if (targetFileId <= 0) return false to null
+            var completed = false
+            val downloadedPath = try {
+                kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                    suspendCancellableCoroutine<String?> { cont ->
+                        pendingDownloads[targetFileId] = { path ->
+                            if (cont.isActive) cont.resume(path)
+                        }
+                        cont.invokeOnCancellation {
+                            pendingDownloads.remove(targetFileId)
+                            tdClient?.send(TdApi.CancelDownloadFile(targetFileId, false)) {}
+                        }
+                        tdClient?.send(TdApi.DownloadFile(targetFileId, 32, 0L, 0L, true)) { res ->
+                            when {
+                                res is TdApi.Error -> {
+                                    pendingDownloads.remove(targetFileId)
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                                res is TdApi.File && res.local.isDownloadingCompleted && res.local.path.isNotBlank() -> {
+                                    pendingDownloads.remove(targetFileId)
+                                    if (cont.isActive) cont.resume(res.local.path)
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                val stillPending = pendingDownloads.remove(targetFileId) != null
+                if (stillPending) {
+                    tdClient?.send(TdApi.CancelDownloadFile(targetFileId, false)) {}
+                }
+            }
+            if (downloadedPath.isNullOrBlank()) {
+                return false to null
+            }
+            val file = File(downloadedPath)
+            if (file.exists() && file.length() > 0L) {
+                completed = true
+                return true to file
+            }
+            return completed to null
+        }
+
+        val initialFileId = if (fileId > 0) {
+            fileId
+        } else if (remoteFileId.isNotBlank()) {
+            (sendTdObject(TdApi.GetRemoteFile(remoteFileId, null)) as? TdApi.File)?.id ?: 0
+        } else {
+            0
+        }
+        if (initialFileId <= 0) return@withContext null
+
+        val (ok, firstFile) = attemptDownload(initialFileId)
+        if (ok && firstFile != null) return@withContext firstFile
+
+        if (fileId > 0 && remoteFileId.isNotBlank()) {
+            val resolvedId = (sendTdObject(TdApi.GetRemoteFile(remoteFileId, null)) as? TdApi.File)?.id ?: 0
+            if (resolvedId > 0 && resolvedId != initialFileId) {
+                val (retryOk, retryFile) = attemptDownload(resolvedId)
+                if (retryOk && retryFile != null) return@withContext retryFile
+            }
+        }
+        null
+    }
+
+    internal suspend fun resolveSavedMessagesChatIdForCloud(): Long? = withContext(Dispatchers.IO) {
+        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) return@withContext null
+        val me = sendTdObject(TdApi.GetMe()) as? TdApi.User ?: return@withContext null
+        val chat = sendTdObject(TdApi.CreatePrivateChat(me.id, false)) as? TdApi.Chat ?: return@withContext null
+        chat.id
+    }
+
+    internal suspend fun deleteMessageForCloud(chatId: Long, messageId: Long): Boolean = withContext(Dispatchers.IO) {
+        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) return@withContext false
+        if (chatId == 0L || messageId == 0L) return@withContext false
+        val res = sendTdObject(TdApi.DeleteMessages(chatId, longArrayOf(messageId), true))
+        res is TdApi.Ok
+    }
+
+    /**
      * Read-only forum topic discovery for Telegram Cloud using the active user TDLib session
      * when already authenticated. Bots cannot execute `GetForumTopics` on Telegram MTProto.
      */

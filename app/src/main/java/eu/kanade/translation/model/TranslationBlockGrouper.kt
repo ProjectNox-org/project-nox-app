@@ -106,6 +106,16 @@ object TranslationBlockGrouper {
         if (a.balloonDetected || b.balloonDetected) {
             if (a.balloonDetected && b.balloonDetected) {
                 if (!colorsAreCompatible(a.backgroundColor, b.backgroundColor)) return false
+                // Multiple OCR blocks inside the exact same confirmed balloon (and same compartment)
+                // belong together even when serif/thin fonts split them into slightly offset sub-boxes.
+                if (shareSameConfirmedBalloonInstance(a, b) &&
+                    a.balloonCompartmentId == b.balloonCompartmentId &&
+                    !diagonallySeparated &&
+                    !staggeredFinishedLobes &&
+                    !differentLetteringCase(a.text, b.text)
+                ) {
+                    return true
+                }
                 val firstLayout = a.layoutRegion
                 val secondLayout = b.layoutRegion
                 if (firstLayout != null && secondLayout != null) {

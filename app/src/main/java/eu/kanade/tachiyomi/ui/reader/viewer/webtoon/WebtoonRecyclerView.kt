@@ -206,11 +206,16 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 
         setScaleRate(currentScale)
 
-        if (currentScale < 1) {
-            layoutParams.height = (originalHeight / currentScale).toInt()
-            halfHeight = layoutParams.height / 2
+        val targetHeight = if (currentScale < 1) {
+            (originalHeight / currentScale).toInt()
         } else {
-            layoutParams.height = MATCH_PARENT
+            MATCH_PARENT
+        }
+        val heightChanged = layoutParams.height != targetHeight
+        if (heightChanged) {
+            layoutParams.height = targetHeight
+            halfHeight = if (currentScale < 1) targetHeight / 2 else originalHeight / 2
+        } else if (currentScale >= 1) {
             halfHeight = originalHeight / 2
         }
 
@@ -222,7 +227,11 @@ class WebtoonRecyclerView @JvmOverloads constructor(
             y = 0f
         }
 
-        requestLayout()
+        // Only trigger layout pass when height mode/value actually changes (zoom < 1.0).
+        // Pinch-to-zoom >= 1.0 scales purely on GPU view transforms with zero requestLayout().
+        if (heightChanged) {
+            requestLayout()
+        }
     }
 
     fun onScaleBegin() {

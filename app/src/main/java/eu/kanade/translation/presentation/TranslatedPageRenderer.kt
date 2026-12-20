@@ -539,6 +539,7 @@ object TranslatedPageRenderer {
 
         // Strict two-pass rendering: erase original text across ALL blocks before drawing ANY
         // translated lettering so adjacent connected balloons never paint white over sibling text.
+        resolveFinalRenderedBoxCollisions(pendingRender)
         pendingRender.forEach { item ->
             drawBlockCleanup(
                 bitmap = bitmap,
@@ -576,6 +577,48 @@ object TranslatedPageRenderer {
             blocksRendered = renderedCount,
             blockMetrics = metricsByIndex.filterNotNull(),
         )
+    }
+
+    private fun resolveFinalRenderedBoxCollisions(pending: List<PendingRenderBlock>) {
+        if (pending.size <= 1) return
+        repeat(2) {
+            for (i in 0 until pending.size) {
+                val a = pending[i]
+                if (a.block.layoutCustomized) continue
+                for (j in i + 1 until pending.size) {
+                    val b = pending[j]
+                    if (b.block.layoutCustomized) continue
+                    val ra = a.boxRect
+                    val rb = b.boxRect
+                    val iw = (min(ra.right, rb.right) - max(ra.left, rb.left)).coerceAtLeast(0f)
+                    val ih = (min(ra.bottom, rb.bottom) - max(ra.top, rb.top)).coerceAtLeast(0f)
+                    val inter = iw * ih
+                    if (inter <= 0f) continue
+                    val minArea = min(ra.width() * ra.height(), rb.width() * rb.height()).coerceAtLeast(1f)
+                    if (inter / minArea <= 0.08f) continue
+                    val gap = 2f
+                    val cay = ra.centerY()
+                    val cby = rb.centerY()
+                    val cax = ra.centerX()
+                    val cbx = rb.centerX()
+                    if (abs(cby - cay) >= abs(cbx - cax) * 0.45f) {
+                        val (top, bot) = if (cay <= cby) ra to rb else rb to ra
+                        val mid = (top.bottom + bot.top) * 0.5f
+                        if (mid - gap > top.top + 18f && bot.bottom > mid + gap + 18f) {
+                            top.bottom = mid - gap
+                            bot.top = mid + gap
+                        }
+                    } else {
+                        val (left, right) = if (cax <= cbx) ra to rb else rb to ra
+                        val mid = (left.right + right.left) * 0.5f
+                        if (mid - gap > left.left + 24f && right.right > mid + gap + 24f) {
+                            left.right = mid - gap
+                            right.left = mid + gap
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private data class PendingRenderBlock(
@@ -648,7 +691,8 @@ object TranslatedPageRenderer {
             9f
         }.coerceAtMost(maxFontPx)
 
-        val rotation = block.angle.takeIf { abs(it) in 12f..78f } ?: 0f
+        val allowRotation = !block.balloonDetected && cleanText.length <= 24 && block.text.lines().size <= 2
+        val rotation = if (allowRotation) block.angle.takeIf { abs(it) in 12f..55f } ?: 0f else 0f
         val hasContour = options.contourFitting &&
             !block.layoutCustomized &&
             rotation == 0f &&
@@ -885,7 +929,7 @@ object TranslatedPageRenderer {
             rightFracs = rectRightFracs,
             typeface = typeface,
             fitsInsideBubble = shaped.fitsInside,
-            rotationDeg = block.angle.takeIf { abs(it) in 12f..78f } ?: 0f,
+            rotationDeg = if (!block.balloonDetected && cleanText.length <= 24) block.angle.takeIf { abs(it) in 12f..55f } ?: 0f else 0f,
         )
     }
 
@@ -1085,14 +1129,34 @@ object TranslatedPageRenderer {
                 safeCenterMax = min(safeCenterMax, sRight - lw * 0.5f)
             }
         }
-        val visualCenterXFraction = if (plan.useContourSlices) {
-            BalloonTextShaper.computeVisualCenterXFraction(plan.leftFracs, plan.rightFracs)
+        // Compute visual center X over the actual vertical band occupied by the rendered text
+        // (avoids tail / connected-balloon neck skew in side-by-side double balloons).
+        val visualCenterXFraction = if (plan.useContourSlices && sliceSpans.isNotEmpty()) {
+            var weighted = 0f
+            var totalW = 0f
+            sliceSpans.forEach { s ->
+                val spanW = (s.rightFraction - s.leftFraction).coerceAtLeast(0f)
+                weighted += ((s.leftFraction + s.rightFraction) * 0.5f) * spanW
+                totalW += spanW
+            }
+            if (totalW > 0f) {
+                (weighted / totalW).coerceIn(0.15f, 0.85f)
+            } else {
+                BalloonTextShaper.computeVisualCenterXFraction(plan.leftFracs, plan.rightFracs)
+            }
         } else {
             0.5f
+        }
+        val avgSliceCenterX = if (sliceSpans.isNotEmpty()) {
+            targetRect.left + boxW * (sliceSpans.map { (it.leftFraction + it.rightFraction) * 0.5f }.average().toFloat())
+        } else {
+            targetRect.centerX()
         }
         val desiredCenterX = targetRect.left + boxW * visualCenterXFraction
         val commonCenterX = if (safeCenterMin <= safeCenterMax) {
             desiredCenterX.coerceIn(safeCenterMin, safeCenterMax)
+        } else if (plan.useContourSlices) {
+            avgSliceCenterX
         } else {
             desiredCenterX
         }
@@ -1174,7 +1238,7 @@ object TranslatedPageRenderer {
     ): Boolean = balloonDetected &&
         !layoutCustomized &&
         backgroundColor != null &&
-        luminance(backgroundColor) <= 85
+        luminance(backgroundColor) <= 112
 
     internal fun shouldUseSolidWhiteBubbleErasure(
         balloonDetected: Boolean,
@@ -1282,6 +1346,14 @@ object TranslatedPageRenderer {
                 } else if (decoded != null) {
                     val cr = cleanup.region
                     val srcBox = block.sourceRegion()
+                    val isGiantNonBalloonArtPatch = !block.balloonDetected &&
+                        !block.layoutCustomized &&
+                        (cr.width * cr.height) > (pageW * pageH * 0.055f) &&
+                        block.text.length <= 32
+                    if (isGiantNonBalloonArtPatch) {
+                        decoded.recycle()
+                        return
+                    }
                     val missesSource = srcBox.x < cr.x + 2f ||
                         srcBox.y < cr.y + 2f ||
                         srcBox.x + srcBox.width > cr.x + cr.width - 2f ||
@@ -1355,14 +1427,17 @@ object TranslatedPageRenderer {
                 }
             }
             is LegacyCleanup -> {
-                if (!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_CAPTION) {
-                    // Never draw translated lettering over un-erased original loose glyphs on dark/radial scenery.
+                val isOversizedSfx = block.regionType == TranslationBlock.REGION_TYPE_SFX &&
+                    !block.layoutCustomized &&
+                    (region.width * region.height) > (pageW * pageH * 0.035f)
+                if ((!block.balloonDetected && block.regionType != TranslationBlock.REGION_TYPE_CAPTION) || isOversizedSfx) {
+                    // Never draw opaque white rectangles over oversized SFX or translated lettering over un-erased loose glyphs.
                     drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY, retainBitmaps)
                     return
                 }
                 val bg = block.backgroundColor ?: if (block.balloonDetected) Color.WHITE else return
                 if (Color.alpha(bg) == 0) return
-                val effectiveBg = if (bitmap != null && !block.layoutCustomized && luminance(bg) <= 85) {
+                val effectiveBg = if (bitmap != null && !block.layoutCustomized && luminance(bg) <= 112) {
                     sampleCleanDarkFillColor(bitmap, region, block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }, scaleX, scaleY) ?: bg
                 } else {
                     bg
@@ -1421,33 +1496,56 @@ object TranslatedPageRenderer {
                         val cr = if (block.regionType == TranslationBlock.REGION_TYPE_CAPTION) 0f else patch.cornerRadius
                         canvas.drawRoundRect(patchRects[idx], cr, cr, paint)
                     }
-                    if (hasContours) {
-                        val insetX = min(region.width * scaleX * 0.04f, 3.5f)
-                        val insetY = min(region.height * scaleY * 0.04f, 3.5f)
-                        val rx = region.x * scaleX + insetX
-                        val ry = region.y * scaleY + insetY
-                        val rw = (region.width * scaleX - insetX * 2f).coerceAtLeast(4f)
-                        val rh = (region.height * scaleY - insetY * 2f).coerceAtLeast(4f)
-                        val path = Path()
-                        val n = leftFracs.size
-                        val topSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 0f)
-                        path.moveTo(rx + topSpan.centerFraction * rw, ry)
-                        path.lineTo(rx + topSpan.leftFraction * rw, ry + rh * 0.02f)
-                        for (i in 0 until n) {
-                            val py = ry + ((i + 0.5f) / n) * rh
-                            path.lineTo(rx + leftFracs[i].coerceIn(0f, 0.90f) * rw, py)
+                }
+                // For confirmed solid-white contoured balloons, always clear the safe inner contour
+                // so partial OCR misses (e.g. thin italic serif fonts) never leave original fragments behind.
+                if (hasContours && (!interiorErased || shouldUseSolidWhiteBubbleErasure(block.balloonDetected, block.layoutCustomized, effectiveBg))) {
+                    val insetX = min(region.width * scaleX * 0.045f, 5f)
+                    val insetY = min(region.height * scaleY * 0.045f, 5f)
+                    val rx = region.x * scaleX + insetX
+                    val ry = region.y * scaleY + insetY
+                    val rw = (region.width * scaleX - insetX * 2f).coerceAtLeast(4f)
+                    val rh = (region.height * scaleY - insetY * 2f).coerceAtLeast(4f)
+                    val path = Path()
+                    val n = leftFracs.size
+                    val topSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 0f)
+                    path.moveTo(rx + topSpan.centerFraction * rw, ry)
+                    path.lineTo(rx + topSpan.leftFraction * rw, ry + rh * 0.02f)
+                    for (i in 0 until n) {
+                        val py = ry + ((i + 0.5f) / n) * rh
+                        path.lineTo(rx + leftFracs[i].coerceIn(0f, 0.90f) * rw, py)
+                    }
+                    val botSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 1f)
+                    path.lineTo(rx + botSpan.leftFraction * rw, ry + rh * 0.98f)
+                    path.lineTo(rx + botSpan.centerFraction * rw, ry + rh)
+                    path.lineTo(rx + botSpan.rightFraction * rw, ry + rh * 0.98f)
+                    for (i in n - 1 downTo 0) {
+                        val py = ry + ((i + 0.5f) / n) * rh
+                        path.lineTo(rx + rightFracs[i].coerceIn(0.10f, 1f) * rw, py)
+                    }
+                    path.lineTo(rx + topSpan.rightFraction * rw, ry + rh * 0.02f)
+                    path.close()
+                    canvas.drawPath(path, paint)
+                } else if (!hasContours && block.balloonDetected && !block.layoutCustomized) {
+                    val isWhiteNoCtr = shouldUseSolidWhiteBubbleErasure(true, false, effectiveBg)
+                    val isDarkNoCtr = luminance(effectiveBg) <= 112
+                    if (isWhiteNoCtr || isDarkNoCtr) {
+                        val insetFracX = if (isDarkNoCtr) 0.07f else 0.055f
+                        val insetFracY = if (isDarkNoCtr) 0.08f else 0.055f
+                        val ovalRect = RectF(
+                            (region.x + region.width * insetFracX) * scaleX,
+                            (region.y + region.height * insetFracY) * scaleY,
+                            (region.x + region.width * (1f - insetFracX)) * scaleX,
+                            (region.y + region.height * (1f - insetFracY)) * scaleY,
+                        )
+                        if (ovalRect.width() > 8f && ovalRect.height() > 8f) {
+                            val ovalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = effectiveBg
+                                alpha = if (isDarkNoCtr) 235 else 255
+                                style = Paint.Style.FILL
+                            }
+                            canvas.drawOval(ovalRect, ovalPaint)
                         }
-                        val botSpan = BalloonTextShaper.interpolateSlice(leftFracs, rightFracs, 1f)
-                        path.lineTo(rx + botSpan.leftFraction * rw, ry + rh * 0.98f)
-                        path.lineTo(rx + botSpan.centerFraction * rw, ry + rh)
-                        path.lineTo(rx + botSpan.rightFraction * rw, ry + rh * 0.98f)
-                        for (i in n - 1 downTo 0) {
-                            val py = ry + ((i + 0.5f) / n) * rh
-                            path.lineTo(rx + rightFracs[i].coerceIn(0.10f, 1f) * rw, py)
-                        }
-                        path.lineTo(rx + topSpan.rightFraction * rw, ry + rh * 0.02f)
-                        path.close()
-                        canvas.drawPath(path, paint)
                     }
                 }
             }

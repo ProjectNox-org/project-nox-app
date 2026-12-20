@@ -9,11 +9,27 @@ import kotlin.math.abs
  * Ported from Cronos (Copyright (C) 2026 Thierry, AGPL-3.0-only).
  * Outcome of one live-translated page plus metadata used by background refinement polling.
  */
+data class LivePageTimingBreakdown(
+    val decodeMs: Long = 0L,
+    val modelInitMs: Long = 0L,
+    val detectMs: Long = 0L,
+    val recognizeMs: Long = 0L,
+    val analyzeMs: Long = 0L,
+    val translateMs: Long = 0L,
+    val inpaintMs: Long = 0L,
+    val renderMs: Long = 0L,
+    val totalMs: Long = 0L,
+    val ocrEngineTag: String = "",
+    val translatorTag: String = "",
+    val nativeHeapMb: Float = 0f,
+)
+
 data class LivePageResult(
     val page: PageTranslation?,
     val refineId: String? = null,
     val textCorrections: Map<String, String> = emptyMap(),
     val translations: Map<String, String> = emptyMap(),
+    val timing: LivePageTimingBreakdown? = null,
 )
 
 /**

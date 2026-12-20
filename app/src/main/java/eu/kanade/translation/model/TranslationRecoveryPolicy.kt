@@ -150,6 +150,8 @@ internal object TranslationRecoveryPolicy {
         val noiseRatio = noiseSymbolCount.toFloat() / compact.length.coerceAtLeast(1)
         if (noiseSymbolCount >= 3 && noiseRatio >= 0.12f) return true
 
+        val rawTokens = trimmed.split(Regex("""[\s\-]+""")).filter { it.isNotBlank() }
+
         // 2. Mixed Latin + CJK/Katakana rune fragments (no length cap!)
         val hasLatin = compact.any { it in 'a'..'z' || it in 'A'..'Z' }
         val hasCjkOrKana = compact.any {
@@ -157,14 +159,25 @@ internal object TranslationRecoveryPolicy {
         }
         if (hasLatin && hasCjkOrKana) {
             val cjkCount = compact.count { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FFF' }
-            val latinCount = compact.count { it in 'a'..'z' || it in 'A'..'Z' }
-            // Real bilingual manga lines rarely mix scattered single kanji/kana with uppercase gibberish & symbols.
-            if (noiseSymbolCount >= 1 || cjkCount <= 6 || !trimmed.any { it in ".?!\"" } || latinCount >= 4) {
-                return true
+            val hasJapaneseGrammarOrPunct = compact.any {
+                it in "のはがをにでとへもやだよねか。！？「」『』、…"
+            }
+            val hasCleanLoanwordTokens = rawTokens.all { raw ->
+                val t = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']', '。', '！', '？', '「', '」')
+                t.isEmpty() || t.any { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FFF' } ||
+                    Regex("""^[A-Za-z0-9'\-]{1,12}$""").matches(t)
+            }
+            val looksLikeNaturalBilingualDialogue = noiseSymbolCount == 0 &&
+                hasCleanLoanwordTokens &&
+                (hasJapaneseGrammarOrPunct || (cjkCount >= 2 && trimmed.any { it in ".?!\"。！？" }))
+            if (!looksLikeNaturalBilingualDialogue) {
+                val latinCount = compact.count { it in 'a'..'z' || it in 'A'..'Z' }
+                if (noiseSymbolCount >= 1 || cjkCount <= 6 || !trimmed.any { it in ".?!\"" } || latinCount >= 4) {
+                    return true
+                }
             }
         }
 
-        val rawTokens = trimmed.split(Regex("""[\s\-]+""")).filter { it.isNotBlank() }
         var embeddedNoiseTokens = 0
         var implausibleTokens = 0
         var erraticCaseTokens = 0
@@ -238,6 +251,18 @@ internal object TranslationRecoveryPolicy {
         }
 
         if (embeddedNoiseTokens >= 2) return true
+        // Short uppercase rune fragments with dotted letters or consonant-only tokens (e.g. "B.I RNB BHI POR")
+        val dottedShortCaps = rawTokens.count { Regex("""^[A-Z]\.[A-Z]$""").matches(it) }
+        val consonantOnlyShortCaps = rawTokens.count { t ->
+            val c = t.trim('.', ',', '!', '?')
+            c.length in 2..4 && c.all { it in 'A'..'Z' } && c.none { it in "AEIOUY" } &&
+                c !in setOf("MR", "MS", "DR", "ST", "VS", "TV", "PC", "HP", "MP", "XP", "LV", "FX", "PM", "AM", "KM", "KG", "CM", "MM", "HR", "FT", "OK", "NO", "SHH", "GRR", "HMM", "PS", "PT", "BR", "EN", "JP", "KR")
+        }
+        if ((dottedShortCaps >= 1 && consonantOnlyShortCaps >= 1 && rawTokens.size <= 5) ||
+            (consonantOnlyShortCaps >= 2 && !trimmed.any { it in ".?!\"'" } && rawTokens.size <= 5)
+        ) {
+            return true
+        }
         // Short rune header line containing an embedded noise symbol token (e.g. "PIYP* 0121014")
         if (embeddedNoiseTokens >= 1 && rawTokens.size <= 3 && !trimmed.any { it in ".?!\"'" }) return true
         if (erraticCaseTokens >= 2) return true

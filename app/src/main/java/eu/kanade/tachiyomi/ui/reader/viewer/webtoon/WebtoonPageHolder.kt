@@ -22,7 +22,9 @@ import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.translation.data.TranslationFont
 import eu.kanade.translation.model.ManualTranslationPosition
 import eu.kanade.translation.presentation.TranslatedPageRenderer
+import eu.kanade.translation.presentation.PreparedOverlayCache
 import eu.kanade.translation.presentation.WebtoonTranslationOverlayView
+import kotlinx.coroutines.flow.first
 import eu.kanade.translation.presentation.WebtoonTranslationsView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,6 +61,8 @@ class WebtoonPageHolder(
     private var translationsView: WebtoonTranslationsView? = null
     private var translationPageIndex: Int? = null
     private var overlayPrepareJob: Job? = null
+    private var pendingDeferredOverlay = false
+    private var pendingDeferredDecode = false
 
     private val progressIndicator = createProgressIndicator()
     private lateinit var progressContainer: ViewGroup
@@ -315,10 +319,16 @@ class WebtoonPageHolder(
     }
 
     override fun recycle() {
+        val hadInFlight = loadJob?.isActive == true || overlayPrepareJob?.isActive == true
+        if (hadInFlight) {
+            PreparedOverlayCache.recordCancelledOnRecycle()
+        }
         loadJob?.cancel()
         loadJob = null
         showTranslationsJob?.cancel()
         showTranslationsJob = null
+        pendingDeferredOverlay = false
+        pendingDeferredDecode = false
         clearTranslationsView()
         page = null
         loadedPageIndex = -1
@@ -329,6 +339,23 @@ class WebtoonPageHolder(
         progressIndicator.setProgress(0)
         progressContainer.isVisible = true
     }
+
+    internal fun onFastFlingEnded() {
+        val currentPage = page ?: return
+        if (pendingDeferredDecode) {
+            pendingDeferredDecode = false
+            loadJob?.cancel()
+            loadJob = scope.launch { loadPageAndProcessStatus() }
+            return
+        }
+        if (pendingDeferredOverlay && showTranslations) {
+            pendingDeferredOverlay = false
+            addTranslationsView(currentPage)
+        }
+    }
+
+    private fun overlayCacheKey(expectedPage: ReaderPage): String =
+        "${expectedPage.chapter.chapter.id ?: expectedPage.chapter.hashCode()}:${expectedPage.index}:v${expectedPage.renderedVersion}:${font.name}"
 
     private fun clearTranslationsView() {
         overlayPrepareJob?.cancel()
@@ -399,6 +426,13 @@ class WebtoonPageHolder(
         }
         progressIndicator.setProgress(0)
         val streamFn = (if (usePreRendered) expectedPage.translatedStream else expectedPage.stream) ?: return
+        if (viewer.isFastFlinging) {
+            pendingDeferredDecode = true
+            PreparedOverlayCache.recordDeferredDuringFling()
+            viewer.fastFlingFlow.first { !it }
+            if (page !== expectedPage) return
+            pendingDeferredDecode = false
+        }
         try {
             val (source, isAnimated) = withIOContext {
                 val source = streamFn().use { process(Buffer().readFrom(it)) }
@@ -481,7 +515,9 @@ class WebtoonPageHolder(
         if (page !== expectedPage) return
         overlayView.setPreparedOverlay(prepared)
         overlayView.setRenderOverlay(showTranslations)
-        overlayView.bringToFront()
+        if (frame.childCount > 0 && frame.getChildAt(frame.childCount - 1) !== overlayView) {
+            overlayView.bringToFront()
+        }
         translationPageIndex = expectedPage.index
     }
 
@@ -501,14 +537,27 @@ class WebtoonPageHolder(
         }
         clearTranslationsView()
         if (renderOverlay) {
+            val cacheKey = overlayCacheKey(expectedPage)
             val prepared = expectedPage.preparedLiveOverlay
+                ?: PreparedOverlayCache.get(context, cacheKey)?.also { expectedPage.preparedLiveOverlay = it }
             if (prepared != null) {
                 attachOrUpdateOverlayView(expectedPage, prepared)
                 return
             }
             if (translation.blocks.isNotEmpty()) {
-                // Prepare lightweight native Picture overlay off the UI thread so recycled scroll holders
-                // never inflate Jetpack Compose AbstractComposeView trees on the main thread.
+                // During high-speed fling, never decode/render overlays for intermediate pages passing
+                // through the viewport for milliseconds. Defer until fling settles or holder recycles.
+                if (viewer.isFastFlinging) {
+                    pendingDeferredOverlay = true
+                    PreparedOverlayCache.recordDeferredDuringFling()
+                    overlayPrepareJob = scope.launch {
+                        viewer.fastFlingFlow.first { !it }
+                        if (this@WebtoonPageHolder.page !== expectedPage) return@launch
+                        pendingDeferredOverlay = false
+                        addTranslationsView(expectedPage, force = force, renderOverlay = true)
+                    }
+                    return
+                }
                 val options = TranslatedPageRenderer.RenderOptions(font = font)
                 overlayPrepareJob = scope.launch {
                     val computed = withContext(Dispatchers.Default) {
@@ -522,6 +571,7 @@ class WebtoonPageHolder(
                     if (this@WebtoonPageHolder.page !== expectedPage) return@launch
                     if (computed != null) {
                         expectedPage.preparedLiveOverlay = computed
+                        PreparedOverlayCache.put(context, cacheKey, computed)
                         attachOrUpdateOverlayView(expectedPage, computed)
                     }
                 }

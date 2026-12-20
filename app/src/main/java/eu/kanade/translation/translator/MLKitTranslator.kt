@@ -272,6 +272,18 @@ class MLKitTranslator(
             return deduped.joinToString(" ")
         }
 
+        suspend fun areLanguageModelsDownloaded(
+            fromLang: TextRecognizerLanguage,
+            toLang: TextTranslatorLanguage,
+        ): Boolean = runCatching {
+            val targetTag = TranslateLanguage.fromLanguageTag(toLang.code) ?: return@runCatching false
+            val downloaded = RemoteModelManager.getInstance()
+                .getDownloadedModels(TranslateRemoteModel::class.java)
+                .await()
+                .mapTo(hashSetOf()) { it.language }
+            fromLang.code in downloaded && targetTag in downloaded
+        }.getOrDefault(false)
+
         private fun isAsianScriptChar(ch: Char): Boolean {
             val block = Character.UnicodeBlock.of(ch) ?: return false
             return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||

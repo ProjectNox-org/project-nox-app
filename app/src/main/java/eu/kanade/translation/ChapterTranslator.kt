@@ -2660,6 +2660,7 @@ class ChapterTranslator(
         previousLines: List<Pair<String, String>> = emptyList(),
         ocrOverride: OcrPage? = null,
         reuse: Map<String, String> = emptyMap(),
+        fastLive: Boolean = false,
     ): LivePageResult = withContext(Dispatchers.IO) {
         val totalStartMs = android.os.SystemClock.elapsedRealtime()
         val uni = UniFile.fromFile(imageFile) ?: return@withContext LivePageResult(null)
@@ -2676,13 +2677,39 @@ class ChapterTranslator(
             pcServerEngine.recognize(image)
         } else {
             ocrEngineManager.withEngine(effectiveLocalOcr, fromLang) { engine ->
-                engine.recognize(image)
+                if (fastLive) engine.recognizeFast(image) else engine.recognize(image)
             }
         }
         val ocrMs = android.os.SystemClock.elapsedRealtime() - ocrStartMs
+        val ocrMetrics = result.metrics
+        val resolvedEngineTag = ocrMetrics?.engineTag?.takeIf { it.isNotBlank() }
+            ?: result.blocks.firstNotNullOfOrNull { it.sourceEngine }
+            ?: effectiveLocalOcr.name.lowercase()
         val refine = result.refineId?.takeIf { ocrOverride == null && allowPcServer }
         val units = HashMap<String, String>()
-        fun done(page: PageTranslation?) = LivePageResult(page, refine, result.textCorrections, units)
+        fun heapMb(): Float = (android.os.Debug.getNativeHeapAllocatedSize() / (1024f * 1024f))
+        fun done(
+            page: PageTranslation?,
+            analyzeMs: Long = 0L,
+            translateMs: Long = 0L,
+            inpaintMs: Long = 0L,
+            translatorTag: String = "",
+        ): LivePageResult {
+            val totalMs = android.os.SystemClock.elapsedRealtime() - totalStartMs
+            val breakdown = eu.kanade.translation.live.LivePageTimingBreakdown(
+                modelInitMs = ocrMetrics?.initializationTimeMs ?: 0L,
+                detectMs = ocrMetrics?.detectionTimeMs ?: 0L,
+                recognizeMs = ocrMetrics?.recognitionTimeMs ?: ocrMs,
+                analyzeMs = analyzeMs,
+                translateMs = translateMs,
+                inpaintMs = inpaintMs,
+                totalMs = totalMs,
+                ocrEngineTag = resolvedEngineTag,
+                translatorTag = translatorTag,
+                nativeHeapMb = heapMb(),
+            )
+            return LivePageResult(page, refine, result.textCorrections, units, timing = breakdown)
+        }
 
         val blocks = result.blocks.map { block ->
             block.copy(text = normalizeTranslationText(block.text))
@@ -2827,7 +2854,23 @@ class ChapterTranslator(
             page.blocks.any { !it.balloonDetected && eu.kanade.translation.detection.OpenCvPageInpainter.isEligibleForLocalInpaint(it) } &&
             com.paddle.ocr.util.OpenCVUtils.init(context)
         ) {
-            val bitmap = runCatching { imageFile.inputStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            val bitmap = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                imageFile.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                val maxPx = if (fastLive) 12_000_000L else 18_000_000L
+                while (bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                    (bounds.outWidth / sample).toLong() * (bounds.outHeight / sample).toLong() > maxPx &&
+                    bounds.outWidth / (sample * 2) >= 480
+                ) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                imageFile.inputStream().use { BitmapFactory.decodeStream(it, null, opts) }
+            }.getOrNull()
             if (bitmap != null) {
                 try {
                     runCatching { eu.kanade.translation.detection.OpenCvPageInpainter.inpaintPage(bitmap, page) }
@@ -2841,9 +2884,15 @@ class ChapterTranslator(
         if (stitched) cropToOwnPage(page, ownTop, ownHeight ?: result.height)
         val totalMs = android.os.SystemClock.elapsedRealtime() - totalStartMs
         logcat(LogPriority.INFO) {
-            "LivePageTiming totalMs=$totalMs ocrMs=$ocrMs analyzeMs=$analyzeMs translateMs=$translateMs maskMs=$maskMs ocrEngine=$effectiveLocalOcr blocks=${page.blocks.size} balloons=${page.blocks.count { it.balloonDetected }}"
+            "LivePageTiming totalMs=$totalMs ocrMs=$ocrMs analyzeMs=$analyzeMs translateMs=$translateMs maskMs=$maskMs ocrEngine=$resolvedEngineTag blocks=${page.blocks.size} balloons=${page.blocks.count { it.balloonDetected }}"
         }
-        done(page)
+        done(
+            page = page,
+            analyzeMs = analyzeMs,
+            translateMs = translateMs,
+            inpaintMs = maskMs,
+            translatorTag = TextTranslators.fromPref(translationPreferences.translationEngine()).name,
+        )
     }
 
     private fun cropToOwnPage(page: PageTranslation, top: Int, height: Int) {
@@ -3223,7 +3272,7 @@ class ChapterTranslator(
         } else {
             null
         }
-        val yoloMap = if (sourceRegions.isNotEmpty() && OcrModelManager.isYoloBubbleInstalled(context)) {
+        val yoloMap = if (sourceRegions.size >= 2 && OcrModelManager.isYoloBubbleInstalled(context)) {
             yoloBubbleDetector.detect(bitmap, pageWidth, pageHeight)
         } else {
             null

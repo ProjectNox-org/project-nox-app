@@ -496,7 +496,7 @@ object OpenCvPageInpainter {
                         outRgba.release()
                     }
                     val clearedMaskRatio = clearedMask.count { it != 0.toByte() } / (pw * ph).toFloat().coerceAtLeast(1f)
-                    if (isHeterogeneousArtRing && ringMeanChroma > 14.0 && clearedMaskRatio > 0.22f) {
+                    if (isHeterogeneousArtRing && ringMeanChroma > 14.0 && clearedMaskRatio > 0.55f) {
                         BalloonBorderProtector.clampPostInpaintArtDrift(
                             rawPixels = rawPixels,
                             outPixels = outPixels,

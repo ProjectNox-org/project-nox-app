@@ -21,11 +21,13 @@ import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -40,6 +42,26 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
     private val scope = MainScope()
     private val readerPreferences = Injekt.get<ReaderPreferences>()
     private val displayDensity = activity.resources.displayMetrics.density
+    private val fastFlingVelocityThresholdPx = (displayDensity * 48f).toInt().coerceAtLeast(96)
+
+    @Volatile
+    var isFastFlinging: Boolean = false
+        private set
+
+    val fastFlingFlow = MutableStateFlow(false)
+
+    private fun setFastFlinging(active: Boolean) {
+        if (isFastFlinging == active) return
+        isFastFlinging = active
+        fastFlingFlow.value = active
+        if (!active) {
+            for (i in 0 until recycler.childCount) {
+                val child = recycler.getChildAt(i)
+                val holder = recycler.getChildViewHolder(child) as? WebtoonPageHolder
+                holder?.onFastFlingEnded()
+            }
+        }
+    }
 
     /**
      * Recycler view used by this viewer.
@@ -108,9 +130,20 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
             object : RecyclerView.OnScrollListener() {
                 override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                     activity.viewModel.setReaderScrolling(newState != RecyclerView.SCROLL_STATE_IDLE)
+                    if (newState == RecyclerView.SCROLL_STATE_IDLE || newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                        setFastFlinging(false)
+                    }
                 }
 
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (recyclerView.scrollState == RecyclerView.SCROLL_STATE_SETTLING) {
+                        val absDy = abs(dy)
+                        if (absDy >= fastFlingVelocityThresholdPx) {
+                            setFastFlinging(true)
+                        } else if (absDy < fastFlingVelocityThresholdPx / 2) {
+                            setFastFlinging(false)
+                        }
+                    }
                     onScrolled()
 
                     if ((dy > threshold || dy < -threshold) && activity.viewModel.state.value.menuVisible) {

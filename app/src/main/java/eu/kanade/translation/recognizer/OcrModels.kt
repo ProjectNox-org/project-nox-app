@@ -76,6 +76,7 @@ data class OcrPerformanceMetrics(
     val totalTimeMs: Long,
     val detectionTimeMs: Long? = null,
     val recognitionTimeMs: Long? = null,
+    val engineTag: String? = null,
 )
 
 class OcrImage(

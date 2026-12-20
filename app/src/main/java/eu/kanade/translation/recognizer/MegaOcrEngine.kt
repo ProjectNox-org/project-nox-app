@@ -72,7 +72,7 @@ internal object MegaOcrConsensus {
         }
         val scriptFactor = scriptValidityFactor(clean, language)
         val fragRatio = if (language.isLatinScript) latinFragmentationRatio(clean) else 0f
-        val fragPenalty = if (fragRatio >= 0.32f) 0.55f else 1.0f
+        val fragPenalty = if (fragRatio >= 0.25f) 0.55f else 1.0f
         val noisePenalty = when {
             clean.none(Char::isLetterOrDigit) -> 0.35f
             clean.length <= 2 && base < 0.75f && !isCjkLanguage(language) -> 0.72f
@@ -110,9 +110,10 @@ internal object MegaOcrConsensus {
         }
         if (language.isLatinScript) {
             if (fastLive) {
-                return blocks.size <= 6 ||
-                    calibrated.any { it < 0.85f } ||
-                    blocks.any { it.symbolHeight < 14f || it.text.trim().length <= 4 }
+                // Skip redundant ML Kit pass on clean, high-confidence, non-fragmented live pages.
+                val hasWeakOrFrag = calibrated.any { it < 0.80f } ||
+                    blocks.any { latinFragmentationRatio(it.text) >= 0.25f }
+                return hasWeakOrFrag
             }
             if (blocks.size <= 1) return true
             if (calibrated.any { it < 0.84f }) return true
@@ -170,7 +171,7 @@ internal object MegaOcrConsensus {
                 val primaryCombined = overlappingPrimary.joinToString(" ") { primary[it].text.trim() }
                 val pFrag = if (language.isLatinScript) latinFragmentationRatio(primaryCombined) else 0f
                 val sFrag = if (language.isLatinScript) latinFragmentationRatio(sTrim) else 0f
-                val isDefragRescue = language.isLatinScript && pFrag >= 0.30f && sFrag <= pFrag - 0.15f &&
+                val isDefragRescue = language.isLatinScript && pFrag >= 0.25f && sFrag <= pFrag - 0.12f &&
                     sCal >= 0.68f && isLexicalCandidate(sTrim, language) && sLex >= (unionLex * 0.70f).toInt()
                 if (isDefragRescue || (isLexicalCandidate(sTrim, language) &&
                     sLex > unionLex + 4 &&
@@ -313,7 +314,7 @@ internal object MegaOcrConsensus {
                 val sameText = normalizeComparableText(p.text) == normalizeComparableText(best.text)
                 val pFrag = if (language.isLatinScript) latinFragmentationRatio(p.text) else 0f
                 val sFrag = if (language.isLatinScript) latinFragmentationRatio(best.text) else 0f
-                val isDefragBetter = language.isLatinScript && pFrag >= 0.30f && sFrag <= pFrag - 0.15f && sCal >= 0.68f
+                val isDefragBetter = language.isLatinScript && pFrag >= 0.25f && sFrag <= pFrag - 0.12f && sCal >= 0.68f
                 if (sameText) {
                     val boosted = min(0.98f, max(pCal, sCal) + 0.06f)
                     out += p.copy(confidence = boosted, sourceEngine = "$pTag+consensus")
@@ -847,7 +848,15 @@ class MegaOcrEngine(
             }
         }
 
-        return workingPage
+        return workingPage.copy(
+            metrics = workingPage.metrics?.copy(engineTag = primaryTag)
+                ?: OcrPerformanceMetrics(
+                    initializationTimeMs = 0L,
+                    ocrTimeMs = 0L,
+                    totalTimeMs = 0L,
+                    engineTag = primaryTag,
+                ),
+        )
     }
 
     private fun canUseMlKitDirectly(lang: TextRecognizerLanguage): Boolean =
@@ -1157,8 +1166,22 @@ class MegaOcrEngine(
     ): OcrPage {
         val pageW = page.width
         val pageH = page.height
-        val fullBitmap = runCatching { image.openInputStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
-            ?: return page
+        val fullBitmap = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            image.openInputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                (bounds.outWidth / sample).toLong() * (bounds.outHeight / sample).toLong() > 12_000_000L &&
+                bounds.outWidth / (sample * 2) >= 480
+            ) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            image.openInputStream().use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull() ?: return page
         val detections = try {
             val detector = comicTextDetector ?: ComicTextBubbleDetector(appContext).also { comicTextDetector = it }
             detector.detect(fullBitmap, pageW, pageH)

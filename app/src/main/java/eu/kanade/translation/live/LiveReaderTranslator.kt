@@ -731,11 +731,16 @@ class LiveReaderTranslator(
                     ownTop = stitch?.top ?: 0,
                     ownHeight = stitch?.height,
                     previousLines = previousLines(page.index),
+                    fastLive = true,
                 )
                 val totalMs = android.os.SystemClock.elapsedRealtime() - timingTotalStart
+                val tb = translation.timing
                 logcat(LogPriority.INFO) {
                     "LiveReaderTiming page=${page.index} focused=$isFocusedPage decodeMs=$decodeMs " +
-                        "totalMs=$totalMs blocks=${translation.page?.blocks?.size ?: 0}"
+                        "totalMs=$totalMs ocrEngine=${tb?.ocrEngineTag.orEmpty()} initMs=${tb?.modelInitMs ?: 0} " +
+                        "detMs=${tb?.detectMs ?: 0} recMs=${tb?.recognizeMs ?: 0} analyzeMs=${tb?.analyzeMs ?: 0} " +
+                        "translateMs=${tb?.translateMs ?: 0} inpaintMs=${tb?.inpaintMs ?: 0} " +
+                        "heapMb=${tb?.nativeHeapMb ?: 0f} blocks=${translation.page?.blocks?.size ?: 0}"
                 }
                 if (translation.refineId != null && pcServer != null) {
                     val refineFile = File(file.parentFile, "$chapterId-${page.index}-refine.img")

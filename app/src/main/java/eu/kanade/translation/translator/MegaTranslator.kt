@@ -10,6 +10,7 @@ import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
@@ -115,7 +116,9 @@ internal object MegaTranslatorConsensus {
             if (ratio < 0.25f || ratio > 4.0f) return true
         }
 
-        val cjkSource = fromLang != TextRecognizerLanguage.ENGLISH
+        val cjkSource = fromLang == TextRecognizerLanguage.JAPANESE ||
+            fromLang == TextRecognizerLanguage.CHINESE ||
+            fromLang == TextRecognizerLanguage.KOREAN
         if (cjkSource && cleanSource.count { !it.isWhitespace() } in 2..14) {
             return true
         }
@@ -319,9 +322,8 @@ class MegaTranslator(
     private val myMemoryFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
         MyMemoryTranslator(from, to, contactEmail = contactEmail, useCache = false)
     },
-    private val mlKitFactory: (TextRecognizerLanguage, TextTranslatorLanguage, Boolean) -> TextTranslator = { from, to, strict ->
-        MLKitTranslator(from, to, strictOffline = strict, useCache = false)
-    },
+    private val mlKitFactory: (TextRecognizerLanguage, TextTranslatorLanguage, Boolean) -> TextTranslator = DEFAULT_MLKIT_FACTORY,
+    private val mlKitDownloadedCheck: (suspend (TextRecognizerLanguage, TextTranslatorLanguage) -> Boolean)? = null,
 ) : TextTranslator {
 
     private val engineLock = Any()
@@ -618,25 +620,36 @@ class MegaTranslator(
             coroutineScope {
                 val memJob = async {
                     runCatching {
-                        translateSubsetWithEngine(
-                            engine = myMemory,
-                            items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
-                            blockPageKeys = blockPageKeys,
-                            pageDimensions = pageDimensions,
-                            context = scopedContext,
-                        )
+                        withTimeoutOrNull(MYMEMORY_ESCALATION_TIMEOUT_MS) {
+                            translateSubsetWithEngine(
+                                engine = myMemory,
+                                items = myMemSub.map { (_, seqIdx, clone) -> seqIdx to clone },
+                                blockPageKeys = blockPageKeys,
+                                pageDimensions = pageDimensions,
+                                context = scopedContext,
+                            )
+                        }
                     }
-                        .onSuccess {
-                            myMemSub.forEach { (origIdx, _, clone) ->
-                                if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
+                        .onSuccess { res ->
+                            if (res != null) {
+                                myMemSub.forEach { (origIdx, _, clone) ->
+                                    if (clone.translation.isNotBlank()) secondaryCandidates[origIdx] = clone.translation
+                                }
                             }
                         }
                         .onFailure { if (it is CancellationException) throw it }
                 }
                 val mlJob = if (mlKitSupported && mlItems.isNotEmpty()) {
                     async {
-                        // Online mode permits free on-device ML Kit model download once so rate limits never stall chapters.
-                        val mlKit = obtainMlKit(false)
+                        // Never trigger a synchronous 30-60 MB ML Kit download mid-page during online escalation.
+                        // Only run local ML Kit verification when both language models are already on-device.
+                        val mlReady = when {
+                            mlKitDownloadedCheck != null -> mlKitDownloadedCheck.invoke(fromLang, toLang)
+                            mlKitFactory !== DEFAULT_MLKIT_FACTORY -> true
+                            else -> MLKitTranslator.areLanguageModelsDownloaded(fromLang, toLang)
+                        }
+                        if (!mlReady) return@async
+                        val mlKit = obtainMlKit(true)
                         runCatching {
                             translateSubsetWithEngine(
                                 engine = mlKit,
@@ -792,8 +805,12 @@ class MegaTranslator(
     }
 
     internal companion object {
+        private const val MYMEMORY_ESCALATION_TIMEOUT_MS = 3_000L
         private val DEFAULT_CLIENTS5_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
             GoogleClients5BatchTranslator(from, to)
+        }
+        private val DEFAULT_MLKIT_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage, Boolean) -> TextTranslator = { from, to, strict ->
+            MLKitTranslator(from, to, strictOffline = strict, useCache = false)
         }
         private val DEFAULT_GOOGLE_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
             GoogleTranslator(from, to, useCache = false)

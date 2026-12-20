@@ -146,6 +146,7 @@ class TranslationManager(
         previousLines: List<Pair<String, String>> = emptyList(),
         ocrOverride: eu.kanade.translation.recognizer.OcrPage? = null,
         reuse: Map<String, String> = emptyMap(),
+        fastLive: Boolean = false,
     ): eu.kanade.translation.live.LivePageResult = translator.translateLivePage(
         imageFile = imageFile,
         fromLang = fromLang,
@@ -158,6 +159,7 @@ class TranslationManager(
         previousLines = previousLines,
         ocrOverride = ocrOverride,
         reuse = reuse,
+        fastLive = fastLive,
     )
 
     fun willAutoTranslateOnDownload(manga: Manga): Boolean {

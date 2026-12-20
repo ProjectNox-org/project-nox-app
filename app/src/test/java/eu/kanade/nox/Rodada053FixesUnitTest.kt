@@ -854,11 +854,25 @@ class Rodada053FixesUnitTest {
                 fastLive = true,
             ),
         )
-        assertTrue(
+        assertFalse(
             MegaOcrConsensus.needsSecondaryCrossCheck(
                 blocks = listOf(crispBlock),
                 language = TextRecognizerLanguage.ENGLISH,
                 fastLive = true,
+            ),
+        )
+        assertTrue(
+            MegaOcrConsensus.needsSecondaryCrossCheck(
+                blocks = listOf(crispBlock.copy(confidence = 0.60f)),
+                language = TextRecognizerLanguage.ENGLISH,
+                fastLive = true,
+            ),
+        )
+        assertTrue(
+            MegaOcrConsensus.needsSecondaryCrossCheck(
+                blocks = listOf(crispBlock),
+                language = TextRecognizerLanguage.ENGLISH,
+                fastLive = false,
             ),
         )
         assertTrue(
@@ -930,33 +944,35 @@ class Rodada053FixesUnitTest {
     }
 
     @Test
-    fun blockB_largeCbzSplitsCleanlyUnder20MbLimit() {
-        val tempRoot = java.nio.file.Files.createTempDirectory("nox_tg_split_test").toFile()
-        try {
-            val bigCbz = java.io.File(tempRoot, "big_chapter.cbz")
-            val rng = java.util.Random(42)
-            // ~1.5 MB incompressible entries x 2 = ~3.0 MB total, split with 1.8 MB maxPartBytes
-            java.util.zip.ZipOutputStream(bigCbz.outputStream().buffered()).use { zip ->
-                for (i in 1..3) {
-                    val data = ByteArray(1_100_000)
-                    rng.nextBytes(data)
-                    zip.putNextEntry(java.util.zip.ZipEntry("000$i.webp"))
-                    zip.write(data)
-                    zip.closeEntry()
-                }
-            }
-            val ctx = mockk<android.content.Context>(relaxed = true)
-            every { ctx.cacheDir } returns tempRoot
-            val prefs = mockk<tachiyomi.domain.telegram.TelegramPreferences>(relaxed = true)
-            val mgr = TelegramCloudManager(ctx, prefs)
-            val parts = mgr.prepareCbzPartsForBotApi(bigCbz, maxPartBytes = 1_800_000L)
-            assertTrue(parts.size >= 2, "Expected multi-part split, got ${parts.size}")
-            parts.forEach { part ->
-                assertTrue(part.exists() && part.length() in 1L..1_800_000L, "Part ${part.name} exceeded limit: ${part.length()}")
-            }
-        } finally {
-            tempRoot.deleteRecursively()
-        }
+    fun blockB_largeCbzNeverSplitsAndRequiresTdlibAbove20Mb() {
+        val over20Mb = TelegramCloudManager.BOT_API_MAX_GETFILE_BYTES + 1L
+        assertEquals(
+            TelegramCloudManager.SingleFileUploadRoute.SHARED_TDLIB_SINGLE_FILE,
+            TelegramCloudManager.resolveSingleFileUploadRoute(
+                fileSizeBytes = over20Mb,
+                sharedTdlibReady = true,
+                ownTdlibReady = false,
+                hasBotToken = true,
+            ),
+        )
+        assertEquals(
+            TelegramCloudManager.SingleFileUploadRoute.BLOCKED_NEEDS_TDLIB,
+            TelegramCloudManager.resolveSingleFileUploadRoute(
+                fileSizeBytes = over20Mb,
+                sharedTdlibReady = false,
+                ownTdlibReady = false,
+                hasBotToken = true,
+            ),
+        )
+        assertEquals(
+            TelegramCloudManager.SingleFileUploadRoute.BOT_API_SINGLE_FILE,
+            TelegramCloudManager.resolveSingleFileUploadRoute(
+                fileSizeBytes = TelegramCloudManager.BOT_API_MAX_GETFILE_BYTES,
+                sharedTdlibReady = false,
+                ownTdlibReady = false,
+                hasBotToken = true,
+            ),
+        )
     }
 
     @Test

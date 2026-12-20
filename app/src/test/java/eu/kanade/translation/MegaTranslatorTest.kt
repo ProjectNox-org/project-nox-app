@@ -224,4 +224,80 @@ class MegaTranslatorTest {
         assertEquals("NÃO abra essa porta 7!", pages["01.jpg"]!!.blocks.single().translation)
         assertEquals("Nós vamos avançar.", pages["02.jpg"]!!.blocks.single().translation)
     }
+
+    @Test
+    fun `shouldEscalateForVerification does not treat non-English Latin Cyrillic or Arabic as CJK`() {
+        val nonCjkSamples = listOf(
+            Triple(TextRecognizerLanguage.SPANISH, "¡Vamos allá!", "Vamos lá!"),
+            Triple(TextRecognizerLanguage.FRENCH, "Attends-moi!", "Espera por mim!"),
+            Triple(TextRecognizerLanguage.GERMAN, "Warte mal!", "Espera aí!"),
+            Triple(TextRecognizerLanguage.ITALIAN, "Andiamo via!", "Vamos embora!"),
+            Triple(TextRecognizerLanguage.PORTUGUESE, "Vamos embora!", "Let's go!"),
+            Triple(TextRecognizerLanguage.RUSSIAN, "Подожди!", "Espera!"),
+            Triple(TextRecognizerLanguage.ARABIC, "انتظر!", "Espera!"),
+        )
+        nonCjkSamples.forEach { (lang, src, cand) ->
+            val target = if (lang == TextRecognizerLanguage.PORTUGUESE) TextTranslatorLanguage.ENGLISH else TextTranslatorLanguage.PORTUGUESE
+            val escalated = MegaTranslatorConsensus.shouldEscalateForVerification(src, cand, lang, target)
+            assertFalse(escalated, "Clean short $lang bubble '$src' must not escalate as CJK")
+        }
+        assertTrue(
+            MegaTranslatorConsensus.shouldEscalateForVerification(
+                "待ってくれ",
+                "Espera",
+                TextRecognizerLanguage.JAPANESE,
+                TextTranslatorLanguage.PORTUGUESE,
+            ),
+            "Short Japanese bubble should still escalate for verification",
+        )
+    }
+
+    @Test
+    fun `online escalation skips ML Kit when language models are not downloaded`() = runTest {
+        val prefStore = tachiyomi.core.common.preference.InMemoryPreferenceStore()
+        var mlKitCalled = false
+        val fakeGoogle = object : TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(pages: MutableMap<String, PageTranslation>, context: ComicTranslationContext) {
+                pages.values.flatMap { it.blocks }.forEach { it.translation = "Abra a porta." } // drops negation -> triggers escalation
+            }
+            override fun close() = Unit
+        }
+        val fakeMyMemory = object : TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(pages: MutableMap<String, PageTranslation>, context: ComicTranslationContext) {
+                pages.values.flatMap { it.blocks }.forEach { it.translation = "Não abra a porta." }
+            }
+            override fun close() = Unit
+        }
+        val fakeMlKit = object : TextTranslator {
+            override val fromLang = TextRecognizerLanguage.ENGLISH
+            override val toLang = TextTranslatorLanguage.PORTUGUESE
+            override suspend fun translate(pages: MutableMap<String, PageTranslation>, context: ComicTranslationContext) {
+                mlKitCalled = true
+            }
+            override fun close() = Unit
+        }
+
+        val mega = MegaTranslator(
+            fromLang = TextRecognizerLanguage.ENGLISH,
+            toLang = TextTranslatorLanguage.PORTUGUESE,
+            strictOffline = false,
+            onlineConsentGranted = true,
+            cachePrefStoreProvider = { prefStore },
+            isOnlineFn = { true },
+            googleFactory = { _, _ -> fakeGoogle },
+            myMemoryFactory = { _, _ -> fakeMyMemory },
+            mlKitFactory = { _, _, _ -> fakeMlKit },
+            mlKitDownloadedCheck = { _, _ -> false },
+        )
+        val pages = linkedMapOf(
+            "01.jpg" to PageTranslation(mutableListOf(block("Do NOT open the door.")), 800f, 1200f),
+        )
+        mega.translate(pages, ComicTranslationContext("NoDownloadGuard", "Ch 1"))
+        assertFalse(mlKitCalled, "Online escalation must skip ML Kit when models are not downloaded")
+        assertEquals("Não abra a porta.", pages["01.jpg"]!!.blocks.single().translation)
+    }
 }
