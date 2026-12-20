@@ -570,6 +570,58 @@ class LocalSource(
         }
     }
 
+    /**
+     * Deletes a local `.txt`, `.html`, or folder novel chapter from storage so it does not
+     * reappear on refresh. Strictly refuses deleting individual chapters inside `.epub` archives.
+     */
+    fun deleteNovelChapter(mangaUrl: String, chapterUrl: String) {
+        if (chapterUrl.contains(EPUB_CHAPTER_ANCHOR)) {
+            throw java.io.IOException("An individual EPUB chapter cannot be deleted from the source file")
+        }
+        val cleanChapter = chapterUrl.substringBefore('#')
+        val mangaPath = mangaUrl.trimEnd('/')
+        if (!cleanChapter.startsWith("$mangaPath/")) {
+            throw java.io.IOException("Chapter is outside the local work directory")
+        }
+        val rel = cleanChapter.removePrefix("$mangaPath/").trim('/')
+        if (rel.isEmpty() || rel.contains("..")) {
+            throw java.io.IOException("Invalid local novel chapter path")
+        }
+        val mangaDir = fileSystem.getMangaDirectory(mangaUrl)
+            ?: throw java.io.IOException("Local directory not found")
+        val segments = rel.split('/').filter { it.isNotBlank() }
+        val target = when (segments.size) {
+            1 -> mangaDir.findFile(segments[0])
+            2 -> {
+                val chapterDir = mangaDir.findFile(segments[0])
+                val file = chapterDir?.findFile(segments[1])
+                val ext = file?.extension.orEmpty().lowercase()
+                if (file == null || !file.isFile || ext !in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS) {
+                    throw java.io.IOException("Local novel chapter file is invalid")
+                }
+                chapterDir
+            }
+            else -> throw java.io.IOException("Invalid local novel chapter path")
+        } ?: return
+
+        if (segments.size == 1) {
+            val ext = target.extension.orEmpty().lowercase()
+            if (target.isFile && ext !in LocalSourceFileSystem.TEXT_NOVEL_EXTENSIONS) {
+                throw java.io.IOException("Local novel chapter file is invalid")
+            }
+        }
+        if (!deleteUniFileRecursively(target)) {
+            throw java.io.IOException("Unable to delete local novel chapter")
+        }
+    }
+
+    private fun deleteUniFileRecursively(file: UniFile): Boolean {
+        if (file.isDirectory && file.listFiles().orEmpty().any { !deleteUniFileRecursively(it) }) {
+            return false
+        }
+        return file.delete()
+    }
+
     companion object {
         const val ID = 0L
         const val HELP_URL = "https://mihon.app/docs/guides/local-source/"

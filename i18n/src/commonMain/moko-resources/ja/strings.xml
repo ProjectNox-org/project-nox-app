@@ -2525,4 +2525,14 @@
     <string name="ext_install_all_action">すべてインストール</string>
     <string name="ext_install_all_done_title">一括インストール完了</string>
     <string name="ext_install_all_summary">%1$d 件成功、%2$d 件失敗。</string>
+    <string name="novel_dl_queue">小説ダウンロードキュー</string>
+    <string name="novel_dl_paused">キュー一時停止中</string>
+    <string name="novel_dl_empty">小説のダウンロードはありません</string>
+    <string name="novel_dl_running">%1$d 話をダウンロード中</string>
+    <string name="novel_dl_failures">失敗 (%1$d)</string>
+    <string name="novel_dl_warnings">警告 (%1$d)</string>
+    <string name="novel_dl_retry">%1$d 件再試行</string>
+    <string name="novel_dl_pause">一時停止</string>
+    <string name="novel_dl_resume">再開</string>
+    <string name="novel_dl_close">閉じる</string>
 </resources>

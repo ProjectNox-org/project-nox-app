@@ -66,16 +66,23 @@ class BackupCreator(
     suspend fun backup(uri: Uri, options: BackupOptions): String {
         var file: UniFile? = null
         var backupDir: UniFile? = null
+        var createdHere = false
         try {
             file = if (isAutoBackup) {
                 // Create the new file first; older backups are pruned only after it validates.
                 val dir = UniFile.fromUri(context, uri)
                 backupDir = dir
-                dir?.createFile(getFilename())
+                dir?.let { directory ->
+                    val name = getFilename()
+                    check(directory.findFile(name) == null) { "A backup with this name already exists" }
+                    directory.createFile(name)?.also { createdHere = true }
+                }
             } else {
                 val target = UniFile.fromUri(context, uri)
                 if (target != null && target.isDirectory) {
-                    target.createFile(getFilename())
+                    val name = getFilename()
+                    check(target.findFile(name) == null) { "A backup with this name already exists" }
+                    target.createFile(name)?.also { createdHere = true }
                 } else {
                     target
                 }
@@ -140,7 +147,9 @@ class BackupCreator(
             return fileUri.toString()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
-            file?.delete()
+            if (createdHere) {
+                file?.delete()
+            }
             throw e
         }
     }

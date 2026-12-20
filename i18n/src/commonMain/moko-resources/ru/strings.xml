@@ -2532,4 +2532,14 @@
     <string name="ext_install_all_action">Установить все</string>
     <string name="ext_install_all_done_title">Пакетная установка завершена</string>
     <string name="ext_install_all_summary">Установлено: %1$d, ошибок: %2$d.</string>
+    <string name="novel_dl_queue">Очередь загрузки новелл</string>
+    <string name="novel_dl_paused">Очередь на паузе</string>
+    <string name="novel_dl_empty">В очереди нет загрузок новелл</string>
+    <string name="novel_dl_running">Загрузка %1$d глав(ы)</string>
+    <string name="novel_dl_failures">Ошибки (%1$d)</string>
+    <string name="novel_dl_warnings">Предупреждения (%1$d)</string>
+    <string name="novel_dl_retry">Повторить (%1$d)</string>
+    <string name="novel_dl_pause">Пауза</string>
+    <string name="novel_dl_resume">Возобновить</string>
+    <string name="novel_dl_close">Закрыть</string>
 </resources>

@@ -72,6 +72,8 @@ object NovelTranslator {
 
     private const val MAX_MEMORY_CACHE_ENTRIES = 64
     private const val MAX_INTERACTIVE_RETRY_WAIT_MS = 12_000L
+    private const val GEMINI_NOVEL_CONCURRENT_CHUNKS = 3
+    private val geminiSlots = kotlinx.coroutines.sync.Semaphore(GEMINI_NOVEL_CONCURRENT_CHUNKS)
     private const val ANTHROPIC_API_VERSION = "2023-06-01"
 
     private val defaultClient: OkHttpClient by lazy { TranslationNetworkHelper.sharedClient }
@@ -838,7 +840,14 @@ object NovelTranslator {
             TextTranslators.MEGA -> translateNovelWithMegaConsensus(text, sl, tl)
             TextTranslators.GOOGLE -> translateWithGoogle(text, sl, tl)
             TextTranslators.MYMEMORY -> translateWithMyMemory(text, sl, tl, defaultClient)
-            TextTranslators.GEMINI -> translateWithGemini(text, tl, defaultClient)
+            TextTranslators.GEMINI -> {
+                geminiSlots.acquire()
+                try {
+                    translateWithGemini(text, tl, defaultClient)
+                } finally {
+                    geminiSlots.release()
+                }
+            }
             TextTranslators.GROQ -> translateWithGroq(text, tl, defaultClient)
             TextTranslators.GROK -> translateWithGrok(text, tl, defaultClient)
             TextTranslators.DEEPL -> translateWithDeepL(text, sl, tl, previousContext, defaultClient)

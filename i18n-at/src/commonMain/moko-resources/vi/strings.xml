@@ -35,6 +35,14 @@
     <string name="language_english">Tiếng Anh</string>
     <string name="language_portuguese">Tiếng Bồ Đào Nha</string>
     <string name="language_spanish">Tiếng Tây Ban Nha</string>
+    <string name="language_french">Tiếng Pháp</string>
+    <string name="language_german">Tiếng Đức</string>
+    <string name="language_italian">Tiếng Ý</string>
+    <string name="language_indonesian">Tiếng Indonesia</string>
+    <string name="language_turkish">Tiếng Thổ Nhĩ Kỳ</string>
+    <string name="language_vietnamese">Tiếng Việt</string>
+    <string name="language_polish">Tiếng Ba Lan</string>
+    <string name="language_dutch">Tiếng Hà Lan</string>
     <string name="pref_translator_engine">Công cụ dịch</string>
     <string name="pref_translation_fallback">Dự phòng khi dịch thất bại</string>
     <string name="translation_fallback_none">Không có (giữ tiến độ và báo lỗi)</string>

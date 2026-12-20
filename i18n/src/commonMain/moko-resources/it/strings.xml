@@ -2532,4 +2532,14 @@
     <string name="ext_install_all_action">Installa tutte</string>
     <string name="ext_install_all_done_title">Installazione multipla completata</string>
     <string name="ext_install_all_summary">%1$d installate, %2$d non riuscite.</string>
+    <string name="novel_dl_queue">Coda download novel</string>
+    <string name="novel_dl_paused">Coda in pausa</string>
+    <string name="novel_dl_empty">Nessun download novel in coda</string>
+    <string name="novel_dl_running">Download di %1$d capitolo/i</string>
+    <string name="novel_dl_failures">Errori (%1$d)</string>
+    <string name="novel_dl_warnings">Avvisi (%1$d)</string>
+    <string name="novel_dl_retry">Riprova (%1$d)</string>
+    <string name="novel_dl_pause">Pausa</string>
+    <string name="novel_dl_resume">Riprendi</string>
+    <string name="novel_dl_close">Chiudi</string>
 </resources>

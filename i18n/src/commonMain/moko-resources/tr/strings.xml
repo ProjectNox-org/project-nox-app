@@ -2532,4 +2532,14 @@
     <string name="ext_install_all_action">Tümünü yükle</string>
     <string name="ext_install_all_done_title">Toplu yükleme tamamlandı</string>
     <string name="ext_install_all_summary">%1$d yüklendi, %2$d başarısız.</string>
+    <string name="novel_dl_queue">Roman indirme kuyruğu</string>
+    <string name="novel_dl_paused">Kuyruk duraklatıldı</string>
+    <string name="novel_dl_empty">Kuyrukta roman indirmesi yok</string>
+    <string name="novel_dl_running">%1$d bölüm indiriliyor</string>
+    <string name="novel_dl_failures">Hatalar (%1$d)</string>
+    <string name="novel_dl_warnings">Uyarılar (%1$d)</string>
+    <string name="novel_dl_retry">Tekrar dene (%1$d)</string>
+    <string name="novel_dl_pause">Duraklat</string>
+    <string name="novel_dl_resume">Devam et</string>
+    <string name="novel_dl_close">Kapat</string>
 </resources>

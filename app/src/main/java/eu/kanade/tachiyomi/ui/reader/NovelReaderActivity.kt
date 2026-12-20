@@ -859,7 +859,9 @@ class NovelReaderActivity : ComponentActivity() {
                                     }
                                 }
                                 novelSource != null && m != null -> {
-                                    novelSource.getChapterText(m.url, state.chapter.url)
+                                    kotlinx.coroutines.withTimeoutOrNull(90_000L) {
+                                        novelSource.getChapterText(m.url, state.chapter.url)
+                                    } ?: error("Source timed out while loading novel chapter. Please try again.")
                                 }
                                 else -> throw Exception(this@NovelReaderActivity.ctxStringResource(MR.strings.novel_error_not_novel_source))
                             }

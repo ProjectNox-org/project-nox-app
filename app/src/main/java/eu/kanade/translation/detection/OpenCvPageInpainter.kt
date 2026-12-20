@@ -216,18 +216,23 @@ object OpenCvPageInpainter {
                 }
             }
 
-            // Check ring color spread for heterogeneous portrait/scenery backgrounds on !balloonDetected
+            // Check ring color spread AND mean RGB chroma for heterogeneous backgrounds on !balloonDetected:
+            // Color portrait/scenery backgrounds keep the strict 42% cap (zero face/nose/hair blur), while
+            // monochrome B&W manga bold display lettering (low chroma) allows up to 68% stroke erasure.
+            var ringMeanChroma = 0.0
             val isHeterogeneousArtRing = !block.balloonDetected && !isUniformLightBlock && run {
                 var sumL = 0.0
                 var sumR = 0.0
                 var sumG = 0.0
                 var sumB = 0.0
+                var sumC = 0.0
                 var count = 0
                 for (x in 0 until pw step 2) {
                     for (y in intArrayOf(1, ph - 2)) {
                         val px = rawPixels[y * pw + x]
                         val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
                         sumR += r; sumG += g; sumB += b
+                        sumC += (maxOf(r, g, b) - minOf(r, g, b))
                         sumL += (r * 299 + g * 587 + b * 114) / 1000.0
                         count++
                     }
@@ -237,11 +242,13 @@ object OpenCvPageInpainter {
                         val px = rawPixels[y * pw + x]
                         val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
                         sumR += r; sumG += g; sumB += b
+                        sumC += (maxOf(r, g, b) - minOf(r, g, b))
                         sumL += (r * 299 + g * 587 + b * 114) / 1000.0
                         count++
                     }
                 }
                 if (count < 4) return@run false
+                ringMeanChroma = sumC / count
                 val mL = sumL / count; val mR = sumR / count; val mG = sumG / count; val mB = sumB / count
                 var vSum = 0.0
                 for (x in 0 until pw step 2) {
@@ -366,9 +373,14 @@ object OpenCvPageInpainter {
             )
 
             // Safety valve: abort destructive inpainting when mask covers too much of a floating non-balloon
-            // patch (strict 42% cap on heterogeneous portrait/art backgrounds so noses/hair stay 100% intact).
+            // patch (strict 42% cap on colored portrait/art backgrounds so noses/hair stay 100% intact;
+            // up to 68% on monochrome B&W manga bold display lettering so black letters erase cleanly).
             val activeCount = maskBytes.count { it != 0.toByte() }
-            val maxRatio = if (isHeterogeneousArtRing) 0.42f else 0.78f
+            val maxRatio = when {
+                !isHeterogeneousArtRing -> 0.78f
+                ringMeanChroma <= 14.0 -> 0.68f
+                else -> 0.42f
+            }
             if (!block.balloonDetected && activeCount > pw * ph * maxRatio && pw * ph > 600) {
                 return null
             }

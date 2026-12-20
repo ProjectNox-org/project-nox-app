@@ -93,7 +93,11 @@ object NovelDownloadManager {
     private val downloadProvider: DownloadProvider by lazy { Injekt.get() }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    private val lowMemoryDevice by lazy {
+        val manager = app.getSystemService(android.app.ActivityManager::class.java)
+        manager?.isLowRamDevice == true || Runtime.getRuntime().maxMemory() <= 192L * 1024 * 1024
+    }
+    private val downloadSemaphore by lazy { Semaphore(if (lowMemoryDevice) 2 else MAX_CONCURRENT_DOWNLOADS) }
 
     // Resolved lazily under baseDirLock and invalidated when the storage root changes: prevents
     // concurrent startup coroutines from hitting mkdirs() races or caching an unwritable external path.
@@ -111,6 +115,32 @@ object NovelDownloadManager {
 
     private val _downloadingChapters = MutableStateFlow<Set<Long>>(emptySet())
     val downloadingChapters: StateFlow<Set<Long>> = _downloadingChapters.asStateFlow()
+
+    private val _failedDownloads = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val failedDownloads: StateFlow<Map<Long, String>> = _failedDownloads.asStateFlow()
+
+    private val _chapterWarnings = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val chapterWarnings: StateFlow<Map<Long, String>> = _chapterWarnings.asStateFlow()
+
+    private val _downloadsPaused = MutableStateFlow(runCatching { DownloadPauseState.isPaused(app) }.getOrDefault(false))
+    val downloadsPaused: StateFlow<Boolean> = _downloadsPaused.asStateFlow()
+
+    fun setPaused(paused: Boolean) {
+        if (paused) pause() else resume()
+    }
+
+    fun recordChapterFailure(chapterId: Long, reason: String) {
+        _failedDownloads.update { it + (chapterId to reason) }
+    }
+
+    fun recordChapterWarning(chapterId: Long, reason: String) {
+        _chapterWarnings.update { it + (chapterId to reason) }
+    }
+
+    fun clearChapterStatus(chapterId: Long) {
+        _failedDownloads.update { it - chapterId }
+        _chapterWarnings.update { it - chapterId }
+    }
 
     init {
         refreshDownloadedCache()
@@ -336,6 +366,7 @@ object NovelDownloadManager {
         _downloadingChapters.update { it + chapter.id }
         val file = getChapterFile(manga.id, chapter.id)
         val tempFile = File(file.parentFile, "${file.name}$TEMP_SUFFIX")
+        clearChapterStatus(chapter.id)
         try {
             val source = sourceManager.get(manga.source) as? NovelSourceWrapper
                 ?: throw Exception("Fonte não é um plugin de novel")
@@ -427,6 +458,7 @@ object NovelDownloadManager {
                     )
                     out
                 }.onFailure { err ->
+                    recordChapterWarning(chapter.id, err.message ?: "Translation skipped")
                     NovelTranslator.batchQueue.markStatus(
                         chapter.id,
                         eu.kanade.tachiyomi.extension.novel.translation.NovelBatchQueueStatus.FAILED,
@@ -505,6 +537,7 @@ object NovelDownloadManager {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            recordChapterFailure(chapter.id, e.message ?: "Download failed")
             logcat(LogPriority.ERROR, e) { "Failed to download novel chapter ${chapter.name}" }
             false
         } finally {
@@ -529,6 +562,7 @@ object NovelDownloadManager {
         activeJobs.remove(chapterId)?.cancel()
         NovelDownloadJob.cancel(app, chapterId)
         _downloadingChapters.update { it - chapterId }
+        _failedDownloads.update { it - chapterId }
     }
 
     /**
@@ -537,6 +571,7 @@ object NovelDownloadManager {
      */
     fun pause() {
         DownloadPauseState.setPaused(app, true)
+        _downloadsPaused.value = true
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
         NovelDownloadJob.cancelAll(app)
@@ -548,6 +583,7 @@ object NovelDownloadManager {
      */
     fun resume() {
         DownloadPauseState.setPaused(app, false)
+        _downloadsPaused.value = false
         scope.launch { NovelDownloadJob.resumePending(app) }
     }
 

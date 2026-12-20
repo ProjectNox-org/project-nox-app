@@ -54,9 +54,13 @@ object AutoTranslateDownloadPolicy {
             clean == "german" || clean.startsWith("de") -> "de"
             clean == "italian" || clean.startsWith("it") -> "it"
             clean == "russian" || clean.startsWith("ru") -> "ru"
-            clean == "indonesian" || clean.startsWith("id") -> "id"
+            clean == "indonesian" || clean.startsWith("id") || clean == "in" -> "id"
             clean == "vietnamese" || clean.startsWith("vi") -> "vi"
             clean == "thai" || clean.startsWith("th") -> "th"
+            clean == "turkish" || clean.startsWith("tr") -> "tr"
+            clean == "polish" || clean.startsWith("pl") -> "pl"
+            clean == "dutch" || clean.startsWith("nl") -> "nl"
+            clean == "hindi" || clean.startsWith("hi") -> "hi"
             else -> clean.substringBefore('-')
         }
     }

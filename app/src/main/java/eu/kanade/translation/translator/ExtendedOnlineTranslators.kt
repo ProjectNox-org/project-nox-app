@@ -236,14 +236,7 @@ internal class LibreTranslateTextTranslator(
         return withCredentialFallback(TranslationProviderId.LIBRE_TRANSLATE, credentials, requireKey = false) { profile ->
             val endpoint = profile.endpoint.trim().ifBlank { "https://libretranslate.com/translate" }
             val apiKey = ApiCredentialsStore.sanitizeSecret(profile.apiKey)
-            val sourceCode = when (fromLang) {
-                TextRecognizerLanguage.ENGLISH -> "en"
-                TextRecognizerLanguage.PORTUGUESE -> "pt"
-                TextRecognizerLanguage.SPANISH -> "es"
-                TextRecognizerLanguage.JAPANESE -> "ja"
-                TextRecognizerLanguage.KOREAN -> "ko"
-                TextRecognizerLanguage.CHINESE -> "zh"
-            }
+            val sourceCode = fromLang.code.lowercase()
             val targetCode = if (toLang == TextTranslatorLanguage.PORTUGUESE) "pt" else toLang.code.lowercase()
             val semaphore = Semaphore(3)
             coroutineScope {

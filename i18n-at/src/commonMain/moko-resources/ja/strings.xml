@@ -193,6 +193,14 @@
     <string name="language_english">英語</string>
     <string name="language_portuguese">ポルトガル語</string>
     <string name="language_spanish">スペイン語</string>
+    <string name="language_french">フランス語</string>
+    <string name="language_german">ドイツ語</string>
+    <string name="language_italian">イタリア語</string>
+    <string name="language_indonesian">インドネシア語</string>
+    <string name="language_turkish">トルコ語</string>
+    <string name="language_vietnamese">ベトナム語</string>
+    <string name="language_polish">ポーランド語</string>
+    <string name="language_dutch">オランダ語</string>
     <string name="translation_fallback_none">なし（進行状況を保持してエラーを報告）</string>
     <string name="translator_mlkit">オフライン翻訳（端末内処理）</string>
     <string name="translator_google">Google 翻訳</string>

@@ -44,6 +44,14 @@
     <string name="language_english">Английский</string>
     <string name="language_portuguese">Португальский</string>
     <string name="language_spanish">Испанский</string>
+    <string name="language_french">Французский</string>
+    <string name="language_german">Немецкий</string>
+    <string name="language_italian">Итальянский</string>
+    <string name="language_indonesian">Индонезийский</string>
+    <string name="language_turkish">Турецкий</string>
+    <string name="language_vietnamese">Вьетнамский</string>
+    <string name="language_polish">Польский</string>
+    <string name="language_dutch">Нидерландский</string>
     <string name="pref_translator_engine">Переводчик</string>
     <string name="pref_translation_fallback">Резервный вариант при сбое перевода</string>
     <string name="translation_fallback_none">Нет (сохранить прогресс и сообщить об ошибке)</string>

@@ -2699,4 +2699,14 @@
     <string name="ext_install_all_action">Install all</string>
     <string name="ext_install_all_done_title">Batch install finished</string>
     <string name="ext_install_all_summary">%1$d installed, %2$d failed.</string>
+    <string name="novel_dl_queue">Novel download queue</string>
+    <string name="novel_dl_paused">Queue paused</string>
+    <string name="novel_dl_empty">No novel downloads queued</string>
+    <string name="novel_dl_running">Downloading %1$d chapter(s)</string>
+    <string name="novel_dl_failures">Failures (%1$d)</string>
+    <string name="novel_dl_warnings">Warnings (%1$d)</string>
+    <string name="novel_dl_retry">Retry %1$d</string>
+    <string name="novel_dl_pause">Pause</string>
+    <string name="novel_dl_resume">Resume</string>
+    <string name="novel_dl_close">Close</string>
 </resources>

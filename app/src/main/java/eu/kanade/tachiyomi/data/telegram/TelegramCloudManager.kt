@@ -3571,7 +3571,10 @@ class TelegramCloudManager(
                 true
             } ?: false
 
-            if (!ready) return@withContext
+            if (!ready) {
+                showNotification("Nuvem Telegram", "Novel salva no aparelho. Verifique a conexão com o Telegram.", autoDismiss = true)
+                return@withContext
+            }
 
             val destination = resolveOrEnsureDestinationForUpload(
                 manga = manga,
@@ -3579,7 +3582,10 @@ class TelegramCloudManager(
                 isTranslated = isTranslated,
                 overrideTopicId = overrideTopicId,
             )
-                ?: return@withContext
+            if (destination == null) {
+                showNotification("Nuvem Telegram", "Novel salva no aparelho. Configure o destino no Telegram.", autoDismiss = true)
+                return@withContext
+            }
             val targetChatId = destination.chatId
             val targetTopicId = destination.topicId
 

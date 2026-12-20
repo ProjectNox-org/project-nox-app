@@ -2532,4 +2532,14 @@
     <string name="ext_install_all_action">Tout installer</string>
     <string name="ext_install_all_done_title">Installation par lot terminée</string>
     <string name="ext_install_all_summary">%1$d installées, %2$d échouées.</string>
+    <string name="novel_dl_queue">File de téléchargement des romans</string>
+    <string name="novel_dl_paused">File en pause</string>
+    <string name="novel_dl_empty">Aucun téléchargement de roman en attente</string>
+    <string name="novel_dl_running">Téléchargement de %1$d chapitre(s)</string>
+    <string name="novel_dl_failures">Échecs (%1$d)</string>
+    <string name="novel_dl_warnings">Avertissements (%1$d)</string>
+    <string name="novel_dl_retry">Réessayer (%1$d)</string>
+    <string name="novel_dl_pause">Pause</string>
+    <string name="novel_dl_resume">Reprendre</string>
+    <string name="novel_dl_close">Fermer</string>
 </resources>

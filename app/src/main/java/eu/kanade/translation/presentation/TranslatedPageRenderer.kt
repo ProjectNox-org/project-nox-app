@@ -904,36 +904,35 @@ object TranslatedPageRenderer {
         val fgInt = block.foregroundColor ?: if (noBubbleBg) Color.WHITE else Color.BLACK
         val fgLum = (Color.red(fgInt) * 299 + Color.green(fgInt) * 587 + Color.blue(fgInt) * 114) / 1000
         val defaultContrastOutline = if (fgLum < 128) Color.WHITE else Color.BLACK
-        // Sample actual underlying pixel luminance (9x5 grid) so dark text over black hair/shadow
-        // (e.g. Blue Lock p.4/5) ALWAYS receives a crisp protective white stroke.
+        // Sample actual underlying pixel luminance (zero-alloc 5x3 grid) ONLY when the block
+        // is not a clean confirmed solid balloon (e.g. loose text over black hair/shadow, AOT patch,
+        // or missing background color) so solid balloons stay fast and dark art always gets a crisp outline.
+        val needsBackdropProbe = !block.balloonDetected ||
+            block.backgroundColor == null ||
+            !block.aotPatchBase64.isNullOrBlank() ||
+            block.eraseOnly
         var forceContrastOutline = false
-        if (backdropBitmap != null && !backdropBitmap.isRecycled && backdropBitmap.width > 8 && backdropBitmap.height > 8) {
+        if (needsBackdropProbe && backdropBitmap != null && !backdropBitmap.isRecycled && backdropBitmap.width > 8 && backdropBitmap.height > 8) {
             val sx0 = (boxRect.left + boxRect.width() * plan.boxLeftFraction).roundToInt().coerceIn(0, backdropBitmap.width - 1)
             val sy0 = (boxRect.top + boxRect.height() * plan.boxTopFraction).roundToInt().coerceIn(0, backdropBitmap.height - 1)
             val sx1 = (boxRect.left + boxRect.width() * plan.boxRightFraction).roundToInt().coerceIn(sx0 + 1, backdropBitmap.width)
             val sy1 = (boxRect.top + boxRect.height() * plan.boxBottomFraction).roundToInt().coerceIn(sy0 + 1, backdropBitmap.height)
-            val lumas = IntArray(45)
-            var idx = 0
             var darkCount = 0
             var brightCount = 0
-            for (gy in 0 until 5) {
-                val py = (sy0 + ((sy1 - sy0 - 1) * gy) / 4).coerceIn(0, backdropBitmap.height - 1)
-                for (gx in 0 until 9) {
-                    val px = (sx0 + ((sx1 - sx0 - 1) * gx) / 8).coerceIn(0, backdropBitmap.width - 1)
+            for (gy in 0 until 3) {
+                val py = (sy0 + ((sy1 - sy0 - 1) * gy) / 2).coerceIn(0, backdropBitmap.height - 1)
+                for (gx in 0 until 5) {
+                    val px = (sx0 + ((sx1 - sx0 - 1) * gx) / 4).coerceIn(0, backdropBitmap.width - 1)
                     val c = backdropBitmap.getPixel(px, py)
-                    val l = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
-                    lumas[idx++] = l
-                    if (l < 110) darkCount++
-                    if (l > 170) brightCount++
+                    val l = (((c ushr 16) and 0xFF) * 299 + ((c ushr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                    if (l < 115) darkCount++
+                    if (l > 165) brightCount++
                 }
             }
-            java.util.Arrays.sort(lumas)
-            val p15 = lumas[(45 * 15) / 100]
-            val p85 = lumas[(45 * 85) / 100]
             forceContrastOutline = if (fgLum < 128) {
-                !block.balloonDetected || p15 < 115 || darkCount >= 7
+                !block.balloonDetected || darkCount >= 3
             } else {
-                !block.balloonDetected || p85 > 165 || brightCount >= 7
+                !block.balloonDetected || brightCount >= 3
             }
         }
         val needsDarkBrushCaptionOutline = fgLum >= 170 &&

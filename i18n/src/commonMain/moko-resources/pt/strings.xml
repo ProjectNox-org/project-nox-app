@@ -2538,4 +2538,14 @@
     <string name="ext_install_all_action">Instalar todas</string>
     <string name="ext_install_all_done_title">Instalação em lote concluída</string>
     <string name="ext_install_all_summary">%1$d instaladas, %2$d falharam.</string>
+    <string name="novel_dl_queue">Fila de novels</string>
+    <string name="novel_dl_paused">Fila em pausa</string>
+    <string name="novel_dl_empty">Nenhuma transferência de novel na fila</string>
+    <string name="novel_dl_running">A transferir %1$d capítulo(s)</string>
+    <string name="novel_dl_failures">Falhas (%1$d)</string>
+    <string name="novel_dl_warnings">Avisos (%1$d)</string>
+    <string name="novel_dl_retry">Tentar novamente (%1$d)</string>
+    <string name="novel_dl_pause">Pausar</string>
+    <string name="novel_dl_resume">Retomar</string>
+    <string name="novel_dl_close">Fechar</string>
 </resources>

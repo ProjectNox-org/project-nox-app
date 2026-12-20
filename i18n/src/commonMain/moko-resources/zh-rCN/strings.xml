@@ -2539,4 +2539,14 @@
     <string name="ext_install_all_action">全部安装</string>
     <string name="ext_install_all_done_title">批量安装完成</string>
     <string name="ext_install_all_summary">成功 %1$d 个，失败 %2$d 个。</string>
+    <string name="novel_dl_queue">小说下载队列</string>
+    <string name="novel_dl_paused">队列已暂停</string>
+    <string name="novel_dl_empty">队列中没有小说下载</string>
+    <string name="novel_dl_running">正在下载 %1$d 章</string>
+    <string name="novel_dl_failures">失败 (%1$d)</string>
+    <string name="novel_dl_warnings">警告 (%1$d)</string>
+    <string name="novel_dl_retry">重试 (%1$d)</string>
+    <string name="novel_dl_pause">暂停</string>
+    <string name="novel_dl_resume">继续</string>
+    <string name="novel_dl_close">关闭</string>
 </resources>

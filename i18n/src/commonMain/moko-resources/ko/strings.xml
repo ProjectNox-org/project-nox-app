@@ -2532,4 +2532,14 @@
     <string name="ext_install_all_action">모두 설치</string>
     <string name="ext_install_all_done_title">일괄 설치 완료</string>
     <string name="ext_install_all_summary">%1$d개 설치됨, %2$d개 실패.</string>
+    <string name="novel_dl_queue">소설 다운로드 대기열</string>
+    <string name="novel_dl_paused">대기열 일시정지됨</string>
+    <string name="novel_dl_empty">대기 중인 소설 다운로드 없음</string>
+    <string name="novel_dl_running">%1$d개 챕터 다운로드 중</string>
+    <string name="novel_dl_failures">실패 (%1$d)</string>
+    <string name="novel_dl_warnings">경고 (%1$d)</string>
+    <string name="novel_dl_retry">%1$d개 다시 시도</string>
+    <string name="novel_dl_pause">일시정지</string>
+    <string name="novel_dl_resume">재개</string>
+    <string name="novel_dl_close">닫기</string>
 </resources>

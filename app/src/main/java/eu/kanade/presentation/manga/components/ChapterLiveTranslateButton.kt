@@ -73,15 +73,22 @@ fun ChapterLiveTranslateButton(
                         progress = { (progress.done.toFloat() / progress.total).coerceIn(0f, 1f) },
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
+                        color = androidx.compose.ui.graphics.Color(0xFFFACC15),
+                        trackColor = MaterialTheme.colorScheme.primaryContainer,
                     )
                     Text(
                         text = "${progress.done}/${progress.total}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = androidx.compose.ui.graphics.Color(0xFFFACC15),
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp),
                     )
                 } else {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = androidx.compose.ui.graphics.Color(0xFFFACC15),
+                        trackColor = MaterialTheme.colorScheme.primaryContainer,
+                    )
                 }
             }
         } else {

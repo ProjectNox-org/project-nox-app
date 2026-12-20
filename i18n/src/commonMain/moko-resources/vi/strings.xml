@@ -2529,4 +2529,14 @@
     <string name="ext_install_all_action">Cài đặt tất cả</string>
     <string name="ext_install_all_done_title">Đã cài đặt hàng loạt</string>
     <string name="ext_install_all_summary">%1$d thành công, %2$d thất bại.</string>
+    <string name="novel_dl_queue">Hàng đợi tải tiểu thuyết</string>
+    <string name="novel_dl_paused">Đã tạm dừng hàng đợi</string>
+    <string name="novel_dl_empty">Không có tiểu thuyết trong hàng đợi</string>
+    <string name="novel_dl_running">Đang tải %1$d chương</string>
+    <string name="novel_dl_failures">Lỗi (%1$d)</string>
+    <string name="novel_dl_warnings">Cảnh báo (%1$d)</string>
+    <string name="novel_dl_retry">Thử lại (%1$d)</string>
+    <string name="novel_dl_pause">Tạm dừng</string>
+    <string name="novel_dl_resume">Tiếp tục</string>
+    <string name="novel_dl_close">Đóng</string>
 </resources>

@@ -7,7 +7,12 @@ import eu.kanade.translation.memory.TranslationGlossary
 import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -218,20 +223,29 @@ class GoogleTranslator(
         val parsed = parseMarkedMachineTranslations(rawOutput, chunk)
         if (parsed != null) return parsed
 
-        // Only split on marker drift after HTTP 200; binary split avoids N-times request bursts.
+        // Only split on marker drift after HTTP 200; run split halves concurrently to cut round-trip latency.
         if (splitDepth < MAX_BINARY_SPLIT_DEPTH && chunk.size > 2) {
             val mid = (chunk.size + 1) / 2
-            val out = LinkedHashMap<Int, String>(chunk.size)
-            out += translateChunkBounded(sourceLang, targetLang, chunk.subList(0, mid), splitDepth + 1)
-            out += translateChunkBounded(sourceLang, targetLang, chunk.subList(mid, chunk.size), splitDepth + 1)
-            return out
+            return coroutineScope {
+                val left = async { translateChunkBounded(sourceLang, targetLang, chunk.subList(0, mid), splitDepth + 1) }
+                val right = async { translateChunkBounded(sourceLang, targetLang, chunk.subList(mid, chunk.size), splitDepth + 1) }
+                LinkedHashMap<Int, String>(chunk.size).apply {
+                    putAll(left.await())
+                    putAll(right.await())
+                }
+            }
         }
 
-        val out = LinkedHashMap<Int, String>(chunk.size)
-        for (item in chunk) {
-            out[item.index] = translateText(sourceLang, targetLang, item.value)
+        val sem = Semaphore(4)
+        return coroutineScope {
+            chunk.map { item ->
+                async {
+                    sem.withPermit {
+                        item.index to translateText(sourceLang, targetLang, item.value)
+                    }
+                }
+            }.awaitAll().toMap(LinkedHashMap(chunk.size))
         }
-        return out
     }
 
     private fun persistUniqueTranslation(

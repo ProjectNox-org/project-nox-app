@@ -106,11 +106,21 @@ internal class AotPageInpainter(
         val aotTargets = ArrayList<PreparedBlock>()
         for (spec in candidateSpecs) {
             val patchPixels = reader.readPixels(spec.patchRect) ?: continue
-            val complexity = analyzePatchArtworkComplexity(
-                pixels = patchPixels,
-                w = spec.patchRect.width,
-                h = spec.patchRect.height,
-            )
+            val complexity = if (!spec.block.balloonDetected) {
+                analyzePatchArtworkComplexity(
+                    pixels = patchPixels,
+                    w = spec.patchRect.width,
+                    h = spec.patchRect.height,
+                )
+            } else {
+                null
+            }
+            // Route high-frequency monochrome B&W manga screentone/hatch text to fast native OpenCvPageInpainter
+            // (~15ms/page) instead of slow CPU ONNX AOT (~650ms/block), avoiding gray blurry patches on screentones
+            // while keeping full neural AOT for smooth gradients and colored manhwa/manhua/webtoon backgrounds.
+            if (!spec.block.balloonDetected && complexity != null && complexity.meanChroma <= 14f && complexity.isHeterogeneousPortraitOrArt) {
+                continue
+            }
             val mask = buildBlockPatchMask(
                 block = spec.block,
                 patchRect = spec.patchRect,
@@ -256,6 +266,7 @@ internal class AotPageInpainter(
         val ringColorSpread: Float,
         val edgeDensity: Float,
         val isHeterogeneousPortraitOrArt: Boolean,
+        val meanChroma: Float = 0f,
     )
 
     internal fun analyzePatchArtworkComplexity(
@@ -270,6 +281,7 @@ internal class AotPageInpainter(
         val ringR = ArrayList<Int>((w + h) * 2)
         val ringG = ArrayList<Int>((w + h) * 2)
         val ringB = ArrayList<Int>((w + h) * 2)
+        var chromaSum = 0L
         fun sample(x: Int, y: Int) {
             val px = pixels[y * w + x]
             val r = (px ushr 16) and 0xFF
@@ -278,6 +290,7 @@ internal class AotPageInpainter(
             ringR += r
             ringG += g
             ringB += b
+            chromaSum += (maxOf(r, g, b) - minOf(r, g, b))
             ringLumas += (r * 299 + g * 587 + b * 114) / 1000
         }
         for (x in 0 until w step 4) {
@@ -323,8 +336,9 @@ internal class AotPageInpainter(
             }
         }
         val edgeDensity = if (totalSamples > 0) strongEdges.toFloat() / totalSamples else 0f
+        val meanChroma = chromaSum.toFloat() / n
         val isComplex = spread >= 34f || (spread >= 24f && edgeDensity >= 0.14f)
-        return ArtworkComplexity(spread, edgeDensity, isComplex)
+        return ArtworkComplexity(spread, edgeDensity, isComplex, meanChroma)
     }
 
     internal fun buildBlockPatchMask(
@@ -342,6 +356,7 @@ internal class AotPageInpainter(
         val ph = patchRect.height
         val symHRaw = (block.symHeight * scaleY).coerceAtLeast(10f)
         val artComplex = !block.balloonDetected && (complexity?.isHeterogeneousPortraitOrArt == true)
+        val maxArtMaskRatio = if ((complexity?.meanChroma ?: 255f) <= 14f) 0.68f else 0.45f
         val dilateRadius = if (artComplex) {
             (symHRaw * 0.10f).roundToInt().coerceIn(2, 3)
         } else {
@@ -386,7 +401,7 @@ internal class AotPageInpainter(
                 carveOutUntranslated(dilated, patchRect, untranslatedBoxes)
                 if (artComplex) {
                     val ratio = dilated.count { it }.toFloat() / (pw * ph).coerceAtLeast(1)
-                    if (ratio > 0.45f) return BooleanArray(pw * ph)
+                    if (ratio > maxArtMaskRatio) return BooleanArray(pw * ph)
                 }
                 return dilated
             }
@@ -414,7 +429,7 @@ internal class AotPageInpainter(
             carveOutUntranslated(strokeMask, patchRect, untranslatedBoxes)
             val strokeCount = strokeMask.count { it }
             val strokeRatio = strokeCount.toFloat() / (pw * ph).coerceAtLeast(1)
-            if (strokeCount == 0 || strokeRatio > 0.45f) {
+            if (strokeCount == 0 || strokeRatio > maxArtMaskRatio) {
                 return BooleanArray(pw * ph)
             }
             val dilated = dilateBooleanMask(
@@ -428,7 +443,7 @@ internal class AotPageInpainter(
                 clipBottom = maxLocalY,
             )
             val finalRatio = dilated.count { it }.toFloat() / (pw * ph).coerceAtLeast(1)
-            if (finalRatio > 0.45f) {
+            if (finalRatio > maxArtMaskRatio) {
                 return BooleanArray(pw * ph)
             }
             carveOutUntranslated(dilated, patchRect, untranslatedBoxes)

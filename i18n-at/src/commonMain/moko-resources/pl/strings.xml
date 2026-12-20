@@ -35,6 +35,14 @@
     <string name="language_english">Angielski</string>
     <string name="language_portuguese">Portugalski</string>
     <string name="language_spanish">Hiszpański</string>
+    <string name="language_french">Francuski</string>
+    <string name="language_german">Niemiecki</string>
+    <string name="language_italian">Włoski</string>
+    <string name="language_indonesian">Indonezyjski</string>
+    <string name="language_turkish">Turecki</string>
+    <string name="language_vietnamese">Wietnamski</string>
+    <string name="language_polish">Polski</string>
+    <string name="language_dutch">Niderlandzki</string>
     <string name="pref_translator_engine">Tłumacz</string>
     <string name="pref_translation_fallback">Zapasowy silnik w razie błędu</string>
     <string name="translation_fallback_none">Brak (zachowaj postęp i zgłoś błąd)</string>

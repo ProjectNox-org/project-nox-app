@@ -19,6 +19,14 @@
     <string name="language_english">Inglês</string>
     <string name="language_portuguese">Português</string>
     <string name="language_spanish">Espanhol</string>
+    <string name="language_french">Francês</string>
+    <string name="language_german">Alemão</string>
+    <string name="language_italian">Italiano</string>
+    <string name="language_indonesian">Indonésio</string>
+    <string name="language_turkish">Turco</string>
+    <string name="language_vietnamese">Vietnamita</string>
+    <string name="language_polish">Polaco</string>
+    <string name="language_dutch">Neerlandês</string>
     <string name="pref_group_engine">Tradutor</string>
     <string name="pref_translator_engine">Tradutor</string>
     <string name="pref_translation_fallback">Reserva em caso de falha</string>

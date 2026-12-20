@@ -466,7 +466,11 @@ class AnimeDownloadCache(
             val sourceMap = sources.associate { provider.getSourceDirName(it).lowercase() to it.id }
 
             rootDownloadsDirMutex.withLock {
-                val updatedRootDir = RootDirectory(storageManager.getAnimeDownloadsDirectory())
+                val downloadsDir = storageManager.getAnimeDownloadsDirectory()
+                if (downloadsDir == null && rootDownloadsDir.sourceDirs.isNotEmpty()) {
+                    throw IllegalStateException("Anime downloads directory temporarily unavailable; preserving offline index")
+                }
+                val updatedRootDir = RootDirectory(downloadsDir)
 
                 updatedRootDir.sourceDirs = updatedRootDir.dir?.listFiles().orEmpty()
                     .filter { it.isDirectory && !it.name.isNullOrBlank() }
@@ -506,6 +510,7 @@ class AnimeDownloadCache(
                 }
                     .awaitAll()
 
+                ensureActive()
                 rootDownloadsDir = updatedRootDir
             }
 
@@ -514,8 +519,10 @@ class AnimeDownloadCache(
             it.invokeOnCompletion(onCancelling = true) { exception ->
                 if (exception != null && exception !is CancellationException) {
                     logcat(LogPriority.ERROR, exception) { "AnimeDownloadCache: failed to create cache" }
+                    lastRenew = System.currentTimeMillis() - renewInterval + 15_000L
+                } else if (exception == null) {
+                    lastRenew = System.currentTimeMillis()
                 }
-                lastRenew = System.currentTimeMillis()
                 notifyChanges()
             }
         }
@@ -536,15 +543,20 @@ class AnimeDownloadCache(
     }
 
     private var updateDiskCacheJob: Job? = null
+    @Synchronized
     private fun updateDiskCache() {
         updateDiskCacheJob?.cancel()
         updateDiskCacheJob = scope.launchIO {
             delay(1000)
             ensureActive()
-            val bytes = ProtoBuf.encodeToByteArray(rootDownloadsDir)
-            ensureActive()
             try {
-                diskCacheFile.writeBytes(bytes)
+                val bytes = rootDownloadsDirMutex.withLock { ProtoBuf.encodeToByteArray(rootDownloadsDir) }
+                ensureActive()
+                if (bytes.isNotEmpty()) {
+                    eu.kanade.tachiyomi.util.storage.installStagedFile(diskCacheFile, bytes)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 logcat(
                     priority = LogPriority.ERROR,

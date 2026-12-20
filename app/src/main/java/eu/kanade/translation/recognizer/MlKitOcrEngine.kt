@@ -30,10 +30,10 @@ class MlKitOcrEngine(
     private val initializationStart = System.nanoTime()
     private val recognizer = TextRecognition.getClient(
         when (language) {
-            TextRecognizerLanguage.ENGLISH, TextRecognizerLanguage.PORTUGUESE, TextRecognizerLanguage.SPANISH -> TextRecognizerOptions.DEFAULT_OPTIONS
             TextRecognizerLanguage.CHINESE -> ChineseTextRecognizerOptions.Builder().build()
             TextRecognizerLanguage.JAPANESE -> JapaneseTextRecognizerOptions.Builder().build()
             TextRecognizerLanguage.KOREAN -> KoreanTextRecognizerOptions.Builder().build()
+            else -> TextRecognizerOptions.DEFAULT_OPTIONS
         },
     )
     private val initializationTimeMs = elapsedMs(initializationStart)

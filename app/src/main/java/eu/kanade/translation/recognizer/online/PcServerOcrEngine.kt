@@ -147,14 +147,7 @@ class PcServerOcrEngine(
         }
     }
 
-    private fun TextRecognizerLanguage.serverCode(): String = when (this) {
-        TextRecognizerLanguage.ENGLISH -> "en"
-        TextRecognizerLanguage.PORTUGUESE -> "pt"
-        TextRecognizerLanguage.SPANISH -> "es"
-        TextRecognizerLanguage.CHINESE -> "zh"
-        TextRecognizerLanguage.JAPANESE -> "ja"
-        TextRecognizerLanguage.KOREAN -> "ko"
-    }
+    private fun TextRecognizerLanguage.serverCode(): String = code
 
     private fun readBoundedBytes(image: OcrImage, limitBytes: Int): ByteArray {
         val raw = image.openInputStream().use { input ->

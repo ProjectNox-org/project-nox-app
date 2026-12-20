@@ -106,7 +106,25 @@ internal object TranslationRecoveryPolicy {
 
     private val validSingleLetterWords = setOf("i", "a", "e", "o", "u", "y")
 
-    private val suspiciousConsonantDumpRegex = Regex("""^[A-Za-z]{4,}$""")
+    private val suspiciousConsonantDumpRegex = Regex("""^[A-Za-z]{3,}$""")
+
+    private val commonYWords = setOf(
+        "myth", "myths", "rhythm", "rhythms", "crypt", "crypts", "glyph", "glyphs",
+        "lynch", "nymph", "psych", "synth", "tryst", "fly", "sky", "cry", "try", "dry",
+        "spy", "shy", "why", "gym", "hymn", "sync", "by", "my",
+    )
+
+    private val longVowelClusterRegex = Regex("""[aeiouy]{4,}""")
+    private val validFourVowelWords = listOf("queue", "beautiful", "aqueous", "sequoia", "onomatopoeia", "bureau", "miau", "guai")
+
+    private val validTwoLetterRuneSafeWords = setOf(
+        "i", "a", "e", "o", "u", "y",
+        "in", "on", "to", "of", "is", "it", "at", "by", "or", "an", "as", "be", "do", "go",
+        "he", "if", "me", "my", "no", "so", "up", "us", "we", "oh", "ah", "ha", "ok", "hi",
+        "de", "da", "em", "os", "um", "se", "te", "na", "ou", "ao", "ja", "eu",
+        "en", "el", "la", "un", "le", "du", "au", "et", "im", "am", "zu", "es", "er", "di", "il",
+        "si", "ni", "ne", "ma", "ta", "sa", "ce", "tu", "je", "lo", "vi", "ci", "oi", "eh", "ya",
+    )
 
     private val mixedAlnumSymbolTokenRegex = Regex("""^(?=.*[A-Za-z])(?=.*[\d*+↑↓←→$=<>\^~|#@¥£€§¤°])[\p{L}\d*+↑↓←→$=<>\^~|#@¥£€§¤°'.\-]+$""")
 
@@ -166,9 +184,10 @@ internal object TranslationRecoveryPolicy {
                 continue
             }
             if (tokDigits >= 1 && tokLetters >= 2 && mixedAlnumSymbolTokenRegex.matches(tok)) {
-                // Catches "6P423282ST02", "T6701887", "8R2DT2YR", "PIYY9RBLSPBSLPB9AY40S", "ests4", "114N"
+                // Catches "6P423282ST02", "T6701887", "8R2DT2YR", "PIYY9RBLSPBSLPB9AY40S", "ests4", "114N", "2StN"
                 val hasInternalDigit = Regex("""[A-Za-z]\d+[A-Za-z]|[A-Za-z]\d{2,}|\d[A-Za-z]+\d""").containsMatchIn(tok)
-                if (hasInternalDigit || tokDigits >= 2 || tok.length >= 5 || tokLetters >= 3) {
+                val hasMixedCaseWithDigit = tok.any(Char::isUpperCase) && tok.any(Char::isLowerCase)
+                if (hasInternalDigit || hasMixedCaseWithDigit || tokDigits >= 2 || tok.length >= 5 || tokLetters >= 3) {
                     implausibleTokens++
                     continue
                 }
@@ -182,8 +201,17 @@ internal object TranslationRecoveryPolicy {
             if (suspiciousConsonantDumpRegex.matches(tok)) {
                 val lower = tok.lowercase()
                 val vowels = lower.count { it in "aeiouy" }
+                val strictVowels = lower.count { it in "aeiou" }
                 val vowelRatio = vowels.toFloat() / lower.length
-                val hasLongConsonantRun = Regex("""[bcdfghjklmnpqrstvwxz]{5,}""").containsMatchIn(lower)
+                val hasLongConsonantRun = Regex("""[bcdfghjklmnpqrstvwxz]{6,}""").containsMatchIn(lower)
+                val hasBadConsonantRun5 = lower.length >= 5 && strictVowels <= 1 &&
+                    (Regex("""[bcdfghjklmnpqrstvwxz]{4,}""").containsMatchIn(lower) ||
+                        (lower.length >= 6 && strictVowels.toFloat() / lower.length < 0.22f) ||
+                        Regex("""(?:hth|tht|psp|ptt|bts|slt|dhr)$""").containsMatchIn(lower)) &&
+                    lower !in commonYWords &&
+                    !lower.endsWith("ly") && !lower.endsWith("ty") && !lower.endsWith("ry") && !lower.endsWith("ny")
+                val hasImplausibleVowelCluster = longVowelClusterRegex.containsMatchIn(lower) &&
+                    validFourVowelWords.none { lower.contains(it) }
                 val isExtremelyLongNoise = lower.length >= 13 &&
                     !lower.contains("supercalifragilistic") &&
                     !Regex("""(?:tion|sion|ment|ness|able|ible|ally|ship|hood|less|ical|eous|ious|ing|ed|es|er|ly|ity|mento|dade|cao|sao|mente)$""").containsMatchIn(lower)
@@ -192,17 +220,17 @@ internal object TranslationRecoveryPolicy {
                 val isExpressiveShout = raw.endsWith("!") || raw.endsWith("?") || lower.startsWith("yeah") ||
                     lower.startsWith("aaah") || lower.startsWith("whaa") || lower.startsWith("nooo") ||
                     lower.startsWith("shh") || lower.startsWith("grr") || lower.startsWith("hmm")
-                if (!isExpressiveShout && (vowels == 0 || (lower.length >= 5 && vowelRatio < 0.19f) || hasLongConsonantRun || isExtremelyLongNoise || (hasTripleSame && lower.length >= 7))) {
+                if (!isExpressiveShout && (vowels == 0 || (lower.length >= 5 && vowelRatio < 0.19f) || hasLongConsonantRun || hasBadConsonantRun5 || hasImplausibleVowelCluster || isExtremelyLongNoise || (hasTripleSame && lower.length >= 7))) {
                     implausibleTokens++
                     continue
                 }
-                // Erratic intra-word mixed case like "BrEarirtarab", "PrePIN", "TEhB"
+                // Erratic intra-word mixed case like "BrEarirtarab", "PrePIN", "TEhB", "DhR"
                 var transitions = 0
                 for (i in 1 until tok.length) {
                     if (tok[i - 1].isLowerCase() && tok[i].isUpperCase()) transitions++
                 }
                 val hasCamelException = tok.startsWith("Mc") || tok.startsWith("Mac") || tok.equals("iPhone", true) || tok.equals("YouTube", true)
-                if (!hasCamelException && (transitions >= 2 || (tok.length >= 4 && transitions == 1 && tok.count(Char::isUpperCase) >= 3))) {
+                if (!hasCamelException && (transitions >= 2 || (tok.length >= 4 && transitions == 1 && tok.count(Char::isUpperCase) >= 3) || (tok.length == 3 && transitions == 1 && tok[0].isUpperCase()))) {
                     erraticCaseTokens++
                     implausibleTokens++
                 }
@@ -210,8 +238,25 @@ internal object TranslationRecoveryPolicy {
         }
 
         if (embeddedNoiseTokens >= 2) return true
+        // Short rune header line containing an embedded noise symbol token (e.g. "PIYP* 0121014")
+        if (embeddedNoiseTokens >= 1 && rawTokens.size <= 3 && !trimmed.any { it in ".?!\"'" }) return true
         if (erraticCaseTokens >= 2) return true
+        // Short 1–2 token line with erratic mixed case or implausible digit-letter code (e.g. "wean 2StN", "IELA B")
+        val cleanNonWords = rawTokens.count { raw ->
+            val t = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            t.length in 1..2 && t.all { it.isLetter() } && t.lowercase() !in validTwoLetterRuneSafeWords
+        }
         val evaluatedCount = rawTokens.count { it.any(Char::isLetterOrDigit) || it.any { c -> c in noiseSymbolSet } }
+        if (evaluatedCount == 2 && !trimmed.any { it in ".?!\"'" } && (implausibleTokens >= 1 || cleanNonWords >= 1)) {
+            val allUpperShort = rawTokens.all { it.all { c -> c.isUpperCase() || !c.isLetter() } }
+            if (implausibleTokens >= 1 || allUpperShort) return true
+        }
+        if (evaluatedCount >= 3 && (implausibleTokens + cleanNonWords) >= 2 &&
+            (implausibleTokens + cleanNonWords).toFloat() / evaluatedCount >= 0.40f &&
+            !trimmed.any { it in ".?!\"'" }
+        ) {
+            return true
+        }
         if (evaluatedCount >= 3 && implausibleTokens >= 3 && implausibleTokens.toFloat() / evaluatedCount >= 0.50f) {
             return true
         }

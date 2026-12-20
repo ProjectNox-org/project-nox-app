@@ -10,10 +10,18 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
     ENGLISH(TranslateLanguage.ENGLISH, "English"),
     PORTUGUESE(TranslateLanguage.PORTUGUESE, "Portuguese"),
     SPANISH(TranslateLanguage.SPANISH, "Spanish"),
+    FRENCH(TranslateLanguage.FRENCH, "French"),
+    GERMAN(TranslateLanguage.GERMAN, "German"),
+    ITALIAN(TranslateLanguage.ITALIAN, "Italian"),
+    INDONESIAN(TranslateLanguage.INDONESIAN, "Indonesian"),
+    TURKISH(TranslateLanguage.TURKISH, "Turkish"),
+    VIETNAMESE(TranslateLanguage.VIETNAMESE, "Vietnamese"),
+    POLISH(TranslateLanguage.POLISH, "Polish"),
+    DUTCH(TranslateLanguage.DUTCH, "Dutch"),
     ;
 
     val isLatinScript: Boolean
-        get() = this == ENGLISH || this == PORTUGUESE || this == SPANISH
+        get() = this != CHINESE && this != JAPANESE && this != KOREAN
 
     companion object {
         const val AUTO_PREF_VALUE = "AUTO"
@@ -44,6 +52,14 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
                 "zh", "cn", "chinese" -> CHINESE
                 "pt", "ptbr", "portuguese" -> PORTUGUESE
                 "es", "spanish" -> SPANISH
+                "fr", "french" -> FRENCH
+                "de", "german" -> GERMAN
+                "it", "italian" -> ITALIAN
+                "id", "in", "indonesian" -> INDONESIAN
+                "tr", "turkish" -> TURKISH
+                "vi", "vietnamese" -> VIETNAMESE
+                "pl", "polish" -> POLISH
+                "nl", "dutch" -> DUTCH
                 else -> ENGLISH
             }
         }

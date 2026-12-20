@@ -35,6 +35,27 @@ internal object MegaOcrConsensus {
     internal const val SECONDARY_RESCUE_THRESHOLD = 0.72f
     internal const val HIGH_CONFIDENCE_KEEP = 0.78f
 
+    private val validShortLatinWords = setOf(
+        "i", "a", "e", "o", "u", "y",
+        "in", "on", "to", "of", "is", "it", "at", "by", "or", "an", "as", "be", "do", "go",
+        "he", "if", "me", "my", "no", "so", "up", "us", "we", "oh", "ah", "ha", "ok", "hi",
+        "de", "da", "em", "os", "um", "se", "te", "na", "ou", "ao", "ja", "eu",
+        "en", "el", "la", "un", "le", "du", "au", "et", "im", "am", "zu", "es", "er", "di", "il",
+        "si", "ni", "ne", "ma", "ta", "sa", "ce", "tu", "je", "lo", "vi", "ci", "oi", "eh", "ya",
+    )
+
+    internal fun latinFragmentationRatio(text: String): Float {
+        val tokens = text.trim().split(Regex("""\s+""")).mapNotNull { raw ->
+            val t = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']', '<', '>', '-')
+            t.takeIf { tok -> tok.isNotEmpty() && tok.all { it.isLetter() } }
+        }
+        if (tokens.size < 3) return 0f
+        val fragCount = tokens.count { tok ->
+            tok.length <= 2 && tok.lowercase() !in validShortLatinWords
+        }
+        return if (fragCount >= 2) fragCount.toFloat() / tokens.size else 0f
+    }
+
     fun calibrateConfidence(block: OcrTextBlock, engineTag: String?, language: TextRecognizerLanguage): Float {
         val clean = block.text.trim()
         val raw = block.confidence
@@ -45,17 +66,19 @@ internal object MegaOcrConsensus {
                 TextRecognizerLanguage.JAPANESE -> if (block.height > block.width * 1.4f) 0.68f else 0.76f
                 TextRecognizerLanguage.KOREAN -> 0.77f
                 TextRecognizerLanguage.CHINESE -> 0.74f
-                TextRecognizerLanguage.ENGLISH, TextRecognizerLanguage.PORTUGUESE, TextRecognizerLanguage.SPANISH -> 0.82f
+                else -> 0.82f
             }
             else -> 0.75f
         }
         val scriptFactor = scriptValidityFactor(clean, language)
+        val fragRatio = if (language.isLatinScript) latinFragmentationRatio(clean) else 0f
+        val fragPenalty = if (fragRatio >= 0.32f) 0.55f else 1.0f
         val noisePenalty = when {
             clean.none(Char::isLetterOrDigit) -> 0.35f
             clean.length <= 2 && base < 0.75f && !isCjkLanguage(language) -> 0.72f
             else -> 1.0f
         }
-        return (base * scriptFactor * noisePenalty).coerceIn(0.05f, 1.0f)
+        return (base * scriptFactor * noisePenalty * fragPenalty).coerceIn(0.05f, 1.0f)
     }
 
     fun candidateQualityScore(block: OcrTextBlock, engineTag: String?, language: TextRecognizerLanguage): Float {
@@ -144,17 +167,22 @@ internal object MegaOcrConsensus {
                     primary[pIdx].text.count { it.isLetterOrDigit() }
                 }
                 val maxPrimaryWidth = overlappingPrimary.maxOf { primary[it].width }
-                if (isLexicalCandidate(sTrim, language) &&
+                val primaryCombined = overlappingPrimary.joinToString(" ") { primary[it].text.trim() }
+                val pFrag = if (language.isLatinScript) latinFragmentationRatio(primaryCombined) else 0f
+                val sFrag = if (language.isLatinScript) latinFragmentationRatio(sTrim) else 0f
+                val isDefragRescue = language.isLatinScript && pFrag >= 0.30f && sFrag <= pFrag - 0.15f &&
+                    sCal >= 0.68f && isLexicalCandidate(sTrim, language) && sLex >= (unionLex * 0.70f).toInt()
+                if (isDefragRescue || (isLexicalCandidate(sTrim, language) &&
                     sLex > unionLex + 4 &&
                     (sLex.toFloat() / sNonWs) >= 0.72f &&
-                    sCal >= 0.70f
+                    sCal >= 0.70f)
                 ) {
                     overlappingPrimary.forEach { skipPrimary[it] = true }
                     consumedSecondary[sIdx] = true
                     val sTag = s.sourceEngine ?: "mlkit"
                     out += s.copy(
                         confidence = sCal,
-                        sourceEngine = "${sTag}_multiline_rescue",
+                        sourceEngine = if (isDefragRescue) "${sTag}_defrag_rescue" else "${sTag}_multiline_rescue",
                         dbnetCleanupMask = overlappingPrimary.firstNotNullOfOrNull { primary[it].dbnetCleanupMask },
                     )
                 } else if (s.width >= maxPrimaryWidth * 0.72f) {
@@ -283,9 +311,18 @@ internal object MegaOcrConsensus {
                 val sScore = candidateQualityScore(best, sTag, language)
                 val sCal = calibrateConfidence(best, sTag, language)
                 val sameText = normalizeComparableText(p.text) == normalizeComparableText(best.text)
+                val pFrag = if (language.isLatinScript) latinFragmentationRatio(p.text) else 0f
+                val sFrag = if (language.isLatinScript) latinFragmentationRatio(best.text) else 0f
+                val isDefragBetter = language.isLatinScript && pFrag >= 0.30f && sFrag <= pFrag - 0.15f && sCal >= 0.68f
                 if (sameText) {
                     val boosted = min(0.98f, max(pCal, sCal) + 0.06f)
                     out += p.copy(confidence = boosted, sourceEngine = "$pTag+consensus")
+                } else if (isDefragBetter) {
+                    out += best.copy(
+                        confidence = sCal,
+                        sourceEngine = "${sTag}_defrag_rescue",
+                        dbnetCleanupMask = best.dbnetCleanupMask ?: p.dbnetCleanupMask,
+                    )
                 } else if (sScore > pScore * 1.06f) {
                     out += best.copy(
                         confidence = sCal,
@@ -487,8 +524,14 @@ internal object MegaOcrConsensus {
                 val zhChars = text.count { it in '\u4E00'..'\u9FFF' || it in '\u3400'..'\u4DBF' }
                 if (zhChars > 0) 1.0f else 0.75f
             }
-            TextRecognizerLanguage.ENGLISH, TextRecognizerLanguage.PORTUGUESE, TextRecognizerLanguage.SPANISH -> {
-                val latinOrDigit = text.count { it.code < 0x0250 && it.isLetterOrDigit() }
+            else -> {
+                // Accepts extended Latin diacritics (PT/ES/FR/DE/IT/TR/VI/PL/NL/ID) cleanly.
+                val latinOrDigit = text.count {
+                    it.isLetterOrDigit() &&
+                        it !in '\u3040'..'\u30FF' &&
+                        it !in '\u4E00'..'\u9FFF' &&
+                        it !in '\uAC00'..'\uD7AF'
+                }
                 if (latinOrDigit > 0) 1.0f else 0.72f
             }
         }
@@ -558,7 +601,7 @@ class MegaOcrEngine(
         }
     }
 
-    private fun createPrimaryEngine(tier: MemoryTier): Pair<OcrEngine, String> {
+    private fun createPrimaryEngine(tier: MemoryTier, fastLive: Boolean = false): Pair<OcrEngine, String> {
         if (tier == MemoryTier.LOW) {
             return MlKitOcrEngine(appContext, language) to "mlkit"
         }
@@ -569,7 +612,11 @@ class MegaOcrEngine(
         if (!canUsePaddle) {
             return MlKitOcrEngine(appContext, language) to "mlkit"
         }
-        val detLimit = if (tier == MemoryTier.HIGH) 1280 else 960
+        val detLimit = when {
+            fastLive -> 736
+            tier == MemoryTier.HIGH -> 1280
+            else -> 960
+        }
         val minDetWidth = if (tier == MemoryTier.LOW) {
             PaddleWebtoonTiler.LOW_RAM_MIN_DET_WIDTH
         } else {
@@ -607,14 +654,31 @@ class MegaOcrEngine(
             primaryDelegate!! to primaryDelegateTag
         } else {
             runCatching { primaryDelegate?.release() }
-            createPrimaryEngine(tier).also {
+            createPrimaryEngine(tier, fastLive).also {
                 primaryDelegate = it.first
                 primaryDelegateTag = it.second
                 primaryDelegateKey = desiredKey
             }
         }
 
-        val primaryResult = runCatching { desiredEngine.recognize(image) }
+        // Overlap ML Kit Latin recognition concurrently with PaddleOCR on offline/full passes so cross-check
+        // adds ~0ms wall latency; keep fastLive single-engine unless cross-check is triggered to avoid CPU contention.
+        val parallelMlKitAllowed = !fastLive &&
+            tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            desiredEngine.type != OcrEngineType.ML_KIT &&
+            language.isLatinScript
+
+        val (primaryResult, prefetchedMlPage) = if (parallelMlKitAllowed) {
+            val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+            coroutineScope {
+                val mlDeferred = async { runCatching { mlKit.recognize(image) }.getOrNull() }
+                val primaryRes = runCatching { desiredEngine.recognize(image) }
+                primaryRes to mlDeferred.await()
+            }
+        } else {
+            runCatching { desiredEngine.recognize(image) } to null
+        }
 
         val primaryRaw = primaryResult.getOrElse { error ->
             if (desiredEngine.type == OcrEngineType.ML_KIT) throw error
@@ -623,8 +687,10 @@ class MegaOcrEngine(
             }
             desiredEngine.release()
             primaryDelegate = null
-            val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
-            val fallbackPage = mlKit.recognize(image)
+            val fallbackPage = prefetchedMlPage ?: run {
+                val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+                mlKit.recognize(image)
+            }
             return fallbackPage.copy(
                 blocks = fallbackPage.blocks.map {
                     it.copy(
@@ -648,12 +714,14 @@ class MegaOcrEngine(
         val canRunSecondary = tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
             desiredEngine.type != OcrEngineType.ML_KIT &&
-            MegaOcrConsensus.needsSecondaryCrossCheck(workingPage.blocks, language, fastLive = fastLive)
+            (prefetchedMlPage != null || MegaOcrConsensus.needsSecondaryCrossCheck(workingPage.blocks, language, fastLive = fastLive))
 
         if (canRunSecondary) {
             pagesSinceMlRescue = 0
-            val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
-            val mlPage = runCatching { mlKit.recognize(image) }.getOrNull()
+            val mlPage = prefetchedMlPage ?: run {
+                val mlKit = mlKitRescue ?: MlKitOcrEngine(appContext, language).also { mlKitRescue = it }
+                runCatching { mlKit.recognize(image) }.getOrNull()
+            }
             if (mlPage != null) {
                 val mlBlocks = mlPage.blocks.map { it.copy(sourceEngine = "mlkit") }
                 val merged = MegaOcrConsensus.mergeConsensusBlocks(

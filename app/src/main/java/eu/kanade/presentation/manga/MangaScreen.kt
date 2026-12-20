@@ -410,6 +410,8 @@ fun MangaScreen(
                                     androidx.compose.material3.CircularProgressIndicator(
                                         modifier = Modifier.size(14.dp),
                                         strokeWidth = 2.dp,
+                                        color = androidx.compose.ui.graphics.Color(0xFFFACC15),
+                                        trackColor = MaterialTheme.colorScheme.primaryContainer,
                                     )
                                 } else {
                                     Icon(
@@ -936,8 +938,12 @@ private fun MangaScreenSmallImpl(
             val selectedChapters = remember(chapters) {
                 chapters.filter { it.selected }
             }
+            val isNovelSource = state.source is eu.kanade.tachiyomi.source.INovelSource ||
+                state.source is eu.kanade.tachiyomi.novelsource.NovelSource
             SharedMangaBottomActionMenu(
                 selected = selectedChapters,
+                allItems = chapters,
+                novel = isNovelSource,
                 onMultiBookmarkClicked = onMultiBookmarkClicked,
                 onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
                 onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -1260,8 +1266,12 @@ fun MangaScreenLargeImpl(
             }
             // Aligned by its own modifier: a wrapper would always be laid out, and the scaffold then drops the
             // navigation bar inset under the FAB
+            val isNovelSource = state.source is eu.kanade.tachiyomi.source.INovelSource ||
+                state.source is eu.kanade.tachiyomi.novelsource.NovelSource
             SharedMangaBottomActionMenu(
                 selected = selectedChapters,
+                allItems = chapters,
+                novel = isNovelSource,
                 onMultiBookmarkClicked = onMultiBookmarkClicked,
                 onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
                 onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -1461,6 +1471,8 @@ fun MangaScreenLargeImpl(
 @Composable
 private fun SharedMangaBottomActionMenu(
     selected: List<ChapterList.Item>,
+    allItems: List<ChapterList.Item> = selected,
+    novel: Boolean = false,
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
     onMarkPreviousAsReadClicked: (Chapter) -> Unit,
@@ -1471,8 +1483,19 @@ private fun SharedMangaBottomActionMenu(
     fillFraction: Float,
     modifier: Modifier = Modifier,
 ) {
+    var showNovelQueue by androidx.compose.runtime.saveable.rememberSaveable(novel, selected.isNotEmpty()) {
+        mutableStateOf(false)
+    }
+    if (showNovelQueue && novel && selected.isNotEmpty() && onDownloadChapter != null) {
+        eu.kanade.presentation.manga.components.NovelQueueDialog(
+            chapters = allItems,
+            onRetry = { onDownloadChapter(it, ChapterDownloadAction.START) },
+            onDismiss = { showNovelQueue = false },
+        )
+    }
     MangaBottomActionMenu(
         visible = selected.isNotEmpty(),
+        onNovelQueue = if (novel && onDownloadChapter != null) ({ showNovelQueue = true }) else null,
         modifier = modifier.fillMaxWidth(fillFraction),
         onBookmarkClicked = {
             onMultiBookmarkClicked.invoke(selected.fastMap { it.chapter }, true)

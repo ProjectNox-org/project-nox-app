@@ -2532,4 +2532,14 @@
     <string name="ext_install_all_action">Alle installieren</string>
     <string name="ext_install_all_done_title">Stapelinstallation abgeschlossen</string>
     <string name="ext_install_all_summary">%1$d installiert, %2$d fehlgeschlagen.</string>
+    <string name="novel_dl_queue">Novel-Download-Warteschlange</string>
+    <string name="novel_dl_paused">Warteschlange pausiert</string>
+    <string name="novel_dl_empty">Keine Novel-Downloads in der Warteschlange</string>
+    <string name="novel_dl_running">%1$d Kapitel werden heruntergeladen</string>
+    <string name="novel_dl_failures">Fehler (%1$d)</string>
+    <string name="novel_dl_warnings">Warnungen (%1$d)</string>
+    <string name="novel_dl_retry">Wiederholen (%1$d)</string>
+    <string name="novel_dl_pause">Pause</string>
+    <string name="novel_dl_resume">Fortsetzen</string>
+    <string name="novel_dl_close">Schließen</string>
 </resources>

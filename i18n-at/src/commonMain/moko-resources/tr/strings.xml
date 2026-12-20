@@ -35,6 +35,14 @@
     <string name="language_english">İngilizce</string>
     <string name="language_portuguese">Portekizce</string>
     <string name="language_spanish">İspanyolca</string>
+    <string name="language_french">Fransızca</string>
+    <string name="language_german">Almanca</string>
+    <string name="language_italian">İtalyanca</string>
+    <string name="language_indonesian">Endonezce</string>
+    <string name="language_turkish">Türkçe</string>
+    <string name="language_vietnamese">Vietnamca</string>
+    <string name="language_polish">Lehçe</string>
+    <string name="language_dutch">Felemenkçe</string>
     <string name="pref_translator_engine">Çevirmen</string>
     <string name="pref_translation_fallback">Çeviri başarısız olursa yedek motor</string>
     <string name="translation_fallback_none">Yok (ilerlemeyi koru ve hata bildir)</string>

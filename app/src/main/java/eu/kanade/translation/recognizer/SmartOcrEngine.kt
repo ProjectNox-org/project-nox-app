@@ -81,9 +81,8 @@ class SmartOcrEngine(
             } else {
                 OcrEngineType.ML_KIT
             }
-            TextRecognizerLanguage.PORTUGUESE,
-            TextRecognizerLanguage.SPANISH,
-            -> OcrEngineType.ML_KIT
+            // All non-English Latin languages route directly to ML Kit Latin to preserve accents & diacritics.
+            else -> OcrEngineType.ML_KIT
         }
     }
 

@@ -70,6 +70,14 @@
     <string name="language_english">الإنجليزية</string>
     <string name="language_portuguese">البرتغالية</string>
     <string name="language_spanish">الإسبانية</string>
+    <string name="language_french">الفرنسية</string>
+    <string name="language_german">الألمانية</string>
+    <string name="language_italian">الإيطالية</string>
+    <string name="language_indonesian">الإندونيسية</string>
+    <string name="language_turkish">التركية</string>
+    <string name="language_vietnamese">الفيتنامية</string>
+    <string name="language_polish">البولندية</string>
+    <string name="language_dutch">الهولندية</string>
     <string name="translation_fallback_none">بلا بديل (الاحتفاظ بالتقدم وعرض الخطأ)</string>
     <string name="translator_mlkit">ML Kit (على الجهاز)</string>
     <string name="translator_google">ترجمة Google</string>

@@ -93,6 +93,8 @@ fun MangaRecommendations(
                 CircularProgressIndicator(
                     modifier = Modifier.size(24.dp),
                     strokeWidth = 2.5.dp,
+                    color = androidx.compose.ui.graphics.Color(0xFFFACC15),
+                    trackColor = MaterialTheme.colorScheme.primaryContainer,
                 )
             }
         } else {

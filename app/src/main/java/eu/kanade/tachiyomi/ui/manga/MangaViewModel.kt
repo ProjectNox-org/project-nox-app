@@ -1768,6 +1768,36 @@ class MangaViewModel(
                         }
                         if (targetSource is eu.kanade.tachiyomi.source.INovelSource) {
                             targetChapters.forEach { NovelDownloadManager.deleteChapter(targetManga.id, it.id) }
+                        } else if (targetSource is tachiyomi.source.local.LocalSource &&
+                            targetChapters.any {
+                                it.url.contains(tachiyomi.source.local.LocalSource.EPUB_CHAPTER_ANCHOR) ||
+                                    tachiyomi.source.local.LocalSource.isLocalTextChapter(it.url)
+                            }
+                        ) {
+                            var blockedEpub = false
+                            val deletedIds = mutableListOf<Long>()
+                            targetChapters.forEach { ch ->
+                                if (ch.url.contains(tachiyomi.source.local.LocalSource.EPUB_CHAPTER_ANCHOR)) {
+                                    blockedEpub = true
+                                } else {
+                                    runCatching {
+                                        targetSource.deleteNovelChapter(targetManga.url, ch.url)
+                                        NovelDownloadManager.deleteChapter(targetManga.id, ch.id)
+                                        deletedIds += ch.id
+                                    }.onFailure { err ->
+                                        logcat(LogPriority.ERROR, err)
+                                    }
+                                }
+                            }
+                            if (deletedIds.isNotEmpty()) {
+                                Injekt.get<tachiyomi.domain.chapter.repository.ChapterRepository>().removeChaptersWithIds(deletedIds)
+                                fetchAllFromSource()
+                            }
+                            if (blockedEpub) {
+                                snackbarHostState.showSnackbar(
+                                    message = "An individual EPUB chapter cannot be deleted from the source file.",
+                                )
+                            }
                         } else if (targetSource is eu.kanade.tachiyomi.animesource.AnimeSource || isAnime) {
                             animeDownloadManager.deleteChapters(
                                 targetChapters,

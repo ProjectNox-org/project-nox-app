@@ -212,10 +212,9 @@ class NovelExtensionManager(
                 val targetFile = resolveSafePluginFile(pluginToInstall.id, "js")
                 val metaFile = resolveSafePluginFile(pluginToInstall.id, "json")
                 val response = network.client.newCall(GET(pluginToInstall.url)).awaitSuccess()
-                targetFile.sink().buffer().use { sink ->
-                    sink.writeAll(response.body.source())
-                }
-                metaFile.writeText(json.encodeToString(pluginToInstall))
+                val code = response.body.string()
+                val metaJson = json.encodeToString(pluginToInstall)
+                eu.kanade.tachiyomi.util.storage.installNovelFiles(targetFile, metaFile, code, metaJson)
                 loadInstalledExtensions()
                 reconcileInstalledWithAvailableCache()
                 onComplete(true)

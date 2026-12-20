@@ -378,13 +378,15 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         super.onTrimMemory(level)
         if (eu.kanade.translation.detection.DbnetProcess.isWorker(this)) return
         eu.kanade.translation.TranslationManager.trimMemoryIfInitialized(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.clearMemoryCache() }
+        }
         if (level >= TRIM_MEMORY_BACKGROUND) {
             runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
             runCatching { Injekt.get<eu.kanade.tachiyomi.extension.ExtensionManager>().clearTransientCaches() }
             runCatching { eu.kanade.presentation.browse.components.clearInstalledExtensionIconCache() }
             runCatching { eu.kanade.tachiyomi.data.discord.DiscordExternalAssetResolver.clearCache() }
             runCatching { eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository.clearCache() }
-            runCatching { eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.clearMemoryCache() }
             if (eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager.hasActiveInstance) {
                 runCatching { Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>().clearTransientCaches() }
             }
