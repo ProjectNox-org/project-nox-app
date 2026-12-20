@@ -2526,4 +2526,14 @@
     <string name="pref_image_sharpening">Wyostrzanie</string>
     <string name="pref_image_denoise">Redukcja szumów (Denoise)</string>
     <string name="pref_image_adaptive_binarization">Binaryzacja adaptacyjna (E-Ink)</string>
+    <string name="tg_cloud_single_file_requires_tdlib">Pliki powyżej 20 MB wymagają połączenia konta Telegram (TDLib) do wysyłania jako jeden plik bez dzielenia. Plik lokalny zachowany.</string>
+    <string name="debug_copy_local_diagnostics">Kopiuj diagnostykę lokalną</string>
+    <string name="debug_copy_local_diagnostics_summary">Wersje, pamięć, wolne miejsce, pakiety OCR i kolejka powieści. Bez logów i haseł.</string>
+    <string name="ext_install_all_count">Zainstaluj wszystkie (%1$d)</string>
+    <string name="ext_install_all_progress">Instalowanie %1$d / %2$d</string>
+    <string name="ext_install_all_title">Zainstaluj wszystkie rozszerzenia</string>
+    <string name="ext_install_all_confirm">Zainstalować %1$d rozszerzeń z tej listy?</string>
+    <string name="ext_install_all_action">Zainstaluj wszystkie</string>
+    <string name="ext_install_all_done_title">Instalacja zbiorcza zakończona</string>
+    <string name="ext_install_all_summary">Zainstalowano: %1$d, błędy: %2$d.</string>
 </resources>

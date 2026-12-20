@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.extension.novel.model.NovelPlugin
 import eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,6 +159,74 @@ class NovelsViewModel(
 
     fun refresh() {
         manager.refreshAvailablePlugins()
+    }
+
+    private val _batchProgress = MutableStateFlow<eu.kanade.presentation.browse.components.BatchInstallProgress?>(null)
+    val batchProgress: StateFlow<eu.kanade.presentation.browse.components.BatchInstallProgress?> = _batchProgress.asStateFlow()
+
+    private val _batchSummary = MutableStateFlow<eu.kanade.presentation.browse.components.BatchInstallSummary?>(null)
+    val batchSummary: StateFlow<eu.kanade.presentation.browse.components.BatchInstallSummary?> = _batchSummary.asStateFlow()
+
+    private var batchInstallJob: kotlinx.coroutines.Job? = null
+
+    fun installAllVisibleExtensions(concurrencyLimit: Int) {
+        if (batchInstallJob?.isActive == true) return
+        val targets = state.value.available.distinctBy { it.plugin.id }
+        if (targets.isEmpty()) return
+        val total = targets.size
+        val completed = java.util.concurrent.atomic.AtomicInteger(0)
+        val failed = java.util.concurrent.atomic.AtomicInteger(0)
+        _batchSummary.value = null
+        _batchProgress.value = eu.kanade.presentation.browse.components.BatchInstallProgress(total, 0, 0, "")
+        batchInstallJob = viewModelScope.launch(Dispatchers.IO) {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(concurrencyLimit.coerceIn(1, 3))
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    targets.map { ext ->
+                        async {
+                            semaphore.acquire()
+                            try {
+                                _batchProgress.update { p -> p?.copy(currentName = ext.plugin.name) }
+                                val ok = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                                    manager.installPlugin(ext.plugin) { success ->
+                                        if (cont.isActive) cont.resume(success) {}
+                                    }
+                                }
+                                if (ok) completed.incrementAndGet() else failed.incrementAndGet()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                failed.incrementAndGet()
+                            } finally {
+                                _batchProgress.value = eu.kanade.presentation.browse.components.BatchInstallProgress(
+                                    total = total,
+                                    completed = completed.get(),
+                                    failed = failed.get(),
+                                    currentName = ext.plugin.name,
+                                )
+                                semaphore.release()
+                            }
+                        }
+                    }.forEach { it.await() }
+                }
+                _batchSummary.value = eu.kanade.presentation.browse.components.BatchInstallSummary(
+                    installed = completed.get(),
+                    failed = failed.get(),
+                )
+            } finally {
+                _batchProgress.value = null
+            }
+        }
+    }
+
+    fun cancelBatchInstall() {
+        batchInstallJob?.cancel()
+        batchInstallJob = null
+        _batchProgress.value = null
+    }
+
+    fun dismissBatchSummary() {
+        _batchSummary.value = null
     }
 
     fun installExtension(plugin: NovelPlugin) {

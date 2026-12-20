@@ -172,7 +172,7 @@ class TranslationPreferences(
     // Download Auto-Translate rules
     fun autoTranslateSourceLanguages() = preferenceStore.getStringSet(
         "auto_translate_source_languages",
-        setOf("en", "ja", "ko", "zh"),
+        setOf("en", "ja", "ko", "zh", "pt", "es"),
     )
     fun autoTranslateOnlyWifi() = preferenceStore.getBoolean("auto_translate_only_wifi", false)
     fun autoTranslateOnlyCharging() = preferenceStore.getBoolean("auto_translate_only_charging", false)

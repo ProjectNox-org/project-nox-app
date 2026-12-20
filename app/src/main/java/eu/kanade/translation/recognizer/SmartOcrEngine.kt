@@ -81,6 +81,9 @@ class SmartOcrEngine(
             } else {
                 OcrEngineType.ML_KIT
             }
+            TextRecognizerLanguage.PORTUGUESE,
+            TextRecognizerLanguage.SPANISH,
+            -> OcrEngineType.ML_KIT
         }
     }
 

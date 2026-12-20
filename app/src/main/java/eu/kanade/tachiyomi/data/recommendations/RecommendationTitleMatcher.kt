@@ -17,6 +17,9 @@ internal object RecommendationTitleMatcher {
         """(?im)^(?:alternative(?:\s+titles?)?|t[ií]tulos?\s+alternativos?|nomes?\s+alternativos?|outros?\s+(?:t[ií]tulos?|nomes?)|sin[oô]nimos?|synonyms?|also\s+known\s+as|aka|alt\.?\s*(?:titles?|names?)?|t[ií]tulo\s+original|original\s+title)\s*[:\-]\s*(.+)$""",
     )
     private val bracketAliasRegex = Regex("""[\(\[]([^\)\]]{4,90})[\)\]]""")
+    private val trailingNoiseTagRegex = Regex(
+        """(?i)\s*(?:[-–—|:]\s*(?:pt[-_\s]?br|portugu[eê]s|em\s+portugu[eê]s|english|colorido|full\s*color|oficial|official|raw|scan|manga\s*livre)\s*)+$""",
+    )
     private val nonAliasParentheticalRegex = Regex(
         """(?i)\b(?:pt-br|portugu[eê]s|english|raw|manga|manhwa|manhua|webtoon|novel|ln|wn|color|full\s*color|uncensored|oficial|official|remake|reboot|\d{4})\b""",
     )
@@ -35,9 +38,13 @@ internal object RecommendationTitleMatcher {
     fun extractCandidateQueries(manga: Manga): List<String> {
         val rawCandidates = linkedSetOf<String>()
         fun addClean(value: String?) {
-            val cleaned = value?.trim()?.trim('"', '\'', '.', '•')?.trim().orEmpty()
+            val base = value?.trim()?.trim('"', '\'', '.', '•')?.trim().orEmpty()
+            val cleaned = trailingNoiseTagRegex.replace(base, "").trim()
             if (cleaned.length >= 2 && !cleaned.contains("http", ignoreCase = true)) {
                 rawCandidates += cleaned
+            }
+            if (base != cleaned && base.length >= 2 && !base.contains("http", ignoreCase = true)) {
+                rawCandidates += base
             }
         }
         addClean(manga.ogTitle)
@@ -132,8 +139,8 @@ internal object RecommendationTitleMatcher {
                 val minOverlapRequired = if (minOf(qTokens.size, cTokens.size) == 1) 1 else 2
 
                 val score = when {
-                    containment && (queryRecall >= 0.70 || candPrecision >= 0.70) -> 0.90
-                    overlap >= minOverlapRequired && maxOf(queryRecall, candPrecision) >= 0.72 -> {
+                    containment && (queryRecall >= 0.65 || candPrecision >= 0.65) -> 0.90
+                    overlap >= minOverlapRequired && maxOf(queryRecall, candPrecision) >= 0.65 -> {
                         0.72 + 0.20 * minOf(queryRecall, candPrecision)
                     }
                     else -> 0.0

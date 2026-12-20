@@ -2516,4 +2516,14 @@
     <string name="pref_image_sharpening">زيادة الحدة</string>
     <string name="pref_image_denoise">تقليل الضوضاء (Denoise)</string>
     <string name="pref_image_adaptive_binarization">التحويل الثنائي التكيفي (E-Ink)</string>
+    <string name="tg_cloud_single_file_requires_tdlib">تتطلب الملفات الأكبر من 20 ميجابايت ربط حساب تيليجرام (TDLib) للرفع كملف واحد دون تقسيم. تم الاحتفاظ بالملف المحلي.</string>
+    <string name="debug_copy_local_diagnostics">نسخ التشخيص المحلي</string>
+    <string name="debug_copy_local_diagnostics_summary">الإصدارات والذاكرة والمساحة الحرة وحزم OCR وقائمة الروايات. بدون سجلات أو بيانات دخول.</string>
+    <string name="ext_install_all_count">تثبيت الكل (%1$d)</string>
+    <string name="ext_install_all_progress">جارٍ التثبيت %1$d / %2$d</string>
+    <string name="ext_install_all_title">تثبيت جميع الإضافات</string>
+    <string name="ext_install_all_confirm">هل تريد تثبيت %1$d إضافة من القائمة الحالية؟</string>
+    <string name="ext_install_all_action">تثبيت الكل</string>
+    <string name="ext_install_all_done_title">اكتمل التثبيت الجماعي</string>
+    <string name="ext_install_all_summary">تم تثبيت %1$d، فشل %2$d.</string>
 </resources>

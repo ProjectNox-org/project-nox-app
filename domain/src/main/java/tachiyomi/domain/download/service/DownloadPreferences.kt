@@ -58,7 +58,7 @@ class DownloadPreferences(
 
     val parallelSourceLimit: Preference<Int> = preferenceStore.getInt("download_parallel_source_limit", 5)
 
-    val parallelPageLimit: Preference<Int> = preferenceStore.getInt("download_parallel_page_limit", 5)
+    val parallelPageLimit: Preference<Int> = preferenceStore.getInt("download_parallel_page_limit", 8)
 
     val useExternalDownloader: Preference<Boolean> = preferenceStore.getBoolean("pref_use_external_downloader_key", false)
     val externalDownloaderSelection: Preference<String> = preferenceStore.getString("pref_external_downloader_selection_key", "")

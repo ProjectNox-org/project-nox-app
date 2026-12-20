@@ -42,6 +42,8 @@
     <string name="language_japanese">Japonais</string>
     <string name="language_korean">Coréen</string>
     <string name="language_english">Anglais</string>
+    <string name="language_portuguese">Portugais</string>
+    <string name="language_spanish">Espagnol</string>
     <string name="pref_translator_engine">Traducteur</string>
     <string name="pref_translation_fallback">Secours si la traduction échoue</string>
     <string name="translation_fallback_none">Aucun (conserver la progression et signaler l\'erreur)</string>

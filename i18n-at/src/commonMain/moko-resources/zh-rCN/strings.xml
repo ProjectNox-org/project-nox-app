@@ -44,6 +44,8 @@
     <string name="language_japanese">日语</string>
     <string name="language_korean">韩语</string>
     <string name="language_english">英语</string>
+    <string name="language_portuguese">葡萄牙语</string>
+    <string name="language_spanish">西班牙语</string>
     <string name="pref_translator_engine">翻译器</string>
     <string name="pref_translation_fallback">翻译失败时的备用引擎</string>
     <string name="translation_fallback_none">无（保留进度并报告错误）</string>

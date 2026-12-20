@@ -37,7 +37,7 @@ class AnimeSourcesViewModel(
 
     private val _events = Channel<SourcesViewModel.Event>(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()
-    private val searchQueryFlow = MutableStateFlow<String?>(null)
+    private val searchQueryFlow = MutableStateFlow("")
 
     init {
         viewModelScope.launchIO {
@@ -50,17 +50,18 @@ class AnimeSourcesViewModel(
                 searchQueryFlow,
             ) { sources, query -> sources to query }
                 .collectLatest { (sources, query) ->
-                    val filtered = if (query.isNullOrBlank()) {
+                    val trimmed = query.trim()
+                    val filtered = if (trimmed.isEmpty()) {
                         sources
                     } else {
                         sources.filter { src ->
-                            SourceSearchMatcher.matches(query, src.name, src.lang, src.id.toString())
+                            SourceSearchMatcher.matches(trimmed, src.name, src.lang, src.id.toString())
                         }
                     }
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
-                            searchQuery = query,
+                            searchQuery = query.ifEmpty { null },
                             items = SourcesViewModel.groupSourcesUiModels(filtered),
                         )
                     }
@@ -69,8 +70,10 @@ class AnimeSourcesViewModel(
     }
 
     fun search(query: String?) {
-        searchQueryFlow.value = query
-        mutableState.update { it.copy(searchQuery = query) }
+        val normalized = query.orEmpty()
+        if (searchQueryFlow.value == normalized && mutableState.value.searchQuery.orEmpty() == normalized) return
+        searchQueryFlow.value = normalized
+        mutableState.update { it.copy(searchQuery = normalized.ifEmpty { null }) }
     }
 
     fun toggleSource(source: Source) {

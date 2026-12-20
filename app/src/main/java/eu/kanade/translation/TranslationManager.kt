@@ -127,6 +127,13 @@ class TranslationManager(
         return queueState.value.find { it.chapter.id == chapterId }
     }
 
+    suspend fun prewarmOcrEngine(
+        ocrType: eu.kanade.translation.recognizer.OcrEngineType,
+        fromLang: eu.kanade.translation.recognizer.TextRecognizerLanguage,
+    ) {
+        translator.prewarmOcrEngine(ocrType, fromLang)
+    }
+
     suspend fun translateLivePage(
         imageFile: java.io.File,
         fromLang: eu.kanade.translation.recognizer.TextRecognizerLanguage,

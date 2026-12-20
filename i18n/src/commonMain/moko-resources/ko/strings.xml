@@ -2522,4 +2522,14 @@
     <string name="pref_image_sharpening">선명하게</string>
     <string name="pref_image_denoise">노이즈 감소 (Denoise)</string>
     <string name="pref_image_adaptive_binarization">적응형 이진화 (E-Ink)</string>
+    <string name="tg_cloud_single_file_requires_tdlib">20MB 초과 파일은 분할 없이 단일 업로드하려면 Telegram 계정(TDLib) 연결이 필요합니다. 로컬 파일은 유지됩니다.</string>
+    <string name="debug_copy_local_diagnostics">로컬 진단 복사</string>
+    <string name="debug_copy_local_diagnostics_summary">버전, 메모리, 여유 공간, OCR 팩 및 소설 대기열. 로그나 인증 정보 없음.</string>
+    <string name="ext_install_all_count">모두 설치 (%1$d)</string>
+    <string name="ext_install_all_progress">설치 중 %1$d / %2$d</string>
+    <string name="ext_install_all_title">모든 확장 설치</string>
+    <string name="ext_install_all_confirm">현재 목록의 확장 %1$d개를 설치하시겠습니까?</string>
+    <string name="ext_install_all_action">모두 설치</string>
+    <string name="ext_install_all_done_title">일괄 설치 완료</string>
+    <string name="ext_install_all_summary">%1$d개 설치됨, %2$d개 실패.</string>
 </resources>

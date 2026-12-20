@@ -33,6 +33,8 @@
     <string name="language_japanese">Giapponese</string>
     <string name="language_korean">Coreano</string>
     <string name="language_english">Inglese</string>
+    <string name="language_portuguese">Portoghese</string>
+    <string name="language_spanish">Spagnolo</string>
     <string name="pref_translator_engine">Traduttore</string>
     <string name="pref_translation_fallback">Riserva in caso di errore</string>
     <string name="translation_fallback_none">Nessuno (mantieni progresso e segnala errore)</string>

@@ -45,7 +45,7 @@ internal object MegaOcrConsensus {
                 TextRecognizerLanguage.JAPANESE -> if (block.height > block.width * 1.4f) 0.68f else 0.76f
                 TextRecognizerLanguage.KOREAN -> 0.77f
                 TextRecognizerLanguage.CHINESE -> 0.74f
-                TextRecognizerLanguage.ENGLISH -> 0.82f
+                TextRecognizerLanguage.ENGLISH, TextRecognizerLanguage.PORTUGUESE, TextRecognizerLanguage.SPANISH -> 0.82f
             }
             else -> 0.75f
         }
@@ -85,7 +85,7 @@ internal object MegaOcrConsensus {
         if (language == TextRecognizerLanguage.JAPANESE || language == TextRecognizerLanguage.KOREAN) {
             return !fastLive || calibrated.any { it < 0.76f }
         }
-        if (language == TextRecognizerLanguage.ENGLISH) {
+        if (language.isLatinScript) {
             if (fastLive) {
                 return blocks.size <= 6 ||
                     calibrated.any { it < 0.85f } ||
@@ -458,7 +458,7 @@ internal object MegaOcrConsensus {
     }
 
     private fun isCjkLanguage(language: TextRecognizerLanguage): Boolean =
-        language != TextRecognizerLanguage.ENGLISH
+        !language.isLatinScript
 
     private fun isLexicalCandidate(text: String, language: TextRecognizerLanguage): Boolean {
         val clean = text.trim()
@@ -487,7 +487,7 @@ internal object MegaOcrConsensus {
                 val zhChars = text.count { it in '\u4E00'..'\u9FFF' || it in '\u3400'..'\u4DBF' }
                 if (zhChars > 0) 1.0f else 0.75f
             }
-            TextRecognizerLanguage.ENGLISH -> {
+            TextRecognizerLanguage.ENGLISH, TextRecognizerLanguage.PORTUGUESE, TextRecognizerLanguage.SPANISH -> {
                 val latinOrDigit = text.count { it.code < 0x0250 && it.isLetterOrDigit() }
                 if (latinOrDigit > 0) 1.0f else 0.72f
             }
@@ -742,7 +742,7 @@ class MegaOcrEngine(
     }
 
     private fun canUseMlKitDirectly(lang: TextRecognizerLanguage): Boolean =
-        lang == TextRecognizerLanguage.ENGLISH ||
+        lang.isLatinScript ||
             lang == TextRecognizerLanguage.JAPANESE ||
             lang == TextRecognizerLanguage.KOREAN ||
             lang == TextRecognizerLanguage.CHINESE
@@ -914,7 +914,7 @@ class MegaOcrEngine(
                             }
                             .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
                         if (cropRes.isEmpty()) continue
-                        val mergedText = cropRes.joinToString(if (language == TextRecognizerLanguage.ENGLISH) " " else "") {
+                        val mergedText = cropRes.joinToString(if (language.isLatinScript) " " else "") {
                             it.text.trim()
                         }.trim()
                         if (mergedText.isEmpty()) continue

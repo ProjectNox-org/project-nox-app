@@ -17,6 +17,8 @@
     <string name="language_japanese">Japonês</string>
     <string name="language_korean">Coreano</string>
     <string name="language_english">Inglês</string>
+    <string name="language_portuguese">Português</string>
+    <string name="language_spanish">Espanhol</string>
     <string name="pref_group_engine">Tradutor</string>
     <string name="pref_translator_engine">Tradutor</string>
     <string name="pref_translation_fallback">Reserva em caso de falha</string>

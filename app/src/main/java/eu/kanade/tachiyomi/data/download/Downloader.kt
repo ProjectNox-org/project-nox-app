@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.data.download
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.SystemClock
 import com.hippo.unifile.UniFile
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.getComicInfo
@@ -43,7 +45,11 @@ import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import mihon.core.archive.ZipWriter
 import nl.adaptivity.xmlutil.serialization.XML
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Response
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNow
@@ -106,6 +112,16 @@ class Downloader(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloaderJob: Job? = null
+    private val hostCooldownUntilMs = ConcurrentHashMap<String, AtomicLong>()
+    private val hostBackoffAttempts = ConcurrentHashMap<String, AtomicInteger>()
+
+    private val isLowRamDevice: Boolean by lazy {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        am?.isLowRamDevice == true
+    }
+
+    private fun effectiveParallelPageLimit(): Int =
+        downloadPreferences.parallelPageLimit.get().coerceIn(1, if (isLowRamDevice) 4 else 12)
 
     /**
      * Whether the downloader is running.
@@ -445,7 +461,8 @@ class Downloader(
             download.status = Download.State.DOWNLOADING
 
             // Start downloading images, consider we can have downloaded images already
-            pageList.asFlow().flatMapMerge(concurrency = downloadPreferences.parallelPageLimit.get()) { page ->
+            val pageConcurrency = effectiveParallelPageLimit()
+            pageList.asFlow().flatMapMerge(concurrency = pageConcurrency) { page ->
                 flow {
                     // Fetch image URL if necessary
                     if (page.imageUrl.isNullOrEmpty()) {
@@ -605,17 +622,31 @@ class Downloader(
     private suspend fun downloadImage(page: Page, source: HttpSource, tmpDir: UniFile, filename: String): UniFile {
         page.status = Page.State.DownloadImage
         page.progress = 0
+        val pageHost = page.imageUrl?.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
         return flow {
             val file = tmpDir.findFile("$filename.tmp")
                 ?: tmpDir.createFile("$filename.tmp")!!
 
+            if (pageHost != null) {
+                val cooldownUntil = hostCooldownUntilMs[pageHost]?.get() ?: 0L
+                val waitMs = cooldownUntil - SystemClock.elapsedRealtime()
+                if (waitMs > 0L) {
+                    delay(waitMs.coerceAtMost(8_000L))
+                }
+            }
+
             try {
-                source.getImage(page, file.length()).use {
+                val existingOffset = file.length()
+                source.getImage(page, existingOffset).use {
+                    if (pageHost != null && it.isSuccessful) {
+                        hostBackoffAttempts.remove(pageHost)
+                    }
+                    val canResume = it.code == 206 &&
+                        existingOffset > 0L &&
+                        parsePageRange(it.header("Content-Range"), existingOffset) != null
                     it.body.source().saveTo(
-                        // If the server supports partial downloads (HTTP 206),
-                        // append to the existing file.
-                        // Otherwise, start from scratch and overwrite the file.
-                        stream = file.openOutputStream(it.code == 206),
+                        // Only append when Content-Range continues exactly from existingOffset.
+                        stream = file.openOutputStream(canResume),
                     )
                     val extension = getImageExtension(it, file)
                     file.renameTo("$filename.$extension")
@@ -624,14 +655,26 @@ class Downloader(
                 if (e.code == 416) {
                     file.delete()
                 }
+                if (pageHost != null && (e.code == 429 || e.code == 503)) {
+                    val attempts = hostBackoffAttempts.computeIfAbsent(pageHost) { AtomicInteger(0) }
+                        .incrementAndGet()
+                    val backoffMs = minOf(8_000L, 1_000L shl (attempts - 1).coerceAtMost(3))
+                    hostCooldownUntilMs.computeIfAbsent(pageHost) { AtomicLong(0L) }
+                        .updateAndGet { prev -> maxOf(prev, SystemClock.elapsedRealtime() + backoffMs) }
+                }
                 throw e
             }
             emit(file)
         }
-            // Retry 3 times, waiting 2, 4 and 8 seconds between attempts.
-            .retryWhen { _, attempt ->
+            // Retry 3 times; honor adaptive per-host backoff on HTTP 429/503.
+            .retryWhen { cause, attempt ->
                 if (attempt < 3) {
-                    delay((2L shl attempt.toInt()).seconds)
+                    val waitMs = if (cause is HttpException && (cause.code == 429 || cause.code == 503)) {
+                        minOf(8_000L, 1_000L shl attempt.toInt().coerceAtMost(3))
+                    } else {
+                        2_000L shl attempt.toInt()
+                    }
+                    delay(waitMs)
                     true
                 } else {
                     false
@@ -653,7 +696,7 @@ class Downloader(
         val tmpFile = tmpDir.createFile("$filename.tmp")!!
         cacheFile.inputStream().use { input ->
             tmpFile.openOutputStream().use { output ->
-                input.copyTo(output)
+                input.copyTo(output, bufferSize = 65_536)
             }
         }
         val extension = ImageUtil.findImageType(cacheFile.inputStream()) ?: return tmpFile

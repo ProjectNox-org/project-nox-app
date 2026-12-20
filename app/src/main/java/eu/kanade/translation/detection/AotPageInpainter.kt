@@ -106,6 +106,11 @@ internal class AotPageInpainter(
         val aotTargets = ArrayList<PreparedBlock>()
         for (spec in candidateSpecs) {
             val patchPixels = reader.readPixels(spec.patchRect) ?: continue
+            val complexity = analyzePatchArtworkComplexity(
+                pixels = patchPixels,
+                w = spec.patchRect.width,
+                h = spec.patchRect.height,
+            )
             val mask = buildBlockPatchMask(
                 block = spec.block,
                 patchRect = spec.patchRect,
@@ -114,6 +119,8 @@ internal class AotPageInpainter(
                 scaleY = scaleY,
                 rawW = rawW,
                 rawH = rawH,
+                patchPixels = patchPixels,
+                complexity = complexity,
             )
             if (!mask.any { it }) continue
             if (isUniformFlatSurface(spec.block, patchPixels, mask)) {
@@ -245,6 +252,81 @@ internal class AotPageInpainter(
         return unionRect
     }
 
+    internal data class ArtworkComplexity(
+        val ringColorSpread: Float,
+        val edgeDensity: Float,
+        val isHeterogeneousPortraitOrArt: Boolean,
+    )
+
+    internal fun analyzePatchArtworkComplexity(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+    ): ArtworkComplexity {
+        if (w < 8 || h < 8 || pixels.size < w * h) {
+            return ArtworkComplexity(0f, 0f, false)
+        }
+        val ringLumas = ArrayList<Int>((w + h) * 2)
+        val ringR = ArrayList<Int>((w + h) * 2)
+        val ringG = ArrayList<Int>((w + h) * 2)
+        val ringB = ArrayList<Int>((w + h) * 2)
+        fun sample(x: Int, y: Int) {
+            val px = pixels[y * w + x]
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            ringR += r
+            ringG += g
+            ringB += b
+            ringLumas += (r * 299 + g * 587 + b * 114) / 1000
+        }
+        for (x in 0 until w step 4) {
+            sample(x, 0)
+            sample(x, h - 1)
+        }
+        for (y in 0 until h step 4) {
+            sample(0, y)
+            sample(w - 1, y)
+        }
+        val n = ringLumas.size.coerceAtLeast(1)
+        val meanL = ringLumas.average().toFloat()
+        val meanR = ringR.average().toFloat()
+        val meanG = ringG.average().toFloat()
+        val meanB = ringB.average().toFloat()
+        var varSum = 0.0
+        for (i in 0 until n) {
+            val dl = ringLumas[i] - meanL
+            val dr = ringR[i] - meanR
+            val dg = ringG[i] - meanG
+            val db = ringB[i] - meanB
+            varSum += (dl * dl * 0.5 + (dr * dr + dg * dg + db * db) * 0.166)
+        }
+        val spread = kotlin.math.sqrt((varSum / n).toDouble()).toFloat()
+
+        // Fast gradient edge density over interior grid
+        var strongEdges = 0
+        var totalSamples = 0
+        for (y in 1 until h - 1 step 4) {
+            val rowOff = y * w
+            for (x in 1 until w - 1 step 4) {
+                val pL = pixels[rowOff + x - 1]
+                val pR = pixels[rowOff + x + 1]
+                val pU = pixels[rowOff - w + x]
+                val pD = pixels[rowOff + w + x]
+                val lumL = (((pL ushr 16) and 0xFF) * 299 + ((pL ushr 8) and 0xFF) * 587 + (pL and 0xFF) * 114) / 1000
+                val lumR = (((pR ushr 16) and 0xFF) * 299 + ((pR ushr 8) and 0xFF) * 587 + (pR and 0xFF) * 114) / 1000
+                val lumU = (((pU ushr 16) and 0xFF) * 299 + ((pU ushr 8) and 0xFF) * 587 + (pU and 0xFF) * 114) / 1000
+                val lumD = (((pD ushr 16) and 0xFF) * 299 + ((pD ushr 8) and 0xFF) * 587 + (pD and 0xFF) * 114) / 1000
+                val grad = kotlin.math.abs(lumR - lumL) + kotlin.math.abs(lumD - lumU)
+                if (grad >= 72) strongEdges++
+                totalSamples++
+            }
+        }
+        val edgeDensity = if (totalSamples > 0) strongEdges.toFloat() / totalSamples else 0f
+        val isComplex = spread >= 34f || (spread >= 24f && edgeDensity >= 0.14f)
+        return ArtworkComplexity(spread, edgeDensity, isComplex)
+    }
+
     internal fun buildBlockPatchMask(
         block: TranslationBlock,
         patchRect: IntRect,
@@ -253,11 +335,18 @@ internal class AotPageInpainter(
         scaleY: Float,
         rawW: Int,
         rawH: Int,
+        patchPixels: IntArray? = null,
+        complexity: ArtworkComplexity? = null,
     ): BooleanArray {
         val pw = patchRect.width
         val ph = patchRect.height
         val symHRaw = (block.symHeight * scaleY).coerceAtLeast(10f)
-        val dilateRadius = (symHRaw * 0.28f).roundToInt().coerceIn(6, 12)
+        val artComplex = !block.balloonDetected && (complexity?.isHeterogeneousPortraitOrArt == true)
+        val dilateRadius = if (artComplex) {
+            (symHRaw * 0.10f).roundToInt().coerceIn(2, 3)
+        } else {
+            (symHRaw * 0.28f).roundToInt().coerceIn(6, 12)
+        }
 
         // Reserve 2px outer ring on interior edges so patch boundaries match surrounding page pixels 100%.
         val minLocalX = if (patchRect.left > 0 && pw > 8) 2 else 0
@@ -295,8 +384,55 @@ internal class AotPageInpainter(
                     clipBottom = maxLocalY,
                 )
                 carveOutUntranslated(dilated, patchRect, untranslatedBoxes)
+                if (artComplex) {
+                    val ratio = dilated.count { it }.toFloat() / (pw * ph).coerceAtLeast(1)
+                    if (ratio > 0.45f) return BooleanArray(pw * ph)
+                }
                 return dilated
             }
+        }
+
+        // CASO A GUARD: On heterogeneous portrait/scenery backgrounds (!balloonDetected), NEVER
+        // emit a blind solid rounded bounding box mask that destroys noses, faces, or hair!
+        // Instead isolate strictly high-contrast glyph ink strokes and abort if inseparable from art.
+        if (artComplex && patchPixels != null && patchPixels.size >= pw * ph) {
+            val strokeMask = buildGlyphStrokeOnlyMaskForComplexArt(
+                pixels = patchPixels,
+                pw = pw,
+                ph = ph,
+                block = block,
+                patchRect = patchRect,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                rawW = rawW,
+                rawH = rawH,
+                minLocalX = minLocalX,
+                minLocalY = minLocalY,
+                maxLocalX = maxLocalX,
+                maxLocalY = maxLocalY,
+            )
+            carveOutUntranslated(strokeMask, patchRect, untranslatedBoxes)
+            val strokeCount = strokeMask.count { it }
+            val strokeRatio = strokeCount.toFloat() / (pw * ph).coerceAtLeast(1)
+            if (strokeCount == 0 || strokeRatio > 0.45f) {
+                return BooleanArray(pw * ph)
+            }
+            val dilated = dilateBooleanMask(
+                seed = strokeMask,
+                w = pw,
+                h = ph,
+                radius = dilateRadius,
+                clipLeft = minLocalX,
+                clipTop = minLocalY,
+                clipRight = maxLocalX,
+                clipBottom = maxLocalY,
+            )
+            val finalRatio = dilated.count { it }.toFloat() / (pw * ph).coerceAtLeast(1)
+            if (finalRatio > 0.45f) {
+                return BooleanArray(pw * ph)
+            }
+            carveOutUntranslated(dilated, patchRect, untranslatedBoxes)
+            return dilated
         }
 
         // Complete rounded tight line-footprint masking for ML Kit / PaddleOCR over artwork:
@@ -339,6 +475,107 @@ internal class AotPageInpainter(
 
         carveOutUntranslated(combinedMask, patchRect, untranslatedBoxes)
         return combinedMask
+    }
+
+    /**
+     * Isolates strictly high-contrast glyph ink strokes inside text footprints over complex art,
+     * discarding perimeter-connected skin/hair/background blobs so faces are never smeared.
+     */
+    private fun buildGlyphStrokeOnlyMaskForComplexArt(
+        pixels: IntArray,
+        pw: Int,
+        ph: Int,
+        block: TranslationBlock,
+        patchRect: IntRect,
+        scaleX: Float,
+        scaleY: Float,
+        rawW: Int,
+        rawH: Int,
+        minLocalX: Int,
+        minLocalY: Int,
+        maxLocalX: Int,
+        maxLocalY: Int,
+    ): BooleanArray {
+        val out = BooleanArray(pw * ph)
+        val footprints = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
+        var darkCount = 0
+        var brightCount = 0
+        val samplePixels = ArrayList<Int>(256)
+        for (src in footprints) {
+            val rawSrc = toRawRect(src, pad = 2, scaleX = scaleX, scaleY = scaleY, rawW = rawW, rawH = rawH)
+            val x0 = (rawSrc.left - patchRect.left).coerceIn(minLocalX, maxLocalX)
+            val y0 = (rawSrc.top - patchRect.top).coerceIn(minLocalY, maxLocalY)
+            val x1 = (rawSrc.right - patchRect.left).coerceIn(x0, maxLocalX)
+            val y1 = (rawSrc.bottom - patchRect.top).coerceIn(y0, maxLocalY)
+            for (ly in y0 until y1) {
+                val row = ly * pw
+                for (lx in x0 until x1) {
+                    val px = pixels[row + lx]
+                    val lum = (((px ushr 16) and 0xFF) * 299 + ((px ushr 8) and 0xFF) * 587 + (px and 0xFF) * 114) / 1000
+                    if (lum < 72) darkCount++
+                    if (lum > 224) brightCount++
+                    samplePixels += lum
+                }
+            }
+        }
+        val total = samplePixels.size.coerceAtLeast(1)
+        val pickBright = brightCount in 12..((total * 0.32f).toInt()) &&
+            (block.foregroundColor == Color.WHITE || brightCount >= darkCount * 0.5f)
+        val pickDark = !pickBright && darkCount in 12..((total * 0.30f).toInt())
+        if (!pickBright && !pickDark) return out
+
+        for (src in footprints) {
+            val rawSrc = toRawRect(src, pad = 1, scaleX = scaleX, scaleY = scaleY, rawW = rawW, rawH = rawH)
+            val x0 = (rawSrc.left - patchRect.left).coerceIn(minLocalX, maxLocalX)
+            val y0 = (rawSrc.top - patchRect.top).coerceIn(minLocalY, maxLocalY)
+            val x1 = (rawSrc.right - patchRect.left).coerceIn(x0, maxLocalX)
+            val y1 = (rawSrc.bottom - patchRect.top).coerceIn(y0, maxLocalY)
+            for (ly in y0 until y1) {
+                val row = ly * pw
+                for (lx in x0 until x1) {
+                    val px = pixels[row + lx]
+                    val lum = (((px ushr 16) and 0xFF) * 299 + ((px ushr 8) and 0xFF) * 587 + (px and 0xFF) * 114) / 1000
+                    if ((pickBright && lum > 218) || (pickDark && lum < 75)) {
+                        out[row + lx] = true
+                    }
+                }
+            }
+        }
+
+        // Strip any component touching the patch border (skin/hair/clothing bleeding across box edge)
+        val visited = BooleanArray(pw * ph)
+        val queue = IntArray(pw * ph)
+        for (ly in 0 until ph) {
+            for (lx in 0 until pw) {
+                val idx = ly * pw + lx
+                if (!out[idx] || visited[idx]) continue
+                var head = 0
+                var tail = 0
+                var touchesBorder = false
+                queue[tail++] = idx
+                visited[idx] = true
+                while (head < tail) {
+                    val cur = queue[head++]
+                    val cy = cur / pw
+                    val cx = cur % pw
+                    if (cx <= minLocalX || cx >= maxLocalX - 1 || cy <= minLocalY || cy >= maxLocalY - 1) {
+                        touchesBorder = true
+                    }
+                    val n0 = if (cx > 0) cur - 1 else -1
+                    val n1 = if (cx + 1 < pw) cur + 1 else -1
+                    val n2 = if (cy > 0) cur - pw else -1
+                    val n3 = if (cy + 1 < ph) cur + pw else -1
+                    if (n0 >= 0 && out[n0] && !visited[n0]) { visited[n0] = true; queue[tail++] = n0 }
+                    if (n1 >= 0 && out[n1] && !visited[n1]) { visited[n1] = true; queue[tail++] = n1 }
+                    if (n2 >= 0 && out[n2] && !visited[n2]) { visited[n2] = true; queue[tail++] = n2 }
+                    if (n3 >= 0 && out[n3] && !visited[n3]) { visited[n3] = true; queue[tail++] = n3 }
+                }
+                if (touchesBorder || tail > (pw * ph * 0.25f).toInt()) {
+                    for (k in 0 until tail) out[queue[k]] = false
+                }
+            }
+        }
+        return out
     }
 
     private fun carveOutUntranslated(

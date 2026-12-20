@@ -11,7 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import logcat.LogPriority
@@ -41,7 +42,7 @@ class SourcesViewModel(
 
     private val _events = Channel<Event>(Channel.UNLIMITED)
     val events = _events.receiveAsFlow()
-    private val searchQueryFlow = MutableStateFlow<String?>(null)
+    private val searchQueryFlow = MutableStateFlow("")
 
     init {
         viewModelScope.launchIO {
@@ -51,10 +52,10 @@ class SourcesViewModel(
                         logcat(LogPriority.ERROR, it)
                         _events.send(Event.FailedFetchingSources)
                     },
-                searchQueryFlow.debounce(0.2.seconds),
+                searchQueryFlow.map { it.trim() }.distinctUntilChanged(),
             ) { sources, query -> sources to query }
                 .collectLatest { (sources, query) ->
-                    collectLatestSources(sources, query)
+                    collectLatestSources(sources, query.ifEmpty { null })
                 }
         }
     }
@@ -79,8 +80,10 @@ class SourcesViewModel(
     }
 
     fun search(query: String?) {
-        searchQueryFlow.value = query
-        mutableState.update { it.copy(searchQuery = query) }
+        val normalized = query.orEmpty()
+        if (searchQueryFlow.value == normalized && mutableState.value.searchQuery.orEmpty() == normalized) return
+        searchQueryFlow.value = normalized
+        mutableState.update { it.copy(searchQuery = normalized.ifEmpty { null }) }
     }
 
     fun toggleSource(source: Source) {

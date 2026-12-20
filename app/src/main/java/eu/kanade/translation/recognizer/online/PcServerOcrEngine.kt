@@ -149,6 +149,8 @@ class PcServerOcrEngine(
 
     private fun TextRecognizerLanguage.serverCode(): String = when (this) {
         TextRecognizerLanguage.ENGLISH -> "en"
+        TextRecognizerLanguage.PORTUGUESE -> "pt"
+        TextRecognizerLanguage.SPANISH -> "es"
         TextRecognizerLanguage.CHINESE -> "zh"
         TextRecognizerLanguage.JAPANESE -> "ja"
         TextRecognizerLanguage.KOREAN -> "ko"

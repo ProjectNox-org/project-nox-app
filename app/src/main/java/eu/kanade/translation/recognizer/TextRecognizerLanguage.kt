@@ -8,7 +8,12 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
     JAPANESE(TranslateLanguage.JAPANESE, "Japanese"),
     KOREAN(TranslateLanguage.KOREAN, "Korean"),
     ENGLISH(TranslateLanguage.ENGLISH, "English"),
+    PORTUGUESE(TranslateLanguage.PORTUGUESE, "Portuguese"),
+    SPANISH(TranslateLanguage.SPANISH, "Spanish"),
     ;
+
+    val isLatinScript: Boolean
+        get() = this == ENGLISH || this == PORTUGUESE || this == SPANISH
 
     companion object {
         const val AUTO_PREF_VALUE = "AUTO"
@@ -27,6 +32,7 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
                 return forSourceLangCode(sourceLangCode)
             }
             return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                ?: entries.firstOrNull { it.code.equals(raw.substringBefore('-').substringBefore('_'), ignoreCase = true) }
                 ?: forSourceLangCode(sourceLangCode)
         }
 
@@ -36,6 +42,8 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
                 "ja", "jp", "japanese" -> JAPANESE
                 "ko", "kr", "korean" -> KOREAN
                 "zh", "cn", "chinese" -> CHINESE
+                "pt", "ptbr", "portuguese" -> PORTUGUESE
+                "es", "spanish" -> SPANISH
                 else -> ENGLISH
             }
         }

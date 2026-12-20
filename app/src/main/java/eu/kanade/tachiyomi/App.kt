@@ -384,6 +384,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             runCatching { eu.kanade.presentation.browse.components.clearInstalledExtensionIconCache() }
             runCatching { eu.kanade.tachiyomi.data.discord.DiscordExternalAssetResolver.clearCache() }
             runCatching { eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository.clearCache() }
+            runCatching { eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.clearMemoryCache() }
             if (eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager.hasActiveInstance) {
                 runCatching { Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>().clearTransientCaches() }
             }

@@ -61,9 +61,7 @@ fun SourcesSearchBox(
         keyboardController?.hide()
     }
     val onClickClearSearch: () -> Unit = {
-        onChangeSearchQuery("")
-        focusRequester.requestFocus()
-        keyboardController?.show()
+        onChangeSearchQuery(null)
     }
     val onClickCloseSearch: () -> Unit = {
         onChangeSearchQuery(null)

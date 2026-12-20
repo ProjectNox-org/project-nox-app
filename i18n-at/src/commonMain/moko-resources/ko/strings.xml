@@ -44,6 +44,8 @@
     <string name="language_japanese">일본어</string>
     <string name="language_korean">한국어</string>
     <string name="language_english">영어</string>
+    <string name="language_portuguese">포르투갈어</string>
+    <string name="language_spanish">스페인어</string>
     <string name="pref_translator_engine">번역기</string>
     <string name="pref_translation_fallback">번역 실패 시 백업</string>
     <string name="translation_fallback_none">없음 (진행 상황 유지 후 오류 보고)</string>

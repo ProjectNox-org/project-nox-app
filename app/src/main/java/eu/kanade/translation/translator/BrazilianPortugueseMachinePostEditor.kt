@@ -75,9 +75,24 @@ internal fun postEditMachineTranslation(
     }
     edited = ellipsisNormRegex.replace(edited, "...")
     edited = Regex("""\.{3,}\s*\.""").replace(edited, "...")
+    // Preserve leading/trailing ellipses collapsed to 1-2 dots by MT (e.g. ".PARA" -> "...PARA")
+    val srcTrimStart = source.trimStart()
+    val srcTrimEnd = source.trimEnd()
+    if (srcTrimStart.startsWith("...") || srcTrimStart.startsWith("…") ||
+        Regex("""^[.:]\s*(?=\p{L}|["“'‘])""").containsMatchIn(srcTrimStart) ||
+        Regex("""^[.:](?=\p{L}|["“'‘])""").containsMatchIn(edited)
+    ) {
+        edited = leadingCollapsedEllipsisRegex.replace(edited, "...$1")
+    }
+    if (srcTrimEnd.endsWith("...") || srcTrimEnd.endsWith("…")) {
+        edited = trailingCollapsedEllipsisRegex.replace(edited, "$1...")
+    }
     edited = questionBangRegex.replace(edited, "?!")
     edited = gluedBracketTagRegex.replace(edited, "$1 [$2")
     edited = Regex("""(\p{L})(["“])(?=\p{L})""").replace(edited, "$1 $2")
+    // Restore space before opening single quote glued to PT articles/prepositions (e.g. O'REI -> O 'REI),
+    // while avoiding proper Irish/French surnames like O'Neill or D'Artagnan.
+    edited = gluedOpeningSingleQuoteRegex.replace(edited, "$1 '$2")
     edited = spacedPunctuationRegex.replace(edited, "$1")
     edited = multiSpaceRegex.replace(edited, " ").trim()
     val srcTrim = source.trimEnd()
@@ -213,6 +228,11 @@ private val fullwidthPunctReplacements = listOf(
 )
 private val spacedPunctuationRegex = Regex("""\s+([!?.,;:~～]|\.{3})""")
 private val gluedBracketTagRegex = Regex("""(\p{L})\[(\p{L})""")
+private val gluedOpeningSingleQuoteRegex = Regex(
+    pattern = """(?iu)\b(o|a|os|as|de|do|da|dos|das|em|no|na|um|uma|que|por|com)'(?!(?:neill|connor|brien|hara|toole|malley|sullivan|artagnan)\b)(\p{L}{2,})""",
+)
+private val leadingCollapsedEllipsisRegex = Regex("""^(?:\.{1,2}|:)\s*(?=[^\s.])(\p{L}|["“'‘])""")
+private val trailingCollapsedEllipsisRegex = Regex("""(\p{L}|["”'’])\.{1,2}$""")
 private val questionBangRegex = Regex("""\?\s*!""")
 private val ellipsisNormRegex = Regex("""…|\.\s+\.\s+\.(?:\s*\.)*|(?:\.\s*){4,}""")
 private val multiSpaceRegex = Regex("""\s{2,}""")

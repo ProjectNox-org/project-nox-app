@@ -11,7 +11,13 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import eu.kanade.presentation.browse.components.BatchInstallActionBar
+import eu.kanade.presentation.browse.components.BatchInstallConfirmDialog
+import eu.kanade.presentation.browse.components.BatchInstallProgressBanner
+import eu.kanade.presentation.browse.components.BatchInstallSummaryDialog
+import eu.kanade.presentation.browse.components.batchInstallConcurrencyLimit
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
@@ -49,8 +55,12 @@ fun novelsTab(
     viewModel: NovelsViewModel,
 ): TabContent {
     val navigator = LocalNavigator.currentOrThrow
+    val context = LocalContext.current
     val state by viewModel.state.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
+    val batchProgress by viewModel.batchProgress.collectAsState()
+    val batchSummary by viewModel.batchSummary.collectAsState()
+    var showBatchConfirm by remember { mutableStateOf(false) }
     var initialRefreshTriggered by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -126,6 +136,34 @@ fun novelsTab(
                                         vertical = 8.dp,
                                     ),
                                 )
+                                val activeProgress = batchProgress
+                                if (activeProgress != null) {
+                                    BatchInstallProgressBanner(
+                                        progress = activeProgress,
+                                        onCancel = viewModel::cancelBatchInstall,
+                                    )
+                                } else if (state.available.isNotEmpty()) {
+                                    BatchInstallActionBar(
+                                        availableCount = state.available.distinctBy { it.plugin.id }.size,
+                                        isRunning = false,
+                                        onClickInstallAll = { showBatchConfirm = true },
+                                    )
+                                }
+                                if (showBatchConfirm) {
+                                    BatchInstallConfirmDialog(
+                                        count = state.available.distinctBy { it.plugin.id }.size,
+                                        onConfirm = {
+                                            viewModel.installAllVisibleExtensions(batchInstallConcurrencyLimit(context))
+                                        },
+                                        onDismiss = { showBatchConfirm = false },
+                                    )
+                                }
+                                batchSummary?.let { summary ->
+                                    BatchInstallSummaryDialog(
+                                        summary = summary,
+                                        onDismiss = viewModel::dismissBatchSummary,
+                                    )
+                                }
                                 val listContentPadding = PaddingValues(
                                     bottom = contentPadding.calculateBottomPadding(),
                                 )

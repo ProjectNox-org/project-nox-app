@@ -30,7 +30,7 @@ class MlKitOcrEngine(
     private val initializationStart = System.nanoTime()
     private val recognizer = TextRecognition.getClient(
         when (language) {
-            TextRecognizerLanguage.ENGLISH -> TextRecognizerOptions.DEFAULT_OPTIONS
+            TextRecognizerLanguage.ENGLISH, TextRecognizerLanguage.PORTUGUESE, TextRecognizerLanguage.SPANISH -> TextRecognizerOptions.DEFAULT_OPTIONS
             TextRecognizerLanguage.CHINESE -> ChineseTextRecognizerOptions.Builder().build()
             TextRecognizerLanguage.JAPANESE -> JapaneseTextRecognizerOptions.Builder().build()
             TextRecognizerLanguage.KOREAN -> KoreanTextRecognizerOptions.Builder().build()
@@ -308,7 +308,7 @@ class MlKitOcrEngine(
                     .filter { it.width() > 0 && it.height() > 0 }
                 val widthsSorted = symbols.map { it.width().toFloat() }.sorted()
                 val medianSymW = if (widthsSorted.isNotEmpty()) widthsSorted[widthsSorted.size / 2] else 8f
-                val rebuiltLineText = if (language == TextRecognizerLanguage.ENGLISH) {
+                val rebuiltLineText = if (language.isLatinScript) {
                     rebuildEnglishLineFromSymbols(line, medianSymW)
                 } else {
                     line.text
@@ -442,7 +442,7 @@ class MlKitOcrEngine(
     }
 
     private fun cleanEnglishNoise(raw: String): String {
-        if (language != TextRecognizerLanguage.ENGLISH || raw.isBlank()) return raw
+        if (!language.isLatinScript || raw.isBlank()) return raw
         return normalizeRecognizedEnglishText(raw)
     }
 

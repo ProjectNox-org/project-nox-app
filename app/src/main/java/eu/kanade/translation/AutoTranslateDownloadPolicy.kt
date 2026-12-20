@@ -42,7 +42,7 @@ object AutoTranslateDownloadPolicy {
 
     fun normalizeLanguageCode(raw: String?): String {
         val clean = raw?.trim().orEmpty().lowercase().replace('_', '-')
-        if (clean.isEmpty() || clean == "all" || clean == "multi" || clean == "other") return ""
+        if (clean.isEmpty() || clean == "all" || clean == "multi" || clean == "other" || clean == "auto") return ""
         return when {
             clean == "portuguese" || clean.startsWith("pt") -> "pt"
             clean == "english" || clean.startsWith("en") -> "en"
@@ -80,16 +80,20 @@ object AutoTranslateDownloadPolicy {
         onlyCharging: Boolean,
         isWifiConnected: Boolean,
         isCharging: Boolean,
+        explicitSourceLangRaw: String? = null,
     ): AutoTranslateDecision {
         val normSrc = normalizeLanguageCode(sourceLangRaw)
         val normDst = normalizeLanguageCode(targetLangRaw)
+        val normExplicitSrc = normalizeLanguageCode(explicitSourceLangRaw)
+        val hasExplicitDifferentPair = normExplicitSrc.isNotEmpty() && normDst.isNotEmpty() && normExplicitSrc != normDst
 
         if (origin == TranslationRequestOrigin.USER_ACTION) {
             return AutoTranslateDecision(true, AutoTranslateDecisionReason.USER_REQUESTED, normSrc, normDst)
         }
 
-        // Never auto-translate chapters already in the reader's configured target language.
-        if (normSrc.isNotEmpty() && normDst.isNotEmpty() && normSrc == normDst) {
+        // Never auto-translate chapters already in the reader's configured target language,
+        // unless the user explicitly configured a different source language (e.g., EN -> PT on a PT/multi extension, or PT -> EN).
+        if (!hasExplicitDifferentPair && normSrc.isNotEmpty() && normDst.isNotEmpty() && normSrc == normDst) {
             return AutoTranslateDecision(false, AutoTranslateDecisionReason.SAME_LANGUAGE_SKIPPED, normSrc, normDst)
         }
 
@@ -107,7 +111,7 @@ object AutoTranslateDownloadPolicy {
                 return AutoTranslateDecision(false, AutoTranslateDecisionReason.GLOBAL_DISABLED, normSrc, normDst)
             else -> {
                 val normalizedAllowed = allowedSourceLanguages.map(::normalizeLanguageCode).filter { it.isNotEmpty() }.toSet()
-                val matchesLang = normalizedAllowed.isEmpty() || normSrc.isEmpty() || normSrc in normalizedAllowed
+                val matchesLang = hasExplicitDifferentPair || normalizedAllowed.isEmpty() || normSrc.isEmpty() || normSrc in normalizedAllowed
                 if (!matchesLang) {
                     return AutoTranslateDecision(
                         false,
@@ -151,6 +155,7 @@ object AutoTranslateDownloadPolicy {
             onlyCharging = preferences.autoTranslateOnlyCharging().get(),
             isWifiConnected = isOnUnmeteredWifi(context),
             isCharging = isDeviceCharging(context),
+            explicitSourceLangRaw = preferences.translateFromLanguage().get(),
         )
     }
 

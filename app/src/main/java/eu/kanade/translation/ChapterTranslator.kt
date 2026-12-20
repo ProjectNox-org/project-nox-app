@@ -224,6 +224,13 @@ class ChapterTranslator(
             enabled = { translationPreferences.dbnetExperimental().get() },
         )
     }
+
+    suspend fun prewarmOcrEngine(
+        ocrType: OcrEngineType,
+        fromLang: TextRecognizerLanguage,
+    ) {
+        runCatching { ocrEngineManager.prewarm(ocrType, fromLang) }
+    }
     private val aotInpaintClient = AotInpaintClient(context)
     private val bubblePopDetector = BubblePopDetector(context)
     private val yoloBubbleDetector = YoloBubbleDetector(context)
@@ -1244,6 +1251,10 @@ class ChapterTranslator(
                         // While waiting for network LLM response, pre-extract and index manual candidates concurrently
                         val manualCandidatesByPage = pages.mapValues { (_, page) ->
                             page.blocks.filterNot(::isTranslatableBlock)
+                                .filterNot {
+                                    TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
+                                        TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise(it.text, it.balloonDetected)
+                                }
                         }
 
                         // Await LLM translation network result
@@ -1809,6 +1820,10 @@ class ChapterTranslator(
                 }
                 val manualCandidatesByPage = pages.mapValues { (_, page) ->
                     page.blocks.filterNot(::isTranslatableBlock)
+                        .filterNot {
+                            TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
+                                TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise(it.text, it.balloonDetected)
+                        }
                 }
                 translationDeferred.await()
                 textTranslationMs = elapsedMs(transStart)
@@ -2734,7 +2749,10 @@ class ChapterTranslator(
 
         val automatic = PageTranslation(page.blocks.filter(::isTranslatableBlock).toMutableList(), page.imgWidth, page.imgHeight)
         val manualCandidates = page.blocks.filterNot(::isTranslatableBlock)
-            .filterNot { TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) }
+            .filterNot {
+                TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
+                    TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise(it.text, it.balloonDetected)
+            }
         val comicContext = ComicTranslationContext(
             mangaTitle = mangaTitle,
             chapterName = chapterName,

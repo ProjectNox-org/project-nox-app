@@ -33,6 +33,8 @@
     <string name="language_japanese">Jepang</string>
     <string name="language_korean">Korea</string>
     <string name="language_english">Inggris</string>
+    <string name="language_portuguese">Portugis</string>
+    <string name="language_spanish">Spanyol</string>
     <string name="pref_translator_engine">Penerjemah</string>
     <string name="pref_translation_fallback">Cadangan jika terjemahan gagal</string>
     <string name="translation_fallback_none">Tidak ada (simpan progres dan laporkan galat)</string>

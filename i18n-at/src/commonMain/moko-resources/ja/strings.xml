@@ -191,6 +191,8 @@
     <string name="language_japanese">日本語</string>
     <string name="language_korean">韓国語</string>
     <string name="language_english">英語</string>
+    <string name="language_portuguese">ポルトガル語</string>
+    <string name="language_spanish">スペイン語</string>
     <string name="translation_fallback_none">なし（進行状況を保持してエラーを報告）</string>
     <string name="translator_mlkit">オフライン翻訳（端末内処理）</string>
     <string name="translator_google">Google 翻訳</string>

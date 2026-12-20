@@ -379,6 +379,8 @@ class TelegramExtensionManager(
     private var activeSyncJob: Job? = null
     private val pendingDownloads = ConcurrentHashMap<Int, (String?) -> Unit>()
     private val pendingPartialFiles = ConcurrentHashMap<Int, (TdApi.File?) -> Unit>()
+    private val pendingCloudUploadProgress = ConcurrentHashMap<Int, (Long, Long) -> Unit>()
+    private val pendingCloudUploads = ConcurrentHashMap<Pair<Long, Long>, kotlinx.coroutines.CompletableDeferred<Result<CloudTdUploadResult>>>()
     private val fileIdToDocKey = ConcurrentHashMap<Int, String>()
     private val downloadSpeedSamples = ConcurrentHashMap<String, Pair<Long, Long>>() // docKey -> (timestampMs, downloadedBytes)
     private val activeDownloadLocks = ConcurrentHashMap<String, Mutex>()
@@ -587,6 +589,10 @@ class TelegramExtensionManager(
             is TdApi.UpdateFile -> {
                 val f = update.file
                 pendingPartialFiles[f.id]?.invoke(f)
+                pendingCloudUploadProgress[f.id]?.let { cb ->
+                    val total = maxOf(f.expectedSize, f.size).coerceAtLeast(1L)
+                    cb(f.remote.uploadedSize.coerceIn(0L, total), total)
+                }
                 val docKey = fileIdToDocKey[f.id]
                 if (docKey != null) {
                     val total = maxOf(f.expectedSize, f.size)
@@ -628,6 +634,29 @@ class TelegramExtensionManager(
                     downloadSpeedSamples.remove(docKey)
                     pendingDownloads.remove(f.id)?.invoke(f.local.path)
                 }
+            }
+            is TdApi.UpdateMessageSendSucceeded -> {
+                val key = update.message.chatId to update.oldMessageId
+                pendingCloudUploads.remove(key)?.let { deferred ->
+                    val doc = (update.message.content as? TdApi.MessageDocument)?.document?.document
+                    deferred.complete(
+                        Result.success(
+                            CloudTdUploadResult(
+                                chatId = update.message.chatId,
+                                messageId = update.message.id,
+                                fileId = doc?.id ?: 0,
+                                remoteFileId = doc?.remote?.id.orEmpty(),
+                                sizeBytes = doc?.let { maxOf(it.expectedSize, it.size) } ?: 0L,
+                            ),
+                        ),
+                    )
+                }
+            }
+            is TdApi.UpdateMessageSendFailed -> {
+                val key = update.message.chatId to update.oldMessageId
+                pendingCloudUploads.remove(key)?.complete(
+                    Result.failure(Exception(update.error?.message ?: "TDLib send failed")),
+                )
             }
         }
     }
@@ -936,6 +965,119 @@ class TelegramExtensionManager(
             updateAndPublishLocked(updated, _works.value)
         }
         Result.success(topics)
+    }
+
+    data class CloudTdUploadResult(
+        val chatId: Long,
+        val messageId: Long,
+        val fileId: Int,
+        val remoteFileId: String,
+        val sizeBytes: Long,
+    )
+
+    fun isUserSessionReady(): Boolean =
+        tdClient != null && _authState.value == TelegramUserAuthState.Ready
+
+    /**
+     * Uploads a single intact document (up to 2 GB / 4 GB Premium) for Telegram Cloud using
+     * the shared user TDLib session (`tdClient`), avoiding duplicate TDLib instances and
+     * eliminating silent multipart splitting.
+     */
+    suspend fun sendDocumentForCloud(
+        chatId: Long,
+        topicId: Long?,
+        file: File,
+        cleanFilename: String,
+        caption: String,
+        coverFile: File?,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Result<CloudTdUploadResult> = withContext(Dispatchers.IO) {
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            return@withContext Result.failure(IllegalArgumentException("EMPTY_OR_MISSING_FILE"))
+        }
+        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+            return@withContext Result.failure(IllegalStateException("NEEDS_USER_AUTH"))
+        }
+        val chat = resolveChatForCloud(chatId).getOrElse { return@withContext Result.failure(it) }
+        sendTdObject(TdApi.OpenChat(chat.id))
+
+        val stagedFile = if (file.name == cleanFilename) {
+            file
+        } else {
+            val stageDir = File(context.cacheDir, "tg_single_stage_${System.nanoTime()}").apply { mkdirs() }
+            val dst = File(stageDir, cleanFilename)
+            runCatching {
+                android.system.Os.link(file.absolutePath, dst.absolutePath)
+                dst
+            }.getOrElse {
+                file.copyTo(dst, overwrite = true, bufferSize = 65_536)
+            }
+        }
+        val isStagedCopy = stagedFile.absolutePath != file.absolutePath
+        var trackedFileId = 0
+        var pendingKey: Pair<Long, Long>? = null
+        try {
+            val thumbnail = if (coverFile != null && coverFile.exists()) {
+                TdApi.InputThumbnail(TdApi.InputFileLocal(coverFile.absolutePath), 0, 0)
+            } else {
+                null
+            }
+            val inputFile = TdApi.InputFileLocal(stagedFile.absolutePath)
+            val doc = TdApi.InputMessageDocument(
+                inputFile,
+                thumbnail,
+                false,
+                TdApi.FormattedText(caption, emptyArray()),
+            )
+            val tdTopic = topicId?.let { TdApi.MessageTopicForum(it.toInt()) }
+            val deferred = kotlinx.coroutines.CompletableDeferred<Result<CloudTdUploadResult>>()
+            val sendRes = sendTdObject(TdApi.SendMessage(chat.id, tdTopic, null, null, null, doc))
+            when (sendRes) {
+                is TdApi.Message -> {
+                    val key = sendRes.chatId to sendRes.id
+                    pendingKey = key
+                    pendingCloudUploads[key] = deferred
+                    val tdDoc = (sendRes.content as? TdApi.MessageDocument)?.document?.document
+                    trackedFileId = tdDoc?.id ?: 0
+                    if (trackedFileId != 0) {
+                        pendingCloudUploadProgress[trackedFileId] = onProgress
+                    }
+                    when (val state = sendRes.sendingState) {
+                        null -> {
+                            pendingCloudUploads.remove(key)
+                            Result.success(
+                                CloudTdUploadResult(
+                                    chatId = sendRes.chatId,
+                                    messageId = sendRes.id,
+                                    fileId = trackedFileId,
+                                    remoteFileId = tdDoc?.remote?.id.orEmpty(),
+                                    sizeBytes = tdDoc?.let { maxOf(it.expectedSize, it.size) } ?: file.length(),
+                                ),
+                            )
+                        }
+                        is TdApi.MessageSendingStateFailed -> {
+                            pendingCloudUploads.remove(key)
+                            Result.failure(Exception(state.error?.message ?: "TDLib send failed"))
+                        }
+                        else -> {
+                            val timeoutMs = maxOf(10 * 60_000L, (file.length() / (64L * 1024L)) * 1_000L)
+                                .coerceAtMost(90 * 60_000L)
+                            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() }
+                                ?: Result.failure(Exception("TDLib upload timed out"))
+                        }
+                    }
+                }
+                is TdApi.Error -> Result.failure(Exception(sendRes.message))
+                else -> Result.failure(Exception("Unexpected TDLib send response"))
+            }
+        } finally {
+            if (trackedFileId != 0) pendingCloudUploadProgress.remove(trackedFileId)
+            pendingKey?.let { pendingCloudUploads.remove(it) }
+            if (isStagedCopy) {
+                runCatching { stagedFile.delete() }
+                runCatching { stagedFile.parentFile?.delete() }
+            }
+        }
     }
 
     /**

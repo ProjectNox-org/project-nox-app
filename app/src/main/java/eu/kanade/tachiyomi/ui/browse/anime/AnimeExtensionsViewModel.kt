@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.ui.browse.extension.ExtensionSearchHelper
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsViewModel
 import eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -129,6 +130,90 @@ class AnimeExtensionsViewModel(
                 .filter { it.hasUpdate }
                 .forEach(::updateExtension)
         }
+    }
+
+    private val _batchProgress = MutableStateFlow<eu.kanade.presentation.browse.components.BatchInstallProgress?>(null)
+    val batchProgress: StateFlow<eu.kanade.presentation.browse.components.BatchInstallProgress?> = _batchProgress.asStateFlow()
+
+    private val _batchSummary = MutableStateFlow<eu.kanade.presentation.browse.components.BatchInstallSummary?>(null)
+    val batchSummary: StateFlow<eu.kanade.presentation.browse.components.BatchInstallSummary?> = _batchSummary.asStateFlow()
+
+    private var batchInstallJob: kotlinx.coroutines.Job? = null
+
+    fun visibleAvailableExtensions(): List<Extension.Available> =
+        state.value.items.values.flatten()
+            .map { it.extension }
+            .filterIsInstance<Extension.Available>()
+            .distinctBy { it.pkgName }
+
+    fun installAllVisibleExtensions(concurrencyLimit: Int) {
+        if (batchInstallJob?.isActive == true) return
+        val targets = visibleAvailableExtensions()
+        if (targets.isEmpty()) return
+        val total = targets.size
+        val completed = java.util.concurrent.atomic.AtomicInteger(0)
+        val failed = java.util.concurrent.atomic.AtomicInteger(0)
+        _batchSummary.value = null
+        _batchProgress.value = eu.kanade.presentation.browse.components.BatchInstallProgress(total, 0, 0, "")
+        batchInstallJob = viewModelScope.launchIO {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(concurrencyLimit.coerceIn(1, 3))
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    targets.map { ext ->
+                        async {
+                            semaphore.acquire()
+                            try {
+                                _batchProgress.update { p -> p?.copy(currentName = ext.name) }
+                                var lastStep: InstallStep = InstallStep.Pending
+                                extensionManager.installExtension(ext)
+                                    .onEach { step ->
+                                        lastStep = step
+                                        addDownloadState(ext, step)
+                                    }
+                                    .takeWhile { step -> step != InstallStep.Installed && step != InstallStep.Error }
+                                    .onCompletion { removeDownloadState(ext) }
+                                    .collect()
+                                if (lastStep == InstallStep.Installed) {
+                                    completed.incrementAndGet()
+                                } else {
+                                    failed.incrementAndGet()
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                runCatching { extensionManager.cancelInstallUpdateExtension(ext) }
+                                removeDownloadState(ext)
+                                throw e
+                            } catch (_: Throwable) {
+                                failed.incrementAndGet()
+                            } finally {
+                                _batchProgress.value = eu.kanade.presentation.browse.components.BatchInstallProgress(
+                                    total = total,
+                                    completed = completed.get(),
+                                    failed = failed.get(),
+                                    currentName = ext.name,
+                                )
+                                semaphore.release()
+                            }
+                        }
+                    }.forEach { it.await() }
+                }
+                _batchSummary.value = eu.kanade.presentation.browse.components.BatchInstallSummary(
+                    installed = completed.get(),
+                    failed = failed.get(),
+                )
+            } finally {
+                _batchProgress.value = null
+            }
+        }
+    }
+
+    fun cancelBatchInstall() {
+        batchInstallJob?.cancel()
+        batchInstallJob = null
+        _batchProgress.value = null
+    }
+
+    fun dismissBatchSummary() {
+        _batchSummary.value = null
     }
 
     fun installExtension(extension: Extension.Available) {

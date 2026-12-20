@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.copyAndSetReadOnlyTo
+import eu.kanade.tachiyomi.util.storage.installStagedFile
 import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -163,20 +164,8 @@ internal object ExtensionLoader {
 
         val privateDir = getPrivateExtensionDir(context).apply { mkdirs() }
         val target = File(privateDir, "$pkgName.$PRIVATE_EXTENSION_EXTENSION")
-        val staging = File(privateDir, "$pkgName.staging_${System.nanoTime()}")
         return try {
-            file.copyAndSetReadOnlyTo(staging, overwrite = true)
-            if (staging.canWrite()) {
-                staging.setReadOnly()
-            }
-            target.delete()
-            if (!staging.renameTo(target)) {
-                staging.copyAndSetReadOnlyTo(target, overwrite = true)
-                staging.delete()
-            }
-            if (target.canWrite()) {
-                target.setReadOnly()
-            }
+            installStagedFile(target, file.readBytes(), readOnly = true)
             if (notifyBroadcast) {
                 if (currentExtension != null) {
                     ExtensionInstallReceiver.notifyReplaced(context, pkgName)
@@ -187,7 +176,6 @@ internal object ExtensionLoader {
             pkgName
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to copy extension file." }
-            staging.delete()
             null
         }
     }
@@ -442,13 +430,17 @@ internal object ExtensionLoader {
                 recordedOrigin = ExtensionOriginStore.getRecordedOrigin(context, pkgName),
                 configuredStores = configuredStores,
             )
-            val isInternalPrivateExt = appInfo.sourceDir?.contains("/files/exts/") == true
+            val isInternalPrivateExt = runCatching {
+                val srcPath = appInfo.sourceDir?.let { File(it).canonicalPath }.orEmpty()
+                val privPath = getPrivateExtensionDir(context).canonicalPath + File.separator
+                srcPath.startsWith(privPath)
+            }.getOrDefault(false)
             if (signatures.isNullOrEmpty()) {
                 if (!isInternalPrivateExt) {
                     logcat(LogPriority.WARN) { "Package $pkgName isn't signed" }
                     return LoadResult.Error
                 }
-            } else if (!trustExtension.isTrusted(pkgInfo, signatures)) {
+            } else if (!isInternalPrivateExt && !trustExtension.isTrusted(pkgInfo, signatures)) {
                 val extension = Extension.Untrusted(
                     extName,
                     pkgName,

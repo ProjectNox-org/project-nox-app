@@ -119,6 +119,8 @@ class OcrSpaceEngine(
 
     private fun ocrSpaceLang(): String = when (language) {
         TextRecognizerLanguage.ENGLISH -> "eng"
+        TextRecognizerLanguage.PORTUGUESE -> "por"
+        TextRecognizerLanguage.SPANISH -> "spa"
         TextRecognizerLanguage.JAPANESE -> "jpn"
         TextRecognizerLanguage.KOREAN -> "kor"
         TextRecognizerLanguage.CHINESE -> "chs"

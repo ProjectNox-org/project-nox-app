@@ -68,6 +68,8 @@
     <string name="language_japanese">اليابانية</string>
     <string name="language_korean">الكورية</string>
     <string name="language_english">الإنجليزية</string>
+    <string name="language_portuguese">البرتغالية</string>
+    <string name="language_spanish">الإسبانية</string>
     <string name="translation_fallback_none">بلا بديل (الاحتفاظ بالتقدم وعرض الخطأ)</string>
     <string name="translator_mlkit">ML Kit (على الجهاز)</string>
     <string name="translator_google">ترجمة Google</string>

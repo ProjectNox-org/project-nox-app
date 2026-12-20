@@ -310,16 +310,7 @@ private fun NoxMoreLogoHeader(compact: Boolean = false) {
         Box(
             modifier = Modifier
                 .size(if (compact) 68.dp else 80.dp)
-                .clip(CircleShape)
-                .border(
-                    width = 1.5.dp,
-                    color = if (isDark) {
-                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
-                    } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    },
-                    shape = CircleShape,
-                ),
+                .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Image(

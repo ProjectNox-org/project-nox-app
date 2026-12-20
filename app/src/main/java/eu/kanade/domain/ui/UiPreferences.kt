@@ -23,7 +23,7 @@ class UiPreferences(
     preferenceStore: PreferenceStore,
 ) {
 
-    val themeMode: Preference<ThemeMode> = preferenceStore.getEnum("pref_theme_mode_key", ThemeMode.SYSTEM)
+    val themeMode: Preference<ThemeMode> = preferenceStore.getEnum("pref_theme_mode_key", ThemeMode.DARK)
 
     val appTheme: Preference<AppTheme> = preferenceStore.getEnum(
         "pref_app_theme",
@@ -75,11 +75,12 @@ class UiPreferences(
         "",
     )
 
-    val themeDarkAmoled: Preference<Boolean> = preferenceStore.getBoolean("pref_theme_dark_amoled_key", false)
+    val themeDarkAmoled: Preference<Boolean> = preferenceStore.getBoolean("pref_theme_dark_amoled_key", true)
 
     val customAccentHex: Preference<String> = preferenceStore.getString("pref_custom_accent_hex", "")
 
     fun restoreNoxDefaults() {
+        themeMode.set(ThemeMode.DARK)
         layoutStyle.set(AppLayoutStyle.NOX)
         appTheme.set(AppTheme.NOX_OBSIDIAN_PURPLE)
         appBackgroundStyle.set(AppBackgroundStyle.NOX_COSMIC)
@@ -88,7 +89,7 @@ class UiPreferences(
         backgroundAnimationMode.set(BackgroundAnimationMode.REDUCED)
         reducedImageCache.set(false)
         lowConcurrencyMode.set(false)
-        themeDarkAmoled.set(false)
+        themeDarkAmoled.set(true)
         customAccentHex.set("")
         hideNovels.set(false)
         hideFeedTab.set(false)

@@ -2518,4 +2518,14 @@
     <string name="pref_image_sharpening">Різкість</string>
     <string name="pref_image_denoise">Шумозаглушення (Denoise)</string>
     <string name="pref_image_adaptive_binarization">Адаптивна бінаризація (E-Ink)</string>
+    <string name="tg_cloud_single_file_requires_tdlib">Файли понад 20 МБ потребують підключення акаунта Telegram (TDLib) для завантаження одним файлом без поділу. Локальний файл збережено.</string>
+    <string name="debug_copy_local_diagnostics">Копіювати локальну діагностику</string>
+    <string name="debug_copy_local_diagnostics_summary">Версії, памʼять, вільне місце, пакети OCR і черга новел. Без журналів і ключів.</string>
+    <string name="ext_install_all_count">Встановити всі (%1$d)</string>
+    <string name="ext_install_all_progress">Встановлення %1$d / %2$d</string>
+    <string name="ext_install_all_title">Встановити всі розширення</string>
+    <string name="ext_install_all_confirm">Встановити %1$d розширень із цього списку?</string>
+    <string name="ext_install_all_action">Встановити всі</string>
+    <string name="ext_install_all_done_title">Пакетне встановлення завершено</string>
+    <string name="ext_install_all_summary">Встановлено: %1$d, помилок: %2$d.</string>
 </resources>

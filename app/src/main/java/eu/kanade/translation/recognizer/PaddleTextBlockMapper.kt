@@ -14,7 +14,7 @@ object PaddleTextBlockMapper {
     ): OcrTextBlock? {
         val rawNormalized = text.trim()
         val latinNormalized = normalizeLatinLookalikes(rawNormalized, sourceLanguage)
-        val normalizedText = if (sourceLanguage == TextRecognizerLanguage.ENGLISH) {
+        val normalizedText = if (sourceLanguage?.isLatinScript == true) {
             MlKitOcrEngine.normalizeRecognizedEnglishText(latinNormalized)
         } else {
             latinNormalized
@@ -22,7 +22,7 @@ object PaddleTextBlockMapper {
         if (normalizedText.isEmpty() || points.size < REQUIRED_POINT_COUNT) return null
         if (!confidence.isFinite() || confidence < MIN_CONFIDENCE) return null
         if (isRepetitiveHallucination(normalizedText)) return null
-        if (sourceLanguage == TextRecognizerLanguage.ENGLISH && isCrossScriptArtHallucination(normalizedText)) {
+        if (sourceLanguage?.isLatinScript == true && isCrossScriptArtHallucination(normalizedText)) {
             return null
         }
 
@@ -128,7 +128,7 @@ object PaddleTextBlockMapper {
         sourceLanguage: TextRecognizerLanguage?,
     ): String {
         if (text.isEmpty()) return text
-        if (sourceLanguage != null && sourceLanguage != TextRecognizerLanguage.ENGLISH) {
+        if (sourceLanguage != null && !sourceLanguage.isLatinScript) {
             val hasAscii = text.any { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
             if (!hasAscii) return text
         }
@@ -165,7 +165,7 @@ object PaddleTextBlockMapper {
         val hasRemainingCjk = mapped.any { ch ->
             ch in '\u4E00'..'\u9FFF' || ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7AF'
         }
-        return if (!hasRemainingCjk || sourceLanguage == TextRecognizerLanguage.ENGLISH) mapped else text
+        return if (!hasRemainingCjk || sourceLanguage?.isLatinScript == true) mapped else text
     }
 
     private fun distance(first: OcrPoint, second: OcrPoint): Float =

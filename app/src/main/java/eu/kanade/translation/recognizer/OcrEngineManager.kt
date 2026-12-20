@@ -27,6 +27,13 @@ internal class OcrEngineManager(
         block(selectedEngine)
     }
 
+    suspend fun prewarm(
+        type: OcrEngineType,
+        language: TextRecognizerLanguage,
+    ) {
+        withEngine(type, language) { /* instantiate and warm engine in memory */ }
+    }
+
     suspend fun releaseRescueCaches() {
         mutex.withLock {
             engine?.releaseRescueCaches()

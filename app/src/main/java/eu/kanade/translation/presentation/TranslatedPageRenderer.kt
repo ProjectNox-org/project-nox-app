@@ -370,7 +370,7 @@ object TranslatedPageRenderer {
                         )
                         renderedCount++
                     } else if (entry.plan != null) {
-                        drawPlannedText(patchCanvas, entry.block, entry.boxRect, entry.plan, options)
+                        drawPlannedText(patchCanvas, entry.block, entry.boxRect, entry.plan, options, backdropBitmap = sourceBitmap)
                         renderedCount++
                     }
                 }
@@ -556,7 +556,7 @@ object TranslatedPageRenderer {
             )
         }
         pendingRender.forEach { item ->
-            val textBounds = drawPlannedText(canvas, item.block, item.boxRect, item.plan, options)
+            val textBounds = drawPlannedText(canvas, item.block, item.boxRect, item.plan, options, backdropBitmap = bitmap)
             renderedCount++
             metricsByIndex[item.index] = RenderedBlockMetrics(
                 blockIndex = item.index,
@@ -636,12 +636,12 @@ object TranslatedPageRenderer {
         val sourceCeiling = (symH * 1.45f).coerceIn(12f, 96f)
         val isSmallPreserve = TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())
         val areaCeiling = if (block.balloonDetected && !isSmallPreserve) {
-            kotlin.math.sqrt((boxW * boxH * 0.34f) / cleanText.length.coerceAtLeast(1).toFloat())
-                .coerceIn(sourceCeiling, min(boxH * 0.40f, 84f).coerceAtLeast(sourceCeiling))
+            kotlin.math.sqrt((boxW * boxH * 0.46f) / cleanText.length.coerceAtLeast(1).toFloat())
+                .coerceIn(sourceCeiling, min(boxH * 0.48f, 88f).coerceAtLeast(sourceCeiling))
         } else {
             sourceCeiling
         }
-        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(84f) else min(sourceCeiling, 64f)
+        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(88f) else min(sourceCeiling, 64f)
         val minFontPx = if (isSmallPreserve) {
             max(10f, boxH.coerceAtMost(24f) * 0.35f)
         } else {
@@ -895,6 +895,7 @@ object TranslatedPageRenderer {
         boxRect: RectF,
         plan: PlannedText,
         options: RenderOptions,
+        backdropBitmap: Bitmap? = null,
     ): RectF {
         val uncontainedOverArt = !block.balloonDetected &&
             block.regionType != TranslationBlock.REGION_TYPE_CAPTION &&
@@ -903,13 +904,45 @@ object TranslatedPageRenderer {
         val fgInt = block.foregroundColor ?: if (noBubbleBg) Color.WHITE else Color.BLACK
         val fgLum = (Color.red(fgInt) * 299 + Color.green(fgInt) * 587 + Color.blue(fgInt) * 114) / 1000
         val defaultContrastOutline = if (fgLum < 128) Color.WHITE else Color.BLACK
+        // Sample actual underlying pixel luminance (9x5 grid) so dark text over black hair/shadow
+        // (e.g. Blue Lock p.4/5) ALWAYS receives a crisp protective white stroke.
+        var forceContrastOutline = false
+        if (backdropBitmap != null && !backdropBitmap.isRecycled && backdropBitmap.width > 8 && backdropBitmap.height > 8) {
+            val sx0 = (boxRect.left + boxRect.width() * plan.boxLeftFraction).roundToInt().coerceIn(0, backdropBitmap.width - 1)
+            val sy0 = (boxRect.top + boxRect.height() * plan.boxTopFraction).roundToInt().coerceIn(0, backdropBitmap.height - 1)
+            val sx1 = (boxRect.left + boxRect.width() * plan.boxRightFraction).roundToInt().coerceIn(sx0 + 1, backdropBitmap.width)
+            val sy1 = (boxRect.top + boxRect.height() * plan.boxBottomFraction).roundToInt().coerceIn(sy0 + 1, backdropBitmap.height)
+            val lumas = IntArray(45)
+            var idx = 0
+            var darkCount = 0
+            var brightCount = 0
+            for (gy in 0 until 5) {
+                val py = (sy0 + ((sy1 - sy0 - 1) * gy) / 4).coerceIn(0, backdropBitmap.height - 1)
+                for (gx in 0 until 9) {
+                    val px = (sx0 + ((sx1 - sx0 - 1) * gx) / 8).coerceIn(0, backdropBitmap.width - 1)
+                    val c = backdropBitmap.getPixel(px, py)
+                    val l = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+                    lumas[idx++] = l
+                    if (l < 110) darkCount++
+                    if (l > 170) brightCount++
+                }
+            }
+            java.util.Arrays.sort(lumas)
+            val p15 = lumas[(45 * 15) / 100]
+            val p85 = lumas[(45 * 85) / 100]
+            forceContrastOutline = if (fgLum < 128) {
+                !block.balloonDetected || p15 < 115 || darkCount >= 7
+            } else {
+                !block.balloonDetected || p85 > 165 || brightCount >= 7
+            }
+        }
         val needsDarkBrushCaptionOutline = fgLum >= 170 &&
             (!block.balloonDetected ||
                 block.regionType == TranslationBlock.REGION_TYPE_CAPTION ||
                 !block.aotPatchBase64.isNullOrBlank())
         val outlineInt = block.outlineColor?.takeIf { usefulOutline(block, it) }
-            ?: if (noBubbleBg || needsDarkBrushCaptionOutline) defaultContrastOutline else null
-        val isOutlined = outlineInt != null || uncontainedOverArt || (!block.aotPatchBase64.isNullOrBlank() && !block.balloonDetected)
+            ?: if (noBubbleBg || needsDarkBrushCaptionOutline || forceContrastOutline) defaultContrastOutline else null
+        val isOutlined = outlineInt != null || uncontainedOverArt || forceContrastOutline || (!block.aotPatchBase64.isNullOrBlank() && !block.balloonDetected)
 
         val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = plan.typeface
@@ -1468,16 +1501,46 @@ object TranslatedPageRenderer {
             bitmap.getPixels(buf, 0, ow, outerL, outerT, ow, oh)
 
             val ringLumas = ArrayList<Int>(ow * 2 + oh * 2)
+            val leftEdgeLumas = ArrayList<Int>(oh)
+            val rightEdgeLumas = ArrayList<Int>(oh)
+            val topEdgeLumas = ArrayList<Int>(ow)
+            val botEdgeLumas = ArrayList<Int>(ow)
             for (x in 0 until ow) {
-                ringLumas += luminance(buf[x])
-                ringLumas += luminance(buf[(oh - 1) * ow + x])
+                val tl = luminance(buf[x])
+                val bl = luminance(buf[(oh - 1) * ow + x])
+                ringLumas += tl
+                ringLumas += bl
+                topEdgeLumas += tl
+                botEdgeLumas += bl
             }
             for (y in 0 until oh) {
-                ringLumas += luminance(buf[y * ow])
-                ringLumas += luminance(buf[y * ow + (ow - 1)])
+                val ll = luminance(buf[y * ow])
+                val rl = luminance(buf[y * ow + (ow - 1)])
+                ringLumas += ll
+                ringLumas += rl
+                leftEdgeLumas += ll
+                rightEdgeLumas += rl
             }
             ringLumas.sort()
             val ringMedianLum = if (ringLumas.isNotEmpty()) ringLumas[ringLumas.size / 2] else 20
+            // Guard Caso A: if opposite edges diverge sharply or ring spread is high on floating non-balloon
+            // art (e.g. face/hair/sand portrait boundary), NEVER smear a directional rectangle over artwork!
+            if (!block.balloonDetected) {
+                val p10 = ringLumas.getOrElse((ringLumas.size * 10) / 100) { ringMedianLum }
+                val p90 = ringLumas.getOrElse((ringLumas.size * 90) / 100) { ringMedianLum }
+                val horizDiv = kotlin.math.abs(leftEdgeLumas.average() - rightEdgeLumas.average())
+                val vertDiv = kotlin.math.abs(topEdgeLumas.average() - botEdgeLumas.average())
+                if ((p90 - p10) >= 85 || horizDiv >= 55.0 || vertDiv >= 55.0) {
+                    val darkBackdrop = ringMedianLum < 120
+                    if (block.foregroundColor == null) {
+                        block.foregroundColor = if (darkBackdrop) Color.WHITE else Color.BLACK
+                    }
+                    if (block.outlineColor == null) {
+                        block.outlineColor = if (darkBackdrop) Color.BLACK else Color.WHITE
+                    }
+                    continue
+                }
+            }
             val darkBackdrop = ringMedianLum < 120
             val fgIsLight = block.foregroundColor?.let { luminance(it) > 150 } ?: darkBackdrop
 

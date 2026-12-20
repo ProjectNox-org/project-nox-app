@@ -1995,8 +1995,8 @@ class TelegramCloudManager(
 
                     isTemp = isTemp || fileToUpload.absolutePath.startsWith(context.cacheDir.absolutePath)
                     val fileSizeMb = fileToUpload.length() / (1024 * 1024)
-                    if (fileSizeMb > 1999L) {
-                        logcat(LogPriority.WARN) { "Arquivo excede 2 GB!" }
+                    if (fileSizeMb > 4_000L) {
+                        logcat(LogPriority.WARN) { "Arquivo excede 4 GB!" }
                         return@withLock
                     }
 
@@ -2006,13 +2006,238 @@ class TelegramCloudManager(
                     val textCaption = buildUploadCaption(manga.title, chapter.name + suffix)
                     val expectedSha = computeFileSha256OrEmpty(fileToUpload)
                     val effectiveChapterName = if (isTranslated) "${chapter.name} [Traduzido]" else chapter.name
+                    val queueId = "chap_${manga.id}_${chapter.id}"
+                    val totalChapterBytes = fileToUpload.length().coerceAtLeast(1L)
 
-                    // Dual transport: streaming HTTP Bot API with automatic <=19.5 MB CBZ multipart split for guaranteed recoverability.
-                    val uploadParts = partitionCbzIfNeeded(fileToUpload, cleanFilename, botToken)
-                    if (botToken.isNotBlank() && uploadParts.all { it.length() in 1L..49_500_000L }) {
-                        val totalParts = uploadParts.size
-                        val totalChapterBytes = uploadParts.sumOf { it.length() }.coerceAtLeast(1L)
-                        val queueId = "chap_${manga.id}_${chapter.id}"
+                    // Priority 1: ALWAYS send 1 single intact file via shared user TDLib session (up to 2 GB / 4 GB Premium).
+                    val sharedExtManager = runCatching { Injekt.get<TelegramExtensionManager>() }.getOrNull()
+                    if (sharedExtManager?.isUserSessionReady() == true) {
+                        upsertChapterQueueProgress(
+                            itemId = queueId,
+                            manga = manga,
+                            chapter = chapter,
+                            status = "UPLOADING",
+                            contentHash = expectedSha,
+                            sizeBytes = totalChapterBytes,
+                            progressPercent = 0,
+                            uploadedBytes = 0L,
+                            stageDetail = "TDLib • 0.0 / ${String.format(java.util.Locale.US, "%.1f", totalChapterBytes / 1_048_576.0)} MB (0%)",
+                        )
+                        val coverFile = runCatching {
+                            Injekt.get<eu.kanade.tachiyomi.data.cache.CoverCache>().getCoverFile(manga.thumbnailUrl)
+                        }.getOrNull()
+                        var lastPct = -1
+                        val tdRes = sharedExtManager.sendDocumentForCloud(
+                            chatId = targetChatId,
+                            topicId = targetTopicId,
+                            file = fileToUpload,
+                            cleanFilename = cleanFilename,
+                            caption = textCaption,
+                            coverFile = coverFile,
+                            onProgress = { uploaded, total ->
+                                val pct = ((uploaded * 100L) / total.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+                                if (pct != lastPct && (pct - lastPct >= 2 || pct == 100)) {
+                                    lastPct = pct
+                                    val wMb = String.format(java.util.Locale.US, "%.1f", uploaded / 1_048_576.0)
+                                    val tMb = String.format(java.util.Locale.US, "%.1f", total / 1_048_576.0)
+                                    upsertChapterQueueProgress(
+                                        itemId = queueId,
+                                        manga = manga,
+                                        chapter = chapter,
+                                        status = "UPLOADING",
+                                        contentHash = expectedSha,
+                                        sizeBytes = total,
+                                        progressPercent = pct,
+                                        uploadedBytes = uploaded,
+                                        stageDetail = "TDLib • $wMb / $tMb MB ($pct%)",
+                                    )
+                                    showNotification(
+                                        notifTitle,
+                                        "${manga.title} - ${chapter.name}$suffix ($pct% • $wMb/$tMb MB)",
+                                        progress = pct,
+                                        max = 100,
+                                        ongoing = true,
+                                    )
+                                }
+                            },
+                        )
+                        if (tdRes.isSuccess) {
+                            val sent = tdRes.getOrThrow()
+                            val docSize = sent.sizeBytes.takeIf { it > 0L } ?: totalChapterBytes
+                            registerInIndex(
+                                mangaTitle = manga.title,
+                                description = manga.description ?: "",
+                                coverUrl = manga.thumbnailUrl ?: "",
+                                chapterName = effectiveChapterName,
+                                messageId = sent.messageId,
+                                fileId = sent.fileId,
+                                remoteFileId = sent.remoteFileId,
+                                chatId = sent.chatId,
+                            )
+                            recordLocalSyncedHash(
+                                LocalSyncedHashRecord(
+                                    dedupKey = buildLocalDedupKey(manga.title, effectiveChapterName),
+                                    sha256 = expectedSha,
+                                    sizeBytes = docSize,
+                                    seriesTitle = manga.title,
+                                    chapterName = effectiveChapterName,
+                                    messageId = sent.messageId,
+                                    remoteFileId = sent.remoteFileId,
+                                    recoverable = true,
+                                ),
+                            )
+                            upsertChapterQueueProgress(
+                                itemId = queueId,
+                                manga = manga,
+                                chapter = chapter,
+                                status = "COMPLETED",
+                                contentHash = expectedSha,
+                                sizeBytes = docSize,
+                                progressPercent = 100,
+                                uploadedBytes = docSize,
+                                stageDetail = "100%",
+                            )
+                            var localDeleted = false
+                            val bothKey = manga.id to chapter.id
+                            val bothState = awaitingOriginalForBoth[bothKey]
+                            if (bothState != null) {
+                                if (!isTranslated) {
+                                    val updatedBoth = bothState.copy(originalCompleted = true)
+                                    awaitingOriginalForBoth[bothKey] = updatedBoth
+                                    if (updatedBoth.originalCompleted &&
+                                        updatedBoth.translatedCompleted &&
+                                        updatedBoth.pendingDeleteOriginal != null &&
+                                        preferences.deleteLocalAfterUpload.get()
+                                    ) {
+                                        val deletedExtra = runCatching { updatedBoth.pendingDeleteOriginal.delete() }.getOrDefault(false)
+                                        if (deletedExtra) {
+                                            localDeleted = true
+                                            runCatching {
+                                                Injekt.get<eu.kanade.tachiyomi.data.download.DownloadCache>()
+                                                    .removeChapter(updatedBoth.pendingDeleteChapter ?: chapter, updatedBoth.pendingDeleteManga ?: manga)
+                                            }
+                                        }
+                                        awaitingOriginalForBoth.remove(bothKey)
+                                    }
+                                } else {
+                                    awaitingOriginalForBoth[bothKey] = bothState.copy(
+                                        translatedCompleted = true,
+                                        pendingDeleteOriginal = onVerifiedDeleteExtraFile,
+                                        pendingDeleteManga = manga,
+                                        pendingDeleteChapter = chapter,
+                                    )
+                                }
+                            } else if (allowDeleteLocal && preferences.deleteLocalAfterUpload.get() && expectedSha.isNotBlank()) {
+                                val primaryDeleted = runCatching { cbzFile.delete() }.getOrDefault(false)
+                                val extraDeleted = onVerifiedDeleteExtraFile?.let { runCatching { it.delete() }.getOrDefault(false) } ?: false
+                                if (primaryDeleted || extraDeleted) {
+                                    localDeleted = true
+                                    runCatching {
+                                        Injekt.get<eu.kanade.tachiyomi.data.download.DownloadCache>()
+                                            .removeChapter(chapter, manga)
+                                    }
+                                }
+                            }
+                            recordTransferHistory(
+                                CloudTransferRecord(
+                                    id = "td_${manga.id}_${chapter.id}_${System.currentTimeMillis()}",
+                                    title = manga.title,
+                                    chapterName = effectiveChapterName,
+                                    status = "COMPLETED",
+                                    sizeBytes = docSize,
+                                    recoverable = true,
+                                    localPreserved = !localDeleted,
+                                    topicId = targetTopicId,
+                                    chatId = sent.chatId.toString(),
+                                    topicTitle = destination.topicTitle.orEmpty(),
+                                    artifactKind = if (isTranslated) "TRANSLATED" else "ORIGINAL",
+                                ),
+                            )
+                            if (isTemp) cleanupStagedFile(fileToUpload)
+                            dispatched = true
+                            showNotification(notifTitle, "${manga.title} - $effectiveChapterName", autoDismiss = true)
+                            return@withLock
+                        } else {
+                            val errMsg = redactSecrets(tdRes.exceptionOrNull()?.message ?: "TDLib upload failed")
+                            upsertChapterQueueProgress(
+                                itemId = queueId,
+                                manga = manga,
+                                chapter = chapter,
+                                status = "FAILED",
+                                contentHash = expectedSha,
+                                sizeBytes = totalChapterBytes,
+                                progressPercent = 0,
+                                uploadedBytes = 0L,
+                                stageDetail = errMsg,
+                            )
+                            recordTransferHistory(
+                                CloudTransferRecord(
+                                    id = "td_fail_${manga.id}_${chapter.id}_${System.currentTimeMillis()}",
+                                    title = manga.title,
+                                    chapterName = effectiveChapterName,
+                                    status = "FAILED",
+                                    sizeBytes = totalChapterBytes,
+                                    recoverable = false,
+                                    localPreserved = true,
+                                    errorReason = errMsg,
+                                    topicId = targetTopicId,
+                                    chatId = targetChatId.toString(),
+                                    topicTitle = destination.topicTitle.orEmpty(),
+                                    artifactKind = if (isTranslated) "TRANSLATED" else "ORIGINAL",
+                                ),
+                            )
+                            if (isTemp) cleanupStagedFile(fileToUpload)
+                            showNotification(notifTitle, errMsg, autoDismiss = true)
+                            return@withLock
+                        }
+                    }
+
+                    // Priority 2/3: No silent 18 MB multipart split.
+                    // If only Bot API is configured and file exceeds 20 MB getFile limit, block cleanly & preserve local copy.
+                    val ownTdlibReady = tdClient != null && isAuthReady.value
+                    if (botToken.isNotBlank() && !ownTdlibReady && fileToUpload.length() > BOT_API_MAX_GETFILE_BYTES) {
+                        val sizeMbStr = String.format(java.util.Locale.US, "%.1f", fileToUpload.length() / 1_048_576.0)
+                        val needTdlibMsg = runCatching {
+                            context.ctxStringResource(MR.strings.tg_cloud_single_file_requires_tdlib)
+                        }.getOrDefault(
+                            "Arquivo de $sizeMbStr MB requer conta Telegram (TDLib) conectada para envio único (sem dividir em partes). Arquivo local mantido intacto.",
+                        )
+                        upsertChapterQueueProgress(
+                            itemId = queueId,
+                            manga = manga,
+                            chapter = chapter,
+                            status = "FAILED",
+                            contentHash = expectedSha,
+                            sizeBytes = totalChapterBytes,
+                            progressPercent = 0,
+                            uploadedBytes = 0L,
+                            stageDetail = needTdlibMsg,
+                        )
+                        recordTransferHistory(
+                            CloudTransferRecord(
+                                id = "bot_oversize_${manga.id}_${chapter.id}_${System.currentTimeMillis()}",
+                                title = manga.title,
+                                chapterName = effectiveChapterName,
+                                status = "FAILED",
+                                sizeBytes = totalChapterBytes,
+                                recoverable = false,
+                                localPreserved = true,
+                                errorReason = needTdlibMsg,
+                                topicId = targetTopicId,
+                                chatId = targetChatId.toString(),
+                                topicTitle = destination.topicTitle.orEmpty(),
+                                artifactKind = if (isTranslated) "TRANSLATED" else "ORIGINAL",
+                            ),
+                        )
+                        if (isTemp) cleanupStagedFile(fileToUpload)
+                        showNotification(notifTitle, needTdlibMsg, autoDismiss = true)
+                        return@withLock
+                    }
+
+                    // Bot API single-file path (strictly <= 20 MB, zero splitting).
+                    val uploadParts = listOf(fileToUpload)
+                    if (botToken.isNotBlank() && !ownTdlibReady && uploadParts.all { it.length() in 1L..BOT_API_MAX_GETFILE_BYTES }) {
+                        val totalParts = 1
                         upsertChapterQueueProgress(
                             itemId = queueId,
                             manga = manga,

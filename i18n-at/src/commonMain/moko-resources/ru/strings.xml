@@ -42,6 +42,8 @@
     <string name="language_japanese">Японский</string>
     <string name="language_korean">Корейский</string>
     <string name="language_english">Английский</string>
+    <string name="language_portuguese">Португальский</string>
+    <string name="language_spanish">Испанский</string>
     <string name="pref_translator_engine">Переводчик</string>
     <string name="pref_translation_fallback">Резервный вариант при сбое перевода</string>
     <string name="translation_fallback_none">Нет (сохранить прогресс и сообщить об ошибке)</string>

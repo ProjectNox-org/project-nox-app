@@ -381,7 +381,7 @@ private fun NoxCosmicBackground(
                 .drawWithCache {
                     val baseColors = if (isDark) {
                         if (isAmoled) {
-                            listOf(Color.Black, Color(0xFF040208), Color.Black)
+                            listOf(Color.Black, Color.Black, Color.Black)
                         } else {
                             listOf(Color(0xFF140C26), Color(0xFF110A20), Color(0xFF1D1134))
                         }
@@ -438,11 +438,13 @@ private fun NoxCosmicBackground(
 
                     onDrawBehind {
                         drawRect(brush = bgBrush)
-                        drawCircle(brush = topGlowBrush, radius = topGlowRadius, center = topGlowCenter)
-                        drawCircle(brush = sideGlowBrush, radius = sideGlowRadius, center = sideGlowCenter)
-                        drawCircle(brush = bottomGlowBrush, radius = bottomGlowRadius, center = bottomGlowCenter)
-                        if (vignetteBrush != null) {
-                            drawRect(brush = vignetteBrush)
+                        if (!isAmoled) {
+                            drawCircle(brush = topGlowBrush, radius = topGlowRadius, center = topGlowCenter)
+                            drawCircle(brush = sideGlowBrush, radius = sideGlowRadius, center = sideGlowCenter)
+                            drawCircle(brush = bottomGlowBrush, radius = bottomGlowRadius, center = bottomGlowCenter)
+                            if (vignetteBrush != null) {
+                                drawRect(brush = vignetteBrush)
+                            }
                         }
                     }
                 },

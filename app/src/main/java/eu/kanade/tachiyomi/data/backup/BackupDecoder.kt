@@ -29,14 +29,21 @@ class BackupDecoder(
         return inputStream.use { stream ->
             val bytes = readBoundedBackupBytes(stream)
 
-            // JSON backups (Mihon/Aniyomi forks and older Nox exports) start with `{`.
-            val jsonLike = bytes.firstNonWhitespaceByte() == '{'.code.toByte()
+            val start = stripUtf8BomAndLeadingWhitespace(bytes)
+            val jsonLike = start < bytes.size && bytes[start] == '{'.code.toByte()
 
-            // JSON backups use the same model shape.
+            // JSON backups use the same model shape (supports UTF-8 BOM & lenient parsing).
             if (jsonLike) {
-                runCatching {
-                    json.decodeFromString(Backup.serializer(), bytes.decodeToString())
-                }.onSuccess { return@use requireKnownBackup(it) }
+                try {
+                    return@use requireKnownBackup(
+                        json.decodeFromString(Backup.serializer(), bytes.decodeToString(start)),
+                    )
+                } catch (_: SerializationException) {
+                    // A protobuf record may begin with field tag 0x0a and length 123 ('{').
+                    if (bytes.firstOrNull() != 0x0a.toByte()) {
+                        throw IOException(context.stringResource(MR.strings.invalid_backup_file_json))
+                    }
+                }
             }
 
             val wireDecoder = TachibkWireDecoder(parser)
@@ -82,11 +89,11 @@ class BackupDecoder(
         return out.toByteArray()
     }
 
-    private fun ByteArray.firstNonWhitespaceByte(): Byte? = firstOrNull { byte ->
-        byte != ' '.code.toByte() &&
-            byte != '\n'.code.toByte() &&
-            byte != '\r'.code.toByte() &&
-            byte != '\t'.code.toByte()
+    private fun stripUtf8BomAndLeadingWhitespace(bytes: ByteArray): Int {
+        val bom = bytes.size >= 3 && bytes[0] == 0xef.toByte() && bytes[1] == 0xbb.toByte() && bytes[2] == 0xbf.toByte()
+        var start = if (bom) 3 else 0
+        while (start < bytes.size && bytes[start].toInt().toChar().isWhitespace()) start++
+        return start
     }
 
     /**
@@ -112,6 +119,8 @@ class BackupDecoder(
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        isLenient = true
+        coerceInputValues = true
     }
 
     companion object {

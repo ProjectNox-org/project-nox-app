@@ -216,12 +216,52 @@ object OpenCvPageInpainter {
                 }
             }
 
+            // Check ring color spread for heterogeneous portrait/scenery backgrounds on !balloonDetected
+            val isHeterogeneousArtRing = !block.balloonDetected && !isUniformLightBlock && run {
+                var sumL = 0.0
+                var sumR = 0.0
+                var sumG = 0.0
+                var sumB = 0.0
+                var count = 0
+                for (x in 0 until pw step 2) {
+                    for (y in intArrayOf(1, ph - 2)) {
+                        val px = rawPixels[y * pw + x]
+                        val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                        sumR += r; sumG += g; sumB += b
+                        sumL += (r * 299 + g * 587 + b * 114) / 1000.0
+                        count++
+                    }
+                }
+                for (y in 0 until ph step 2) {
+                    for (x in intArrayOf(1, pw - 2)) {
+                        val px = rawPixels[y * pw + x]
+                        val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                        sumR += r; sumG += g; sumB += b
+                        sumL += (r * 299 + g * 587 + b * 114) / 1000.0
+                        count++
+                    }
+                }
+                if (count < 4) return@run false
+                val mL = sumL / count; val mR = sumR / count; val mG = sumG / count; val mB = sumB / count
+                var vSum = 0.0
+                for (x in 0 until pw step 2) {
+                    for (y in intArrayOf(1, ph - 2)) {
+                        val px = rawPixels[y * pw + x]
+                        val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                        val l = (r * 299 + g * 587 + b * 114) / 1000.0
+                        val dl = l - mL; val dr = r - mR; val dg = g - mG; val db = b - mB
+                        vSum += dl * dl * 0.5 + (dr * dr + dg * dg + db * db) * 0.166
+                    }
+                }
+                kotlin.math.sqrt(vSum / (count / 2.0).coerceAtLeast(1.0)) >= 32.0
+            }
+
             var detectedBrightInk = false
             // Refine complex multi-toned scenery/speedline backgrounds: when > 34% of a floating non-balloon
-            // patch is flagged (meaning background speedlines/pillars differ from the ring median), restrict the
-            // mask to compact foreground glyph ink strokes (dark <92 lum or bright >212 lum) instead of scenery.
+            // patch is flagged OR when the outer ring is heterogeneous (portrait face/hair/background),
+            // restrict the mask strictly to compact foreground glyph ink strokes instead of scenery/skin.
             val coarseRatio = maskBytes.count { it != 0.toByte() } / (pw * ph).toFloat().coerceAtLeast(1f)
-            if (!block.balloonDetected && !allRegionsUniformLight && coarseRatio > 0.34f) {
+            if (!block.balloonDetected && !allRegionsUniformLight && (coarseRatio > 0.34f || isHeterogeneousArtRing)) {
                 var darkInkCount = 0
                 var brightInkCount = 0
                 val ringMaxLuma = maxOf(ringLuma, 36)
@@ -325,10 +365,16 @@ object OpenCvPageInpainter {
                 symH = symHRaw,
             )
 
-            // Safety valve: if complex high-frequency art caused > 78% of crop to be masked without clear strokes,
-            // preserve original artwork cleanly instead of wiping background details.
+            // Safety valve: abort destructive inpainting when mask covers too much of a floating non-balloon
+            // patch (strict 42% cap on heterogeneous portrait/art backgrounds so noses/hair stay 100% intact).
             val activeCount = maskBytes.count { it != 0.toByte() }
-            if (!block.balloonDetected && activeCount > pw * ph * 0.78f && pw * ph > 900) {
+            val maxRatio = if (isHeterogeneousArtRing) 0.42f else 0.78f
+            if (!block.balloonDetected && activeCount > pw * ph * maxRatio && pw * ph > 600) {
+                return null
+            }
+
+            // On heterogeneous art, if no compact glyph strokes could be isolated, preserve original art cleanly.
+            if (activeCount == 0 && isHeterogeneousArtRing) {
                 return null
             }
 

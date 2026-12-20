@@ -131,37 +131,10 @@ internal class ExtensionInstaller(
         isUpdateForPrivatelyInstalled: Boolean = false,
         isAnime: Boolean = false,
     ) {
-        if (isUpdateForPrivatelyInstalled || isAnime ||
-            extensionInstaller.get() == BasePreferences.ExtensionInstaller.PRIVATE
-        ) {
-            installApkPrivately(downloadId, tempFile)
-            return
-        }
-
-        when (val installer = extensionInstaller.get()) {
-            BasePreferences.ExtensionInstaller.LEGACY -> {
-                val intent = Intent(context, ExtensionInstallActivity::class.java)
-                    .setDataAndType(tempFile.getUriCompat(context), APK_MIME)
-                    .putExtra(EXTRA_DOWNLOAD_ID, downloadId)
-                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-                context.startActivity(intent)
-            }
-
-            BasePreferences.ExtensionInstaller.PRIVATE -> {
-                installApkPrivately(downloadId, tempFile)
-            }
-
-            else -> {
-                val intent = ExtensionInstallService.getIntent(
-                    context,
-                    downloadId,
-                    tempFile.getUriCompat(context),
-                    installer,
-                )
-                ContextCompat.startForegroundService(context, intent)
-            }
-        }
+        // 1-to-1 private extensions mode (Yomotsu v0.22.10+ / v0.23.0):
+        // Every extension (Manga, Anime, Novel) installs atomically into app-private storage —
+        // zero PackageInstaller, zero Play Protect prompts, instant 1-click install.
+        installApkPrivately(downloadId, tempFile)
     }
 
     private suspend fun installApkPrivately(downloadId: Long, tempFile: File) {

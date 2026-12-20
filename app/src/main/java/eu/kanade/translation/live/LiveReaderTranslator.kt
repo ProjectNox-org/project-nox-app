@@ -131,7 +131,18 @@ class LiveReaderTranslator(
             sourceLangCode = sourceManager.get(manga.source)?.lang,
         )
         val targetLang = TextTranslatorLanguage.fromPref(preferences.translateToLanguage())
-        if (sourceLang.code.equals(targetLang.code, ignoreCase = true)) return
+        val rawFromPref = preferences.translateFromLanguage().get().trim()
+        val hasExplicitDifferentFrom = rawFromPref.isNotEmpty() &&
+            !rawFromPref.equals(TextRecognizerLanguage.AUTO_PREF_VALUE, ignoreCase = true) &&
+            !sourceLang.code.equals(targetLang.code, ignoreCase = true)
+        if (!hasExplicitDifferentFrom && sourceLang.code.equals(targetLang.code, ignoreCase = true)) return
+        // Async pre-warm configured OCR engine while page 0 downloads over HTTP.
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val ocrType = OcrEngineType.fromPref(preferences.ocrEngine())
+                translationManager.prewarmOcrEngine(ocrType, sourceLang)
+            }
+        }
         val (aheadWindow, behindWindow) = detectPrefetchWindow(context)
         val wholeChapter = whole || (!background && preferences.liveTranslateWholeChapter().get())
 
@@ -363,6 +374,14 @@ class LiveReaderTranslator(
                         pageJob.cancel()
                     }
                 }
+                // Preempt furthest non-focus worker immediately if all slots are busy on jump.
+                if (activePageJobs.size >= 2 && !activePageJobs.containsKey(clamped)) {
+                    activePageJobs.entries
+                        .filter { it.key != clamped }
+                        .maxByOrNull { kotlin.math.abs(it.key - clamped) }
+                        ?.value
+                        ?.cancel()
+                }
             }
             if (clearedRetryable || clamped != prev) {
                 focusWake.trySend(Unit)
@@ -474,6 +493,8 @@ class LiveReaderTranslator(
                                     if (page.index != focus.value && isScrolling.value) {
                                         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
                                         withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
+                                    } else if (page.index == focus.value) {
+                                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT) }
                                     } else {
                                         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                                     }
@@ -774,6 +795,18 @@ class LiveReaderTranslator(
         }
 
         private suspend fun ensurePageStreamReady(page: ReaderPage): Boolean {
+            // Never compete with the currently focused RAW image load during prefetch!
+            val currentFocus = focus.value
+            if (page.index != currentFocus && currentFocus in pages.indices &&
+                pages[currentFocus].status != Page.State.Ready &&
+                pages[currentFocus].status !is Page.State.Error
+            ) {
+                withTimeoutOrNull(FOCUS_LOAD_YIELD_MS) {
+                    pages[currentFocus].statusFlow.first {
+                        it == Page.State.Ready || it is Page.State.Error
+                    }
+                }
+            }
             repeat(MAX_IMAGE_LOAD_ATTEMPTS) { attempt ->
                 when (page.status) {
                     is Page.State.Error -> readerChapter.pageLoader?.retryPage(page)
@@ -973,6 +1006,7 @@ class LiveReaderTranslator(
             }
         }.asCoroutineDispatcher()
         private const val SCROLL_YIELD_MS = 150L
+        private const val FOCUS_LOAD_YIELD_MS = 2_500L
         private const val UI_SWAP_DEFER_MS = 180L
         private const val INTERACTIVE_PREFETCH_AHEAD = 3
         private const val INTERACTIVE_PREFETCH_BEHIND = 1

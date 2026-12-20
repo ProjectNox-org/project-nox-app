@@ -33,6 +33,8 @@
     <string name="language_japanese">Japonca</string>
     <string name="language_korean">Korece</string>
     <string name="language_english">İngilizce</string>
+    <string name="language_portuguese">Portekizce</string>
+    <string name="language_spanish">İspanyolca</string>
     <string name="pref_translator_engine">Çevirmen</string>
     <string name="pref_translation_fallback">Çeviri başarısız olursa yedek motor</string>
     <string name="translation_fallback_none">Yok (ilerlemeyi koru ve hata bildir)</string>

@@ -75,6 +75,10 @@ internal object TranslationRecoveryPolicy {
         "thunderscans",
         "demonicscans",
         "lagoonscans",
+        "work of fiction",
+        "no relation to any real people",
+        "any resemblance to",
+        "fictitious",
     )
 
     fun isWatermarkOrCredit(text: String): Boolean {
@@ -90,8 +94,170 @@ internal object TranslationRecoveryPolicy {
         return false
     }
 
+    private val noiseSymbolSet = setOf(
+        '*', '+', '↑', '↓', '←', '→', '$', '=', '<', '>', '^', '~', '|', '#', '@', '¥', '£', '€', '§', '¤', '°', '•', '十', 'ト', '小', '为',
+    )
+
+    private val cleanRpgStatRegex = Regex(
+        pattern = """(?i)^\s*(?:hp|mp|sp|xp|exp|str|agi|vit|int|dex|luk|def|atk|lv|lvl|level|stat|dmg|crit|stam|stamina|mana|health|attack|defense|speed|power)\b[.:]?\s*[+-]?\d+(?:[.,/]\d+)?%?\s*$""",
+    )
+
+    private val standalonePunctRegex = Regex("""^[\s—–\-_|•·*+]+$""")
+
+    private val validSingleLetterWords = setOf("i", "a", "e", "o", "u", "y")
+
+    private val suspiciousConsonantDumpRegex = Regex("""^[A-Za-z]{4,}$""")
+
+    private val mixedAlnumSymbolTokenRegex = Regex("""^(?=.*[A-Za-z])(?=.*[\d*+↑↓←→$=<>\^~|#@¥£€§¤°])[\p{L}\d*+↑↓←→$=<>\^~|#@¥£€§¤°'.\-]+$""")
+
+    private val validShortAlphaNumTokens = Regex("""(?i)^(?:\d{1,5}(?:st|nd|rd|th|km|kg|cm|mg|ml|mm|px|hp|mp|xp|lv|fps|k|m|x|s)|(?:u-?\d+|v\d+(?:\.\d+)?|s\d+|g\d+|f\d+|a\d+|b\d+|c\d+|p\d+|ch\d+|ep\d+))$""")
+
+    /**
+     * Rejects OCR hallucinations on fictional arcane runes, translucent RPG system windows,
+     * and noisy graphic textures — executed for BOTH `!balloonDetected` and `balloonDetected`
+     * because blue/framed system windows often trigger balloon heuristics (e.g. Overgeared 353 p.7).
+     */
+    internal fun isGibberishOrArcaneRuneNoise(text: String, balloonDetected: Boolean = false): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return true
+        if (standalonePunctRegex.matches(trimmed)) return true
+        val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.all { cleanRpgStatRegex.matches(it) }) return false
+
+        val compact = trimmed.filterNot(Char::isWhitespace)
+        if (compact.isEmpty()) return true
+
+        // 1. Anomalous density of non-linguistic / rune-like symbols (* + ↑ ↓ $ < > = 小 十 ト)
+        val noiseSymbolCount = compact.count { it in noiseSymbolSet }
+        val noiseRatio = noiseSymbolCount.toFloat() / compact.length.coerceAtLeast(1)
+        if (noiseSymbolCount >= 3 && noiseRatio >= 0.12f) return true
+
+        // 2. Mixed Latin + CJK/Katakana rune fragments (no length cap!)
+        val hasLatin = compact.any { it in 'a'..'z' || it in 'A'..'Z' }
+        val hasCjkOrKana = compact.any {
+            it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FFF'
+        }
+        if (hasLatin && hasCjkOrKana) {
+            val cjkCount = compact.count { it in '\u3040'..'\u30FF' || it in '\u4E00'..'\u9FFF' }
+            val latinCount = compact.count { it in 'a'..'z' || it in 'A'..'Z' }
+            // Real bilingual manga lines rarely mix scattered single kanji/kana with uppercase gibberish & symbols.
+            if (noiseSymbolCount >= 1 || cjkCount <= 6 || !trimmed.any { it in ".?!\"" } || latinCount >= 4) {
+                return true
+            }
+        }
+
+        val rawTokens = trimmed.split(Regex("""[\s\-]+""")).filter { it.isNotBlank() }
+        var embeddedNoiseTokens = 0
+        var implausibleTokens = 0
+        var erraticCaseTokens = 0
+
+        for (raw in rawTokens) {
+            val tok = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            if (tok.isEmpty()) continue
+            if (cleanRpgStatRegex.matches(tok) || validShortAlphaNumTokens.matches(tok)) continue
+
+            val tokNoise = tok.count { it in noiseSymbolSet }
+            val tokLetters = tok.count { it in 'a'..'z' || it in 'A'..'Z' }
+            val tokDigits = tok.count(Char::isDigit)
+
+            if (tokNoise >= 1 && (tokLetters >= 1 || tokDigits >= 1)) {
+                embeddedNoiseTokens++
+                implausibleTokens++
+                continue
+            }
+            if (tokDigits >= 1 && tokLetters >= 2 && mixedAlnumSymbolTokenRegex.matches(tok)) {
+                // Catches "6P423282ST02", "T6701887", "8R2DT2YR", "PIYY9RBLSPBSLPB9AY40S", "ests4", "114N"
+                val hasInternalDigit = Regex("""[A-Za-z]\d+[A-Za-z]|[A-Za-z]\d{2,}|\d[A-Za-z]+\d""").containsMatchIn(tok)
+                if (hasInternalDigit || tokDigits >= 2 || tok.length >= 5 || tokLetters >= 3) {
+                    implausibleTokens++
+                    continue
+                }
+            }
+            if (tokLetters == 1 && tokDigits == 0 && tok.length == 1) {
+                if (tok.lowercase() !in validSingleLetterWords) {
+                    implausibleTokens++
+                    continue
+                }
+            }
+            if (suspiciousConsonantDumpRegex.matches(tok)) {
+                val lower = tok.lowercase()
+                val vowels = lower.count { it in "aeiouy" }
+                val vowelRatio = vowels.toFloat() / lower.length
+                val hasLongConsonantRun = Regex("""[bcdfghjklmnpqrstvwxz]{5,}""").containsMatchIn(lower)
+                val isExtremelyLongNoise = lower.length >= 13 &&
+                    !lower.contains("supercalifragilistic") &&
+                    !Regex("""(?:tion|sion|ment|ness|able|ible|ally|ship|hood|less|ical|eous|ious|ing|ed|es|er|ly|ity|mento|dade|cao|sao|mente)$""").containsMatchIn(lower)
+                val hasTripleSame = Regex("""([a-z])\1\1""").containsMatchIn(lower)
+                // Exempt expressive shouts like "YEAAAH", "GRRRR", "BZZZZ", "SHHHH"
+                val isExpressiveShout = raw.endsWith("!") || raw.endsWith("?") || lower.startsWith("yeah") ||
+                    lower.startsWith("aaah") || lower.startsWith("whaa") || lower.startsWith("nooo") ||
+                    lower.startsWith("shh") || lower.startsWith("grr") || lower.startsWith("hmm")
+                if (!isExpressiveShout && (vowels == 0 || (lower.length >= 5 && vowelRatio < 0.19f) || hasLongConsonantRun || isExtremelyLongNoise || (hasTripleSame && lower.length >= 7))) {
+                    implausibleTokens++
+                    continue
+                }
+                // Erratic intra-word mixed case like "BrEarirtarab", "PrePIN", "TEhB"
+                var transitions = 0
+                for (i in 1 until tok.length) {
+                    if (tok[i - 1].isLowerCase() && tok[i].isUpperCase()) transitions++
+                }
+                val hasCamelException = tok.startsWith("Mc") || tok.startsWith("Mac") || tok.equals("iPhone", true) || tok.equals("YouTube", true)
+                if (!hasCamelException && (transitions >= 2 || (tok.length >= 4 && transitions == 1 && tok.count(Char::isUpperCase) >= 3))) {
+                    erraticCaseTokens++
+                    implausibleTokens++
+                }
+            }
+        }
+
+        if (embeddedNoiseTokens >= 2) return true
+        if (erraticCaseTokens >= 2) return true
+        val evaluatedCount = rawTokens.count { it.any(Char::isLetterOrDigit) || it.any { c -> c in noiseSymbolSet } }
+        if (evaluatedCount >= 3 && implausibleTokens >= 3 && implausibleTokens.toFloat() / evaluatedCount >= 0.50f) {
+            return true
+        }
+        if (!balloonDetected && evaluatedCount >= 2 && implausibleTokens == evaluatedCount && rawTokens.any { it.length >= 5 }) {
+            return true
+        }
+        // Single-token rune dump inside/outside detected box (e.g. "PIYY9RBLSPBSLPB9", "ASSEPTHIYITY")
+        if (evaluatedCount == 1 && implausibleTokens == 1 && compact.length >= 5) {
+            return true
+        }
+        // Hyphenated uppercase rune wall (e.g. "HAMUETNOEESPDIT-PEATENTO")
+        if (implausibleTokens >= 1 && rawTokens.size <= 3 && compact.length >= 15 &&
+            rawTokens.any { it.length >= 13 && it.all { c -> c in 'A'..'Z' } }
+        ) {
+            return true
+        }
+        // Any grouped block containing extreme arcane/serial-number OCR garbage tokens
+        // (e.g. "HAMUETNOEESPDIT ... PIYY9RBLSPBSLPB9AY40S ...", "YOT TASEDR 6P423282ST02", "veah ests4 T6701887")
+        val hasExtremeAlnumGarbage = rawTokens.any { raw ->
+            val t = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            if (cleanRpgStatRegex.matches(t) || validShortAlphaNumTokens.matches(t)) return@any false
+            val l = t.count { it in 'a'..'z' || it in 'A'..'Z' }
+            val d = t.count(Char::isDigit)
+            val allCapsNoise = t.length >= 13 && t.all { it in 'A'..'Z' } &&
+                !Regex("""(?:TION|SION|MENT|NESS|ABLE|IBLE|ALLY|SHIP|HOOD|LESS|ICAL|EOUS|IOUS|ING|ED|ES|ER|LY|ITY)$""").containsMatchIn(t)
+            val longMixedCode = (l >= 3 && d >= 2 && t.length >= 6) || (l >= 1 && d >= 5 && t.length >= 6)
+            allCapsNoise || longMixedCode
+        }
+        if (hasExtremeAlnumGarbage) return true
+        // Fragmented OCR rune lines with no sentence punctuation and mostly tiny garbage tokens (e.g. "B rE ari rta rab")
+        if (!balloonDetected && rawTokens.size >= 4 && !trimmed.any { it in ".?!\"'" } &&
+            rawTokens.count { it.length <= 3 } >= rawTokens.size - 1 &&
+            (erraticCaseTokens >= 1 || implausibleTokens >= 1)
+        ) {
+            return true
+        }
+        // High-confidence mixed gibberish with >= 2 digits/letters scrambled inside a detected window
+        if (balloonDetected && evaluatedCount >= 2 && implausibleTokens >= 2 && noiseSymbolCount + compact.count(Char::isDigit) >= 3) {
+            return true
+        }
+        return false
+    }
+
     fun isTranslatable(block: TranslationBlock): Boolean {
         if (isWatermarkOrCredit(block.text)) return false
+        if (isGibberishOrArcaneRuneNoise(block.text, block.balloonDetected)) return false
         val layout = block.layoutRegion ?: block.defaultLayoutRegion()
         val widthToHeight = layout.width / layout.height.coerceAtLeast(1f)
         val sourceWidthToHeight = block.width / block.height.coerceAtLeast(1f)

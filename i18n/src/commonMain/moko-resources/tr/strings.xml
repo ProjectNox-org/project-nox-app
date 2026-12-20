@@ -2522,4 +2522,14 @@
     <string name="pref_image_sharpening">Keskinleştirme</string>
     <string name="pref_image_denoise">Gürültü azaltma (Denoise)</string>
     <string name="pref_image_adaptive_binarization">Uyarlanabilir ikili eşikleme (E-Ink)</string>
+    <string name="tg_cloud_single_file_requires_tdlib">20 MB üzerindeki dosyaların bölünmeden tek dosya olarak yüklenmesi için Telegram hesabı (TDLib) bağlantısı gerekir. Yerel dosya korundu.</string>
+    <string name="debug_copy_local_diagnostics">Yerel tanılamayı kopyala</string>
+    <string name="debug_copy_local_diagnostics_summary">Sürümler, bellek, boş alan, OCR paketleri ve roman kuyruğu. Günlük veya kimlik bilgisi içermez.</string>
+    <string name="ext_install_all_count">Tümünü yükle (%1$d)</string>
+    <string name="ext_install_all_progress">Yükleniyor %1$d / %2$d</string>
+    <string name="ext_install_all_title">Tüm uzantıları yükle</string>
+    <string name="ext_install_all_confirm">Bu listedeki %1$d uzantı yüklensin mi?</string>
+    <string name="ext_install_all_action">Tümünü yükle</string>
+    <string name="ext_install_all_done_title">Toplu yükleme tamamlandı</string>
+    <string name="ext_install_all_summary">%1$d yüklendi, %2$d başarısız.</string>
 </resources>

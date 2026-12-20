@@ -76,13 +76,11 @@ object NovelTranslator {
 
     private val defaultClient: OkHttpClient by lazy { TranslationNetworkHelper.sharedClient }
     private val requestGate = NovelTranslationRequestGate()
-    private val translationCache: MutableMap<String, String> = Collections.synchronizedMap(
-        object : LinkedHashMap<String, String>(MAX_MEMORY_CACHE_ENTRIES, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
-                return size > MAX_MEMORY_CACHE_ENTRIES
-            }
-        },
-    )
+    private val translationCache = NovelMemoryCache()
+
+    fun clearMemoryCache() {
+        translationCache.clear()
+    }
     private val translationPreferences: TranslationPreferences by lazy {
         Injekt.get<TranslationPreferences>().also { runCatching { it.ensureNovelPreferencesMigrated() } }
     }
@@ -324,10 +322,7 @@ object NovelTranslator {
 
     fun clearCached(chapterId: Long) {
         val prefix = "${chapterId}_"
-        synchronized(translationCache) {
-            val keysToRemove = translationCache.keys.filter { it == chapterId.toString() || it.startsWith(prefix) }
-            keysToRemove.forEach(translationCache::remove)
-        }
+        translationCache.clearChapter(chapterId)
         listOf(persistentDir, legacyCacheDir).forEach { dir ->
             runCatching {
                 File(dir, "$chapterId.txt").takeIf { it.exists() }?.delete()
@@ -1632,5 +1627,45 @@ object NovelTranslator {
                     NovelTranslationFailure(NovelTranslationFailureKind.INVALID_RESPONSE, "Empty LibreTranslate output"),
                 )
         }
+    }
+
+    /**
+     * Ported from Yomotsu v0.23.0 (ef66e9d2): splits long novel text into chunks <= [maxChars]
+     * without ever splitting a UTF-16 surrogate pair or stalling on leading punctuation.
+     */
+    internal fun chunkText(text: String, maxChars: Int): List<String> {
+        require(maxChars >= 2) { "maxChars must be >= 2" }
+        if (text.isEmpty()) return emptyList()
+        if (text.length <= maxChars) return listOf(text)
+        val out = mutableListOf<String>()
+        var idx = 0
+        while (idx < text.length) {
+            var end = (idx + maxChars).coerceAtMost(text.length)
+            if (end < text.length) {
+                // Never split a UTF-16 surrogate pair
+                if (text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) {
+                    end = (end - 1).coerceAtLeast(idx + 1)
+                }
+                // Prefer sentence/clause boundary in the back half (never stall at idx)
+                val searchStart = (idx + 1).coerceAtLeast(end - (maxChars / 2))
+                var bestBreak = -1
+                for (i in end - 1 downTo searchStart) {
+                    val c = text[i]
+                    if (c == '\n' || c == '。' || c == '.' || c == '!' || c == '?' || c == ' ' || c == '；' || c == ';') {
+                        bestBreak = i + 1
+                        break
+                    }
+                }
+                if (bestBreak > idx && bestBreak <= end) {
+                    end = bestBreak
+                }
+            }
+            if (end <= idx) {
+                end = (idx + 1).coerceAtMost(text.length)
+            }
+            out += text.substring(idx, end)
+            idx = end
+        }
+        return out
     }
 }

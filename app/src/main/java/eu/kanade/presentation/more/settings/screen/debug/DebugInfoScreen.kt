@@ -24,10 +24,13 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.core.common.FeatureFlags
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -50,9 +53,51 @@ class DebugInfoScreen : Screen() {
                         title = BackupSchemaScreen.TITLE,
                         onClick = { navigator.push(BackupSchemaScreen()) },
                     ),
+                    diagnosticPreference(),
                     getAppInfoGroup(),
                     getDeviceInfoGroup(),
                 )
+            },
+        )
+    }
+
+    @Composable
+    private fun diagnosticPreference(): Preference.PreferenceItem.TextPreference {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val version = AboutScreen.getVersionName(false)
+        val webView = getWebViewVersion()
+        val label = stringResource(MR.strings.debug_copy_local_diagnostics)
+        val subtitle = stringResource(MR.strings.debug_copy_local_diagnostics_summary)
+        return Preference.PreferenceItem.TextPreference(
+            title = label,
+            subtitle = subtitle,
+            onClick = {
+                scope.launch {
+                    val report = withContext(Dispatchers.IO) {
+                        val runtime = Runtime.getRuntime()
+                        val mib = 1024L * 1024L
+                        val used = (runtime.totalMemory() - runtime.freeMemory()) / mib
+                        val queue = context.getSharedPreferences("novel-pending", 0)
+                        val pending = queue.all.keys.count { it.toLongOrNull() != null }
+                        val state = if (queue.getBoolean("paused", false)) "paused" else "active"
+                        val ocr = runCatching {
+                            val manager = eu.kanade.translation.recognizer.OcrModelManager(context.applicationContext)
+                            manager.packs.value.joinToString("\n") { "${it.id} = ${it.state}" }
+                        }.getOrDefault("unavailable")
+                        buildString {
+                            appendLine("Project Nox $version")
+                            appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                            appendLine("WebView $webView")
+                            appendLine("Java heap $used / ${runtime.maxMemory() / mib} MiB")
+                            appendLine("Internal free space ${context.filesDir.usableSpace / mib} MiB")
+                            appendLine("Novel queue $state ($pending pending)")
+                            appendLine("OCR packs:")
+                            append(ocr)
+                        }
+                    }
+                    context.copyToClipboard(label, report)
+                }
             },
         )
     }

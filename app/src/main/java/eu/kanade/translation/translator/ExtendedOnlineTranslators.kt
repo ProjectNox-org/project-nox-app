@@ -238,6 +238,8 @@ internal class LibreTranslateTextTranslator(
             val apiKey = ApiCredentialsStore.sanitizeSecret(profile.apiKey)
             val sourceCode = when (fromLang) {
                 TextRecognizerLanguage.ENGLISH -> "en"
+                TextRecognizerLanguage.PORTUGUESE -> "pt"
+                TextRecognizerLanguage.SPANISH -> "es"
                 TextRecognizerLanguage.JAPANESE -> "ja"
                 TextRecognizerLanguage.KOREAN -> "ko"
                 TextRecognizerLanguage.CHINESE -> "zh"

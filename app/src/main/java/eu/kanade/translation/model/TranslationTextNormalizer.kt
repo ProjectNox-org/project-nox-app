@@ -70,7 +70,8 @@ private fun normalizeLine(line: String): String {
             Regex("""\b([A-Z]{2,})-(IN|ON|AT|TO|OF|BY|UP|IT|IS|AS|OR|SO|NO|GO|DO|MY|ME|WE|HE|BE|AM|AN|US|OUT|OFF)\b"""),
             "$1 $2",
         )
-        .replace(Regex(" +(?=[\\p{P}~～])"), "")
+        .replace(Regex("""\b([A-Za-z]{3,})-\s+([A-Za-z]{2,})\b"""), "$1$2")
+        .replace(Regex(" +(?=[.,;:!?)\\]}»”’~～])"), "")
         .replace(Regex("""(\p{L})(["“])(?=\p{L})"""), "$1 $2")
 }
 

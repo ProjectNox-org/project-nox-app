@@ -2522,4 +2522,14 @@
     <string name="pref_image_sharpening">Penajaman</string>
     <string name="pref_image_denoise">Reduksi derau (Denoise)</string>
     <string name="pref_image_adaptive_binarization">Binarisasi adaptif (E-Ink)</string>
+    <string name="tg_cloud_single_file_requires_tdlib">File di atas 20 MB memerlukan koneksi akun Telegram (TDLib) untuk unggah satu file tanpa dipecah. File lokal disimpan.</string>
+    <string name="debug_copy_local_diagnostics">Salin diagnostik lokal</string>
+    <string name="debug_copy_local_diagnostics_summary">Versi, memori, ruang kosong, paket OCR, dan antrean novel. Tanpa log atau kredensial.</string>
+    <string name="ext_install_all_count">Pasang semua (%1$d)</string>
+    <string name="ext_install_all_progress">Memasang %1$d / %2$d</string>
+    <string name="ext_install_all_title">Pasang semua ekstensi</string>
+    <string name="ext_install_all_confirm">Pasang %1$d ekstensi dari daftar saat ini?</string>
+    <string name="ext_install_all_action">Pasang semua</string>
+    <string name="ext_install_all_done_title">Pemasangan massal selesai</string>
+    <string name="ext_install_all_summary">%1$d terpasang, %2$d gagal.</string>
 </resources>

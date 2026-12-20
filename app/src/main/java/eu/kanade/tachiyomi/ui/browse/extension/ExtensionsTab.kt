@@ -1,6 +1,11 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -10,7 +15,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.browse.components.BatchInstallActionBar
+import eu.kanade.presentation.browse.components.BatchInstallConfirmDialog
+import eu.kanade.presentation.browse.components.BatchInstallProgressBanner
+import eu.kanade.presentation.browse.components.BatchInstallSummaryDialog
+import eu.kanade.presentation.browse.components.batchInstallConcurrencyLimit
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.browse.ExtensionScreen
@@ -32,7 +45,17 @@ fun extensionsTab(
     val context = LocalContext.current
 
     val state by extensionsViewModel.state.collectAsState()
+    val batchProgress by extensionsViewModel.batchProgress.collectAsState()
+    val batchSummary by extensionsViewModel.batchSummary.collectAsState()
+    var showBatchConfirm by remember { mutableStateOf(false) }
     var privateExtensionToUninstall by remember { mutableStateOf<Extension?>(null) }
+    val availableCount = remember(state.items) {
+        state.items.values.flatten()
+            .map { it.extension }
+            .filterIsInstance<Extension.Available>()
+            .distinctBy { it.pkgName }
+            .size
+    }
 
     return TabContent(
         titleRes = MR.strings.label_extensions,
@@ -49,13 +72,48 @@ fun extensionsTab(
             ),
         ),
         content = { contentPadding, _ ->
+            val layoutDirection = LocalLayoutDirection.current
             BackHandler(enabled = state.searchQuery != null) {
                 extensionsViewModel.search(null)
             }
 
-            ExtensionScreen(
-                state = state,
-                contentPadding = contentPadding,
+            Column {
+                val activeProgress = batchProgress
+                if (activeProgress != null) {
+                    BatchInstallProgressBanner(
+                        progress = activeProgress,
+                        onCancel = extensionsViewModel::cancelBatchInstall,
+                        modifier = Modifier.padding(
+                            top = contentPadding.calculateTopPadding() + 4.dp,
+                            start = contentPadding.calculateStartPadding(layoutDirection),
+                            end = contentPadding.calculateEndPadding(layoutDirection),
+                        ),
+                    )
+                } else if (!state.isLoading && availableCount > 0) {
+                    BatchInstallActionBar(
+                        availableCount = availableCount,
+                        isRunning = false,
+                        onClickInstallAll = { showBatchConfirm = true },
+                        modifier = Modifier.padding(
+                            top = contentPadding.calculateTopPadding() + 4.dp,
+                            start = contentPadding.calculateStartPadding(layoutDirection),
+                            end = contentPadding.calculateEndPadding(layoutDirection),
+                        ),
+                    )
+                }
+                val innerPadding = if (activeProgress != null || (!state.isLoading && availableCount > 0)) {
+                    PaddingValues(
+                        start = contentPadding.calculateStartPadding(layoutDirection),
+                        end = contentPadding.calculateEndPadding(layoutDirection),
+                        bottom = contentPadding.calculateBottomPadding(),
+                    )
+                } else {
+                    contentPadding
+                }
+
+                ExtensionScreen(
+                    state = state,
+                    contentPadding = innerPadding,
                 searchQuery = state.searchQuery,
                 onChangeSearchQuery = extensionsViewModel::search,
                 onLongClickItem = { extension ->
@@ -92,6 +150,23 @@ fun extensionsTab(
                 onSelectRepo = extensionsViewModel::selectRepo,
                 onToggleGroupByRepo = extensionsViewModel::toggleGroupByRepo,
             )
+            }
+
+            if (showBatchConfirm) {
+                BatchInstallConfirmDialog(
+                    count = availableCount,
+                    onConfirm = {
+                        extensionsViewModel.installAllVisibleExtensions(batchInstallConcurrencyLimit(context))
+                    },
+                    onDismiss = { showBatchConfirm = false },
+                )
+            }
+            batchSummary?.let { summary ->
+                BatchInstallSummaryDialog(
+                    summary = summary,
+                    onDismiss = extensionsViewModel::dismissBatchSummary,
+                )
+            }
 
             privateExtensionToUninstall?.let { extension ->
                 ExtensionUninstallConfirmation(
