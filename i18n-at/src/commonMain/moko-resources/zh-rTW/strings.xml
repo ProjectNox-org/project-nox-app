@@ -459,4 +459,8 @@
     <string name="pref_status_mode_hybrid">完整 Mega 模式（本機 + 線上）</string>
     <string name="pref_status_mode_offline">100% 離線模式（僅本機）</string>
     <string name="pref_status_mode_online">輕量線上模式（僅線上）</string>
+    <string name="language_picker_search_hint">搜尋語言...</string>
+    <string name="language_picker_popular">常用語言</string>
+    <string name="language_picker_all">所有語言</string>
+    <string name="language_picker_close">關閉</string>
 </resources>

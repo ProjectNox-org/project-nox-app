@@ -549,25 +549,53 @@ object SettingsMangaTranslationScreen : SearchableSettings {
     private fun getPrimaryLanguagesGroup(
         translationPreferences: TranslationPreferences,
     ): Preference.PreferenceGroup {
-        val fromEntries = buildMap {
-            put(TranslationPreferences.AUTO_SOURCE_LANGUAGE, stringResource(ATMR.strings.language_auto))
-            TextRecognizerLanguage.entries.forEach { lang ->
-                put(lang.name, localizedSourceLanguageLabel(lang))
-            }
-        }.toImmutableMap()
+        val fromEntries = localizedSourceLanguageEntries(includeAuto = true)
         val toEntries = localizedTargetLanguageEntries()
+        val fromSelected by translationPreferences.translateFromLanguage().collectAsState()
+        val toSelected by translationPreferences.translateToLanguage().collectAsState()
+        var showFromPicker by remember { mutableStateOf(false) }
+        var showToPicker by remember { mutableStateOf(false) }
+
+        if (showFromPicker) {
+            SearchableLanguagePickerDialog(
+                title = stringResource(ATMR.strings.pref_translate_from),
+                entries = fromEntries,
+                selectedKey = fromSelected,
+                popularKeys = listOf(TranslationPreferences.AUTO_SOURCE_LANGUAGE) +
+                    TextRecognizerLanguage.POPULAR_ORDER.map { it.name },
+                onSelect = { key ->
+                    translationPreferences.translateFromLanguage().set(key)
+                    showFromPicker = false
+                },
+                onDismiss = { showFromPicker = false },
+            )
+        }
+        if (showToPicker) {
+            SearchableLanguagePickerDialog(
+                title = stringResource(ATMR.strings.pref_translate_to),
+                entries = toEntries,
+                selectedKey = toSelected,
+                popularKeys = eu.kanade.translation.translator.TextTranslatorLanguage.POPULAR_ORDER.map { it.name },
+                onSelect = { key ->
+                    translationPreferences.translateToLanguage().set(key)
+                    showToPicker = false
+                },
+                onDismiss = { showToPicker = false },
+            )
+        }
+
         return Preference.PreferenceGroup(
             title = stringResource(ATMR.strings.pref_group_setup),
             preferenceItems = persistentListOf(
-                Preference.PreferenceItem.ListPreference(
-                    preference = translationPreferences.translateFromLanguage(),
+                Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_translate_from),
-                    entries = fromEntries,
+                    subtitle = fromEntries[fromSelected] ?: fromSelected,
+                    onClick = { showFromPicker = true },
                 ),
-                Preference.PreferenceItem.ListPreference(
-                    preference = translationPreferences.translateToLanguage(),
+                Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_translate_to),
-                    entries = toEntries,
+                    subtitle = toEntries[toSelected] ?: toSelected,
+                    onClick = { showToPicker = true },
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = translationPreferences.ocrReadingOrderMode(),

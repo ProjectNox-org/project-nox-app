@@ -356,28 +356,23 @@ class PaddleOcrEngine(
     }
 
     private fun resolveCustomPaddleLangDir(language: TextRecognizerLanguage): String {
-        val candidates = when (language) {
+        val baseDir = when (language) {
             TextRecognizerLanguage.ENGLISH -> listOf("english", "latin")
-            TextRecognizerLanguage.PORTUGUESE,
-            TextRecognizerLanguage.SPANISH,
-            TextRecognizerLanguage.FRENCH,
-            TextRecognizerLanguage.GERMAN,
-            TextRecognizerLanguage.ITALIAN,
-            TextRecognizerLanguage.INDONESIAN,
-            TextRecognizerLanguage.TURKISH,
-            TextRecognizerLanguage.VIETNAMESE,
-            TextRecognizerLanguage.POLISH,
-            TextRecognizerLanguage.DUTCH,
-            -> listOf(language.name.lowercase(), "latin")
             TextRecognizerLanguage.KOREAN -> listOf("korean")
-            TextRecognizerLanguage.RUSSIAN,
-            TextRecognizerLanguage.UKRAINIAN,
-            -> listOf(language.name.lowercase(), "cyrillic")
-            TextRecognizerLanguage.ARABIC -> listOf("arabic")
+            TextRecognizerLanguage.ARABIC,
+            TextRecognizerLanguage.PERSIAN,
+            TextRecognizerLanguage.URDU,
+            -> listOf(language.name.lowercase(), "arabic")
             TextRecognizerLanguage.JAPANESE,
             TextRecognizerLanguage.CHINESE,
             -> listOf(language.name.lowercase())
+            else -> when {
+                language.isCyrillicScript -> listOf(language.name.lowercase(), "cyrillic")
+                language.isLatinScript -> listOf(language.name.lowercase(), "latin")
+                else -> listOf(language.name.lowercase())
+            }
         }
+        val candidates = baseDir
         return candidates.firstOrNull { dir ->
             val f = java.io.File(appContext.filesDir, "models/paddle/$dir/inference.onnx")
             val d = java.io.File(appContext.filesDir, "models/paddle/$dir/inference.yml")

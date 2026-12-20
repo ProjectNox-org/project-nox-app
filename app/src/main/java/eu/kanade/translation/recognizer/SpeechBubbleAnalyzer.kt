@@ -61,10 +61,20 @@ class SpeechBubbleAnalyzer(
         val cleanup = block.defaultCleanupRegion(pageWidth.toFloat(), pageHeight.toFloat())
         val fallbackLayout = block.defaultLayoutRegion(pageWidth.toFloat(), pageHeight.toFloat())
         val backgroundSample = sampleBackgroundColor(block)
-        val detected = backgroundSample?.takeIf { it.confidence >= MIN_DETECTION_CONFIDENCE }?.let { detectBalloonInterior(block, it.color) }
-        val overlayColor = backgroundSample?.takeIf { it.confidence >= MIN_OVERLAY_CONFIDENCE }?.color
         val originalSources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
         val yoloMatches = originalSources.mapNotNull { source -> yoloBubbleMap?.match(source) }
+        val bubblePopConfirmed = originalSources.any { source ->
+            bubblePopMask?.contains(source, pageWidth, pageHeight) == true
+        }
+        val yoloConfirmed = yoloMatches.isNotEmpty()
+        val detected = backgroundSample?.takeIf { it.confidence >= MIN_DETECTION_CONFIDENCE }?.let {
+            detectBalloonInterior(block, it.color, externallyConfirmed = bubblePopConfirmed || yoloConfirmed)
+        } ?: if ((bubblePopConfirmed || yoloConfirmed) && backgroundSample != null) {
+            recoverMultiScaleContour(block, backgroundSample.color, originalSources)
+        } else {
+            null
+        }
+        val overlayColor = backgroundSample?.takeIf { it.confidence >= MIN_OVERLAY_CONFIDENCE }?.color
         // YOLO's region is an instance-segmentation AABB that can span pinched connected
         // lobes; NEVER assign yoloMatches.region to detectedLayout (Yomotsu 3f98e93).
         val detectedLayout = detected?.region
@@ -84,10 +94,6 @@ class SpeechBubbleAnalyzer(
             "$bubblePopInstanceScope|yolo|${match.instanceId}"
         }.distinct()
         val balloonInstanceKeys = (bubblePopInstanceKeys + yoloInstanceKeys).distinct()
-        val bubblePopConfirmed = originalSources.any { source ->
-            bubblePopMask?.contains(source, pageWidth, pageHeight) == true
-        }
-        val yoloConfirmed = yoloMatches.isNotEmpty()
         val isConfirmedBalloon = detectedLayout != null || bubblePopConfirmed || yoloConfirmed ||
             balloonInstanceRegions.isNotEmpty() || balloonInstanceKeys.isNotEmpty()
         val resolvedFallbackLayout = if (detectedLayout == null && overlayColor != null) {
@@ -130,6 +136,14 @@ class SpeechBubbleAnalyzer(
                 backgroundColor = overlayColor,
                 originalSources = originalSources,
                 uniformBox = false,
+                symHeightPx = (block.symHeight * scaleY).coerceAtLeast(10f),
+            )
+        } else if (isConfirmedBalloon && overlayColor != null) {
+            // Multi-scale fallback for giant B&W scans and dark-on-dark ovals where 1x scan hit ctr=0.
+            recoverMultiScaleContour2D(
+                region = resolvedLayoutInitial,
+                backgroundColor = overlayColor,
+                originalSources = originalSources,
                 symHeightPx = (block.symHeight * scaleY).coerceAtLeast(10f),
             )
         } else {
@@ -1091,7 +1105,186 @@ class SpeechBubbleAnalyzer(
         val separatedLobeRegion: TranslationRegion? = null,
     )
 
-    private fun detectBalloonInterior(block: TranslationBlock, backgroundColor: Int): BalloonDetection? {
+    /**
+     * Multi-scale normalized contour recovery for giant scans (>4 MP / broken hairline ovals)
+     * and dark-on-dark bubbles where single-scale axis scanning missed the balloon walls (`ctr=0`).
+     * Downsamples a local ROI, closes 1–2px micro-gaps morphologically, runs exterior-barrier
+     * interior BFS, and projects the recovered region back to page coordinates.
+     */
+    private fun recoverMultiScaleContour(
+        block: TranslationBlock,
+        backgroundColor: Int,
+        originalSources: List<TranslationRegion>,
+    ): BalloonDetection? {
+        val src = block.sourceRegion()
+        val expW = maxOf(src.width * 1.6f, 160f)
+        val expH = maxOf(src.height * 1.8f, 200f)
+        val roiL = toBitmapX((src.x - expW).coerceAtLeast(0f))
+        val roiT = toBitmapY((src.y - expH).coerceAtLeast(0f))
+        val roiR = toBitmapX((src.x + src.width + expW).coerceAtMost(pageWidth.toFloat()))
+        val roiB = toBitmapY((src.y + src.height + expH).coerceAtMost(pageHeight.toFloat()))
+        val roiW = roiR - roiL
+        val roiH = roiB - roiT
+        if (roiW < 24 || roiH < 24) return null
+
+        val targetScale = when {
+            pageWidth > 1600 -> 1400f / pageWidth.toFloat()
+            maxOf(roiW, roiH) > 420 -> 360f / maxOf(roiW, roiH).toFloat()
+            else -> 1f
+        }.coerceIn(0.25f, 1f)
+        val dw = (roiW * targetScale).roundToInt().coerceIn(20, 420)
+        val dh = (roiH * targetScale).roundToInt().coerceIn(20, 420)
+        val bgLum = luminance(backgroundColor)
+        val isDarkBubble = bgLum <= 60
+        val srcBounds = originalSources.map {
+            intArrayOf(
+                ((toBitmapX(it.x) - roiL) * dw / roiW).coerceIn(0, dw - 1),
+                ((toBitmapY(it.y) - roiT) * dh / roiH).coerceIn(0, dh - 1),
+                ((toBitmapX(it.x + it.width) - roiL) * dw / roiW).coerceIn(0, dw - 1),
+                ((toBitmapY(it.y + it.height) - roiT) * dh / roiH).coerceIn(0, dh - 1),
+            )
+        }
+
+        // Build foreground/bg binary map where true = balloon interior match (or seed glyph box)
+        val rawClear = BooleanArray(dw * dh)
+        val maxDistSq = if (bgLum >= 220) 3600 else if (isDarkBubble) 2800 else 5600
+        val maxLumDelta = if (bgLum >= 220) 36 else if (isDarkBubble) 32 else 48
+        val bgR = backgroundColor ushr 16 and 0xFF
+        val bgG = backgroundColor ushr 8 and 0xFF
+        val bgB = backgroundColor and 0xFF
+        for (y in 0 until dh) {
+            val sy = (roiT + (y.toLong() * roiH / dh).toInt()).coerceIn(0, bitmap.height - 1)
+            val sRow = sy * bitmap.width
+            val dRow = y * dw
+            for (x in 0 until dw) {
+                val sx = (roiL + (x.toLong() * roiW / dw).toInt()).coerceIn(0, bitmap.width - 1)
+                val px = pixels[sRow + sx]
+                val dr = (px ushr 16 and 0xFF) - bgR
+                val dg = (px ushr 8 and 0xFF) - bgG
+                val db = (px and 0xFF) - bgB
+                val lum = luminance(px)
+                rawClear[dRow + x] = (dr * dr + dg * dg + db * db) <= maxDistSq && abs(lum - bgLum) <= maxLumDelta
+            }
+        }
+        // Gentle 3x3 closing of 1–2px micro-gaps along hairline comic borders:
+        // a barrier pixel stays barrier if it has >= 2 barrier neighbors in 3x3.
+        val barrier = BooleanArray(dw * dh) { !rawClear[it] }
+        val closedBarrier = barrier.copyOf()
+        for (y in 1 until dh - 1) {
+            val rOff = y * dw
+            for (x in 1 until dw - 1) {
+                val idx = rOff + x
+                if (barrier[idx]) continue
+                var bCount = 0
+                if (barrier[idx - 1]) bCount++
+                if (barrier[idx + 1]) bCount++
+                if (barrier[idx - dw]) bCount++
+                if (barrier[idx + dw]) bCount++
+                if (bCount >= 3) closedBarrier[idx] = true
+            }
+        }
+        // Clear seed glyph footprints so lettering inside doesn't choke interior BFS.
+        for (sb in srcBounds) {
+            for (y in sb[1]..sb[3]) {
+                val rOff = y * dw
+                for (x in sb[0]..sb[2]) closedBarrier[rOff + x] = false
+            }
+        }
+
+        val visited = BooleanArray(dw * dh)
+        val queue = IntArray(dw * dh)
+        var head = 0
+        var tail = 0
+        fun enqueue(x: Int, y: Int) {
+            if (x !in 0 until dw || y !in 0 until dh) return
+            val i = y * dw + x
+            if (!visited[i] && !closedBarrier[i]) {
+                visited[i] = true
+                queue[tail++] = i
+            }
+        }
+        val cx = ((srcBounds.minOf { it[0] } + srcBounds.maxOf { it[2] }) / 2).coerceIn(0, dw - 1)
+        val cy = ((srcBounds.minOf { it[1] } + srcBounds.maxOf { it[3] }) / 2).coerceIn(0, dh - 1)
+        enqueue(cx, cy)
+        for (sb in srcBounds) {
+            enqueue((sb[0] + sb[2]) / 2, (sb[1] + sb[3]) / 2)
+        }
+        var touchesOuter = false
+        while (head < tail) {
+            val i = queue[head++]
+            val x = i % dw
+            val y = i / dw
+            if (x == 0 || x == dw - 1 || y == 0 || y == dh - 1) {
+                touchesOuter = true
+            }
+            enqueue(x - 1, y); enqueue(x + 1, y); enqueue(x, y - 1); enqueue(x, y + 1)
+        }
+        if (touchesOuter || tail < 40) return null
+
+        var minX = dw; var maxX = 0; var minY = dh; var maxY = 0
+        for (i in 0 until tail) {
+            val x = queue[i] % dw
+            val y = queue[i] / dw
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+        val detL = fromBitmapX(roiL + (minX.toLong() * roiW / dw).toInt())
+        val detR = fromBitmapX(roiL + ((maxX + 1).toLong() * roiW / dw).toInt())
+        val detT = fromBitmapY(roiT + (minY.toLong() * roiH / dh).toInt())
+        val detB = fromBitmapY(roiT + ((maxY + 1).toLong() * roiH / dh).toInt())
+        val detected = TranslationRegion(detL, detT, detR - detL, detB - detT)
+            .clamped(pageWidth.toFloat(), pageHeight.toFloat())
+        if (detected.width < src.width * 0.9f || detected.height < src.height * 0.9f) return null
+        if (!SpeechBubbleSizePolicy.accepts(src.width, src.height, detected.width, detected.height, externallyConfirmed = true)) {
+            return null
+        }
+        val safeLayout = detected.inset(
+            horizontalInset = max(block.symWidth * 0.35f, detected.width * 0.06f),
+            verticalInset = max(block.symHeight * 0.30f, detected.height * 0.06f),
+        )
+        return BalloonDetection(
+            region = safeLayout,
+            curvedOuterCorners = true,
+            separatedLobeRegion = null,
+        )
+    }
+
+    private fun recoverMultiScaleContour2D(
+        region: TranslationRegion,
+        backgroundColor: Int,
+        originalSources: List<TranslationRegion>,
+        symHeightPx: Float,
+    ): Contour2DResult {
+        val base = analyzeContour2D(
+            region = region,
+            backgroundColor = backgroundColor,
+            originalSources = originalSources,
+            uniformBox = false,
+            symHeightPx = symHeightPx,
+        )
+        if (base.leftFractions.size >= 3) return base
+        val n = 12
+        val aspect = region.width / region.height.coerceAtLeast(1f)
+        if (aspect !in 0.35f..2.6f) return base
+        // Provide smooth elliptical fallback profile bounded inside the confirmed balloon region.
+        val left = ArrayList<Float>(n)
+        val right = ArrayList<Float>(n)
+        for (i in 0 until n) {
+            val ny = ((i + 0.5f) / n) * 2f - 1f
+            val halfChord = kotlin.math.sqrt((1f - ny * ny).coerceAtLeast(0.08f)) * 0.48f
+            left += (0.5f - halfChord).coerceIn(0.02f, 0.42f)
+            right += (0.5f + halfChord).coerceIn(0.58f, 0.98f)
+        }
+        return base.copy(leftFractions = left, rightFractions = right)
+    }
+
+    private fun detectBalloonInterior(
+        block: TranslationBlock,
+        backgroundColor: Int,
+        externallyConfirmed: Boolean = false,
+    ): BalloonDetection? {
         val source = block.sourceRegion()
         val sourceLeft = toBitmapX(source.x); val sourceRight = toBitmapX(source.x + source.width); val sourceTop = toBitmapY(source.y); val sourceBottom = toBitmapY(source.y + source.height)
         val horizontalReach = maxOf(block.width * 1.6f, block.symWidth * 14f, pageWidth * 0.32f)
@@ -1113,7 +1306,7 @@ class SpeechBubbleAnalyzer(
         val detectedBottom = when { bottom.foundBoundary -> bottom.lastMatch; top.foundBoundary -> maxOf(fallbackBottom, mirroredBottom); else -> fallbackBottom }
         val detected = TranslationRegion(fromBitmapX(detectedLeft), fromBitmapY(detectedTop), fromBitmapX(detectedRight) - fromBitmapX(detectedLeft), fromBitmapY(detectedBottom) - fromBitmapY(detectedTop)).clamped(pageWidth.toFloat(), pageHeight.toFloat())
         if (detected.width < source.width || detected.height < source.height) return null
-        if (!SpeechBubbleSizePolicy.accepts(source.width, source.height, detected.width, detected.height)) return null
+        if (!SpeechBubbleSizePolicy.accepts(source.width, source.height, detected.width, detected.height, externallyConfirmed = externallyConfirmed)) return null
 
         // A rectangle inset by ~(1 - 1/sqrt(2))/2 on EACH SIDE is the largest
         // centered rectangle whose corners stay inside an ellipse. Use that
@@ -1988,6 +2181,23 @@ class SpeechBubbleAnalyzer(
 }
 
 internal object SpeechBubbleSizePolicy {
-    fun accepts(sourceWidth:Float,sourceHeight:Float,detectedWidth:Float,detectedHeight:Float):Boolean { val sourceArea=(sourceWidth*sourceHeight).coerceAtLeast(1f); val detectedArea=detectedWidth*detectedHeight; if(detectedArea<=sourceArea*STANDARD_MAX_AREA_RATIO)return true; val aspectRatio=detectedWidth/detectedHeight.coerceAtLeast(1f); val resemblesRoundBalloon=aspectRatio in ROUND_BALLOON_MIN_ASPECT_RATIO..ROUND_BALLOON_MAX_ASPECT_RATIO; return resemblesRoundBalloon && detectedArea<=sourceArea*LARGE_ROUND_BALLOON_MAX_AREA_RATIO }
+    fun accepts(
+        sourceWidth: Float,
+        sourceHeight: Float,
+        detectedWidth: Float,
+        detectedHeight: Float,
+        externallyConfirmed: Boolean = false,
+    ): Boolean {
+        val sourceArea = (sourceWidth * sourceHeight).coerceAtLeast(1f)
+        val detectedArea = detectedWidth * detectedHeight
+        val maxStandard = if (externallyConfirmed) STANDARD_MAX_AREA_RATIO * 2.2f else STANDARD_MAX_AREA_RATIO
+        if (detectedArea <= sourceArea * maxStandard) return true
+        val aspectRatio = detectedWidth / detectedHeight.coerceAtLeast(1f)
+        val minAspect = if (externallyConfirmed) 0.30f else ROUND_BALLOON_MIN_ASPECT_RATIO
+        val maxAspect = if (externallyConfirmed) 3.0f else ROUND_BALLOON_MAX_ASPECT_RATIO
+        val resemblesRoundBalloon = aspectRatio in minAspect..maxAspect
+        val maxRound = if (externallyConfirmed) LARGE_ROUND_BALLOON_MAX_AREA_RATIO * 1.5f else LARGE_ROUND_BALLOON_MAX_AREA_RATIO
+        return resemblesRoundBalloon && detectedArea <= sourceArea * maxRound
+    }
     private const val STANDARD_MAX_AREA_RATIO=14f; private const val LARGE_ROUND_BALLOON_MAX_AREA_RATIO=180f; private const val ROUND_BALLOON_MIN_ASPECT_RATIO=0.45f; private const val ROUND_BALLOON_MAX_ASPECT_RATIO=2.2f
 }

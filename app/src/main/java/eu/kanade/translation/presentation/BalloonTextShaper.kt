@@ -677,6 +677,21 @@ object BalloonTextShaper {
             return folded
         }
         val single = rawTokens.firstOrNull().orEmpty()
+        if (single.any { it in '\u0E00'..'\u0E7F' } && single.length > 4) {
+            // Thai lacks spaces between words; use BreakIterator line boundaries for natural wraps.
+            val iterator = java.text.BreakIterator.getLineInstance(java.util.Locale.forLanguageTag("th"))
+            iterator.setText(single)
+            val grouped = ArrayList<String>()
+            var start = iterator.first()
+            var end = iterator.next()
+            while (end != java.text.BreakIterator.DONE) {
+                val part = single.substring(start, end)
+                if (part.isNotEmpty()) grouped += part
+                start = end
+                end = iterator.next()
+            }
+            if (grouped.size > 1) return grouped
+        }
         if (single.any { it.code > 0x2E00 } && single.length > 4) {
             // Respect CJK kinsoku line-breaking: never start a new line with closing punctuation
             // or split opening brackets from the following character.

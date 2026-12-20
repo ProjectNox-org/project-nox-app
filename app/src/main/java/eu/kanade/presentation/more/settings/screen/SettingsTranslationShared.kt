@@ -11,6 +11,7 @@ import eu.kanade.translation.api.ApiProviderMetadata
 import eu.kanade.translation.recognizer.OcrEngineType
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.translator.TextTranslatorLanguage
+import eu.kanade.translation.translator.localizedDisplayName
 import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslationFallbackEngine
 import kotlinx.collections.immutable.ImmutableMap
@@ -85,6 +86,13 @@ internal fun localizedSourceLanguageLabel(language: TextRecognizerLanguage): Str
         TextRecognizerLanguage.RUSSIAN -> stringResource(ATMR.strings.language_russian)
         TextRecognizerLanguage.UKRAINIAN -> stringResource(ATMR.strings.language_ukrainian)
         TextRecognizerLanguage.ARABIC -> stringResource(ATMR.strings.language_arabic)
+        else -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val locale = remember(context.resources.configuration) {
+                context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
+            }
+            remember(language, locale) { language.localizedDisplayName(locale) }
+        }
     }
 }
 
@@ -106,19 +114,53 @@ internal fun localizedNovelSourceLanguageEntries(): ImmutableMap<String, String>
 
 @Composable
 internal fun localizedTargetLanguageEntries(): ImmutableMap<String, String> {
-    return TextTranslatorLanguage.entries.associate { it.name to it.label }.toImmutableMap()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val locale = remember(context.resources.configuration) {
+        context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
+    }
+    return remember(locale) {
+        val verified = eu.kanade.translation.translator.TextTranslatorLanguage.verifiedSupportedTargetLanguages()
+        val pinned = eu.kanade.translation.translator.TextTranslatorLanguage.POPULAR_ORDER.filter { it in verified }
+        val rest = verified.filterNot { it in pinned }.sortedBy { it.localizedDisplayName(locale) }
+        (pinned + rest).associate { it.name to it.localizedDisplayName(locale) }.toImmutableMap()
+    }
+}
+
+@Composable
+internal fun localizedSourceLanguageEntries(includeAuto: Boolean = true): ImmutableMap<String, String> {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val locale = remember(context.resources.configuration) {
+        context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
+    }
+    val autoLabel = stringResource(ATMR.strings.language_auto)
+    return remember(locale, includeAuto, autoLabel) {
+        val all = eu.kanade.translation.recognizer.TextRecognizerLanguage.entries
+        val pinned = eu.kanade.translation.recognizer.TextRecognizerLanguage.POPULAR_ORDER.filter { it in all }
+        val rest = all.filterNot { it in pinned }.sortedBy { it.localizedDisplayName(locale) }
+        buildMap {
+            if (includeAuto) {
+                put(TranslationPreferences.AUTO_SOURCE_LANGUAGE, autoLabel)
+            }
+            (pinned + rest).forEach { lang ->
+                put(lang.name, lang.localizedDisplayName(locale))
+            }
+        }.toImmutableMap()
+    }
 }
 
 @Composable
 internal fun localizedNovelTargetLanguageEntries(): ImmutableMap<String, String> {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val locale = remember(context.resources.configuration) {
+        context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
+    }
     val resolvedName = remember(context.resources.configuration) {
         val code = eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.resolveTargetLanguageCode(
             defaultLang = "pt",
             targetContext = context,
             forceAuto = true,
         )
-        TextTranslatorLanguage.entries.firstOrNull { it.code.equals(code, ignoreCase = true) }?.label
+        TextTranslatorLanguage.entries.firstOrNull { it.code.equals(code, ignoreCase = true) }?.localizedDisplayName(locale)
             ?: code.uppercase()
     }
     return buildMap {
@@ -126,7 +168,10 @@ internal fun localizedNovelTargetLanguageEntries(): ImmutableMap<String, String>
             tachiyomi.domain.translation.TranslationPreferences.AUTO_TARGET_LANGUAGE,
             stringResource(ATMR.strings.pref_target_lang_auto_app, resolvedName),
         )
-        TextTranslatorLanguage.entries.forEach { put(it.name, it.label) }
+        val verified = TextTranslatorLanguage.verifiedSupportedTargetLanguages()
+        val pinned = TextTranslatorLanguage.POPULAR_ORDER.filter { it in verified }
+        val rest = verified.filterNot { it in pinned }.sortedBy { it.localizedDisplayName(locale) }
+        (pinned + rest).forEach { put(it.name, it.localizedDisplayName(locale)) }
     }.toImmutableMap()
 }
 

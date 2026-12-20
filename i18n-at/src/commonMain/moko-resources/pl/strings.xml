@@ -459,4 +459,8 @@ Auto: %2$s</string>
     <string name="pref_status_mode_hybrid">Pełny tryb Mega (Lokalny + Online)</string>
     <string name="pref_status_mode_offline">Tryb 100% Offline (Tylko lokalny)</string>
     <string name="pref_status_mode_online">Lekki tryb Online (Tylko online)</string>
+    <string name="language_picker_search_hint">Szukaj języka...</string>
+    <string name="language_picker_popular">Popularne języki</string>
+    <string name="language_picker_all">Wszystkie języki</string>
+    <string name="language_picker_close">Zamknij</string>
 </resources>

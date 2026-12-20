@@ -11,7 +11,10 @@ import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.resolvedCleanupPatches
 import eu.kanade.translation.model.sourceRegion
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withPermit
 import org.opencv.android.Utils
+import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.Size
@@ -88,12 +91,35 @@ object OpenCvPageInpainter {
             }
 
         var updated = 0
-        for (block in targets) {
-            val patch = inpaintSingleBlock(bitmap, block, scaleX, scaleY, pageW, pageH, untranslatedRects)
-            if (patch != null) {
-                block.aotPatchBase64 = patch.first
-                block.aotPatchRegion = patch.second
-                updated++
+        if (targets.size >= 4) {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+                targets.map { block ->
+                    async {
+                        semaphore.acquire()
+                        try {
+                            val patch = inpaintSingleBlock(bitmap, block, scaleX, scaleY, pageW, pageH, untranslatedRects)
+                            if (patch != null) {
+                                block.aotPatchBase64 = patch.first
+                                block.aotPatchRegion = patch.second
+                                1
+                            } else {
+                                0
+                            }
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                }.sumOf { it.await() }
+            }.also { updated = it }
+        } else {
+            for (block in targets) {
+                val patch = inpaintSingleBlock(bitmap, block, scaleX, scaleY, pageW, pageH, untranslatedRects)
+                if (patch != null) {
+                    block.aotPatchBase64 = patch.first
+                    block.aotPatchRegion = patch.second
+                    updated++
+                }
             }
         }
         return updated
@@ -128,11 +154,40 @@ object OpenCvPageInpainter {
         top = top.coerceIn(0, pageBitmap.height - 2)
         right = right.coerceIn(left + 2, pageBitmap.width)
         bottom = bottom.coerceIn(top + 2, pageBitmap.height)
-        val pw = right - left
-        val ph = bottom - top
-        if (pw < 8 || ph < 8) return null
+        val rawPw = right - left
+        val rawPh = bottom - top
+        if (rawPw < 8 || rawPh < 8) return null
 
-        val subBmp = Bitmap.createBitmap(pageBitmap, left, top, pw, ph)
+        // Safe mirror-border padding when text touches the image boundary (x=0, y=0, right=W, bottom=H):
+        // never disable glyph erasure on edge-touching SFX (e.g. "GLANCE" at x=0).
+        val touchesEdgeL = left == 0
+        val touchesEdgeT = top == 0
+        val touchesEdgeR = right == pageBitmap.width
+        val touchesEdgeB = bottom == pageBitmap.height
+        val edgePad = 12
+        val padL = if (touchesEdgeL) minOf(edgePad, rawPw - 1) else 0
+        val padT = if (touchesEdgeT) minOf(edgePad, rawPh - 1) else 0
+        val padR = if (touchesEdgeR) minOf(edgePad, rawPw - 1) else 0
+        val padB = if (touchesEdgeB) minOf(edgePad, rawPh - 1) else 0
+        val pw = rawPw + padL + padR
+        val ph = rawPh + padT + padB
+
+        val rawSubBmp = Bitmap.createBitmap(pageBitmap, left, top, rawPw, rawPh)
+        val subBmp = if (padL > 0 || padT > 0 || padR > 0 || padB > 0) {
+            val rawMat = Mat()
+            val paddedMat = Mat()
+            try {
+                Utils.bitmapToMat(rawSubBmp, rawMat)
+                Core.copyMakeBorder(rawMat, paddedMat, padT, padB, padL, padR, Core.BORDER_REFLECT_101)
+                Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888).also { Utils.matToBitmap(paddedMat, it) }
+            } finally {
+                rawMat.release()
+                paddedMat.release()
+                rawSubBmp.recycle()
+            }
+        } else {
+            rawSubBmp
+        }
         val maskMat = Mat.zeros(ph, pw, CvType.CV_8UC1)
         val srcRgba = Mat()
         val srcBgr = Mat()
@@ -143,15 +198,19 @@ object OpenCvPageInpainter {
             subBmp.getPixels(rawPixels, 0, pw, 0, 0, pw, ph)
             val maskBytes = ByteArray(pw * ph)
             val borderMargin = 2
+            val marginL = if (touchesEdgeL) 0 else borderMargin
+            val marginT = if (touchesEdgeT) 0 else borderMargin
+            val marginR = if (touchesEdgeR) 0 else borderMargin
+            val marginB = if (touchesEdgeB) 0 else borderMargin
             val bgBorderLuma = block.backgroundColor?.let { c ->
                 (((c ushr 16) and 0xFF) * 299 + ((c ushr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
             } ?: 255
             val clipGuardMargin = if (block.balloonDetected && bgBorderLuma >= 150) 3 else borderMargin
             val balloonGuard = if (block.balloonDetected) block.cleanupRegion else null
-            val minRelX = balloonGuard?.let { ((it.x * scaleX).roundToInt() - left + 1).coerceIn(clipGuardMargin, pw - clipGuardMargin) } ?: clipGuardMargin
-            val minRelY = balloonGuard?.let { ((it.y * scaleY).roundToInt() - top + 1).coerceIn(clipGuardMargin, ph - clipGuardMargin) } ?: clipGuardMargin
-            val maxRelX = balloonGuard?.let { (((it.x + it.width) * scaleX).roundToInt() - left - 1).coerceIn(minRelX, pw - clipGuardMargin) } ?: (pw - clipGuardMargin)
-            val maxRelY = balloonGuard?.let { (((it.y + it.height) * scaleY).roundToInt() - top - 1).coerceIn(minRelY, ph - clipGuardMargin) } ?: (ph - clipGuardMargin)
+            val minRelX = balloonGuard?.let { ((it.x * scaleX).roundToInt() - left + padL + 1).coerceIn(clipGuardMargin, pw - clipGuardMargin) } ?: marginL
+            val minRelY = balloonGuard?.let { ((it.y * scaleY).roundToInt() - top + padT + 1).coerceIn(clipGuardMargin, ph - clipGuardMargin) } ?: marginT
+            val maxRelX = balloonGuard?.let { (((it.x + it.width) * scaleX).roundToInt() - left + padL - 1).coerceIn(minRelX, pw - clipGuardMargin) } ?: (pw - marginR)
+            val maxRelY = balloonGuard?.let { (((it.y + it.height) * scaleY).roundToInt() - top + padT - 1).coerceIn(minRelY, ph - clipGuardMargin) } ?: (ph - marginB)
 
             val blockRingBg = estimateRingMedianColor(rawPixels, pw, ph, 2, 2, pw - 3, ph - 3)
             val ringLuma = (Color.red(blockRingBg) * 299 + Color.green(blockRingBg) * 587 + Color.blue(blockRingBg) * 114) / 1000
@@ -167,10 +226,10 @@ object OpenCvPageInpainter {
             var allRegionsUniformLight = isUniformLightBlock && allRegions.isNotEmpty()
 
             for (r in allRegions) {
-                val rl = ((r.x * scaleX).roundToInt() - left - glyphGuard).coerceIn(minRelX, maxRelX)
-                val rt = ((r.y * scaleY).roundToInt() - top - glyphGuard).coerceIn(minRelY, maxRelY)
-                val rr = (((r.x + r.width) * scaleX).roundToInt() - left + glyphGuard).coerceIn(rl, maxRelX)
-                val rb = (((r.y + r.height) * scaleY).roundToInt() - top + glyphGuard).coerceIn(rt, maxRelY)
+                val rl = ((r.x * scaleX).roundToInt() - left + padL - glyphGuard).coerceIn(minRelX, maxRelX)
+                val rt = ((r.y * scaleY).roundToInt() - top + padT - glyphGuard).coerceIn(minRelY, maxRelY)
+                val rr = (((r.x + r.width) * scaleX).roundToInt() - left + padL + glyphGuard).coerceIn(rl, maxRelX)
+                val rb = (((r.y + r.height) * scaleY).roundToInt() - top + padT + glyphGuard).coerceIn(rt, maxRelY)
                 // Estimate local exterior background color along a 2px ring around this source box (or full crop for multi-line uniform bubbles)
                 val rawBg = if (isUniformLightBlock) blockRingBg else estimateRingMedianColor(rawPixels, pw, ph, rl, rt, rr, rb)
                 val rawBgLuma = (Color.red(rawBg) * 299 + Color.green(rawBg) * 587 + Color.blue(rawBg) * 114) / 1000
@@ -200,9 +259,11 @@ object OpenCvPageInpainter {
                 for (y in rt until rb) {
                     val rowOff = y * pw
                     for (x in rl until rr) {
-                        val absX = left + x
-                        val absY = top + y
-                        if (untranslatedRects.any { absX in it.left until it.right && absY in it.top until it.bottom }) {
+                        val absX = left + (x - padL)
+                        val absY = top + (y - padT)
+                        if (absX in 0 until pageBitmap.width && absY in 0 until pageBitmap.height &&
+                            untranslatedRects.any { absX in it.left until it.right && absY in it.top until it.bottom }
+                        ) {
                             continue
                         }
                         val px = rawPixels[rowOff + x]
@@ -264,35 +325,39 @@ object OpenCvPageInpainter {
             }
 
             var detectedBrightInk = false
+            var detectedDarkInkStroke = false
             // Refine complex multi-toned scenery/speedline backgrounds: when > 34% of a floating non-balloon
             // patch is flagged OR when the outer ring is heterogeneous (portrait face/hair/background),
             // restrict the mask strictly to compact foreground glyph ink strokes instead of scenery/skin.
             val coarseRatio = maskBytes.count { it != 0.toByte() } / (pw * ph).toFloat().coerceAtLeast(1f)
-            if (!block.balloonDetected && !allRegionsUniformLight && (coarseRatio > 0.34f || isHeterogeneousArtRing)) {
+            if (!block.balloonDetected && (!allRegionsUniformLight || coarseRatio > 0.65f) && (coarseRatio > 0.34f || isHeterogeneousArtRing)) {
                 var darkInkCount = 0
                 var brightInkCount = 0
                 val ringMaxLuma = maxOf(ringLuma, 36)
                 val brightFloor = maxOf(138, ringMaxLuma + 52).coerceAtMost(212)
                 var adaptiveBrightCount = 0
                 for (r in allRegions) {
-                    val rl = ((r.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin)
-                    val rt = ((r.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin)
-                    val rr = (((r.x + r.width) * scaleX).roundToInt() - left).coerceIn(rl, pw - borderMargin)
-                    val rb = (((r.y + r.height) * scaleY).roundToInt() - top).coerceIn(rt, ph - borderMargin)
+                    val rl = ((r.x * scaleX).roundToInt() - left + padL).coerceIn(marginL, pw - marginR)
+                    val rt = ((r.y * scaleY).roundToInt() - top + padT).coerceIn(marginT, ph - marginB)
+                    val rr = (((r.x + r.width) * scaleX).roundToInt() - left + padL).coerceIn(rl, pw - marginR)
+                    val rb = (((r.y + r.height) * scaleY).roundToInt() - top + padT).coerceIn(rt, ph - marginB)
                     for (y in rt until rb) {
                         val rowOff = y * pw
                         for (x in rl until rr) {
                             val px = rawPixels[rowOff + x]
-                            val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                            if (lum < 85) darkInkCount++
+                            val pr = Color.red(px); val pg = Color.green(px); val pb = Color.blue(px)
+                            val lum = (pr * 299 + pg * 587 + pb * 114) / 1000
+                            val chroma = maxOf(pr, pg, pb) - minOf(pr, pg, pb)
+                            // Chroma-aware dark lettering isolation: excludes colored helmets, hair, and skin tones.
+                            if (lum < 84 && chroma <= 42) darkInkCount++
                             if (lum > 218) brightInkCount++
                             if (lum >= brightFloor) adaptiveBrightCount++
                         }
                     }
                 }
                 val preferBrightInk = (
-                    brightInkCount in 16..((pw * ph * 0.36f).toInt()) ||
-                        (ringLuma < 90 && adaptiveBrightCount in 16..((pw * ph * 0.42f).toInt()))
+                    brightInkCount in 16..((pw * ph * 0.44f).toInt()) ||
+                        (ringLuma < 90 && adaptiveBrightCount in 16..((pw * ph * 0.48f).toInt()))
                     ) &&
                     (
                         block.foregroundColor == Color.WHITE ||
@@ -300,48 +365,53 @@ object OpenCvPageInpainter {
                             maxOf(brightInkCount, adaptiveBrightCount) >= darkInkCount * 0.40f
                         )
                 detectedBrightInk = preferBrightInk
-                val preferDarkInk = !preferBrightInk && darkInkCount in 16..((pw * ph * 0.32f).toInt())
+                val preferDarkInk = !preferBrightInk && darkInkCount in 16..((pw * ph * 0.48f).toInt())
+                detectedDarkInkStroke = preferDarkInk
                 val activeBrightCutoff = if (brightInkCount >= 16) 205 else brightFloor
                 if (preferBrightInk || preferDarkInk) {
                     java.util.Arrays.fill(maskBytes, 0.toByte())
                     for (r in allRegions) {
-                        val rl = ((r.x * scaleX).roundToInt() - left - 1).coerceIn(borderMargin, pw - borderMargin)
-                        val rt = ((r.y * scaleY).roundToInt() - top - 1).coerceIn(borderMargin, ph - borderMargin)
-                        val rr = (((r.x + r.width) * scaleX).roundToInt() - left + 1).coerceIn(rl, pw - borderMargin)
-                        val rb = (((r.y + r.height) * scaleY).roundToInt() - top + 1).coerceIn(rt, ph - borderMargin)
+                        val rl = ((r.x * scaleX).roundToInt() - left + padL - 1).coerceIn(marginL, pw - marginR)
+                        val rt = ((r.y * scaleY).roundToInt() - top + padT - 1).coerceIn(marginT, ph - marginB)
+                        val rr = (((r.x + r.width) * scaleX).roundToInt() - left + padL + 1).coerceIn(rl, pw - marginR)
+                        val rb = (((r.y + r.height) * scaleY).roundToInt() - top + padT + 1).coerceIn(rt, ph - marginB)
                         for (y in rt until rb) {
                             val rowOff = y * pw
                             for (x in rl until rr) {
-                                val absX = left + x
-                                val absY = top + y
-                                if (untranslatedRects.any { absX in it.left until it.right && absY in it.top until it.bottom }) {
+                                val absX = left + (x - padL)
+                                val absY = top + (y - padT)
+                                if (absX in 0 until pageBitmap.width && absY in 0 until pageBitmap.height &&
+                                    untranslatedRects.any { absX in it.left until it.right && absY in it.top until it.bottom }
+                                ) {
                                     continue
                                 }
                                 val px = rawPixels[rowOff + x]
-                                val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
-                                if ((preferBrightInk && lum >= activeBrightCutoff) || (preferDarkInk && lum < 92)) {
+                                val pr = Color.red(px); val pg = Color.green(px); val pb = Color.blue(px)
+                                val lum = (pr * 299 + pg * 587 + pb * 114) / 1000
+                                val chroma = maxOf(pr, pg, pb) - minOf(pr, pg, pb)
+                                if ((preferBrightInk && lum >= activeBrightCutoff) || (preferDarkInk && lum < 84 && chroma <= 42)) {
                                     maskBytes[rowOff + x] = 255.toByte()
                                 }
                             }
                         }
                     }
-                    // For white outlined text over scenery (e.g. IMPOSSÍVEL / MOVE FASTER OR), expand dark outline halo
-                    // cleanup radius to +/- 6px so bold outer strokes do not remain as ghost lettering behind translated text.
+                    // For white outlined text over scenery (e.g. IMPOSSÍVEL / LAND / MOVE FASTER OR), expand dark
+                    // outline halo cleanup radius to +/- 5px and lift max luminance for JPEG-compressed outlines.
                     if (preferBrightInk) {
-                        val outlineMaxLum = minOf(52, (ringLuma * 0.55f).roundToInt().coerceAtLeast(18))
+                        val outlineMaxLum = minOf(92, (ringLuma * 0.62f).roundToInt().coerceAtLeast(24))
                         val brightSnapshot = maskBytes.copyOf()
-                        for (y in borderMargin until ph - borderMargin) {
+                        for (y in marginT until ph - marginB) {
                             val rowOff = y * pw
-                            for (x in borderMargin until pw - borderMargin) {
+                            for (x in marginL until pw - marginR) {
                                 if (brightSnapshot[rowOff + x] != 0.toByte()) continue
                                 val px = rawPixels[rowOff + x]
                                 val lum = (Color.red(px) * 299 + Color.green(px) * 587 + Color.blue(px) * 114) / 1000
                                 if (lum >= outlineMaxLum) continue
                                 var nearBright = false
-                                val y0 = maxOf(0, y - 4)
-                                val y1 = minOf(ph - 1, y + 4)
-                                val x0 = maxOf(0, x - 4)
-                                val x1 = minOf(pw - 1, x + 4)
+                                val y0 = maxOf(0, y - 5)
+                                val y1 = minOf(ph - 1, y + 5)
+                                val x0 = maxOf(0, x - 5)
+                                val x1 = minOf(pw - 1, x + 5)
                                 for (ny in y0..y1) {
                                     val nOff = ny * pw
                                     for (nx in x0..x1) {
@@ -353,6 +423,39 @@ object OpenCvPageInpainter {
                                     if (nearBright) break
                                 }
                                 if (nearBright) {
+                                    maskBytes[rowOff + x] = 255.toByte()
+                                }
+                            }
+                        }
+                    } else if (preferDarkInk) {
+                        // Symmetric bright-outline halo cleanup for dark-fill SFX with white outlines (e.g. GLANCE)
+                        val haloMinLum = maxOf(212, ringLuma + 28).coerceAtMost(246)
+                        val darkSnapshot = maskBytes.copyOf()
+                        for (y in marginT until ph - marginB) {
+                            val rowOff = y * pw
+                            for (x in marginL until pw - marginR) {
+                                if (darkSnapshot[rowOff + x] != 0.toByte()) continue
+                                val px = rawPixels[rowOff + x]
+                                val pr = Color.red(px); val pg = Color.green(px); val pb = Color.blue(px)
+                                val lum = (pr * 299 + pg * 587 + pb * 114) / 1000
+                                val chroma = maxOf(pr, pg, pb) - minOf(pr, pg, pb)
+                                if (lum < haloMinLum || chroma > 36) continue
+                                var nearDark = false
+                                val y0 = maxOf(0, y - 4)
+                                val y1 = minOf(ph - 1, y + 4)
+                                val x0 = maxOf(0, x - 4)
+                                val x1 = minOf(pw - 1, x + 4)
+                                for (ny in y0..y1) {
+                                    val nOff = ny * pw
+                                    for (nx in x0..x1) {
+                                        if (darkSnapshot[nOff + nx] != 0.toByte()) {
+                                            nearDark = true
+                                            break
+                                        }
+                                    }
+                                    if (nearDark) break
+                                }
+                                if (nearDark) {
                                     maskBytes[rowOff + x] = 255.toByte()
                                 }
                             }
@@ -378,6 +481,8 @@ object OpenCvPageInpainter {
             val activeCount = maskBytes.count { it != 0.toByte() }
             val maxRatio = when {
                 !isHeterogeneousArtRing -> 0.78f
+                detectedBrightInk -> 0.66f
+                detectedDarkInkStroke -> 0.62f
                 ringMeanChroma <= 14.0 -> 0.68f
                 else -> 0.42f
             }
@@ -393,10 +498,10 @@ object OpenCvPageInpainter {
             // Ensure sufficient coverage even on ultra-faint glyphs; if sparse, fallback to mild box core
             if (activeCount == 0) {
                 for (r in sources) {
-                    val rl = ((r.x * scaleX).roundToInt() - left).coerceIn(borderMargin, pw - borderMargin)
-                    val rt = ((r.y * scaleY).roundToInt() - top).coerceIn(borderMargin, ph - borderMargin)
-                    val rr = (((r.x + r.width) * scaleX).roundToInt() - left).coerceIn(rl, pw - borderMargin)
-                    val rb = (((r.y + r.height) * scaleY).roundToInt() - top).coerceIn(rt, ph - borderMargin)
+                    val rl = ((r.x * scaleX).roundToInt() - left + padL).coerceIn(marginL, pw - marginR)
+                    val rt = ((r.y * scaleY).roundToInt() - top + padT).coerceIn(marginT, ph - marginB)
+                    val rr = (((r.x + r.width) * scaleX).roundToInt() - left + padL).coerceIn(rl, pw - marginR)
+                    val rb = (((r.y + r.height) * scaleY).roundToInt() - top + padT).coerceIn(rt, ph - marginB)
                     for (y in rt until rb) {
                         for (x in rl until rr) {
                             maskBytes[y * pw + x] = 255.toByte()
@@ -435,16 +540,24 @@ object OpenCvPageInpainter {
                     }
                 }
             }
-            for (x in 0 until pw) {
-                for (b in 0 until minOf(borderMargin, ph)) {
-                    clearedMask[b * pw + x] = 0
-                    clearedMask[(ph - 1 - b) * pw + x] = 0
+            if (!touchesEdgeT) {
+                for (x in 0 until pw) {
+                    for (b in 0 until minOf(borderMargin, ph)) clearedMask[b * pw + x] = 0
                 }
             }
-            for (y in 0 until ph) {
-                for (b in 0 until minOf(borderMargin, pw)) {
-                    clearedMask[y * pw + b] = 0
-                    clearedMask[y * pw + (pw - 1 - b)] = 0
+            if (!touchesEdgeB) {
+                for (x in 0 until pw) {
+                    for (b in 0 until minOf(borderMargin, ph)) clearedMask[(ph - 1 - b) * pw + x] = 0
+                }
+            }
+            if (!touchesEdgeL) {
+                for (y in 0 until ph) {
+                    for (b in 0 until minOf(borderMargin, pw)) clearedMask[y * pw + b] = 0
+                }
+            }
+            if (!touchesEdgeR) {
+                for (y in 0 until ph) {
+                    for (b in 0 until minOf(borderMargin, pw)) clearedMask[y * pw + (pw - 1 - b)] = 0
                 }
             }
             // Protect structural balloon outlines (dark stroke around light bubble / light stroke around dark bubble)
@@ -465,7 +578,10 @@ object OpenCvPageInpainter {
             val outBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
             try {
                 // Uniform-balloon fast path: skip OpenCV Telea completely when background ring is flat white/black.
-                if (allRegionsUniformLight && isKnownLightBubble) {
+                // Never paint a flat white box over large non-balloon artwork or SFX (preserve speedlines/art behind e.g. TERRA).
+                val allowFlatFill = block.balloonDetected ||
+                    (block.regionType != TranslationBlock.REGION_TYPE_SFX && (rawPw.toLong() * rawPh.toLong()) <= (pageW * pageH * 0.03f).toLong())
+                if (allRegionsUniformLight && isKnownLightBubble && allowFlatFill) {
                     System.arraycopy(rawPixels, 0, outPixels, 0, rawPixels.size)
                     for (i in clearedMask.indices) {
                         if (clearedMask[i] != 0.toByte()) {
@@ -561,19 +677,28 @@ object OpenCvPageInpainter {
                     block.foregroundColor = if (surfaceLum < 128) Color.WHITE else Color.BLACK
                 }
 
+                val finalBmp = if (padL > 0 || padT > 0 || padR > 0 || padB > 0) {
+                    Bitmap.createBitmap(outBmp, padL, padT, rawPw, rawPh)
+                } else {
+                    outBmp
+                }
                 val baos = ByteArrayOutputStream()
                 val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     Bitmap.CompressFormat.WEBP_LOSSLESS
                 } else {
                     Bitmap.CompressFormat.PNG
                 }
-                outBmp.compress(format, 100, baos)
+                try {
+                    finalBmp.compress(format, 100, baos)
+                } finally {
+                    if (finalBmp !== outBmp) finalBmp.recycle()
+                }
                 val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                 val patchRegion = TranslationRegion(
                     x = left / scaleX,
                     y = top / scaleY,
-                    width = pw / scaleX,
-                    height = ph / scaleY,
+                    width = rawPw / scaleX,
+                    height = rawPh / scaleY,
                 )
                 return base64 to patchRegion
             } finally {

@@ -722,7 +722,7 @@ object TranslatedPageRenderer {
 
         val probePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = typeface
-            if (isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
+            if (isRtl) textLocale = TranslationScriptHelper.localeForText(cleanText)
         }
 
         fun measureWidth(sample: String, fontSizePx: Float): Float {
@@ -895,7 +895,7 @@ object TranslatedPageRenderer {
         val maxEmergencyPx = max(minEmergencyPx, min(boxH * 0.55f, 16f))
         val probePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = typeface
-            if (isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
+            if (isRtl) textLocale = TranslationScriptHelper.localeForText(cleanText)
         }
         val shaped = BalloonTextShaper.solve(
             text = cleanText,
@@ -991,7 +991,7 @@ object TranslatedPageRenderer {
             typeface = plan.typeface
             textSize = plan.fontSizePx
             color = fgInt
-            if (plan.isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
+            if (plan.isRtl) textLocale = TranslationScriptHelper.localeForText(plan.lines.firstOrNull().orEmpty())
         }
 
         val grad = gradientInk(block)
@@ -1033,7 +1033,7 @@ object TranslatedPageRenderer {
                 style = Paint.Style.STROKE
                 strokeJoin = Paint.Join.ROUND
                 strokeWidth = (block.outlineWidthPx ?: (plan.fontSizePx * if (!block.balloonDetected) 0.20f else 0.16f)).coerceIn(2.5f, 9f)
-                if (plan.isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
+                if (plan.isRtl) textLocale = TranslationScriptHelper.localeForText(plan.lines.firstOrNull().orEmpty())
             }
         } else {
             null
@@ -1091,7 +1091,7 @@ object TranslatedPageRenderer {
         var maxRight = Float.NEGATIVE_INFINITY
         var maxBottom = Float.NEGATIVE_INFINITY
 
-        val dir = if (plan.isRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
+        val dir = if (plan.isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
         canvas.save()
         if (plan.rotationDeg != 0f) {
             canvas.rotate(plan.rotationDeg, boxRect.centerX(), boxRect.centerY())
@@ -1349,7 +1349,26 @@ object TranslatedPageRenderer {
                     val isGiantNonBalloonArtPatch = !block.balloonDetected &&
                         !block.layoutCustomized &&
                         (cr.width * cr.height) > (pageW * pageH * 0.055f) &&
-                        block.text.length <= 32
+                        block.text.length <= 32 &&
+                        run {
+                            // Allow transparent stroke-level SFX patches (e.g. outlined "LAND" -> "TERRA");
+                            // only drop giant opaque solid boxes covering > 60% of the patch area.
+                            val stepX = max(1, decoded.width / 24)
+                            val stepY = max(1, decoded.height / 24)
+                            var totalSamples = 0
+                            var opaqueSamples = 0
+                            var sy = 0
+                            while (sy < decoded.height) {
+                                var sx = 0
+                                while (sx < decoded.width) {
+                                    totalSamples++
+                                    if (Color.alpha(decoded.getPixel(sx, sy)) >= 200) opaqueSamples++
+                                    sx += stepX
+                                }
+                                sy += stepY
+                            }
+                            totalSamples > 0 && opaqueSamples.toFloat() / totalSamples.toFloat() > 0.78f
+                        }
                     if (isGiantNonBalloonArtPatch) {
                         decoded.recycle()
                         return
@@ -1491,7 +1510,7 @@ object TranslatedPageRenderer {
                         patchRects = patchRects,
                         retainBitmaps = retainBitmaps,
                     )
-                if (!interiorErased) {
+                if (!interiorErased && !block.balloonDetected) {
                     cleanup.patches.forEachIndexed { idx, patch ->
                         val cr = if (block.regionType == TranslationBlock.REGION_TYPE_CAPTION) 0f else patch.cornerRadius
                         canvas.drawRoundRect(patchRects[idx], cr, cr, paint)
@@ -1527,24 +1546,29 @@ object TranslatedPageRenderer {
                     path.close()
                     canvas.drawPath(path, paint)
                 } else if (!hasContours && block.balloonDetected && !block.layoutCustomized) {
+                    // Hybrid stroke-level cleanup gated by BalloonBorderProtector:
+                    // erases 100% of original glyph ink (including lateral tips past the oval)
+                    // without ever biting the balloon outline or painting blind rectangles over borders.
                     val isWhiteNoCtr = shouldUseSolidWhiteBubbleErasure(true, false, effectiveBg)
                     val isDarkNoCtr = luminance(effectiveBg) <= 112
-                    if (isWhiteNoCtr || isDarkNoCtr) {
-                        val insetFracX = if (isDarkNoCtr) 0.07f else 0.055f
-                        val insetFracY = if (isDarkNoCtr) 0.08f else 0.055f
-                        val ovalRect = RectF(
-                            (region.x + region.width * insetFracX) * scaleX,
-                            (region.y + region.height * insetFracY) * scaleY,
-                            (region.x + region.width * (1f - insetFracX)) * scaleX,
-                            (region.y + region.height * (1f - insetFracY)) * scaleY,
+                    if ((isWhiteNoCtr || isDarkNoCtr) && bitmap != null) {
+                        eraseBalloonStrokesWithBorderGuard(
+                            bitmap = bitmap,
+                            canvas = canvas,
+                            bg = effectiveBg,
+                            isLightBubble = !isDarkNoCtr,
+                            sourceRects = patchRects + RectF(
+                                region.x * scaleX,
+                                region.y * scaleY,
+                                (region.x + region.width) * scaleX,
+                                (region.y + region.height) * scaleY,
+                            ),
+                            retainBitmaps = retainBitmaps,
                         )
-                        if (ovalRect.width() > 8f && ovalRect.height() > 8f) {
-                            val ovalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = effectiveBg
-                                alpha = if (isDarkNoCtr) 235 else 255
-                                style = Paint.Style.FILL
-                            }
-                            canvas.drawOval(ovalRect, ovalPaint)
+                    } else if (!interiorErased) {
+                        cleanup.patches.forEachIndexed { idx, patch ->
+                            val cr = if (block.regionType == TranslationBlock.REGION_TYPE_CAPTION) 0f else patch.cornerRadius
+                            canvas.drawRoundRect(patchRects[idx], cr, cr, paint)
                         }
                     }
                 }
@@ -1737,6 +1761,104 @@ object TranslatedPageRenderer {
             }
         }
         if (retainBitmaps == null) {
+            canvas.setBitmap(bitmap)
+        }
+    }
+
+    private fun eraseBalloonStrokesWithBorderGuard(
+        bitmap: Bitmap,
+        canvas: Canvas,
+        bg: Int,
+        isLightBubble: Boolean,
+        sourceRects: List<RectF>,
+        retainBitmaps: MutableList<Bitmap>? = null,
+    ) {
+        if (sourceRects.isEmpty() || bitmap.width < 8 || bitmap.height < 8) return
+        var minL = bitmap.width.toFloat()
+        var minT = bitmap.height.toFloat()
+        var maxR = 0f
+        var maxB = 0f
+        for (r in sourceRects) {
+            if (r.left < minL) minL = r.left
+            if (r.top < minT) minT = r.top
+            if (r.right > maxR) maxR = r.right
+            if (r.bottom > maxB) maxB = r.bottom
+        }
+        val bx0 = floor(minL - 8f).toInt().coerceIn(0, bitmap.width - 1)
+        val by0 = floor(minT - 8f).toInt().coerceIn(0, bitmap.height - 1)
+        val bx1 = ceil(maxR + 8f).toInt().coerceIn(bx0 + 1, bitmap.width)
+        val by1 = ceil(maxB + 8f).toInt().coerceIn(by0 + 1, bitmap.height)
+        val bw = bx1 - bx0
+        val bh = by1 - by0
+        if (bw < 6 || bh < 6) return
+
+        val rawPixels = IntArray(bw * bh)
+        bitmap.getPixels(rawPixels, 0, bw, bx0, by0, bw, bh)
+        val bgLum = luminance(bg)
+        val mask = ByteArray(bw * bh)
+        val darkCutoff = (bgLum - 26).coerceIn(45, 224)
+        val lightCutoff = (bgLum + 26).coerceIn(40, 225)
+        for (rect in sourceRects) {
+            val l = (floor(rect.left).toInt() - bx0).coerceIn(0, bw - 1)
+            val t = (floor(rect.top).toInt() - by0).coerceIn(0, bh - 1)
+            val r = (ceil(rect.right).toInt() - 1 - bx0).coerceIn(l, bw - 1)
+            val b = (ceil(rect.bottom).toInt() - 1 - by0).coerceIn(t, bh - 1)
+            for (y in t..b) {
+                val off = y * bw
+                for (x in l..r) {
+                    val lum = luminance(rawPixels[off + x])
+                    if ((isLightBubble && lum <= darkCutoff) || (!isLightBubble && lum >= lightCutoff)) {
+                        mask[off + x] = 255.toByte()
+                    }
+                }
+            }
+        }
+        // Dilate 2px to cover anti-aliasing glyph halos before border subtraction.
+        val dilated = mask.copyOf()
+        for (y in 1 until bh - 1) {
+            val off = y * bw
+            for (x in 1 until bw - 1) {
+                if (mask[off + x] != 0.toByte()) {
+                    for (dy in -2..2) {
+                        val ny = y + dy
+                        if (ny !in 0 until bh) continue
+                        val nOff = ny * bw
+                        for (dx in -2..2) {
+                            val nx = x + dx
+                            if (nx in 0 until bw) dilated[nOff + nx] = 255.toByte()
+                        }
+                    }
+                }
+            }
+        }
+        eu.kanade.translation.detection.BalloonBorderProtector.subtractStructuralBalloonBorder(
+            rawPixels = rawPixels,
+            maskBytes = dilated,
+            width = bw,
+            height = bh,
+            isLightBubble = isLightBubble,
+            ringLuma = bgLum,
+        )
+        val out = if (retainBitmaps != null) IntArray(bw * bh) else rawPixels.copyOf()
+        val fillColor = (0xFF shl 24) or (bg and 0x00FFFFFF)
+        var changed = false
+        for (i in dilated.indices) {
+            if (dilated[i] != 0.toByte()) {
+                out[i] = fillColor
+                changed = true
+            }
+        }
+        if (!changed) return
+        if (retainBitmaps != null) {
+            val cutout = Bitmap.createBitmap(out, bw, bh, Bitmap.Config.ARGB_8888)
+            retainBitmaps += cutout
+            val copyPaint = Paint().apply {
+                isFilterBitmap = false
+                isAntiAlias = false
+            }
+            canvas.drawBitmap(cutout, null, RectF(bx0.toFloat(), by0.toFloat(), bx1.toFloat(), by1.toFloat()), copyPaint)
+        } else {
+            bitmap.setPixels(out, 0, bw, bx0, by0, bw, bh)
             canvas.setBitmap(bitmap)
         }
     }
@@ -2227,12 +2349,12 @@ object TranslatedPageRenderer {
             this.typeface = typeface
             textSize = fontSizePx
             color = Color.WHITE
-            if (isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
+            if (isRtl) textLocale = TranslationScriptHelper.localeForText(cleanText)
         }
         val staticLayout = StaticLayout.Builder
             .obtain(cleanText, 0, cleanText.length, paint, captionMaxW.roundToInt().coerceAtLeast(40))
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setTextDirection(if (isRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setTextDirection(if (isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
             .setIncludePad(false)
             .build()
         val padX = 12f

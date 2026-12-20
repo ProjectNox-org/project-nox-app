@@ -459,4 +459,8 @@
     <string name="pref_status_mode_hybrid">전체 Mega 모드 (로컬 + 온라인)</string>
     <string name="pref_status_mode_offline">100% 오프라인 모드 (로컬 전용)</string>
     <string name="pref_status_mode_online">경량 온라인 모드 (온라인 전용)</string>
+    <string name="language_picker_search_hint">언어 검색...</string>
+    <string name="language_picker_popular">인기 언어</string>
+    <string name="language_picker_all">모든 언어</string>
+    <string name="language_picker_close">닫기</string>
 </resources>

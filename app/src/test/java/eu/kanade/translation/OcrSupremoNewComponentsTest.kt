@@ -155,7 +155,7 @@ class OcrSupremoNewComponentsTest {
         assertTrue(OcrModelManager.ESSENTIAL_LOCAL_BUNDLE_IDS.contains(OcrModelManager.PACK_COMIC_TEXT_DETECTOR))
         assertTrue(OcrModelManager.ESSENTIAL_LOCAL_BUNDLE_IDS.contains(OcrModelManager.PACK_PPOCR_EN_V5))
         assertTrue(OcrModelManager.ESSENTIAL_LOCAL_BUNDLE_IDS.contains(OcrModelManager.PACK_PPOCR_LATIN_V5))
-        assertEquals(17, TextRecognizerLanguage.entries.size)
+        assertEquals(47, TextRecognizerLanguage.entries.size)
         assertFalse(TextRecognizerLanguage.RUSSIAN.isLatinScript)
         assertFalse(TextRecognizerLanguage.UKRAINIAN.isLatinScript)
         assertFalse(TextRecognizerLanguage.ARABIC.isLatinScript)

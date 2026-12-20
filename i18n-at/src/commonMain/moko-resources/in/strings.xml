@@ -459,4 +459,8 @@ Otomatis: %2$s</string>
     <string name="pref_status_mode_hybrid">Mode Mega Penuh (Lokal + Online)</string>
     <string name="pref_status_mode_offline">Mode 100% Offline (Lokal Saja)</string>
     <string name="pref_status_mode_online">Mode Online Ringan (Online Saja)</string>
+    <string name="language_picker_search_hint">Cari bahasa...</string>
+    <string name="language_picker_popular">Bahasa populer</string>
+    <string name="language_picker_all">Semua bahasa</string>
+    <string name="language_picker_close">Tutup</string>
 </resources>

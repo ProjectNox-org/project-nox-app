@@ -459,4 +459,8 @@ Tự động: %2$s</string>
     <string name="pref_status_mode_hybrid">Chế độ Mega Đầy Đủ (Cục bộ + Trực tuyến)</string>
     <string name="pref_status_mode_offline">Chế độ 100% Ngoại tuyến (Chỉ cục bộ)</string>
     <string name="pref_status_mode_online">Chế độ Trực tuyến Nhẹ (Chỉ trực tuyến)</string>
+    <string name="language_picker_search_hint">Tìm ngôn ngữ...</string>
+    <string name="language_picker_popular">Ngôn ngữ phổ biến</string>
+    <string name="language_picker_all">Tất cả ngôn ngữ</string>
+    <string name="language_picker_close">Đóng</string>
 </resources>

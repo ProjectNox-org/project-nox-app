@@ -459,4 +459,8 @@ Auto: %2$s</string>
     <string name="pref_status_mode_hybrid">Modalità Mega Completa (Locale + Online)</string>
     <string name="pref_status_mode_offline">Modalità 100% Offline (Solo Locale)</string>
     <string name="pref_status_mode_online">Modalità Online Leggera (Solo Online)</string>
+    <string name="language_picker_search_hint">Cerca lingua...</string>
+    <string name="language_picker_popular">Lingue popolari</string>
+    <string name="language_picker_all">Tutte le lingue</string>
+    <string name="language_picker_close">Chiudi</string>
 </resources>

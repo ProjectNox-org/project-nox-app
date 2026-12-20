@@ -194,9 +194,33 @@ enum class TextTranslatorLanguage(val code: String, val label: String) {
 
     companion object {
 
+        val POPULAR_ORDER: List<TextTranslatorLanguage> = listOf(
+            PORTUGUESE, ENGLISH, SPANISH_CASTILIAN, JAPANESE, KOREAN,
+            CHINESESIM, CHINESETRAD, ARABIC, RUSSIAN, FRENCH, GERMAN, ITALIAN,
+        )
+
+        private val EXCLUDED_DEAD_CODES: Set<String> = setOf(
+            "aa", "ab", "ae", "ak", "an", "av", "ay", "ba", "bh", "bi", "bm", "bo", "br",
+            "ce", "ch", "cr", "cu", "cv", "dv", "dz", "ee", "ff", "fj", "fo", "fy", "gd",
+            "gn", "gv", "ho", "hz", "ia", "ie", "ii", "ik", "io", "iu", "kg", "ki", "kj",
+            "kl", "kr", "ks", "ku", "kv", "kw", "lg", "li", "ln", "lu", "mh", "na", "nd",
+            "ng", "nr", "nv", "ny", "oc", "oj", "om", "or", "os", "pi", "rm", "rn", "sa",
+            "sc", "sd", "se", "sg", "ss", "st", "ti", "tn", "to", "ts", "tt", "tw", "ty",
+            "ve", "vo", "wa", "wo", "za",
+        )
+
         fun mlkitSupportedLanguages(): List<TextTranslatorLanguage> {
             val langs = TranslateLanguage.getAllLanguages()
             return entries.filter { langs.contains(it.code) }
+        }
+
+        /**
+         * Returns all real, verified target languages supported by ML Kit offline (~59)
+         * and/or free online Google/MyMemory providers — excluding dead/unverified ISO tags.
+         */
+        fun verifiedSupportedTargetLanguages(): List<TextTranslatorLanguage> {
+            val mlkit = TranslateLanguage.getAllLanguages()
+            return entries.filter { it.code in mlkit || it.code !in EXCLUDED_DEAD_CODES }
         }
 
         fun fromPref(pref: Preference<String>): TextTranslatorLanguage {
@@ -209,4 +233,17 @@ enum class TextTranslatorLanguage(val code: String, val label: String) {
             return lang
         }
     }
+}
+
+fun TextTranslatorLanguage.localizedDisplayName(locale: java.util.Locale = java.util.Locale.getDefault()): String {
+    val tag = when (this) {
+        TextTranslatorLanguage.PORTUGUESE -> "pt-BR"
+        TextTranslatorLanguage.CHINESESIM -> "zh-Hans"
+        TextTranslatorLanguage.CHINESETRAD -> "zh-Hant"
+        else -> code
+    }
+    val localized = java.util.Locale.forLanguageTag(tag).getDisplayName(locale)
+    return localized.takeIf { it.isNotBlank() && !it.equals(tag, ignoreCase = true) }
+        ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
+        ?: label.substringBefore(';').substringBefore(',').trim()
 }

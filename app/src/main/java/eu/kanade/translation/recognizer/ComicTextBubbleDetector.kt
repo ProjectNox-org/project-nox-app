@@ -220,7 +220,8 @@ internal class ComicTextBubbleDetector(context: Context) : Closeable {
         session?.let { return it }
         val options = OrtSession.SessionOptions().apply {
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(min(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))
+            setIntraOpNumThreads(min(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))
+            setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
             setInterOpNumThreads(1)
         }
         return runCatching {

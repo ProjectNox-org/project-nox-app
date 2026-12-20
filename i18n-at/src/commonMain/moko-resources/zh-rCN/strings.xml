@@ -459,4 +459,8 @@
     <string name="pref_status_mode_hybrid">完整 Mega 模式（本地 + 在线）</string>
     <string name="pref_status_mode_offline">100% 离线模式（仅本地）</string>
     <string name="pref_status_mode_online">轻量在线模式（仅在线）</string>
+    <string name="language_picker_search_hint">搜索语言...</string>
+    <string name="language_picker_popular">常用语言</string>
+    <string name="language_picker_all">所有语言</string>
+    <string name="language_picker_close">关闭</string>
 </resources>

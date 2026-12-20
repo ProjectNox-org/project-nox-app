@@ -2149,6 +2149,7 @@ class ChapterTranslator(
         recordedBarriers: MutableSet<Pair<String, String>>? = null,
         fromLang: TextRecognizerLanguage = TextRecognizerLanguage.ENGLISH,
         maxAnalysisPixels: Long = MAX_ANALYSIS_PIXELS,
+        fastLive: Boolean = false,
     ): PageTranslation {
         fun wrapPanelBarrier(
             base: ((TranslationBlock, TranslationBlock) -> Boolean)?,
@@ -2230,7 +2231,31 @@ class ChapterTranslator(
             val effectiveRawRegions = effectiveBlocks.map { block ->
                 TranslationRegion(block.x, block.y, block.width, block.height)
             }
-            val analyzer = analysisBitmap?.let { createSpeechBubbleAnalyzer(it, width, height, effectiveRawRegions) }
+            // Cache BubblePopMask & YoloBubbleMap per page so BalloonInteriorInkRescuer refreshes
+            // reuse them directly with ZERO duplicate ONNX detector inferences!
+            val cachedBubbleMask = analysisBitmap?.let { bmp ->
+                if (!fastLive && effectiveRawRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
+                    bubblePopDetector.detect(bmp)
+                } else {
+                    null
+                }
+            }
+            val cachedYoloMap = analysisBitmap?.let { bmp ->
+                val needsYolo = !fastLive &&
+                    effectiveRawRegions.size >= 4 &&
+                    OcrModelManager.isYoloBubbleInstalled(context)
+                if (needsYolo) yoloBubbleDetector.detect(bmp, width, height) else null
+            }
+            val analyzer = analysisBitmap?.let {
+                createSpeechBubbleAnalyzer(
+                    bitmap = it,
+                    pageWidth = width,
+                    pageHeight = height,
+                    sourceRegions = effectiveRawRegions,
+                    precomputedBubbleMask = cachedBubbleMask,
+                    precomputedYoloMap = cachedYoloMap,
+                )
+            }
             val barrierDetector = analysisBitmap?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, effectiveRawRegions) }
             convertToPageTranslation(
                 blocks = effectiveBlocks,
@@ -2253,7 +2278,14 @@ class ChapterTranslator(
                         }
                         if (rescued > 0) {
                             val updatedRawRegions = targetBlocks.map { TranslationRegion(it.x, it.y, it.width, it.height) }
-                            val refreshedAnalyzer = createSpeechBubbleAnalyzer(analysisBitmap, width, height, updatedRawRegions)
+                            val refreshedAnalyzer = createSpeechBubbleAnalyzer(
+                                bitmap = analysisBitmap,
+                                pageWidth = width,
+                                pageHeight = height,
+                                sourceRegions = updatedRawRegions,
+                                precomputedBubbleMask = cachedBubbleMask,
+                                precomputedYoloMap = cachedYoloMap,
+                            )
                             analyzeTranslationBlocks(targetBlocks, refreshedAnalyzer)
                         }
                     }
@@ -2743,7 +2775,8 @@ class ChapterTranslator(
                 balloons = result.balloons,
                 recordedBarriers = liveBarriers,
                 fromLang = fromLang,
-                maxAnalysisPixels = MAX_ANALYSIS_PIXELS,
+                maxAnalysisPixels = if (fastLive) LIVE_MAX_ANALYSIS_PIXELS else MAX_ANALYSIS_PIXELS,
+                fastLive = fastLive,
             ).also {
                 applyServerLineStyles(it.blocks, blocks)
                 applyServerLineHints(it.blocks, blocks)
@@ -3266,13 +3299,15 @@ class ChapterTranslator(
         pageHeight: Int,
         sourceRegions: List<TranslationRegion>,
         instanceScope: String = "page",
+        precomputedBubbleMask: eu.kanade.translation.recognizer.BubblePopMask? = null,
+        precomputedYoloMap: eu.kanade.translation.recognizer.YoloBubbleMap? = null,
     ): SpeechBubbleAnalyzer {
-        val bubbleMask = if (sourceRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
+        val bubbleMask = precomputedBubbleMask ?: if (sourceRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
             bubblePopDetector.detect(bitmap)
         } else {
             null
         }
-        val yoloMap = if (sourceRegions.size >= 2 && OcrModelManager.isYoloBubbleInstalled(context)) {
+        val yoloMap = precomputedYoloMap ?: if (sourceRegions.size >= 4 && OcrModelManager.isYoloBubbleInstalled(context)) {
             yoloBubbleDetector.detect(bitmap, pageWidth, pageHeight)
         } else {
             null
@@ -3717,7 +3752,7 @@ class ChapterTranslator(
     internal companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MAX_ANALYSIS_PIXELS = 6_000_000L
-        const val LIVE_MAX_ANALYSIS_PIXELS = 1_200_000L
+        const val LIVE_MAX_ANALYSIS_PIXELS = 1_600_000L
         const val MIN_ANALYSIS_WIDTH = 128
         const val WARM_OCR_MIN_AVAIL_BYTES = 600L * 1024L * 1024L
         const val PC_SERVER_PAGES_IN_FLIGHT = 3
@@ -3787,7 +3822,46 @@ class ChapterTranslator(
         internal fun deduplicateSameBalloonBlocks(blocks: List<TranslationBlock>): List<TranslationBlock> {
             if (blocks.size <= 1) return blocks
             fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-            val sorted = blocks.sortedByDescending { b ->
+            val cleaned = if (blocks.size >= 3) {
+                val srcTokens = blocks.map { norm(it.text).split(' ').filter { t -> t.length >= 2 }.toSet() }
+                val boxes = blocks.map { it.sourceRegion() }
+                val areas = boxes.map { (it.width * it.height).coerceAtLeast(1f) }
+                val drop = BooleanArray(blocks.size)
+                for (i in blocks.indices) {
+                    val p = boxes[i]
+                    val pArea = areas[i]
+                    val pTokens = srcTokens[i]
+                    if (pTokens.size < 2) continue
+                    val distinct = mutableListOf<Int>()
+                    for (j in blocks.indices) {
+                        if (i == j || areas[j] >= pArea * 0.55f) continue
+                        val c = boxes[j]
+                        val ovW = (minOf(p.x + p.width, c.x + c.width) - maxOf(p.x, c.x)).coerceAtLeast(0f)
+                        val ovH = (minOf(p.y + p.height, c.y + c.height) - maxOf(p.y, c.y)).coerceAtLeast(0f)
+                        if ((ovW * ovH) / areas[j] < 0.55f) continue
+                        val clashes = distinct.any { dj ->
+                            val d = boxes[dj]
+                            val iw = (minOf(c.x + c.width, d.x + d.width) - maxOf(c.x, d.x)).coerceAtLeast(0f)
+                            val ih = (minOf(c.y + c.height, d.y + d.height) - maxOf(c.y, d.y)).coerceAtLeast(0f)
+                            val inter = iw * ih
+                            val union = (areas[j] + areas[dj] - inter).coerceAtLeast(1f)
+                            inter / union >= 0.20f
+                        }
+                        if (!clashes) distinct += j
+                    }
+                    if (distinct.size < 2) continue
+                    val sumChildArea = distinct.sumOf { areas[it].toDouble() }.toFloat()
+                    if (sumChildArea > pArea * 0.72f) continue
+                    val covered = distinct.flatMapTo(HashSet()) { srcTokens[it] }
+                    if (pTokens.count { it in covered }.toFloat() / pTokens.size.toFloat() >= 0.35f) {
+                        drop[i] = true
+                    }
+                }
+                if (drop.any { it }) blocks.filterIndexed { idx, _ -> !drop[idx] } else blocks
+            } else {
+                blocks
+            }
+            val sorted = cleaned.sortedByDescending { b ->
                 val trLen = b.translation.count(Char::isLetterOrDigit)
                 val srcLen = b.text.count(Char::isLetterOrDigit)
                 trLen * 3 + srcLen

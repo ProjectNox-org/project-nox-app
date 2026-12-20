@@ -459,4 +459,8 @@
     <string name="pref_status_mode_hybrid">Повний режим Mega (Локальний + Онлайн)</string>
     <string name="pref_status_mode_offline">100% офлайн-режим (Лише локально)</string>
     <string name="pref_status_mode_online">Легкий онлайн-режим (Лише онлайн)</string>
+    <string name="language_picker_search_hint">Пошук мови...</string>
+    <string name="language_picker_popular">Популярні мови</string>
+    <string name="language_picker_all">Усі мови</string>
+    <string name="language_picker_close">Закрити</string>
 </resources>

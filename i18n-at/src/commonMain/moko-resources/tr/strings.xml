@@ -459,4 +459,8 @@ Otomatik: %2$s</string>
     <string name="pref_status_mode_hybrid">Tam Mega Modu (Yerel + Çevrimiçi)</string>
     <string name="pref_status_mode_offline">%100 Çevrimdışı Mod (Yalnızca Yerel)</string>
     <string name="pref_status_mode_online">Hafif Çevrimiçi Mod (Yalnızca Çevrimiçi)</string>
+    <string name="language_picker_search_hint">Dil ara...</string>
+    <string name="language_picker_popular">Popüler diller</string>
+    <string name="language_picker_all">Tüm diller</string>
+    <string name="language_picker_close">Kapat</string>
 </resources>

@@ -56,11 +56,11 @@ object TranslationBlockGrouper {
         // After a partial provider response, do not erase an untranslated source
         // by attaching its cleanup to a paragraph which has a translation.
         if (a.translation.isBlank() != b.translation.isBlank()) return false
+        // Never merge across detected panel frames, gutters, or separate speech-balloon walls.
+        if (panelBarrier?.invoke(a, b) == true) return false
         sameBalloon?.invoke(a, b)?.let { return it }
         val hasTinyFragment = minOf(a.text.trim().length, b.text.trim().length) <= 4
         if (abs(a.angle - b.angle) > MAX_ANGLE_DIFFERENCE && !hasTinyFragment) return false
-        // Never merge across detected panel frames, gutters, or separate speech-balloon walls.
-        if (panelBarrier?.invoke(a, b) == true) return false
         val bothVerticalCjk = isVerticalCjkBlock(a) && isVerticalCjkBlock(b)
         if (bothVerticalCjk) {
             return shouldMergeVerticalCjkColumns(a, b, strict, panelBarrier)
@@ -225,6 +225,19 @@ object TranslationBlockGrouper {
         }
         if (staggeredFinishedLobes) return false
         if (!openEnded && textVerticalGap > lineStepH * 1.9f) return false
+        // Cycle A (Rodada 05.8): prevent transitive non-balloon / SFX explosions across empty gaps
+        // or panel gutters (e.g. Kingdom Hearts "PARAR! CREAK, AXEL." & Whimsical Cursed Sword "AGITE...").
+        val anySfx = a.regionType == TranslationBlock.REGION_TYPE_SFX || b.regionType == TranslationBlock.REGION_TYPE_SFX
+        val nonBalloonOverlap = intersectionArea(a.sourceRegion(), b.sourceRegion())
+        val minNonBalloonArea = minOf(a.width * a.height, b.width * b.height).coerceAtLeast(1f)
+        if (anySfx && nonBalloonOverlap / minNonBalloonArea < 0.25f) return false
+        val unionRegion = enclosing(a.sourceRegion(), b.sourceRegion())
+        val sumAreas = (a.width * a.height + b.width * b.height).coerceAtLeast(1f)
+        val nonBalloonGap = maxOf(
+            maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f),
+            maxOf(a.y - (b.y + b.height), b.y - (a.y + a.height), 0f),
+        )
+        if (unionRegion.area() > sumAreas * 3.6f && nonBalloonGap > lineStepH * 1.15f) return false
         val horizOverlapNonBalloon = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
         val vertOverlapNonBalloon = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
         val minNonBalloonH = minOf(a.height, b.height).coerceAtLeast(1f)

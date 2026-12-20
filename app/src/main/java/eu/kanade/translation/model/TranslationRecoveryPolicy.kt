@@ -22,7 +22,7 @@ internal object TranslationRecoveryPolicy {
     )
 
     private val creditRoleLineRegex = Regex(
-        pattern = """(?iu)^\s*(?:story(?:\s+by)?|story\s*(?:&|and)\s*art|art(?:ist)?(?:\s+by)?|illustration(?:s)?|illustrator|written\s+by|drawn\s+by|script|author|writer|artist|original\s+story|character\s+design|tradu[çc][aã]o|tradutor(?:a)?|revis[aã]o|revisor(?:a)?|diagrama[çc][aã]o|editor(?:a)?|edi[çc][aã]o|limpeza|typesetting|typesetter|redraw(?:er)?|cleaner|proofreader|qc|raws?|원작|글|그림|작가|각색|번역|식자|역자|原作|作画|漫画|著者|翻訳|編集)\s*[:：]\s*.+$""",
+        pattern = """(?iu)^\s*(?:story(?:\s+by)?|story\s*(?:&|and)\s*art|art(?:ist)?(?:\s+by)?|illustration(?:s)?|illustrator|written\s+by|drawn\s+by|script(?:\s+by)?|author|writer|artist|original\s+story|original\s+character\s+design|character\s+design|manga|tradu[çc][aã]o|tradutor(?:a)?|revis[aã]o|revisor(?:a)?|diagrama[çc][aã]o|editor(?:a)?|edi[çc][aã]o|limpeza|typesetting|typesetter|redraw(?:er)?|cleaner|proofreader|qc|raws?|원작|글|그림|작가|각색|번역|식자|역자|原作|作画|漫画|著者|翻訳|編集)\s*[:：]\s*.+$""",
     )
     private val koreanCreditLineRegex = Regex(
         pattern = """(?iu)^\s*(?:글|그림)\s+[\p{L}\p{N}·._/-]{2,}\s*$""",
@@ -78,6 +78,13 @@ internal object TranslationRecoveryPolicy {
         "work of fiction",
         "no relation to any real people",
         "any resemblance to",
+        "original story:",
+        "original character design:",
+        "character design:",
+        "art by:",
+        "story by:",
+        "script by:",
+        "manga:",
         "fictitious",
     )
 
@@ -130,6 +137,23 @@ internal object TranslationRecoveryPolicy {
 
     private val validShortAlphaNumTokens = Regex("""(?i)^(?:\d{1,5}(?:st|nd|rd|th|km|kg|cm|mg|ml|mm|px|hp|mp|xp|lv|fps|k|m|x|s)|(?:u-?\d+|v\d+(?:\.\d+)?|s\d+|g\d+|f\d+|a\d+|b\d+|c\d+|p\d+|ch\d+|ep\d+))$""")
 
+    private fun hasExtendedUnicodeScript(text: String): Boolean = text.any { ch ->
+        ch in '\u0370'..'\u03FF' || // Greek
+            ch in '\u0400'..'\u052F' || // Cyrillic
+            ch in '\u0530'..'\u058F' || // Armenian
+            ch in '\u0590'..'\u05FF' || // Hebrew
+            ch in '\u0600'..'\u06FF' || // Arabic / Persian / Urdu
+            ch in '\u0750'..'\u077F' ||
+            ch in '\u08A0'..'\u08FF' ||
+            ch in '\u0900'..'\u0DFF' || // Indic (Devanagari, Bengali, Tamil, etc.)
+            ch in '\u0E00'..'\u0EFF' || // Thai & Lao
+            ch in '\u1000'..'\u10FF' || // Myanmar & Georgian
+            ch in '\u1200'..'\u137F' || // Ethiopic
+            ch in '\u1780'..'\u17FF' || // Khmer
+            ch in '\u1E00'..'\u1EFF' || // Vietnamese extended Latin
+            ch in '\uAC00'..'\uD7AF' // Korean Hangul
+    }
+
     /**
      * Rejects OCR hallucinations on fictional arcane runes, translucent RPG system windows,
      * and noisy graphic textures — executed for BOTH `!balloonDetected` and `balloonDetected`
@@ -139,15 +163,18 @@ internal object TranslationRecoveryPolicy {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return true
         if (standalonePunctRegex.matches(trimmed)) return true
-        val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (lines.all { cleanRpgStatRegex.matches(it) }) return false
+        if (linesMatchRpgStats(trimmed)) return false
 
         val compact = trimmed.filterNot(Char::isWhitespace)
         if (compact.isEmpty()) return true
 
-        // 1. Anomalous density of non-linguistic / rune-like symbols (* + ↑ ↓ $ < > = 小 十 ト)
+        // Multi-script shield: legitimate Cyrillic, Arabic/Persian/Urdu, Hebrew, Greek, Thai, Indic,
+        // Hangul, Georgian, Armenian, and Vietnamese dialogue must never be falsely dropped as runes.
         val noiseSymbolCount = compact.count { it in noiseSymbolSet }
         val noiseRatio = noiseSymbolCount.toFloat() / compact.length.coerceAtLeast(1)
+        if (hasExtendedUnicodeScript(compact) && noiseSymbolCount == 0 && compact.count(Char::isLetter) >= 2) {
+            return false
+        }
         if (noiseSymbolCount >= 3 && noiseRatio >= 0.12f) return true
 
         val rawTokens = trimmed.split(Regex("""[\s\-]+""")).filter { it.isNotBlank() }
@@ -336,6 +363,9 @@ internal object TranslationRecoveryPolicy {
         }
         return false
     }
+
+    private fun linesMatchRpgStats(trimmed: String): Boolean =
+        trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.all { cleanRpgStatRegex.matches(it) }
 
     fun isTranslatable(block: TranslationBlock): Boolean {
         if (isWatermarkOrCredit(block.text)) return false

@@ -38,8 +38,14 @@ internal fun flattenBalloonLinesForMt(text: String, isLatin: Boolean): String {
     return cleaned
 }
 
-internal fun TextTranslatorLanguage.translationApiCode(): String {
-    return if (this == TextTranslatorLanguage.PORTUGUESE) "pt-BR" else code
+internal fun TextTranslatorLanguage.translationApiCode(): String = when (this) {
+    TextTranslatorLanguage.PORTUGUESE -> "pt-BR"
+    TextTranslatorLanguage.CHINESESIM -> "zh-CN"
+    TextTranslatorLanguage.CHINESETRAD -> "zh-TW"
+    TextTranslatorLanguage.HEBREW -> "he"
+    TextTranslatorLanguage.TAGALOG -> "tl"
+    TextTranslatorLanguage.NORWEGIAN -> "no"
+    else -> code
 }
 
 internal fun buildComicInputJson(

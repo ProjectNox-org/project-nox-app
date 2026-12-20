@@ -461,4 +461,8 @@
     <string name="pref_status_mode_hybrid">完全Megaモード（ローカル + オンライン）</string>
     <string name="pref_status_mode_offline">完全オフラインモード（ローカルのみ）</string>
     <string name="pref_status_mode_online">軽量オンラインモード（オンラインのみ）</string>
+    <string name="language_picker_search_hint">言語を検索...</string>
+    <string name="language_picker_popular">人気の言語</string>
+    <string name="language_picker_all">すべての言語</string>
+    <string name="language_picker_close">閉じる</string>
 </resources>

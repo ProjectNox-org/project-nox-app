@@ -29,8 +29,12 @@ internal object TranslationTypeFonts {
         fontStyle: String? = null,
         text: String = "",
     ): FontFamily {
-        if (text.isNotEmpty() && TranslationScriptHelper.containsArabicOrRtl(text)) {
+        if (text.isNotEmpty() && TranslationScriptHelper.containsArabicScript(text)) {
             return arabic
+        }
+        if (text.isNotEmpty() && TranslationScriptHelper.containsNonLatinSystemFallbackScript(text)) {
+            // System Noto Sans fallback guarantees zero tofu (□□□) across Hebrew, CJK, Cyrillic, Greek, Thai, Indic, Vietnamese, etc.
+            return FontFamily.SansSerif
         }
         return when {
             fontStyle == "manuscrita" -> handwritten
@@ -52,7 +56,7 @@ internal object TranslationTypeFonts {
         text: String = "",
         fontPerBalloonType: Boolean = true,
     ): Int = when {
-        text.isNotEmpty() && TranslationScriptHelper.containsArabicOrRtl(text) -> R.font.noto_sans_arabic_bold
+        text.isNotEmpty() && TranslationScriptHelper.containsArabicScript(text) -> R.font.noto_sans_arabic_bold
         !fontPerBalloonType -> dialogueFont.res
         fontStyle == "manuscrita" -> R.font.patrick_hand
         fontStyle == "sussurro" || fontStyle == "whisper" || fontStyle == "italico" -> R.font.comic_neue_bold_italic
@@ -73,6 +77,12 @@ internal object TranslationTypeFonts {
         text: String = "",
         fontPerBalloonType: Boolean = true,
     ): Typeface {
+        if (text.isNotEmpty() && TranslationScriptHelper.containsArabicScript(text)) {
+            return runCatching { ResourcesCompat.getFont(context, R.font.noto_sans_arabic_bold) }.getOrNull() ?: Typeface.DEFAULT_BOLD
+        }
+        if (text.isNotEmpty() && TranslationScriptHelper.containsNonLatinSystemFallbackScript(text)) {
+            return Typeface.DEFAULT_BOLD
+        }
         val resId = fontResIdFor(
             regionType = regionType,
             dialogueFont = dialogueFont,
@@ -80,6 +90,12 @@ internal object TranslationTypeFonts {
             text = text,
             fontPerBalloonType = fontPerBalloonType,
         )
-        return runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull() ?: Typeface.DEFAULT_BOLD
+        val candidate = runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull() ?: Typeface.DEFAULT_BOLD
+        // Guard extended Latin diacritics (Polish/Czech/Romanian/Turkish/Lithuanian/etc.) against missing glyphs (□□□).
+        return if (text.isNotEmpty() && !TranslationScriptHelper.hasAllGlyphs(candidate, text)) {
+            Typeface.DEFAULT_BOLD
+        } else {
+            candidate
+        }
     }
 }

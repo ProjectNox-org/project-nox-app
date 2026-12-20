@@ -490,11 +490,11 @@ class LiveReaderTranslator(
                                 try {
                                     // Pause prefetch work cleanly while active scrolling/fling is happening
                                     // and demote background worker thread priority so UI/RenderThread wins CPU.
-                                    if (page.index != focus.value && isScrolling.value) {
+                                    if (isScrolling.value) {
                                         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
-                                        withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
-                                    } else if (page.index == focus.value) {
-                                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT) }
+                                        if (page.index != focus.value) {
+                                            withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
+                                        }
                                     } else {
                                         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                                     }

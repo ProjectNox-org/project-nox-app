@@ -135,6 +135,21 @@ class OcrSpaceEngine(
         TextRecognizerLanguage.JAPANESE -> "jpn"
         TextRecognizerLanguage.KOREAN -> "kor"
         TextRecognizerLanguage.CHINESE -> "chs"
+        TextRecognizerLanguage.CZECH -> "cze"
+        TextRecognizerLanguage.HUNGARIAN -> "hun"
+        TextRecognizerLanguage.SWEDISH -> "swe"
+        TextRecognizerLanguage.DANISH -> "dan"
+        TextRecognizerLanguage.FINNISH -> "fin"
+        TextRecognizerLanguage.CROATIAN -> "hrv"
+        TextRecognizerLanguage.SLOVENIAN -> "slv"
+        TextRecognizerLanguage.BULGARIAN -> "bul"
+        TextRecognizerLanguage.PERSIAN -> "ara"
+        TextRecognizerLanguage.URDU -> "ara"
+        else -> when {
+            language.isCyrillicScript -> "rus"
+            language.isArabicScript -> "ara"
+            else -> "eng"
+        }
     }
 
     override suspend fun release() = Unit

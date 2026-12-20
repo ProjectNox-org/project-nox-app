@@ -78,37 +78,83 @@ object SettingsOcrModelsScreen : Screen {
         }
         val scope = rememberCoroutineScope()
         val remoteModelManager = remember { RemoteModelManager.getInstance() }
+        val mlKitStates by eu.kanade.translation.translator.MlKitOfflineModelDownloader.states.collectAsState()
         val labelTargetPt = stringResource(ATMR.strings.ocr_models_mlkit_target_pt)
         val labelPairEn = stringResource(ATMR.strings.ocr_models_mlkit_pair_en)
         val labelPairJa = stringResource(ATMR.strings.ocr_models_mlkit_pair_ja)
         val labelPairKo = stringResource(ATMR.strings.ocr_models_mlkit_pair_ko)
         val labelPairZh = stringResource(ATMR.strings.ocr_models_mlkit_pair_zh)
         val labelPairEs = stringResource(ATMR.strings.ocr_models_mlkit_pair_es)
-        var translatePacks by remember(labelTargetPt) {
-            mutableStateOf(
-                listOf(
-                    MlKitLangPackInfo(TranslateLanguage.PORTUGUESE, labelTargetPt),
-                    MlKitLangPackInfo(TranslateLanguage.ENGLISH, labelPairEn),
-                    MlKitLangPackInfo(TranslateLanguage.JAPANESE, labelPairJa),
-                    MlKitLangPackInfo(TranslateLanguage.KOREAN, labelPairKo),
-                    MlKitLangPackInfo(TranslateLanguage.CHINESE, labelPairZh),
-                    MlKitLangPackInfo(TranslateLanguage.SPANISH, labelPairEs),
-                    MlKitLangPackInfo(TranslateLanguage.ARABIC, "العربية / Arabic (Offline)"),
-                ),
-            )
+        val uiLocale = remember(context.resources.configuration) {
+            context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
         }
+        val allMlKitPacks = remember(labelTargetPt, uiLocale) {
+            val coreLabels = mapOf(
+                TranslateLanguage.PORTUGUESE to labelTargetPt,
+                TranslateLanguage.ENGLISH to labelPairEn,
+                TranslateLanguage.JAPANESE to labelPairJa,
+                TranslateLanguage.KOREAN to labelPairKo,
+                TranslateLanguage.CHINESE to labelPairZh,
+                TranslateLanguage.SPANISH to labelPairEs,
+                TranslateLanguage.ARABIC to "العربية / Arabic (Offline)",
+            )
+            val pinned = listOf(
+                TranslateLanguage.PORTUGUESE,
+                TranslateLanguage.ENGLISH,
+                TranslateLanguage.JAPANESE,
+                TranslateLanguage.KOREAN,
+                TranslateLanguage.CHINESE,
+                TranslateLanguage.SPANISH,
+                TranslateLanguage.ARABIC,
+                TranslateLanguage.RUSSIAN,
+                TranslateLanguage.FRENCH,
+                TranslateLanguage.GERMAN,
+                TranslateLanguage.ITALIAN,
+            )
+            val available = TranslateLanguage.getAllLanguages().toSet()
+            val rest = available.filterNot { it in pinned }.sortedBy {
+                java.util.Locale.forLanguageTag(it).getDisplayName(uiLocale)
+            }
+            (pinned.filter { it in available } + rest).map { code ->
+                val display = coreLabels[code] ?: java.util.Locale.forLanguageTag(code)
+                    .getDisplayName(uiLocale)
+                    .replaceFirstChar { if (it.isLowerCase()) it.titlecase(uiLocale) else it.toString() }
+                MlKitLangPackInfo(code = code, label = "$display (Offline)")
+            }
+        }
+        var translatePacks by remember(allMlKitPacks) { mutableStateOf(allMlKitPacks) }
 
         suspend fun refreshMlKitModels() {
-            val downloadedCodes = runCatching {
-                remoteModelManager.getDownloadedModels(TranslateRemoteModel::class.java).await()
-                    .map { it.language }
-                    .toSet()
-            }.getOrDefault(emptySet())
-            translatePacks = translatePacks.map { it.copy(downloaded = it.code in downloadedCodes, busy = false) }
+            val downloadedCodes = eu.kanade.translation.translator.MlKitOfflineModelDownloader
+                .refreshDownloadedStates(allMlKitPacks.map { it.code })
+            translatePacks = allMlKitPacks.map { pack ->
+                val st = mlKitStates[pack.code]
+                val busy = st?.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.QUEUED ||
+                    st?.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.DOWNLOADING ||
+                    st?.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.RETRYING
+                pack.copy(
+                    downloaded = pack.code in downloadedCodes,
+                    busy = busy,
+                    errorMessage = st?.errorMessage,
+                )
+            }
         }
 
         LaunchedEffect(Unit) {
             refreshMlKitModels()
+        }
+        LaunchedEffect(mlKitStates) {
+            translatePacks = translatePacks.map { pack ->
+                val st = mlKitStates[pack.code] ?: return@map pack
+                val busy = st.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.QUEUED ||
+                    st.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.DOWNLOADING ||
+                    st.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.RETRYING
+                pack.copy(
+                    downloaded = st.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.DOWNLOADED || pack.downloaded && st.phase == eu.kanade.translation.translator.MlKitModelDownloadPhase.IDLE,
+                    busy = busy,
+                    errorMessage = st.errorMessage,
+                )
+            }
         }
 
         Scaffold(
@@ -220,10 +266,7 @@ object SettingsOcrModelsScreen : Screen {
                                     enabled = !item.busy,
                                     onClick = {
                                         scope.launch {
-                                            translatePacks = translatePacks.map { if (it.code == item.code) it.copy(busy = true, errorMessage = null) else it }
-                                            val result = runCatching {
-                                                remoteModelManager.deleteDownloadedModel(TranslateRemoteModel.Builder(item.code).build()).await()
-                                            }
+                                            val result = eu.kanade.translation.translator.MlKitOfflineModelDownloader.remove(item.code)
                                             if (result.isFailure) {
                                                 translatePacks = translatePacks.map {
                                                     if (it.code == item.code) it.copy(errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Falha ao remover pacote") else it
@@ -239,21 +282,7 @@ object SettingsOcrModelsScreen : Screen {
                                 Button(
                                     enabled = !item.busy,
                                     onClick = {
-                                        scope.launch {
-                                            translatePacks = translatePacks.map { if (it.code == item.code) it.copy(busy = true, errorMessage = null) else it }
-                                            val result = runCatching {
-                                                remoteModelManager.download(
-                                                    TranslateRemoteModel.Builder(item.code).build(),
-                                                    DownloadConditions.Builder().build(),
-                                                ).await()
-                                            }
-                                            if (result.isFailure) {
-                                                translatePacks = translatePacks.map {
-                                                    if (it.code == item.code) it.copy(errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Falha ao baixar pacote de idioma.") else it
-                                                }
-                                            }
-                                            refreshMlKitModels()
-                                        }
+                                        eu.kanade.translation.translator.MlKitOfflineModelDownloader.enqueue(item.code)
                                     },
                                 ) {
                                     Text(stringResource(ATMR.strings.ocr_models_action_download))

@@ -358,15 +358,20 @@ internal object MegaOcrConsensus {
         language: TextRecognizerLanguage,
     ): List<OcrTextBlock> {
         if (blocks.size <= 1) return blocks
-        val ranked = blocks.sortedByDescending { blk ->
+        // Cycle B (Rodada 05.8): suppress giant duplicate parent boxes spanning >= 2 smaller
+        // mutually distinct OCR blocks (e.g. cross-panel "STOP! CREAK, AXEL." or multi-SFX
+        // "SHAKE SHAKE STOP... HELP ME..." covering already-detected bubbles).
+        val filteredBlocks = suppressGiantCompositeParentBoxes(blocks)
+        val ranked = filteredBlocks.sortedByDescending { blk ->
             val completenessBonus = 1f + min(0.28f, blk.text.count { it.isLetterOrDigit() } * 0.008f)
             candidateQualityScore(blk, blk.sourceEngine, language) * completenessBonus
         }
+        val tokenRegex = Regex("[^\\p{L}\\p{N}]+")
         val kept = ArrayList<OcrTextBlock>(blocks.size)
         for (candidate in ranked) {
             val normCand = normalizeComparableText(candidate.text)
             val candArea = (candidate.width * candidate.height).coerceAtLeast(1f)
-            val candTokens = normCand.split(' ').filter { it.length >= 2 }.toSet()
+            val candTokens = candidate.text.lowercase().replace(tokenRegex, " ").trim().split(' ').filter { it.length >= 2 }.toSet()
             val dup = kept.any { existing ->
                 val overlapW = (min(existing.x + existing.width, candidate.x + candidate.width) - max(existing.x, candidate.x)).coerceAtLeast(0f)
                 val overlapH = (min(existing.y + existing.height, candidate.y + candidate.height) - max(existing.y, candidate.y)).coerceAtLeast(0f)
@@ -383,7 +388,7 @@ internal object MegaOcrConsensus {
                     val normExist = normalizeComparableText(existing.text)
                     val sameOrContainedText = normExist == normCand ||
                         (normCand.length >= 4 && (normExist.contains(normCand) || normExist.endsWith(normCand) || normExist.startsWith(normCand)))
-                    val existTokens = normExist.split(' ').filter { it.length >= 2 }.toSet()
+                    val existTokens = existing.text.lowercase().replace(tokenRegex, " ").trim().split(' ').filter { it.length >= 2 }.toSet()
                     val tokenOverlap = if (candTokens.isNotEmpty() && existTokens.isNotEmpty()) {
                         candTokens.count { it in existTokens }.toFloat() / candTokens.size.toFloat()
                     } else 0f
@@ -399,6 +404,51 @@ internal object MegaOcrConsensus {
         val useVerticalRtl = language == TextRecognizerLanguage.JAPANESE ||
             kept.count { it.height > it.width * 1.45f } * 2 >= kept.size
         return sortInReadingOrder(kept, useVerticalRtl)
+    }
+
+    internal fun suppressGiantCompositeParentBoxes(blocks: List<OcrTextBlock>): List<OcrTextBlock> {
+        if (blocks.size < 3) return blocks
+        val tokenRegex = Regex("[^\\p{L}\\p{N}]+")
+        val tokenSets = blocks.map {
+            it.text.lowercase().replace(tokenRegex, " ").trim().split(' ').filter { t -> t.length >= 2 }.toSet()
+        }
+        val areas = blocks.map { (it.width * it.height).coerceAtLeast(1f) }
+        val drop = BooleanArray(blocks.size)
+        for (i in blocks.indices) {
+            val parent = blocks[i]
+            val pArea = areas[i]
+            val pTokens = tokenSets[i]
+            if (pTokens.size < 2) continue
+            val children = mutableListOf<Int>()
+            for (j in blocks.indices) {
+                if (i == j) continue
+                val child = blocks[j]
+                val cArea = areas[j]
+                if (cArea >= pArea * 0.55f) continue
+                val ovW = (min(parent.x + parent.width, child.x + child.width) - max(parent.x, child.x)).coerceAtLeast(0f)
+                val ovH = (min(parent.y + parent.height, child.y + child.height) - max(parent.y, child.y)).coerceAtLeast(0f)
+                if ((ovW * ovH) / cArea >= 0.55f) {
+                    children += j
+                }
+            }
+            if (children.size < 2) continue
+            // Keep only mutually distinct (non-overlapping) smaller children
+            val distinct = mutableListOf<Int>()
+            for (cj in children.sortedByDescending { areas[it] }) {
+                val c = blocks[cj]
+                val clashes = distinct.any { dj -> intersectionOverUnion(c, blocks[dj]) >= 0.20f }
+                if (!clashes) distinct += cj
+            }
+            if (distinct.size < 2) continue
+            val childAreaSum = distinct.sumOf { areas[it].toDouble() }.toFloat()
+            if (childAreaSum > pArea * 0.72f) continue
+            val coveredTokens = distinct.flatMapTo(HashSet()) { tokenSets[it] }
+            val tokenCoverage = pTokens.count { it in coveredTokens }.toFloat() / pTokens.size.toFloat()
+            if (tokenCoverage >= 0.35f) {
+                drop[i] = true
+            }
+        }
+        return if (drop.any { it }) blocks.filterIndexed { idx, _ -> !drop[idx] } else blocks
     }
 
     /**
@@ -608,12 +658,10 @@ class MegaOcrEngine(
         if (tier == MemoryTier.LOW) {
             return MlKitOcrEngine(appContext, language) to "mlkit"
         }
-        val canUsePaddle = when (language) {
-            TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
-            TextRecognizerLanguage.RUSSIAN,
-            TextRecognizerLanguage.UKRAINIAN,
-            -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
-            TextRecognizerLanguage.ARABIC -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
+        val canUsePaddle = when {
+            language == TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
+            language.isCyrillicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
+            language.isArabicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
             else -> true
         }
         if (!canUsePaddle) {
@@ -630,13 +678,11 @@ class MegaOcrEngine(
             PaddleWebtoonTiler.TARGET_MIN_DET_WIDTH
         }
         val paddle = PaddleOcrEngine(appContext, language, detLimitSideLen = detLimit, targetMinDetWidth = minDetWidth)
-        val tag = when (language) {
-            TextRecognizerLanguage.KOREAN -> "paddle_ko_v5"
-            TextRecognizerLanguage.ENGLISH -> if (OcrModelManager.isPaddleLangPackInstalled(appContext, "english")) "paddle_en_v5" else "paddle_v6"
-            TextRecognizerLanguage.RUSSIAN,
-            TextRecognizerLanguage.UKRAINIAN,
-            -> "paddle_cyrillic_v5"
-            TextRecognizerLanguage.ARABIC -> "paddle_arabic_v5"
+        val tag = when {
+            language == TextRecognizerLanguage.KOREAN -> "paddle_ko_v5"
+            language == TextRecognizerLanguage.ENGLISH -> if (OcrModelManager.isPaddleLangPackInstalled(appContext, "english")) "paddle_en_v5" else "paddle_v6"
+            language.isCyrillicScript -> "paddle_cyrillic_v5"
+            language.isArabicScript -> "paddle_arabic_v5"
             else -> if (language.isLatinScript && OcrModelManager.isPaddleLangPackInstalled(appContext, "latin")) "paddle_latin_v5" else "paddle_v6"
         }
         val canUseDbnet = !isMemoryTightNow() &&
@@ -658,12 +704,10 @@ class MegaOcrEngine(
 
     private suspend fun recognizeInternal(image: OcrImage, fastLive: Boolean): OcrPage {
         val tier = memoryTier()
-        val canUsePaddle = when (language) {
-            TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
-            TextRecognizerLanguage.RUSSIAN,
-            TextRecognizerLanguage.UKRAINIAN,
-            -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
-            TextRecognizerLanguage.ARABIC -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
+        val canUsePaddle = when {
+            language == TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
+            language.isCyrillicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
+            language.isArabicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
             else -> true
         }
         val canUseDbnet = !fastLive && tier != MemoryTier.LOW && canUsePaddle && !isMemoryTightNow() &&
