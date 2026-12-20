@@ -436,4 +436,27 @@ Otomatis: %2$s</string>
     <string name="pref_clear_live_translation_cache_sub">Digunakan: %1$s • Dipakai ulang otomatis saat mengunduh bab</string>
     <string name="pref_clear_live_translation_cache_done">Cache terjemahan langsung dibersihkan</string>
     <string name="translation_editor_split_after">Pisahkan setelah \"%1$s\"</string>
+
+    <string name="language_russian">Rusia</string>
+    <string name="language_ukrainian">Ukraina</string>
+    <string name="language_arabic">Arab</string>
+    <string name="dialog_local_models_title">Unduh model OCR &amp; terjemahan lokal?</string>
+    <string name="dialog_local_models_body">Model lokal menjaga aplikasi tetap ringan, berfungsi offline, dan saat digabungkan dengan mesin online membuka performa penuh Mega OCR + Mega Translator.\n\nPerkiraan ukuran: %1$s</string>
+    <string name="dialog_local_models_install">Pasang model lokal sekarang</string>
+    <string name="dialog_local_models_later">Nanti saja</string>
+    <string name="pref_status_online_declined_title">Terjemahan online dinonaktifkan oleh pilihan pengguna</string>
+    <string name="pref_status_online_declined_sub">Mengaktifkannya bersama model lokal meningkatkan kualitas Mega Translator secara signifikan.</string>
+    <string name="pref_status_online_enable_cta">Aktifkan terjemahan online</string>
+    <string name="pref_status_local_missing_title">Model lokal belum terpasang — ketuk di sini untuk memasang</string>
+    <string name="pref_status_local_missing_sub">Perkiraan ukuran: %1$s. Bekerja offline dan memperkuat Mega OCR + Mega Translator.</string>
+    <string name="pref_status_local_installing_title">Memasang model lokal…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">Batal</string>
+    <string name="pref_status_local_installed_title">Model lokal terpasang</string>
+    <string name="pref_status_local_installed_sub">Menggunakan %1$s di perangkat. Siap untuk mode offline dan Mega penuh.</string>
+    <string name="pref_status_local_manage">Kelola / Perbarui</string>
+    <string name="pref_status_local_remove">Hapus</string>
+    <string name="pref_status_mode_hybrid">Mode Mega Penuh (Lokal + Online)</string>
+    <string name="pref_status_mode_offline">Mode 100% Offline (Lokal Saja)</string>
+    <string name="pref_status_mode_online">Mode Online Ringan (Online Saja)</string>
 </resources>

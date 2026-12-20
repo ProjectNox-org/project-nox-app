@@ -133,6 +133,23 @@ internal class AotPageInpainter(
                 complexity = complexity,
             )
             if (!mask.any { it }) continue
+            if (spec.block.balloonDetected) {
+                val bgCol = spec.block.backgroundColor
+                val bgLum = if (bgCol != null) {
+                    (((bgCol ushr 16) and 0xFF) * 299 + ((bgCol ushr 8) and 0xFF) * 587 + (bgCol and 0xFF) * 114) / 1000
+                } else {
+                    245
+                }
+                BalloonBorderProtector.subtractStructuralBalloonBorderBoolean(
+                    rawPixels = patchPixels,
+                    mask = mask,
+                    width = spec.patchRect.width,
+                    height = spec.patchRect.height,
+                    isLightBubble = bgLum >= 140,
+                    ringLuma = bgLum,
+                )
+                if (!mask.any { it }) continue
+            }
             if (isUniformFlatSurface(spec.block, patchPixels, mask)) {
                 // Text floating on a pure uniform margin/gutter (#FFFFFF / #000000) needs no neural pass.
                 continue

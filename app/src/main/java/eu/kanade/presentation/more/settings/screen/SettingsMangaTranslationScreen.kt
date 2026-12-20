@@ -1,22 +1,48 @@
 package eu.kanade.presentation.more.settings.screen
 
+import android.text.format.Formatter
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState as collectFlowAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import eu.kanade.translation.recognizer.OcrModelManager
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.google.mlkit.common.model.RemoteModelManager
@@ -160,6 +186,7 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                 onlineConsentGranted = consent,
                 onGrantOnlineConsent = {
                     translationPreferences.onlineTranslationConsentGranted().set(true)
+                    translationPreferences.userDeclinedOnlineTranslation().set(false)
                     translationPreferences.onlineTranslationConsentPrompted().set(true)
                 },
             )
@@ -196,7 +223,39 @@ object SettingsMangaTranslationScreen : SearchableSettings {
             targetOfflinePackMissing = downloaded != null && mlTag !in downloaded
         }
 
+        val appContext = LocalContext.current
+        val modelManager = remember(appContext) { OcrModelManager.getInstance(appContext) }
+        val modelPacks by modelManager.packs.collectFlowAsState()
+        val strictOffline by translationPreferences.translationStrictOfflineMode().collectAsState()
+        val selectedEngineForStatus = TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MEGA
+        val essentialInstalled = remember(modelPacks) { modelManager.areEssentialLocalModelsInstalled() }
+        val isBundleDownloading = remember(modelPacks) { modelManager.isAnyEssentialPackDownloading() }
+        val bundleProgress = remember(modelPacks) { modelManager.essentialBundleProgress() }
+        val installedOptionalBytes = remember(modelPacks) { modelManager.totalInstalledOptionalBytes() }
+        val estimatedBundleBytes = remember(modelPacks) { modelManager.essentialLocalBundleTotalBytes() }
+        val onlineActive = consentGranted && !strictOffline && !selectedEngineForStatus.isLocalOffline
+
         return listOf(
+            buildTranslationStatusCustomSection(
+                translationPreferences = translationPreferences,
+                onlineActive = onlineActive,
+                showOnlineDeclinedCard = !selectedEngineForStatus.isLocalOffline && (!consentGranted || strictOffline),
+                essentialInstalled = essentialInstalled,
+                isBundleDownloading = isBundleDownloading,
+                downloadedBytes = bundleProgress.first,
+                totalBundleBytes = bundleProgress.second.takeIf { it > 0L } ?: estimatedBundleBytes,
+                installedBytes = installedOptionalBytes,
+                onEnableOnline = {
+                    translationPreferences.translationStrictOfflineMode().set(false)
+                    translationPreferences.onlineTranslationConsentGranted().set(true)
+                    translationPreferences.userDeclinedOnlineTranslation().set(false)
+                    translationPreferences.onlineTranslationConsentPrompted().set(true)
+                },
+                onInstallLocal = { modelManager.downloadEssentialLocalBundle() },
+                onCancelLocal = { modelManager.cancelEssentialLocalBundle() },
+                onManageLocal = { navigator.push(SettingsOcrModelsScreen) },
+                onRemoveLocal = { modelManager.removeOptionalLocalBundle() },
+            ),
             getPrimaryLanguagesGroup(translationPreferences),
             getPrimaryTranslationGroup(
                 translationPreferences = translationPreferences,
@@ -216,6 +275,273 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                 subtitle = stringResource(ATMR.strings.pref_translation_advanced_entry_sub),
                 onClick = { navigator.push(SettingsMangaAdvancedTranslationScreen) },
             ),
+        )
+    }
+
+    @Composable
+    private fun buildTranslationStatusCustomSection(
+        translationPreferences: TranslationPreferences,
+        onlineActive: Boolean,
+        showOnlineDeclinedCard: Boolean,
+        essentialInstalled: Boolean,
+        isBundleDownloading: Boolean,
+        downloadedBytes: Long,
+        totalBundleBytes: Long,
+        installedBytes: Long,
+        onEnableOnline: () -> Unit,
+        onInstallLocal: () -> Unit,
+        onCancelLocal: () -> Unit,
+        onManageLocal: () -> Unit,
+        onRemoveLocal: () -> Unit,
+    ): Preference.PreferenceItem.CustomPreference {
+        val context = LocalContext.current
+        val modeLabel = when {
+            onlineActive && essentialInstalled -> stringResource(ATMR.strings.pref_status_mode_hybrid)
+            onlineActive -> stringResource(ATMR.strings.pref_status_mode_online)
+            else -> stringResource(ATMR.strings.pref_status_mode_offline)
+        }
+        val formattedTotal = Formatter.formatShortFileSize(context, totalBundleBytes)
+        val formattedDownloaded = Formatter.formatShortFileSize(context, downloadedBytes)
+        val formattedInstalled = Formatter.formatShortFileSize(context, installedBytes)
+        val pct = if (totalBundleBytes > 0L) ((downloadedBytes * 100L) / totalBundleBytes).toInt().coerceIn(0, 100) else 0
+        return Preference.PreferenceItem.CustomPreference(
+            title = "translation_engine_status_cards",
+            content = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (onlineActive && essentialInstalled) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (onlineActive && essentialInstalled) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = modeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (onlineActive && essentialInstalled) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    if (showOnlineDeclinedCard) {
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.tertiary),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                    Text(
+                                        text = stringResource(ATMR.strings.pref_status_online_declined_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(ATMR.strings.pref_status_online_declined_sub),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Button(
+                                    onClick = onEnableOnline,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.tertiary,
+                                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = stringResource(ATMR.strings.pref_status_online_enable_cta),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    when {
+                        isBundleDownloading -> {
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(ATMR.strings.pref_status_local_installing_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        trackColor = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                ATMR.strings.pref_status_local_installing_sub,
+                                                formattedDownloaded,
+                                                formattedTotal,
+                                                pct,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        OutlinedButton(
+                                            onClick = onCancelLocal,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                        ) {
+                                            Text(
+                                                text = stringResource(ATMR.strings.pref_status_local_cancel),
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        essentialInstalled -> {
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                        )
+                                        Text(
+                                            text = stringResource(ATMR.strings.pref_status_local_installed_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            ATMR.strings.pref_status_local_installed_sub,
+                                            formattedInstalled,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = onManageLocal) {
+                                            Text(stringResource(ATMR.strings.pref_status_local_manage))
+                                        }
+                                        TextButton(onClick = onRemoveLocal) {
+                                            Text(
+                                                text = stringResource(ATMR.strings.pref_status_local_remove),
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onInstallLocal),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CloudDownload,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                        )
+                                        Text(
+                                            text = stringResource(ATMR.strings.pref_status_local_missing_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            ATMR.strings.pref_status_local_missing_sub,
+                                            formattedTotal,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
         )
     }
 
@@ -293,6 +619,11 @@ object SettingsMangaTranslationScreen : SearchableSettings {
                         preference = translationPreferences.onlineTranslationConsentGranted(),
                         title = stringResource(ATMR.strings.pref_online_consent_title),
                         subtitle = stringResource(ATMR.strings.pref_online_consent_sub),
+                        onValueChanged = { enabled ->
+                            translationPreferences.userDeclinedOnlineTranslation().set(!enabled)
+                            translationPreferences.onlineTranslationConsentPrompted().set(true)
+                            true
+                        },
                     ),
                 )
             }

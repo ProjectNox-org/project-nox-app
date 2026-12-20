@@ -260,6 +260,18 @@ internal object TranslationRecoveryPolicy {
         if (evaluatedCount >= 3 && implausibleTokens >= 3 && implausibleTokens.toFloat() / evaluatedCount >= 0.50f) {
             return true
         }
+        // Guardrail: real short questions/exclamations inside a detected balloon with a single
+        // OCR-split word (e.g. "CAN yo u SEE ME?") must never be rejected as arcane runes.
+        if (balloonDetected &&
+            noiseSymbolCount == 0 &&
+            compact.count(Char::isDigit) == 0 &&
+            (trimmed.endsWith('?') || trimmed.endsWith('!')) &&
+            evaluatedCount in 3..10 &&
+            implausibleTokens <= 1 &&
+            erraticCaseTokens == 0
+        ) {
+            return false
+        }
         if (!balloonDetected && evaluatedCount >= 2 && implausibleTokens == evaluatedCount && rawTokens.any { it.length >= 5 }) {
             return true
         }

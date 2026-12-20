@@ -406,8 +406,11 @@ object OpenCvPageInpainter {
             }
 
             maskMat.put(0, 0, maskBytes)
+            val isDiagonalLettering = !block.balloonDetected && abs(block.angle) >= 6f && ringMeanChroma <= 14.0
+            val isRotatedDarkSfx = !block.balloonDetected && abs(block.angle) >= 6f && !detectedBrightInk
             val kernelSize = when {
                 allRegionsUniformLight -> 7.0
+                isDiagonalLettering || isRotatedDarkSfx -> 5.0
                 !block.balloonDetected -> 3.0
                 symHRaw < 22f -> 3.0
                 else -> 5.0
@@ -444,31 +447,64 @@ object OpenCvPageInpainter {
                     clearedMask[y * pw + (pw - 1 - b)] = 0
                 }
             }
+            // Protect structural balloon outlines (dark stroke around light bubble / light stroke around dark bubble)
+            // so Telea never blurs or punches holes in comic speech-balloon borders or double-balloon dividers.
+            if (block.balloonDetected) {
+                BalloonBorderProtector.subtractStructuralBalloonBorder(
+                    rawPixels = rawPixels,
+                    maskBytes = clearedMask,
+                    width = pw,
+                    height = ph,
+                    isLightBubble = ringLuma >= 140,
+                    ringLuma = ringLuma,
+                )
+            }
             maskMat.put(0, 0, clearedMask)
 
             val outPixels = IntArray(pw * ph)
             val outBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
             try {
-                val inpaintMethod = if (allRegionsUniformLight) {
-                    Photo.INPAINT_TELEA
+                // Uniform-balloon fast path: skip OpenCV Telea completely when background ring is flat white/black.
+                if (allRegionsUniformLight && isKnownLightBubble) {
+                    System.arraycopy(rawPixels, 0, outPixels, 0, rawPixels.size)
+                    for (i in clearedMask.indices) {
+                        if (clearedMask[i] != 0.toByte()) {
+                            outPixels[i] = blockRingBg
+                        }
+                    }
                 } else {
-                    chooseInpaintMethod(rawPixels, clearedMask, pw, ph)
-                }
-                val teleaRadius = when {
-                    allRegionsUniformLight -> 7.0
-                    !block.balloonDetected -> (symHRaw * 0.10).coerceIn(2.0, 3.6)
-                    else -> (symHRaw * 0.14).coerceIn(2.5, 6.0)
-                }
-                Utils.bitmapToMat(subBmp, srcRgba)
-                Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
-                Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, inpaintMethod)
-                val outRgba = Mat()
-                try {
-                    Imgproc.cvtColor(dstBgr, outRgba, Imgproc.COLOR_BGR2RGBA)
-                    Utils.matToBitmap(outRgba, outBmp)
-                    outBmp.getPixels(outPixels, 0, pw, 0, 0, pw, ph)
-                } finally {
-                    outRgba.release()
+                    val inpaintMethod = if (allRegionsUniformLight) {
+                        Photo.INPAINT_TELEA
+                    } else {
+                        chooseInpaintMethod(rawPixels, clearedMask, pw, ph)
+                    }
+                    val teleaRadius = when {
+                        allRegionsUniformLight -> 7.0
+                        isDiagonalLettering || isRotatedDarkSfx -> (symHRaw * 0.16).coerceIn(3.2, 5.4)
+                        !block.balloonDetected -> (symHRaw * 0.10).coerceIn(2.0, 3.6)
+                        else -> (symHRaw * 0.14).coerceIn(2.5, 6.0)
+                    }
+                    Utils.bitmapToMat(subBmp, srcRgba)
+                    Imgproc.cvtColor(srcRgba, srcBgr, Imgproc.COLOR_RGBA2BGR)
+                    Photo.inpaint(srcBgr, maskMat, dstBgr, teleaRadius, inpaintMethod)
+                    val outRgba = Mat()
+                    try {
+                        Imgproc.cvtColor(dstBgr, outRgba, Imgproc.COLOR_BGR2RGBA)
+                        Utils.matToBitmap(outRgba, outBmp)
+                        outBmp.getPixels(outPixels, 0, pw, 0, 0, pw, ph)
+                    } finally {
+                        outRgba.release()
+                    }
+                    val clearedMaskRatio = clearedMask.count { it != 0.toByte() } / (pw * ph).toFloat().coerceAtLeast(1f)
+                    if (isHeterogeneousArtRing && ringMeanChroma > 14.0 && clearedMaskRatio > 0.22f) {
+                        BalloonBorderProtector.clampPostInpaintArtDrift(
+                            rawPixels = rawPixels,
+                            outPixels = outPixels,
+                            maskBytes = clearedMask,
+                            width = pw,
+                            height = ph,
+                        )
+                    }
                 }
                 // Feather 1px boundary ring slightly so inpainted colored/gradient patches blend
                 // smoothly into surrounding untouched artwork without hard pixel steps.

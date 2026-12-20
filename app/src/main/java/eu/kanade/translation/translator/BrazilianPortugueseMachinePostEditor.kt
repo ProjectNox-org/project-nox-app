@@ -47,7 +47,11 @@ internal fun postEditMachineTranslation(
     edited = ptEuVocabReplacements.fold(edited) { acc, (regex, ptBrFn) ->
         regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
     }
+    // Preserve natural comic PT-BR flow for common manga/manhwa/webtoon lines
     edited = ptBrDialogueCalques.fold(edited) { acc, (regex, ptBrFn) ->
+        regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
+    }
+    edited = comicGameTermCalques.fold(edited) { acc, (regex, ptBrFn) ->
         regex.replace(acc) { m -> preserveLeadingCase(m.value, ptBrFn(m)) }
     }
     if (source.contains("awakened", ignoreCase = true)) {
@@ -191,6 +195,7 @@ private val ptBrDialogueCalques: List<Pair<Regex, (MatchResult) -> String>> = li
     Regex("""(?<!\p{L})(?:n[aã]o\s+h[aá]\s+maneira|de\s+jeito\s+nenhum\s+que)(?!\p{L})""", RegexOption.IGNORE_CASE) to {
         "não pode ser"
     },
+    Regex("""(?<!\p{L})de\s+nenhuma(?=[!?.\s…]*$)""", RegexOption.IGNORE_CASE) to { "sem chance" },
     Regex("""(?<!\p{L})nenhuma\s+maneira(?!\p{L})""", RegexOption.IGNORE_CASE) to { "sem chance" },
     Regex("""(?<!\p{L})o\s+que\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "o que diabos" },
     Regex("""(?<!\p{L})quem\s+no\s+mundo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "quem diabos" },
@@ -203,6 +208,33 @@ private val ptBrDialogueCalques: List<Pair<Regex, (MatchResult) -> String>> = li
     Regex("""(?<!\p{L})dar\s+um\s+olhar(?!\p{L})""", RegexOption.IGNORE_CASE) to { "dar uma olhada" },
     Regex("""(?<!\p{L})tomar\s+um\s+assento(?!\p{L})""", RegexOption.IGNORE_CASE) to { "sentar-se" },
     Regex("""(?<!\p{L})quebr(?:e|ar)\s+uma\s+perna(?!\p{L})""", RegexOption.IGNORE_CASE) to { "boa sorte" },
+    Regex("""(?<!\p{L})voc[eê]\s+tem\s+que\s+estar\s+brincando(?!\p{L})""", RegexOption.IGNORE_CASE) to { "só pode estar brincando" },
+    Regex("""(?<!\p{L})eu\s+n[aã]o\s+posso\s+acreditar(?!\p{L})""", RegexOption.IGNORE_CASE) to { "não acredito" },
+    Regex("""(?<!\p{L})n[aã]o\s+me\s+fa[cç]a\s+rir(?!\p{L})""", RegexOption.IGNORE_CASE) to { "não me faça rir" },
+    Regex("""(?<!\p{L})d[eê]-?me\s+um\s+tempo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "me dá um tempo" },
+    Regex("""(?<!\p{L})me\s+d[eê]\s+um\s+descanso(?!\p{L})""", RegexOption.IGNORE_CASE) to { "me dá um tempo" },
+    Regex("""(?<!\p{L})fique\s+fora\s+do\s+meu\s+caminho(?!\p{L})""", RegexOption.IGNORE_CASE) to { "sai da minha frente" },
+    Regex("""(?<!\p{L})saia\s+do\s+meu\s+caminho(?!\p{L})""", RegexOption.IGNORE_CASE) to { "sai da minha frente" },
+    Regex("""(?<!\p{L})voc[eê]\s+est[aá]\s+acabado(?!\p{L})""", RegexOption.IGNORE_CASE) to { "já era pra você" },
+    Regex("""(?<!\p{L})n[aã]o\s+se\s+atreva\s+a(?!\p{L})""", RegexOption.IGNORE_CASE) to { "nem pense em" },
+    Regex("""(?<!\p{L})estou\s+ficando\s+sem\s+tempo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "tô ficando sem tempo" },
+    Regex("""(?<!\p{L})de\s+qualquer\s+maneira(?!\p{L})""", RegexOption.IGNORE_CASE) to { "enfim" },
+    Regex("""(?<!\p{L})por\s+outro\s+lado(?!\p{L})""", RegexOption.IGNORE_CASE) to { "mas por outro lado" },
+    Regex("""(?<!\p{L})o\s+que\s+voc[eê]\s+pensa\s+que\s+est[aá]\s+fazendo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "que diabos você pensa que tá fazendo" },
+    Regex("""(?<!\p{L})traga-o\s+para\s+mim(?!\p{L})""", RegexOption.IGNORE_CASE) to { "pode vir" },
+    Regex("""(?<!\p{L})espere\s+um\s+momento(?!\p{L})""", RegexOption.IGNORE_CASE) to { "espera aí" },
+    Regex("""(?<!\p{L})cale\s+a\s+boca(?!\p{L})""", RegexOption.IGNORE_CASE) to { "cala a boca" },
+    Regex("""(?<!\p{L})fique\s+quieto(?!\p{L})""", RegexOption.IGNORE_CASE) to { "fica quieto" },
+    Regex("""(?<!\p{L})eu\s+entendo(?=[.!…]*\s*$)""", RegexOption.IGNORE_CASE) to { "entendi" },
+)
+
+private val comicGameTermCalques: List<Pair<Regex, (MatchResult) -> String>> = listOf(
+    Regex("""(?<!\p{L})n[ií]vel\s+acima(?!\p{L})""", RegexOption.IGNORE_CASE) to { "subiu de nível" },
+    Regex("""(?<!\p{L})barra\s+de\s+sa[uú]de(?!\p{L})""", RegexOption.IGNORE_CASE) to { "barra de vida" },
+    Regex("""(?<!\p{L})pontos\s+de\s+sa[uú]de(?!\p{L})""", RegexOption.IGNORE_CASE) to { "pontos de vida" },
+    Regex("""(?<!\p{L})po[cç][aã]o\s+de\s+sa[uú]de(?!\p{L})""", RegexOption.IGNORE_CASE) to { "poção de vida" },
+    Regex("""(?<!\p{L})porta\s+s-?rank(?!\p{L})""", RegexOption.IGNORE_CASE) to { "portão Rank S" },
+    Regex("""(?<!\p{L})masmorra\s+de\s+grau\s+([SABCDEF])(?!\p{L})""", RegexOption.IGNORE_CASE) to { m -> "masmorra Rank ${m.groupValues[1].uppercase()}" },
 )
 
 private val novelLiteraryCalques: List<Pair<Regex, (MatchResult) -> String>> = listOf(

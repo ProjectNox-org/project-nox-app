@@ -278,7 +278,7 @@ object TranslatedPageRenderer {
                         boxRect.width().roundToInt(),
                         boxRect.height().roundToInt(),
                     )
-                if (plan == null || srcTinyImpossible || (!plan.fitsInsideBubble && (isTinyImpossibleBox || !block.balloonDetected))) {
+                if (plan == null || srcTinyImpossible || (!plan.fitsInsideBubble && (isTinyImpossibleBox || (block.balloonDetected && cleanText.length > 80)))) {
                     return@forEachIndexed
                 }
                 val b = RectF(boxRect)
@@ -633,15 +633,15 @@ object TranslatedPageRenderer {
         )
         val baseSymH = block.fontSourceSymHeight() * scaleY
         val symH = if (!block.balloonDetected) baseSymH * 1.15f else baseSymH
-        val sourceCeiling = (symH * 1.45f).coerceIn(12f, 96f)
+        val sourceCeiling = (symH * if (block.balloonDetected) 1.65f else 1.45f).coerceIn(12f, 96f)
         val isSmallPreserve = TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())
         val areaCeiling = if (block.balloonDetected && !isSmallPreserve) {
-            kotlin.math.sqrt((boxW * boxH * 0.46f) / cleanText.length.coerceAtLeast(1).toFloat())
-                .coerceIn(sourceCeiling, min(boxH * 0.48f, 88f).coerceAtLeast(sourceCeiling))
+            kotlin.math.sqrt((boxW * boxH * 0.54f) / cleanText.length.coerceAtLeast(1).toFloat())
+                .coerceIn(sourceCeiling, min(boxH * 0.52f, 92f).coerceAtLeast(sourceCeiling))
         } else {
             sourceCeiling
         }
-        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(88f) else min(sourceCeiling, 64f)
+        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(92f) else min(sourceCeiling, 64f)
         val minFontPx = if (isSmallPreserve) {
             max(10f, boxH.coerceAtMost(24f) * 0.35f)
         } else {
@@ -988,7 +988,7 @@ object TranslatedPageRenderer {
                 color = outlineInt ?: fallbackStroke
                 style = Paint.Style.STROKE
                 strokeJoin = Paint.Join.ROUND
-                strokeWidth = (block.outlineWidthPx ?: (plan.fontSizePx * 0.16f)).coerceIn(2f, 8f)
+                strokeWidth = (block.outlineWidthPx ?: (plan.fontSizePx * if (!block.balloonDetected) 0.20f else 0.16f)).coerceIn(2.5f, 9f)
                 if (plan.isRtl) textLocale = java.util.Locale.forLanguageTag("ar")
             }
         } else {

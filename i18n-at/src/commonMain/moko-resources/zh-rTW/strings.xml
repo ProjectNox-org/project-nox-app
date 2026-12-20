@@ -436,4 +436,27 @@
     <string name="pref_clear_live_translation_cache_sub">已用: %1$s • 下載章節時將自動重複使用</string>
     <string name="pref_clear_live_translation_cache_done">已清除即時翻譯快取</string>
     <string name="translation_editor_split_after">在「%1$s」後拆分</string>
+
+    <string name="language_russian">俄語</string>
+    <string name="language_ukrainian">烏克蘭語</string>
+    <string name="language_arabic">阿拉伯語</string>
+    <string name="dialog_local_models_title">下載本機 OCR 與翻譯模型？</string>
+    <string name="dialog_local_models_body">本機模型可保持應用程式輕量，支援離線運作，搭配線上引擎可釋放 Mega OCR + Mega 翻譯的完整效能。\n\n預計下載大小：%1$s</string>
+    <string name="dialog_local_models_install">立即安裝本機模型</string>
+    <string name="dialog_local_models_later">暫不</string>
+    <string name="pref_status_online_declined_title">使用者已選擇停用線上翻譯</string>
+    <string name="pref_status_online_declined_sub">與本機模型一同啟用可大幅提升 Mega 翻譯品質。</string>
+    <string name="pref_status_online_enable_cta">啟用線上翻譯</string>
+    <string name="pref_status_local_missing_title">尚未安裝本機模型 — 點擊此處安裝</string>
+    <string name="pref_status_local_missing_sub">預計大小：%1$s。支援離線並強化 Mega OCR + Mega 翻譯。</string>
+    <string name="pref_status_local_installing_title">正在安裝本機模型…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">取消</string>
+    <string name="pref_status_local_installed_title">已安裝本機模型</string>
+    <string name="pref_status_local_installed_sub">裝置佔用 %1$s。已就緒支援離線與完整 Mega 模式。</string>
+    <string name="pref_status_local_manage">管理 / 更新</string>
+    <string name="pref_status_local_remove">移除</string>
+    <string name="pref_status_mode_hybrid">完整 Mega 模式（本機 + 線上）</string>
+    <string name="pref_status_mode_offline">100% 離線模式（僅本機）</string>
+    <string name="pref_status_mode_online">輕量線上模式（僅線上）</string>
 </resources>

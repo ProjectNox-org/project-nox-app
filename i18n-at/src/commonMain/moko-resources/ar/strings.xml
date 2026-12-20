@@ -438,4 +438,27 @@
     <string name="pref_clear_live_translation_cache_sub">المساحة المستخدمة: %1$s • يُعاد استخدامها تلقائياً عند تنزيل الفصول</string>
     <string name="pref_clear_live_translation_cache_done">تم مسح ذاكرة الترجمة الفورية المؤقتة</string>
     <string name="translation_editor_split_after">تقسيم بعد \"%1$s\"</string>
+
+    <string name="language_russian">الروسية</string>
+    <string name="language_ukrainian">الأوكرانية</string>
+    <string name="language_arabic">العربية</string>
+    <string name="dialog_local_models_title">تنزيل نماذج التعرف الضوئي والترجمة المحلية؟</string>
+    <string name="dialog_local_models_body">تحافظ النماذج المحلية على خفة التطبيق، وتعمل بدون إنترنت، وعند دمجها مع المحركات عبر الإنترنت تفتح الأداء الكامل لـ Mega OCR + Mega Translator.\n\nالحجم التقريبي للتنزيل: %1$s</string>
+    <string name="dialog_local_models_install">تثبيت النماذج المحلية الآن</string>
+    <string name="dialog_local_models_later">ليس الآن</string>
+    <string name="pref_status_online_declined_title">تم تعطيل الترجمة عبر الإنترنت باختيار المستخدم</string>
+    <string name="pref_status_online_declined_sub">تفعيل الترجمة عبر الإنترنت مع النماذج المحلية يحسّن جودة Mega Translator بشكل كبير.</string>
+    <string name="pref_status_online_enable_cta">تفعيل الترجمة عبر الإنترنت</string>
+    <string name="pref_status_local_missing_title">النماذج المحلية غير مثبتة — اضغط هنا للتثبيت</string>
+    <string name="pref_status_local_missing_sub">الحجم المقدر: %1$s. تعمل دون اتصال وتعزز Mega OCR + Mega Translator.</string>
+    <string name="pref_status_local_installing_title">جارٍ تثبيت النماذج المحلية…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">إلغاء</string>
+    <string name="pref_status_local_installed_title">تم تثبيت النماذج المحلية</string>
+    <string name="pref_status_local_installed_sub">تستهلك %1$s على الجهاز. جاهزة للوضع دون اتصال والوضع الهجين الكامل.</string>
+    <string name="pref_status_local_manage">إدارة / تحديث</string>
+    <string name="pref_status_local_remove">إزالة</string>
+    <string name="pref_status_mode_hybrid">وضع Mega الكامل (محلي + عبر الإنترنت)</string>
+    <string name="pref_status_mode_offline">وضع دون اتصال بالكامل (محلي فقط)</string>
+    <string name="pref_status_mode_online">وضع عبر الإنترنت الخفيف (عبر الإنترنت فقط)</string>
 </resources>

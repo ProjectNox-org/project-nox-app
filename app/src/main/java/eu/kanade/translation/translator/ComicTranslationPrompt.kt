@@ -17,6 +17,27 @@ internal fun normalizeOcrText(text: String): String {
     return normalizeTranslationText(text)
 }
 
+private val hyphenLineBreakRegex = Regex("""(\p{L})-\s*\r?\n\s*(\p{L})""")
+private val multiWhitespaceRegex = Regex("""\s+""")
+private val splitCapSuffixRegex = Regex("""\b([A-Z]{2,}) ([SD])\b""")
+
+/**
+ * Flattens intra-balloon wrapped line breaks into natural complete sentences right before
+ * invoking machine translation providers, avoiding chopped line-by-line word order errors
+ * (e.g. `"NOW'S\nNOT THE\nTIME!"` -> `"NOW'S NOT THE TIME!"`).
+ */
+internal fun flattenBalloonLinesForMt(text: String, isLatin: Boolean): String {
+    if (text.isBlank()) return text
+    var cleaned = text
+    cleaned = hyphenLineBreakRegex.replace(cleaned, "$1$2")
+    cleaned = cleaned.replace('\r', ' ').replace('\n', ' ')
+    cleaned = multiWhitespaceRegex.replace(cleaned, " ").trim()
+    if (isLatin) {
+        cleaned = splitCapSuffixRegex.replace(cleaned, "$1$2")
+    }
+    return cleaned
+}
+
 internal fun TextTranslatorLanguage.translationApiCode(): String {
     return if (this == TextTranslatorLanguage.PORTUGUESE) "pt-BR" else code
 }

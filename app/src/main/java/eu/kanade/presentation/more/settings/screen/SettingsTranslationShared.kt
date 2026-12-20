@@ -82,6 +82,9 @@ internal fun localizedSourceLanguageLabel(language: TextRecognizerLanguage): Str
         TextRecognizerLanguage.VIETNAMESE -> stringResource(ATMR.strings.language_vietnamese)
         TextRecognizerLanguage.POLISH -> stringResource(ATMR.strings.language_polish)
         TextRecognizerLanguage.DUTCH -> stringResource(ATMR.strings.language_dutch)
+        TextRecognizerLanguage.RUSSIAN -> stringResource(ATMR.strings.language_russian)
+        TextRecognizerLanguage.UKRAINIAN -> stringResource(ATMR.strings.language_ukrainian)
+        TextRecognizerLanguage.ARABIC -> stringResource(ATMR.strings.language_arabic)
     }
 }
 

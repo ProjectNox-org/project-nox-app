@@ -180,6 +180,63 @@ object BalloonTextShaper {
     }
 
     /**
+     * Prevents lonely short orphan words (<= 4 chars, e.g. "de", "eu", "?", "~") on the last line
+     * by pulling the last word from the penultimate line when both lines still fit inside their
+     * balloon contour chords cleanly.
+     */
+    internal fun balanceOrphanLines(
+        lines: List<String>,
+        fontSizePx: Float,
+        lineHeightPx: Float,
+        boxWidthPx: Float,
+        boxHeightPx: Float,
+        yOffsetPx: Float,
+        horizontalPaddingPx: Float,
+        contourLeftFractions: List<Float>,
+        contourRightFractions: List<Float>,
+        measureWidth: (sample: String, fontSizePx: Float) -> Float,
+    ): Pair<List<String>, Float> {
+        val currentMax = lines.maxOfOrNull { measureWidth(it, fontSizePx) } ?: 0f
+        if (lines.size < 2) return lines to currentMax
+        val lastLine = lines.last().trim()
+        if (lastLine.contains(' ') || lastLine.length > 4) return lines to currentMax
+        val prevWords = lines[lines.lastIndex - 1].trim().split(' ').filter { it.isNotBlank() }
+        if (prevWords.size < 2) return lines to currentMax
+
+        val candidatePrev = prevWords.dropLast(1).joinToString(" ")
+        val candidateLast = "${prevWords.last()} $lastLine"
+        if (candidatePrev.length < 2) return lines to currentMax
+
+        val prevIdx = lines.lastIndex - 1
+        val lastIdx = lines.lastIndex
+        val safeBoxH = boxHeightPx.coerceAtLeast(1f)
+        val prevSpan = bandSpan(
+            contourLeftFractions,
+            contourRightFractions,
+            ((yOffsetPx + prevIdx * lineHeightPx) / safeBoxH).coerceIn(0f, 1f),
+            ((yOffsetPx + (prevIdx + 1) * lineHeightPx) / safeBoxH).coerceIn(0f, 1f),
+        )
+        val lastSpan = bandSpan(
+            contourLeftFractions,
+            contourRightFractions,
+            ((yOffsetPx + lastIdx * lineHeightPx) / safeBoxH).coerceIn(0f, 1f),
+            ((yOffsetPx + (lastIdx + 1) * lineHeightPx) / safeBoxH).coerceIn(0f, 1f),
+        )
+        val prevMaxW = (boxWidthPx * prevSpan.widthFraction - 2f * horizontalPaddingPx).coerceAtLeast(0f)
+        val lastMaxW = (boxWidthPx * lastSpan.widthFraction - 2f * horizontalPaddingPx).coerceAtLeast(0f)
+        val wPrev = measureWidth(candidatePrev, fontSizePx)
+        val wLast = measureWidth(candidateLast, fontSizePx)
+        if (wPrev <= prevMaxW && wLast <= lastMaxW) {
+            val updated = lines.toMutableList()
+            updated[prevIdx] = candidatePrev
+            updated[lastIdx] = candidateLast
+            val newMax = updated.maxOfOrNull { measureWidth(it, fontSizePx) } ?: currentMax
+            return updated to newMax
+        }
+        return lines to currentMax
+    }
+
+    /**
      * Finds the largest font size inside [minFontSizePx, maxFontSizePx] whose wrapped lines fit
      * inside each vertical band's chord width and total [boxHeightPx] without horizontal flattening.
      */
@@ -288,12 +345,24 @@ object BalloonTextShaper {
             }
 
             if (bestLines != null && bestLines.size * bestLineH <= boxHeightPx + 0.25f) {
-                return ShapedResult(
+                val balanced = balanceOrphanLines(
                     lines = bestLines,
                     fontSizePx = bestFontPx,
                     lineHeightPx = bestLineH,
+                    boxWidthPx = boxWidthPx,
+                    boxHeightPx = boxHeightPx,
+                    yOffsetPx = bestYOffset,
+                    horizontalPaddingPx = horizontalPaddingPx,
+                    contourLeftFractions = contourLeftFractions,
+                    contourRightFractions = contourRightFractions,
+                    measureWidth = measureWidth,
+                )
+                return ShapedResult(
+                    lines = balanced.first,
+                    fontSizePx = bestFontPx,
+                    lineHeightPx = bestLineH,
                     fitsInside = true,
-                    maxLineWidthUsedPx = bestMaxLineW,
+                    maxLineWidthUsedPx = balanced.second,
                     overflowRequiresInspector = false,
                     yOffsetPx = bestYOffset,
                 )

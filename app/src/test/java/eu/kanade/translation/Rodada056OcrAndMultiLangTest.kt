@@ -96,7 +96,7 @@ class Rodada056OcrAndMultiLangTest {
     @Test
     fun `translation cache record version was bumped for Rodada 05 6`() {
         val field = TranslationCache::class.java.getDeclaredField("RECORD_VERSION").apply { isAccessible = true }
-        assertEquals("r56_v1", field.get(null))
+        assertEquals("r56_ocr_v3", field.get(null))
     }
 
     @Test

@@ -436,4 +436,27 @@ Auto: %2$s</string>
     <string name="pref_clear_live_translation_cache_sub">Em uso: %1$s • Reaproveitado automaticamente ao baixar capítulos</string>
     <string name="pref_clear_live_translation_cache_done">Cache da tradução ao vivo limpo</string>
     <string name="translation_editor_split_after">Dividir após \"%1$s\"</string>
+
+    <string name="language_russian">Russo</string>
+    <string name="language_ukrainian">Ucraniano</string>
+    <string name="language_arabic">Árabe</string>
+    <string name="dialog_local_models_title">Baixar modelos locais de OCR e tradução?</string>
+    <string name="dialog_local_models_body">Os modelos locais mantêm o aplicativo leve, funcionam sem internet e, quando combinados aos motores online, desbloqueiam o desempenho completo do Mega OCR + Mega Tradutor.\n\nTamanho aproximado do download: %1$s</string>
+    <string name="dialog_local_models_install">Instalar modelos locais agora</string>
+    <string name="dialog_local_models_later">Agora não</string>
+    <string name="pref_status_online_declined_title">Tradução online desativada por escolha do usuário</string>
+    <string name="pref_status_online_declined_sub">Ativar a tradução online junto aos modelos locais melhora muito a qualidade no Mega Tradutor.</string>
+    <string name="pref_status_online_enable_cta">Ativar tradução online</string>
+    <string name="pref_status_local_missing_title">Modelos locais não instalados — clique aqui para instalar</string>
+    <string name="pref_status_local_missing_sub">Tamanho estimado: %1$s. Funciona offline e potencializa o Mega OCR + Mega Tradutor.</string>
+    <string name="pref_status_local_installing_title">Instalando modelos locais…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">Cancelar</string>
+    <string name="pref_status_local_installed_title">Modelos locais instalados</string>
+    <string name="pref_status_local_installed_sub">Ocupando %1$s no aparelho. Pronto para modo offline e Mega completo.</string>
+    <string name="pref_status_local_manage">Atualizar / Gerenciar</string>
+    <string name="pref_status_local_remove">Remover</string>
+    <string name="pref_status_mode_hybrid">Modo Mega Completo (Local + Online)</string>
+    <string name="pref_status_mode_offline">Modo 100% Offline (Somente Local)</string>
+    <string name="pref_status_mode_online">Modo Online Leve (Somente Online)</string>
 </resources>

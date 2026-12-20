@@ -438,4 +438,27 @@
     <string name="pref_clear_live_translation_cache_sub">使用中: %1$s • 章のダウンロード時に自動再利用されます</string>
     <string name="pref_clear_live_translation_cache_done">ライブ翻訳キャッシュを削除しました</string>
     <string name="translation_editor_split_after">「%1$s」の後で分割</string>
+
+    <string name="language_russian">ロシア語</string>
+    <string name="language_ukrainian">ウクライナ語</string>
+    <string name="language_arabic">アラビア語</string>
+    <string name="dialog_local_models_title">ローカルOCR・翻訳モデルをダウンロードしますか？</string>
+    <string name="dialog_local_models_body">ローカルモデルによりアプリを軽量に保ち、オフラインで動作し、オンラインエンジンと組み合わせることでMega OCR + Mega翻訳の全性能を解放します。\n\n推定ダウンロードサイズ: %1$s</string>
+    <string name="dialog_local_models_install">今すぐローカルモデルをインストール</string>
+    <string name="dialog_local_models_later">今はしない</string>
+    <string name="pref_status_online_declined_title">オンライン翻訳はユーザーの選択で無効になっています</string>
+    <string name="pref_status_online_declined_sub">ローカルモデルと一緒に有効にするとMega翻訳の品質が大幅に向上します。</string>
+    <string name="pref_status_online_enable_cta">オンライン翻訳を有効にする</string>
+    <string name="pref_status_local_missing_title">ローカルモデル未インストール — タップしてインストール</string>
+    <string name="pref_status_local_missing_sub">推定サイズ: %1$s。オフラインで動作しMega OCR + Mega翻訳を強化します。</string>
+    <string name="pref_status_local_installing_title">ローカルモデルをインストール中…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">キャンセル</string>
+    <string name="pref_status_local_installed_title">ローカルモデルをインストール済み</string>
+    <string name="pref_status_local_installed_sub">端末上で %1$s を使用中。オフラインと完全Megaモードに対応。</string>
+    <string name="pref_status_local_manage">管理 / 更新</string>
+    <string name="pref_status_local_remove">削除</string>
+    <string name="pref_status_mode_hybrid">完全Megaモード（ローカル + オンライン）</string>
+    <string name="pref_status_mode_offline">完全オフラインモード（ローカルのみ）</string>
+    <string name="pref_status_mode_online">軽量オンラインモード（オンラインのみ）</string>
 </resources>

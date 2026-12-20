@@ -568,8 +568,10 @@ class MegaOcrEngine(
     private var primaryDelegateKey: String? = null
     private var mlKitRescue: MlKitOcrEngine? = null
     private var mangaOcrRescue: MangaOcrMobileEngine? = null
+    private var comicTextDetector: ComicTextBubbleDetector? = null
     private var pagesSinceMlRescue = 0
     private var pagesSinceMangaRescue = 0
+    private var pagesSinceDetectorUse = 0
 
     private fun memoryTier(): MemoryTier {
         val profile = runCatching { preferences.ocrPerformanceProfile().get() }.getOrDefault(0)
@@ -607,6 +609,10 @@ class MegaOcrEngine(
         }
         val canUsePaddle = when (language) {
             TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
+            TextRecognizerLanguage.RUSSIAN,
+            TextRecognizerLanguage.UKRAINIAN,
+            -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
+            TextRecognizerLanguage.ARABIC -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
             else -> true
         }
         if (!canUsePaddle) {
@@ -623,7 +629,15 @@ class MegaOcrEngine(
             PaddleWebtoonTiler.TARGET_MIN_DET_WIDTH
         }
         val paddle = PaddleOcrEngine(appContext, language, detLimitSideLen = detLimit, targetMinDetWidth = minDetWidth)
-        val tag = if (language == TextRecognizerLanguage.KOREAN) "paddle_ko_v5" else "paddle_v6"
+        val tag = when (language) {
+            TextRecognizerLanguage.KOREAN -> "paddle_ko_v5"
+            TextRecognizerLanguage.ENGLISH -> if (OcrModelManager.isPaddleLangPackInstalled(appContext, "english")) "paddle_en_v5" else "paddle_v6"
+            TextRecognizerLanguage.RUSSIAN,
+            TextRecognizerLanguage.UKRAINIAN,
+            -> "paddle_cyrillic_v5"
+            TextRecognizerLanguage.ARABIC -> "paddle_arabic_v5"
+            else -> if (language.isLatinScript && OcrModelManager.isPaddleLangPackInstalled(appContext, "latin")) "paddle_latin_v5" else "paddle_v6"
+        }
         val canUseDbnet = !isMemoryTightNow() &&
             runCatching { isLocalDbnetReady() }.getOrDefault(false)
         if (canUseDbnet) {
@@ -645,6 +659,10 @@ class MegaOcrEngine(
         val tier = memoryTier()
         val canUsePaddle = when (language) {
             TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
+            TextRecognizerLanguage.RUSSIAN,
+            TextRecognizerLanguage.UKRAINIAN,
+            -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
+            TextRecognizerLanguage.ARABIC -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
             else -> true
         }
         val canUseDbnet = !fastLive && tier != MemoryTier.LOW && canUsePaddle && !isMemoryTightNow() &&
@@ -804,6 +822,29 @@ class MegaOcrEngine(
                 maxCrops = if (fastLive) 2 else if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
                 probeUncoveredDark = needsUncoveredDarkProbe,
             )
+        }
+
+        // Optional on-demand RT-DETR-v2 comic text & bubble detector rescues missed connected/stylized boxes.
+        val canUseComicDetector = !fastLive &&
+            tier != MemoryTier.LOW &&
+            !isMemoryTightNow() &&
+            OcrModelManager.isComicTextDetectorInstalled(appContext) &&
+            workingPage.width >= 200 &&
+            workingPage.height >= 200
+        if (canUseComicDetector) {
+            pagesSinceDetectorUse = 0
+            workingPage = rescueWithComicTextDetector(image, workingPage, desiredEngine)
+            if (isMemoryTightNow()) {
+                comicTextDetector?.close()
+                comicTextDetector = null
+            }
+        } else if (comicTextDetector != null) {
+            pagesSinceDetectorUse++
+            if (pagesSinceDetectorUse >= RESCUE_IDLE_PAGES || isMemoryTightNow()) {
+                comicTextDetector?.close()
+                comicTextDetector = null
+                pagesSinceDetectorUse = 0
+            }
         }
 
         return workingPage
@@ -1109,13 +1150,113 @@ class MegaOcrEngine(
         }
     }
 
+    private suspend fun rescueWithComicTextDetector(
+        image: OcrImage,
+        page: OcrPage,
+        primary: OcrEngine,
+    ): OcrPage {
+        val pageW = page.width
+        val pageH = page.height
+        val fullBitmap = runCatching { image.openInputStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            ?: return page
+        val detections = try {
+            val detector = comicTextDetector ?: ComicTextBubbleDetector(appContext).also { comicTextDetector = it }
+            detector.detect(fullBitmap, pageW, pageH)
+        } finally {
+            fullBitmap.recycle()
+        }
+        if (detections.isEmpty()) return page
+
+        val uncovered = detections.filter { det ->
+            val r = det.box
+            val detArea = (r.width() * r.height()).coerceAtLeast(1f)
+            if (detArea < 400f || detArea > pageW * pageH * 0.45f) return@filter false
+            page.blocks.none { b ->
+                val iw = (min(r.right, b.x + b.width) - max(r.left, b.x)).coerceAtLeast(0f)
+                val ih = (min(r.bottom, b.y + b.height) - max(r.top, b.y)).coerceAtLeast(0f)
+                val inter = iw * ih
+                val bArea = (b.width * b.height).coerceAtLeast(1f)
+                inter / min(detArea, bArea) >= 0.40f
+            }
+        }.take(4)
+
+        if (uncovered.isEmpty()) return page
+        val nextBlocks = page.blocks.toMutableList()
+        var added = false
+        for (det in uncovered) {
+            val r = det.box
+            val pad = 8
+            val left = (r.left.toInt() - pad).coerceIn(0, (pageW - 2).coerceAtLeast(0))
+            val top = (r.top.toInt() - pad).coerceIn(0, (pageH - 2).coerceAtLeast(0))
+            val right = (r.right.toInt() + pad).coerceIn(left + 2, pageW)
+            val bottom = (r.bottom.toInt() + pad).coerceIn(top + 2, pageH)
+            val crop = OcrContrastRescuer.decodeBoundedCrop(image, left, top, right, bottom) ?: continue
+            try {
+                val variants = OcrContrastRescuer.generateAdaptiveRescueVariants(
+                    crop = crop,
+                    symbolHeight = 14f,
+                    angleDeg = 0f,
+                    allowHeavyProbes = false,
+                    forceEmptyPageRescue = true,
+                )
+                try {
+                    var bestGroup: List<OcrTextBlock> = emptyList()
+                    var bestScore = 0f
+                    for (variant in variants) {
+                        val invScale = 1f / variant.scaleFactor.coerceAtLeast(1f)
+                        val found = recognizeEnhancedCrop(variant.bitmap, primary)
+                            .map {
+                                it.copy(
+                                    x = it.x * invScale + left,
+                                    y = it.y * invScale + top,
+                                    width = it.width * invScale,
+                                    height = it.height * invScale,
+                                    sourceEngine = "rtdetr_rescue+${variant.tag}",
+                                )
+                            }
+                            .filter { it.text.isNotBlank() && it.text.any(Char::isLetterOrDigit) }
+                        if (found.isNotEmpty()) {
+                            val score = found.sumOf {
+                                MegaOcrConsensus.candidateQualityScore(it, it.sourceEngine, language).toDouble()
+                            }.toFloat()
+                            if (score > bestScore) {
+                                bestScore = score
+                                bestGroup = found
+                            }
+                        }
+                    }
+                    if (bestGroup.isNotEmpty()) {
+                        bestGroup.forEach { cand ->
+                            nextBlocks += cand.copy(
+                                confidence = MegaOcrConsensus.calibrateConfidence(cand, cand.sourceEngine, language),
+                            )
+                        }
+                        added = true
+                    }
+                } finally {
+                    variants.forEach { it.bitmap.recycle() }
+                }
+            } finally {
+                crop.recycle()
+            }
+        }
+        return if (added) {
+            page.copy(blocks = MegaOcrConsensus.deduplicateRegionBlocks(nextBlocks, language))
+        } else {
+            page
+        }
+    }
+
     override suspend fun releaseRescueCaches() {
         mangaOcrRescue?.release()
         mangaOcrRescue = null
         mlKitRescue?.release()
         mlKitRescue = null
+        comicTextDetector?.close()
+        comicTextDetector = null
         pagesSinceMangaRescue = 0
         pagesSinceMlRescue = 0
+        pagesSinceDetectorUse = 0
         primaryDelegate?.releaseRescueCaches()
     }
 
@@ -1131,5 +1272,6 @@ class MegaOcrEngine(
         private const val MAX_CONTRAST_RESCUE_CROPS = 4
         private const val MAX_CONTRAST_RESCUE_CROPS_HIGH = 6
         private const val RESCUE_IDLE_PAGES = 4
+        internal const val FREE_ONLINE_OCR_TIMEOUT_MS = 4_000L
     }
 }

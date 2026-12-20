@@ -436,4 +436,27 @@ Otomatik: %2$s</string>
     <string name="pref_clear_live_translation_cache_sub">Kullanılan: %1$s • Bölümler indirilirken otomatik yeniden kullanılır</string>
     <string name="pref_clear_live_translation_cache_done">Canlı çeviri önbelleği temizlendi</string>
     <string name="translation_editor_split_after">\"%1$s\" sonrasından böl</string>
+
+    <string name="language_russian">Rusça</string>
+    <string name="language_ukrainian">Ukraynaca</string>
+    <string name="language_arabic">Arapça</string>
+    <string name="dialog_local_models_title">Yerel OCR ve çeviri modelleri indirilsin mi?</string>
+    <string name="dialog_local_models_body">Yerel modeller uygulamayı hafif tutar, çevrimdışı çalışır ve çevrimiçi motorlarla birleştiğinde Mega OCR + Mega Çevirmen\'in tam performansını açar.\n\nTahmini boyut: %1$s</string>
+    <string name="dialog_local_models_install">Yerel modelleri şimdi kur</string>
+    <string name="dialog_local_models_later">Şimdi değil</string>
+    <string name="pref_status_online_declined_title">Çevrimiçi çeviri kullanıcı tercihiyle kapatıldı</string>
+    <string name="pref_status_online_declined_sub">Yerel modellerle birlikte açmak Mega Çevirmen kalitesini büyük ölçüde artırır.</string>
+    <string name="pref_status_online_enable_cta">Çevrimiçi çeviriyi aç</string>
+    <string name="pref_status_local_missing_title">Yerel modeller kurulu değil — kurmak için dokunun</string>
+    <string name="pref_status_local_missing_sub">Tahmini boyut: %1$s. Çevrimdışı çalışır ve Mega OCR + Mega Çevirmen\'i güçlendirir.</string>
+    <string name="pref_status_local_installing_title">Yerel modeller kuruluyor…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">İptal</string>
+    <string name="pref_status_local_installed_title">Yerel modeller kuruldu</string>
+    <string name="pref_status_local_installed_sub">Cihazda %1$s kullanıyor. Çevrimdışı ve tam Mega moduna hazır.</string>
+    <string name="pref_status_local_manage">Yönet / Güncelle</string>
+    <string name="pref_status_local_remove">Kaldır</string>
+    <string name="pref_status_mode_hybrid">Tam Mega Modu (Yerel + Çevrimiçi)</string>
+    <string name="pref_status_mode_offline">%100 Çevrimdışı Mod (Yalnızca Yerel)</string>
+    <string name="pref_status_mode_online">Hafif Çevrimiçi Mod (Yalnızca Çevrimiçi)</string>
 </resources>

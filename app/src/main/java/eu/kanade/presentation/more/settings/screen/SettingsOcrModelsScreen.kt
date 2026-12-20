@@ -71,7 +71,7 @@ object SettingsOcrModelsScreen : Screen {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
-        val manager = remember(context) { OcrModelManager(context) }
+        val manager = remember(context) { OcrModelManager.getInstance(context) }
         val packs by manager.packs.collectAsState()
         val optionalUsedFormatted = remember(packs) {
             Formatter.formatShortFileSize(context, manager.totalOptionalStorageBytes())

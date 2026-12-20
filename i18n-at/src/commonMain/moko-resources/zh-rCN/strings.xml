@@ -436,4 +436,27 @@
     <string name="pref_clear_live_translation_cache_sub">已用: %1$s • 下载章节时将自动复用</string>
     <string name="pref_clear_live_translation_cache_done">已清除实时翻译缓存</string>
     <string name="translation_editor_split_after">在“%1$s”后拆分</string>
+
+    <string name="language_russian">俄语</string>
+    <string name="language_ukrainian">乌克兰语</string>
+    <string name="language_arabic">阿拉伯语</string>
+    <string name="dialog_local_models_title">下载本地 OCR 与翻译模型？</string>
+    <string name="dialog_local_models_body">本地模型可保持应用轻量，支持离线运行，与在线引擎结合后可释放 Mega OCR + Mega 翻译的完整性能。\n\n预计下载大小：%1$s</string>
+    <string name="dialog_local_models_install">立即安装本地模型</string>
+    <string name="dialog_local_models_later">暂不</string>
+    <string name="pref_status_online_declined_title">用户已选择禁用在线翻译</string>
+    <string name="pref_status_online_declined_sub">与本地模型一同启用可大幅提升 Mega 翻译质量。</string>
+    <string name="pref_status_online_enable_cta">启用在线翻译</string>
+    <string name="pref_status_local_missing_title">未安装本地模型 — 点击此处安装</string>
+    <string name="pref_status_local_missing_sub">预计大小：%1$s。支持离线并增强 Mega OCR + Mega 翻译。</string>
+    <string name="pref_status_local_installing_title">正在安装本地模型…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">取消</string>
+    <string name="pref_status_local_installed_title">已安装本地模型</string>
+    <string name="pref_status_local_installed_sub">设备占用 %1$s。已就绪支持离线与完整 Mega 模式。</string>
+    <string name="pref_status_local_manage">管理 / 更新</string>
+    <string name="pref_status_local_remove">移除</string>
+    <string name="pref_status_mode_hybrid">完整 Mega 模式（本地 + 在线）</string>
+    <string name="pref_status_mode_offline">100% 离线模式（仅本地）</string>
+    <string name="pref_status_mode_online">轻量在线模式（仅在线）</string>
 </resources>

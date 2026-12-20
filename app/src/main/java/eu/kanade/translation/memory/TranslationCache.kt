@@ -39,7 +39,7 @@ private data class TranslationCacheScope(
 object TranslationCache {
     private const val PREF_PREFIX = "translation_cache_y7_"
     private const val SCOPE_INDEX_KEY = "translation_cache_scopes_y12"
-    private const val RECORD_VERSION = "r56_v1"
+    private const val RECORD_VERSION = "r56_ocr_v3"
     private const val DEFAULT_ENGINE_TIER = "std"
     private const val SEPARATOR = "\u001F"
     private const val MAX_ENTRIES_PER_SCOPE = 4000

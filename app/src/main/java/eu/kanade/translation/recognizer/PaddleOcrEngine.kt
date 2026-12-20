@@ -37,12 +37,13 @@ class PaddleOcrEngine(
             val engine = paddleOcr ?: run {
                 val initializationStart = System.nanoTime()
                 PaddleOcrRuntime.requireOpenCv { OpenCVUtils.init(appContext) }
-                val langDir = java.io.File(appContext.filesDir, "models/paddle/${language.name.lowercase()}")
+                val customRecDirName = resolveCustomPaddleLangDir(language)
+                val langDir = java.io.File(appContext.filesDir, "models/paddle/$customRecDirName")
                 val customRecModel = java.io.File(langDir, "inference.onnx")
                 val customRecConfig = java.io.File(langDir, "inference.yml").takeIf { it.exists() }
                     ?: java.io.File(langDir, "dict.txt")
                 val ocrConfig = com.paddle.ocr.PaddleOCRConfig(detLimitSideLen = detLimitSideLen)
-                val instance = if (customRecModel.exists() && customRecConfig.exists()) {
+                val instance = if (customRecModel.isFile && customRecConfig.isFile && customRecModel.length() > 0L && customRecConfig.length() > 0L) {
                     PaddleOCR.create(
                         appContext,
                         ocrConfig,
@@ -351,6 +352,37 @@ class PaddleOcrEngine(
                 paddleOcr = null
             }
         }
+    }
+
+    private fun resolveCustomPaddleLangDir(language: TextRecognizerLanguage): String {
+        val candidates = when (language) {
+            TextRecognizerLanguage.ENGLISH -> listOf("english", "latin")
+            TextRecognizerLanguage.PORTUGUESE,
+            TextRecognizerLanguage.SPANISH,
+            TextRecognizerLanguage.FRENCH,
+            TextRecognizerLanguage.GERMAN,
+            TextRecognizerLanguage.ITALIAN,
+            TextRecognizerLanguage.INDONESIAN,
+            TextRecognizerLanguage.TURKISH,
+            TextRecognizerLanguage.VIETNAMESE,
+            TextRecognizerLanguage.POLISH,
+            TextRecognizerLanguage.DUTCH,
+            -> listOf(language.name.lowercase(), "latin")
+            TextRecognizerLanguage.KOREAN -> listOf("korean")
+            TextRecognizerLanguage.RUSSIAN,
+            TextRecognizerLanguage.UKRAINIAN,
+            -> listOf(language.name.lowercase(), "cyrillic")
+            TextRecognizerLanguage.ARABIC -> listOf("arabic")
+            TextRecognizerLanguage.JAPANESE,
+            TextRecognizerLanguage.CHINESE,
+            -> listOf(language.name.lowercase())
+        }
+        return candidates.firstOrNull { dir ->
+            val f = java.io.File(appContext.filesDir, "models/paddle/$dir/inference.onnx")
+            val d = java.io.File(appContext.filesDir, "models/paddle/$dir/inference.yml")
+                .takeIf { it.isFile } ?: java.io.File(appContext.filesDir, "models/paddle/$dir/dict.txt")
+            f.isFile && f.length() > 0L && d.isFile && d.length() > 0L
+        } ?: language.name.lowercase()
     }
 
     private fun elapsedMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / NANOS_PER_MILLISECOND

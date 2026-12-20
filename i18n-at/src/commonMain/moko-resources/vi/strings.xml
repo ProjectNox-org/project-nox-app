@@ -436,4 +436,27 @@ Tự động: %2$s</string>
     <string name="pref_clear_live_translation_cache_sub">Đang dùng: %1$s • Tự động dùng lại khi tải chương</string>
     <string name="pref_clear_live_translation_cache_done">Đã xóa bộ nhớ đệm dịch trực tiếp</string>
     <string name="translation_editor_split_after">Tách sau \"%1$s\"</string>
+
+    <string name="language_russian">Tiếng Nga</string>
+    <string name="language_ukrainian">Tiếng Ukraina</string>
+    <string name="language_arabic">Tiếng Ả Rập</string>
+    <string name="dialog_local_models_title">Tải xuống mô hình OCR và dịch cục bộ?</string>
+    <string name="dialog_local_models_body">Mô hình cục bộ giúp ứng dụng nhẹ, hoạt động ngoại tuyến và khi kết hợp với công cụ trực tuyến sẽ mở khóa toàn bộ sức mạnh của Mega OCR + Mega Dịch.\n\nDung lượng ước tính: %1$s</string>
+    <string name="dialog_local_models_install">Cài đặt mô hình cục bộ ngay</string>
+    <string name="dialog_local_models_later">Để sau</string>
+    <string name="pref_status_online_declined_title">Dịch trực tuyến đã tắt theo lựa chọn của người dùng</string>
+    <string name="pref_status_online_declined_sub">Bật cùng mô hình cục bộ sẽ cải thiện đáng kể chất lượng Mega Dịch.</string>
+    <string name="pref_status_online_enable_cta">Bật dịch trực tuyến</string>
+    <string name="pref_status_local_missing_title">Chưa cài mô hình cục bộ — nhấn vào đây để cài</string>
+    <string name="pref_status_local_missing_sub">Dung lượng ước tính: %1$s. Hoạt động ngoại tuyến và tăng cường Mega OCR + Mega Dịch.</string>
+    <string name="pref_status_local_installing_title">Đang cài mô hình cục bộ…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">Hủy</string>
+    <string name="pref_status_local_installed_title">Đã cài mô hình cục bộ</string>
+    <string name="pref_status_local_installed_sub">Đang dùng %1$s trên thiết bị. Sẵn sàng cho chế độ ngoại tuyến và Mega đầy đủ.</string>
+    <string name="pref_status_local_manage">Quản lý / Cập nhật</string>
+    <string name="pref_status_local_remove">Gỡ bỏ</string>
+    <string name="pref_status_mode_hybrid">Chế độ Mega Đầy Đủ (Cục bộ + Trực tuyến)</string>
+    <string name="pref_status_mode_offline">Chế độ 100% Ngoại tuyến (Chỉ cục bộ)</string>
+    <string name="pref_status_mode_online">Chế độ Trực tuyến Nhẹ (Chỉ trực tuyến)</string>
 </resources>

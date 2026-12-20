@@ -88,6 +88,51 @@ class OcrModelManager(private val context: Context) {
             requiresArm64 = false,
         ),
         PackSpec(
+            id = PACK_COMIC_TEXT_DETECTOR,
+            title = "Comic Text & Bubble Detector (RT-DETR-v2)",
+            subtitle = "Detector especializado de balões e caixas estilizadas (~11,1 MB, INT8 ONNX, SHA-256 verificado)",
+            relativeDir = COMIC_TEXT_DETECTOR_RELATIVE_DIR,
+            assets = COMIC_TEXT_DETECTOR_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_EN_V5,
+            title = "PaddleOCR Inglês PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para inglês em mangás/manhwas (~7,8 MB, Apache-2.0)",
+            relativeDir = PADDLE_EN_RELATIVE_DIR,
+            assets = ENGLISH_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_LATIN_V5,
+            title = "PaddleOCR Latino PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para PT/ES/FR/DE/IT/PL/NL/TR/VI/ID (~7,9 MB, Apache-2.0)",
+            relativeDir = PADDLE_LATIN_RELATIVE_DIR,
+            assets = LATIN_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_CYRILLIC_V5,
+            title = "PaddleOCR Cirílico PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Russo e Ucraniano (~7,9 MB, Apache-2.0)",
+            relativeDir = PADDLE_CYRILLIC_RELATIVE_DIR,
+            assets = CYRILLIC_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_ARABIC_V5,
+            title = "PaddleOCR Árabe PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Árabe RTL (~9,0 MB, Apache-2.0)",
+            relativeDir = PADDLE_ARABIC_RELATIVE_DIR,
+            assets = ARABIC_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
             id = PACK_PPOCR_KO_V5,
             title = "PaddleOCR Coreano PP-OCRv5 Mobile",
             subtitle = "Reconhecedor Hangul/EN dedicado para Manhwas e Webtoons (~13,4 MB, Apache-2.0, ARM64 + x86_64)",
@@ -299,6 +344,83 @@ class OcrModelManager(private val context: Context) {
         _modelPackChanges.update { it + 1 }
     }
 
+    fun essentialLocalBundleTotalBytes(): Long = specs
+        .filter { it.id in ESSENTIAL_LOCAL_BUNDLE_IDS }
+        .sumOf { spec -> spec.assets.sumOf { it.size } }
+
+    fun areEssentialLocalModelsInstalled(): Boolean {
+        val current = _packs.value
+        val byId = current.associateBy { it.id }
+        return ESSENTIAL_LOCAL_BUNDLE_IDS.all { id ->
+            byId[id]?.state == ModelPackState.INSTALLED
+        }
+    }
+
+    fun isAnyEssentialPackDownloading(): Boolean {
+        val byId = _packs.value.associateBy { it.id }
+        return ESSENTIAL_LOCAL_BUNDLE_IDS.any { id ->
+            byId[id]?.state == ModelPackState.DOWNLOADING || activeJobs[id]?.isActive == true
+        }
+    }
+
+    fun essentialBundleProgress(): Pair<Long, Long> {
+        val byId = _packs.value.associateBy { it.id }
+        var installed = 0L
+        var total = 0L
+        for (id in ESSENTIAL_LOCAL_BUNDLE_IDS) {
+            val info = byId[id] ?: continue
+            installed += info.installedBytes.coerceAtMost(info.totalBytes)
+            total += info.totalBytes
+        }
+        return installed to total
+    }
+
+    fun totalInstalledOptionalBytes(): Long = _packs.value
+        .filter { it.id != PACK_PPOCR_BUNDLED && it.state == ModelPackState.INSTALLED }
+        .sumOf { it.installedBytes }
+
+    fun downloadEssentialLocalBundle() {
+        val byId = _packs.value.associateBy { it.id }
+        for (id in ESSENTIAL_LOCAL_BUNDLE_IDS) {
+            if (byId[id]?.state != ModelPackState.INSTALLED && !activeJobs.containsKey(id)) {
+                downloadPack(id)
+            }
+        }
+    }
+
+    fun cancelEssentialLocalBundle() {
+        for (id in ESSENTIAL_LOCAL_BUNDLE_IDS) {
+            activeJobs[id]?.cancel()
+            activeConnections.remove(id)?.disconnect()
+            val spec = specs.firstOrNull { it.id == id && !it.bundled } ?: continue
+            val dir = File(appContext.filesDir, spec.relativeDir)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.endsWith(".part")) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+        refreshStatus()
+        _modelPackChanges.update { it + 1 }
+    }
+
+    fun removeOptionalLocalBundle() {
+        cancelEssentialLocalBundle()
+        for (spec in specs) {
+            if (spec.bundled) continue
+            val dir = File(appContext.filesDir, spec.relativeDir)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile) file.delete()
+                }
+            }
+        }
+        refreshStatus()
+        _modelPackChanges.update { it + 1 }
+    }
+
     fun totalOptionalStorageBytes(): Long = _packs.value
         .filter { it.id != PACK_PPOCR_BUNDLED }
         .sumOf { it.installedBytes }
@@ -439,10 +561,24 @@ class OcrModelManager(private val context: Context) {
     }
 
     companion object {
+        @Volatile
+        private var sharedInstance: OcrModelManager? = null
+
+        fun getInstance(context: Context): OcrModelManager {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: OcrModelManager(context.applicationContext).also { sharedInstance = it }
+            }
+        }
+
         private val _modelPackChanges = MutableStateFlow(0L)
         val modelPackChanges: StateFlow<Long> = _modelPackChanges.asStateFlow()
         private const val DOWNLOAD_PROGRESS_STEP_BYTES = 1_048_576L
         const val PACK_PPOCR_BUNDLED = "ppocr_v6_bundled"
+        const val PACK_COMIC_TEXT_DETECTOR = "comic_text_detector_rtdetr"
+        const val PACK_PPOCR_EN_V5 = "ppocr_english_v5"
+        const val PACK_PPOCR_LATIN_V5 = "ppocr_latin_v5"
+        const val PACK_PPOCR_CYRILLIC_V5 = "ppocr_cyrillic_v5"
+        const val PACK_PPOCR_ARABIC_V5 = "ppocr_arabic_v5"
         const val PACK_PPOCR_KO_V5 = "ppocr_korean_v5"
         const val PACK_PPOCR_MEDIUM_V6 = "ppocr_medium_v6"
         const val PACK_MANGA_OCR_JP = "manga_ocr_mobile_jp"
@@ -450,6 +586,109 @@ class OcrModelManager(private val context: Context) {
         const val PACK_AOT_INPAINT = "aot_gan_inpainter"
         const val PACK_BUBBLE_POP = "bubble_pop_detector"
         const val PACK_YOLO_BUBBLE = "yolo_bubble_segmentation"
+
+        val ESSENTIAL_LOCAL_BUNDLE_IDS: List<String> = listOf(
+            PACK_COMIC_TEXT_DETECTOR,
+            PACK_BUBBLE_POP,
+            PACK_YOLO_BUBBLE,
+            PACK_PPOCR_EN_V5,
+            PACK_PPOCR_LATIN_V5,
+        )
+
+        const val COMIC_TEXT_DETECTOR_RELATIVE_DIR = "models/comic-text-detector"
+        const val COMIC_TEXT_DETECTOR_FILENAME = "detector-v4-s_int8.onnx"
+        const val COMIC_TEXT_DETECTOR_SIZE = 11_120_765L
+        const val PADDLE_EN_RELATIVE_DIR = "models/paddle/english"
+        const val PADDLE_LATIN_RELATIVE_DIR = "models/paddle/latin"
+        const val PADDLE_CYRILLIC_RELATIVE_DIR = "models/paddle/cyrillic"
+        const val PADDLE_ARABIC_RELATIVE_DIR = "models/paddle/arabic"
+
+        val COMIC_TEXT_DETECTOR_ASSETS = listOf(
+            DbnetModelAsset(
+                name = COMIC_TEXT_DETECTOR_FILENAME,
+                url = "https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/main/detector-v4-s_int8.onnx",
+                size = COMIC_TEXT_DETECTOR_SIZE,
+                sha256 = "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79",
+            ),
+        )
+
+        val LATIN_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/rec.onnx",
+                size = 7_862_832L,
+                sha256 = "614ffc2d6d3902d360fad7f1b0dd455ee45e877069d14c4e51a99dc4ef144409",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/dict.txt",
+                size = 1_634L,
+                sha256 = "3c0a8a79b612653c25f765271714f71281e4e955962c153e272b7b8c1d2b13ff",
+            ),
+        )
+
+        val ENGLISH_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/english/rec.onnx",
+                size = 7_830_888L,
+                sha256 = "4e16deb22c4da6468bdca539b2cd3c8687825538b67109177c47d359ab994cd7",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/english/dict.txt",
+                size = 1_416L,
+                sha256 = "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6",
+            ),
+        )
+
+        val CYRILLIC_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/eslav/rec.onnx",
+                size = 7_870_092L,
+                sha256 = "dc6bf0e855247decce214ba6dae5bc135fa0ad725a5918a7fcfb59fad6c9cdee",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/eslav/dict.txt",
+                size = 1_663L,
+                sha256 = "3e95f1581557162870cacdba5af91a4c6be2890710d395b0c3c7578e7ee5e6eb",
+            ),
+        )
+
+        val ARABIC_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/arabic/rec.onnx",
+                size = 8_978_664L,
+                sha256 = "7982d371612785238fd99080cff36354deaec84fdc6ff7da9c82af4243fa0c9a",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/arabic/dict.txt",
+                size = 405L,
+                sha256 = "637c27c88512c22089bef927b34ada08f748dc132ac70facd68d8202384c2726",
+            ),
+        )
+
+        fun isComicTextDetectorInstalled(context: Context): Boolean =
+            assetsInstalled(context, COMIC_TEXT_DETECTOR_RELATIVE_DIR, COMIC_TEXT_DETECTOR_ASSETS)
+
+        fun comicTextDetectorModelFile(context: Context): File =
+            File(context.applicationContext.filesDir, "$COMIC_TEXT_DETECTOR_RELATIVE_DIR/$COMIC_TEXT_DETECTOR_FILENAME")
+
+        fun isPaddleLangPackInstalled(context: Context, dirName: String): Boolean {
+            val (rel, assets) = when (dirName.lowercase()) {
+                "english", "en" -> PADDLE_EN_RELATIVE_DIR to ENGLISH_PPOCRV5_ASSETS
+                "latin" -> PADDLE_LATIN_RELATIVE_DIR to LATIN_PPOCRV5_ASSETS
+                "cyrillic", "eslav", "ru", "uk" -> PADDLE_CYRILLIC_RELATIVE_DIR to CYRILLIC_PPOCRV5_ASSETS
+                "arabic", "ar" -> PADDLE_ARABIC_RELATIVE_DIR to ARABIC_PPOCRV5_ASSETS
+                "korean", "ko" -> "models/paddle/korean" to KOREAN_PPOCRV5_ASSETS
+                else -> return false
+            }
+            return assetsInstalled(context, rel, assets)
+        }
 
         const val MANGA_OCR_RELATIVE_DIR = "models/manga-ocr-mobile"
         const val PADDLE_MEDIUM_RELATIVE_DIR = "models/paddle-medium-v6"

@@ -47,6 +47,8 @@ class TranslationPreferences(
     fun novelTranslationAutoGlossary() = preferenceStore.getBoolean("novel_translation_auto_glossary", true)
     fun onlineTranslationConsentGranted() = preferenceStore.getBoolean("nox_online_translation_consent_v1", false)
     fun onlineTranslationConsentPrompted() = preferenceStore.getBoolean("nox_online_translation_consent_prompted_v1", false)
+    fun userDeclinedOnlineTranslation() = preferenceStore.getBoolean("nox_user_declined_online_translation_v1", false)
+    fun localModelsPrompted() = preferenceStore.getBoolean("nox_local_models_prompted_v1", false)
     fun myMemoryEmail() = preferenceStore.getString("mymemory_contact_email", "")
     private fun novelPrefsMigrated() = preferenceStore.getBoolean("novel_translation_prefs_migrated_v1", false)
     private fun rodada034DefaultsMigrated() = preferenceStore.getBoolean("translation_defaults_migrated_034", false)
@@ -172,7 +174,7 @@ class TranslationPreferences(
     // Download Auto-Translate rules
     fun autoTranslateSourceLanguages() = preferenceStore.getStringSet(
         "auto_translate_source_languages",
-        setOf("en", "ja", "ko", "zh", "pt", "es", "fr", "de", "it", "id", "tr", "vi", "pl", "nl"),
+        setOf("en", "ja", "ko", "zh", "pt", "es", "fr", "de", "it", "id", "tr", "vi", "pl", "nl", "ru", "uk", "ar"),
     )
     fun autoTranslateOnlyWifi() = preferenceStore.getBoolean("auto_translate_only_wifi", false)
     fun autoTranslateOnlyCharging() = preferenceStore.getBoolean("auto_translate_only_charging", false)

@@ -105,6 +105,9 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
+import android.text.format.Formatter
+import androidx.compose.material3.ButtonDefaults
+import eu.kanade.translation.recognizer.OcrModelManager
 import eu.kanade.translation.translator.TextTranslators
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
@@ -385,28 +388,48 @@ class MainActivity : BaseActivity() {
 
     @Composable
     private fun ShowInitialOnlineTranslationConsent(navigator: Navigator) {
+        val context = LocalContext.current
         val onboardingShown by preferences.shownOnboardingFlow.collectAsState()
         val consentGranted by translationPreferences.onlineTranslationConsentGranted().collectAsState()
         val wasPrompted by translationPreferences.onlineTranslationConsentPrompted().collectAsState()
+        val localModelsPrompted by translationPreferences.localModelsPrompted().collectAsState()
         val strictOffline by translationPreferences.translationStrictOfflineMode().collectAsState()
         val engineIdx by translationPreferences.translationEngine().collectAsState()
-        val selectedEngine = TextTranslators.entries.getOrNull(engineIdx) ?: TextTranslators.GOOGLE
+        val selectedEngine = TextTranslators.entries.getOrNull(engineIdx) ?: TextTranslators.MEGA
         val isConsentExplicitlySet = translationPreferences.onlineTranslationConsentGranted().isSet()
+        val modelManager = remember(context) { OcrModelManager.getInstance(context) }
+        val modelPacks by modelManager.packs.collectAsState()
+        val essentialInstalled = remember(modelPacks) { modelManager.areEssentialLocalModelsInstalled() }
+        val estimatedBundleSize = remember(context, modelPacks) {
+            Formatter.formatShortFileSize(context, modelManager.essentialLocalBundleTotalBytes())
+        }
 
-        if (shouldPromptInitialOnlineConsent(
-                onboardingShown = onboardingShown,
-                isOnOnboardingScreen = navigator.lastItem is OnboardingScreen,
-                isConsentGranted = consentGranted,
-                isConsentExplicitlySet = isConsentExplicitlySet,
-                wasPrompted = wasPrompted,
-                strictOffline = strictOffline,
-                isEngineLocalOffline = selectedEngine.isLocalOffline,
-            )
-        ) {
+        val showOnlinePopup = shouldPromptInitialOnlineConsent(
+            onboardingShown = onboardingShown,
+            isOnOnboardingScreen = navigator.lastItem is OnboardingScreen,
+            isConsentGranted = consentGranted,
+            isConsentExplicitlySet = isConsentExplicitlySet,
+            wasPrompted = wasPrompted,
+            strictOffline = strictOffline,
+            isEngineLocalOffline = selectedEngine.isLocalOffline,
+        )
+        val onlinePromptFinished = wasPrompted || isConsentExplicitlySet || consentGranted || strictOffline || selectedEngine.isLocalOffline
+        val showLocalModelsPopup = !showOnlinePopup && shouldPromptInitialLocalModels(
+            onboardingShown = onboardingShown,
+            isOnOnboardingScreen = navigator.lastItem is OnboardingScreen,
+            onlineConsentFinished = onlinePromptFinished,
+            localModelsPrompted = localModelsPrompted,
+            essentialModelsInstalled = essentialInstalled,
+        )
+
+        if (showOnlinePopup) {
             AlertDialog(
                 onDismissRequest = {
+                    translationPreferences.onlineTranslationConsentGranted().set(false)
+                    translationPreferences.userDeclinedOnlineTranslation().set(true)
                     translationPreferences.onlineTranslationConsentPrompted().set(true)
                 },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = { Text(stringResource(ATMR.strings.dialog_online_consent_title)) },
                 text = {
                     Text(
@@ -417,11 +440,16 @@ class MainActivity : BaseActivity() {
                     )
                 },
                 confirmButton = {
-                    TextButton(
+                    Button(
                         onClick = {
                             translationPreferences.onlineTranslationConsentGranted().set(true)
+                            translationPreferences.userDeclinedOnlineTranslation().set(false)
                             translationPreferences.onlineTranslationConsentPrompted().set(true)
                         },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary,
+                        ),
                     ) {
                         Text(stringResource(ATMR.strings.dialog_online_consent_accept))
                     }
@@ -430,10 +458,56 @@ class MainActivity : BaseActivity() {
                     TextButton(
                         onClick = {
                             translationPreferences.onlineTranslationConsentGranted().set(false)
+                            translationPreferences.userDeclinedOnlineTranslation().set(true)
                             translationPreferences.onlineTranslationConsentPrompted().set(true)
                         },
                     ) {
-                        Text(stringResource(ATMR.strings.dialog_online_consent_use_offline))
+                        Text(
+                            text = stringResource(ATMR.strings.dialog_online_consent_use_offline),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                },
+            )
+        } else if (showLocalModelsPopup) {
+            AlertDialog(
+                onDismissRequest = {
+                    translationPreferences.localModelsPrompted().set(true)
+                },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                title = { Text(stringResource(ATMR.strings.dialog_local_models_title)) },
+                text = {
+                    Text(
+                        stringResource(
+                            ATMR.strings.dialog_local_models_body,
+                            estimatedBundleSize,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            translationPreferences.localModelsPrompted().set(true)
+                            modelManager.downloadEssentialLocalBundle()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary,
+                        ),
+                    ) {
+                        Text(stringResource(ATMR.strings.dialog_local_models_install))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            translationPreferences.localModelsPrompted().set(true)
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(ATMR.strings.dialog_local_models_later),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
                     }
                 },
             )
@@ -998,3 +1072,15 @@ internal fun shouldPromptInitialOnlineConsent(
     !wasPrompted &&
     !strictOffline &&
     !isEngineLocalOffline
+
+internal fun shouldPromptInitialLocalModels(
+    onboardingShown: Boolean,
+    isOnOnboardingScreen: Boolean,
+    onlineConsentFinished: Boolean,
+    localModelsPrompted: Boolean,
+    essentialModelsInstalled: Boolean,
+): Boolean = onboardingShown &&
+    !isOnOnboardingScreen &&
+    onlineConsentFinished &&
+    !localModelsPrompted &&
+    !essentialModelsInstalled

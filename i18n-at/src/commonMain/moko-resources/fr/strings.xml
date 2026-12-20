@@ -436,4 +436,27 @@ Auto : %2$s</string>
     <string name="pref_clear_live_translation_cache_sub">Utilisé : %1$s • Réutilisé automatiquement lors du téléchargement</string>
     <string name="pref_clear_live_translation_cache_done">Cache de traduction en direct vidé</string>
     <string name="translation_editor_split_after">Diviser après « %1$s »</string>
+
+    <string name="language_russian">Russe</string>
+    <string name="language_ukrainian">Ukrainien</string>
+    <string name="language_arabic">Arabe</string>
+    <string name="dialog_local_models_title">Télécharger les modèles locaux d’OCR et de traduction ?</string>
+    <string name="dialog_local_models_body">Les modèles locaux gardent l’application légère, fonctionnent hors ligne et, combinés aux moteurs en ligne, débloquent toute la puissance de Mega OCR + Mega Traducteur.\n\nTaille estimée : %1$s</string>
+    <string name="dialog_local_models_install">Installer les modèles locaux maintenant</string>
+    <string name="dialog_local_models_later">Pas maintenant</string>
+    <string name="pref_status_online_declined_title">Traduction en ligne désactivée par choix de l’utilisateur</string>
+    <string name="pref_status_online_declined_sub">L’activer avec les modèles locaux améliore nettement la qualité de Mega Traducteur.</string>
+    <string name="pref_status_online_enable_cta">Activer la traduction en ligne</string>
+    <string name="pref_status_local_missing_title">Modèles locaux non installés — appuyez ici pour installer</string>
+    <string name="pref_status_local_missing_sub">Taille estimée : %1$s. Fonctionne hors ligne et renforce Mega OCR + Mega Traducteur.</string>
+    <string name="pref_status_local_installing_title">Installation des modèles locaux…</string>
+    <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
+    <string name="pref_status_local_cancel">Annuler</string>
+    <string name="pref_status_local_installed_title">Modèles locaux installés</string>
+    <string name="pref_status_local_installed_sub">Utilise %1$s sur l’appareil. Prêt pour le mode hors ligne et Mega complet.</string>
+    <string name="pref_status_local_manage">Gérer / Mettre à jour</string>
+    <string name="pref_status_local_remove">Supprimer</string>
+    <string name="pref_status_mode_hybrid">Mode Mega Complet (Local + En ligne)</string>
+    <string name="pref_status_mode_offline">Mode 100% Hors ligne (Local uniquement)</string>
+    <string name="pref_status_mode_online">Mode En ligne Léger (En ligne uniquement)</string>
 </resources>

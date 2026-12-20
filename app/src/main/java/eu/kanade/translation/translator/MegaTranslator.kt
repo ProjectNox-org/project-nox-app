@@ -234,7 +234,9 @@ internal object MegaTranslatorConsensus {
     }
 
     private fun engineReliabilityPrior(tag: String, toLang: TextTranslatorLanguage): Double = when (tag) {
+        "google_clients5" -> 5.0
         "google" -> 4.0
+        "google_at" -> 3.8
         "mymemory" -> 2.5
         "mlkit" -> if (toLang == TextTranslatorLanguage.ARABIC) 1.0 else 2.0
         else -> 0.0
@@ -311,9 +313,9 @@ class MegaTranslator(
     private val onlineConsentGranted: Boolean = false,
     private val cachePrefStoreProvider: () -> PreferenceStore = { Injekt.get() },
     private val isOnlineFn: () -> Boolean = { true },
-    private val googleFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
-        GoogleTranslator(from, to, useCache = false)
-    },
+    private val clients5Factory: ((TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator)? = null,
+    private val googleFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = DEFAULT_GOOGLE_FACTORY,
+    private val googleAtFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = DEFAULT_GOOGLE_AT_FACTORY,
     private val myMemoryFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
         MyMemoryTranslator(from, to, contactEmail = contactEmail, useCache = false)
     },
@@ -323,13 +325,23 @@ class MegaTranslator(
 ) : TextTranslator {
 
     private val engineLock = Any()
+    private var cachedClients5: TextTranslator? = null
     private var cachedGoogle: TextTranslator? = null
+    private var cachedGoogleAt: TextTranslator? = null
     private var cachedMyMemory: TextTranslator? = null
     private var cachedMlKitOnline: TextTranslator? = null
     private var cachedMlKitOffline: TextTranslator? = null
 
+    private fun obtainClients5(): TextTranslator = synchronized(engineLock) {
+        cachedClients5 ?: (clients5Factory ?: DEFAULT_CLIENTS5_FACTORY)(fromLang, toLang).also { cachedClients5 = it }
+    }
+
     private fun obtainGoogle(): TextTranslator = synchronized(engineLock) {
         cachedGoogle ?: googleFactory(fromLang, toLang).also { cachedGoogle = it }
+    }
+
+    private fun obtainGoogleAt(): TextTranslator = synchronized(engineLock) {
+        cachedGoogleAt ?: googleAtFactory(fromLang, toLang).also { cachedGoogleAt = it }
     }
 
     private fun obtainMyMemory(): TextTranslator = synchronized(engineLock) {
@@ -345,6 +357,20 @@ class MegaTranslator(
     }
 
     override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: ComicTranslationContext,
+    ) {
+        ConnectedBubbleSentenceLinker.translateWithLinkedContext(
+            pages = pages,
+            fromLang = fromLang,
+            toLang = toLang,
+            context = context,
+        ) { targetPages, targetContext ->
+            translateCore(targetPages, targetContext)
+        }
+    }
+
+    private suspend fun translateCore(
         pages: MutableMap<String, PageTranslation>,
         context: ComicTranslationContext,
     ) {
@@ -407,11 +433,11 @@ class MegaTranslator(
             TranslationGlossary.prepare(normalizedSources[seqIdx], scopedContext, prefStore).textForTranslation
         }
         val mtSourceTexts = toTranslateBlocks.map { (seqIdx, _) ->
-            val src = normalizedSources[seqIdx]
+            val flattened = flattenBalloonLinesForMt(normalizedSources[seqIdx], fromLang.isLatinScript)
             if (fromLang == TextRecognizerLanguage.ENGLISH) {
-                normalizeAllCapsEnglishForMt(src)
+                normalizeAllCapsEnglishForMt(flattened)
             } else {
-                src
+                flattened
             }
         }
 
@@ -426,34 +452,33 @@ class MegaTranslator(
                     "Par ${fromLang.code}->${toLang.code} requer download do pacote offline ou consentimento para tradução online gratuita em Configurações -> Tradução."
                 }
             }
-            val offlineClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
-                seqIdx to block.copy(text = preparedGlossaryInputs[idx], translation = "")
+            // Offline quality boost: normalize ALL-CAPS English text before feeding ML Kit so it stops
+            // emitting untranslated echoes or awkward casing in comics/manhwas.
+            val offlineInputs = toTranslateBlocks.mapIndexed { idx, (_, _) ->
+                val flattened = flattenBalloonLinesForMt(preparedGlossaryInputs[idx], fromLang.isLatinScript)
+                if (fromLang == TextRecognizerLanguage.ENGLISH) {
+                    normalizeAllCapsEnglishForMt(flattened)
+                } else {
+                    flattened
+                }
             }
+            val offlineClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
+                seqIdx to block.copy(text = offlineInputs[idx], translation = "")
+            }
+            TranslationCircuitBreaker.recordActivation("mlkit_offline")
             translateSubsetWithEngine(
-                engine = obtainMlKit(strictOffline || !isOnlineFn()),
+                engine = obtainMlKit(strictOffline || !isOnlineFn() || !onlineConsentGranted),
                 items = offlineClones,
                 blockPageKeys = blockPageKeys,
                 pageDimensions = pageDimensions,
                 context = scopedContext,
             )
+            TranslationCircuitBreaker.recordSuccess("mlkit_offline")
             offlineClones.forEachIndexed { idx, (_, clone) ->
                 val rawCand = clone.translation
                 if (rawCand.isNotBlank()) {
-                    val preparedSrc = preparedGlossaryInputs[idx]
-                    val fixed = if (MegaTranslatorConsensus.shouldEscalateForVerification(preparedSrc, rawCand, fromLang, toLang) &&
-                        !strictOffline &&
-                        isOnlineFn()
-                    ) {
-                        val fallbackRes = runCatching {
-                            val gClone = toTranslateBlocks[idx].second.copy(text = preparedSrc, translation = "")
-                            translateSubsetWithEngine(obtainGoogle(), listOf(toTranslateBlocks[idx].first to gClone), blockPageKeys, pageDimensions, scopedContext)
-                            gClone.translation
-                        }.getOrNull()
-                        fallbackRes?.takeIf { it.isNotBlank() } ?: rawCand
-                    } else {
-                        rawCand
-                    }
-                    toTranslateBlocks[idx].second.translation = fixed
+                    // Strictly respect online consent: NEVER send dialogue externally when !onlineConsentGranted.
+                    toTranslateBlocks[idx].second.translation = rawCand
                 }
             }
             finalizeAndCache(toTranslateBlocks, normalizedSources, scopedContext, prefStore, engineUsed = "mlkit_offline")
@@ -461,26 +486,74 @@ class MegaTranslator(
             return
         }
 
-        // Primary free online pass (without polluting shared TranslationCache so escalated engines run cleanly)
+        // Primary free online cascade guarded by per-provider circuit breaker:
+        // 1) google_clients5 (GET native JSON array — zero delimiter drift, natural comic PT-BR)
+        // 2) google (GTX POST batch + parallel binary split)
+        // 3) google_at (AndroidTranslate independent rate-limit pool)
         val primaryCandidates = Array<String?>(toTranslateBlocks.size) { null }
+        var primaryWinnerTag = "google_clients5"
         var primaryError: Throwable? = null
         val primaryClones = toTranslateBlocks.mapIndexed { idx, (seqIdx, block) ->
             seqIdx to block.copy(text = mtSourceTexts[idx], translation = "")
         }
-        val google = obtainGoogle()
-        try {
-            translateSubsetWithEngine(google, primaryClones, blockPageKeys, pageDimensions, scopedContext)
-            for (idx in primaryClones.indices) {
-                val cand = primaryClones[idx].second.translation
-                primaryCandidates[idx] = cand
-                toTranslateBlocks[idx].second.translation = cand
+
+        val onlinePool: List<Pair<String, () -> TextTranslator>> = if (clients5Factory == null && googleFactory !== DEFAULT_GOOGLE_FACTORY) {
+            // Preserve custom injected googleFactory priority in tests/embedders that do not override clients5Factory.
+            listOf("google" to ::obtainGoogle)
+        } else {
+            listOf(
+                GoogleClients5BatchTranslator.PROVIDER_ID to ::obtainClients5,
+                "google" to ::obtainGoogle,
+                GoogleAndroidAtTranslator.PROVIDER_ID to ::obtainGoogleAt,
+            )
+        }
+        var primarySucceeded = false
+        for ((providerTag, providerFn) in onlinePool) {
+            if (!TranslationCircuitBreaker.isAvailable(providerTag)) {
+                TranslationCircuitBreaker.recordFallback(providerTag)
+                continue
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (err: Throwable) {
-            primaryError = err
+            TranslationCircuitBreaker.recordActivation(providerTag)
+            primaryClones.forEach { it.second.translation = "" }
+            try {
+                translateSubsetWithEngine(providerFn(), primaryClones, blockPageKeys, pageDimensions, scopedContext)
+                var producedAny = false
+                for (idx in primaryClones.indices) {
+                    val cand = primaryClones[idx].second.translation
+                    if (cand.isNotBlank()) {
+                        primaryCandidates[idx] = cand
+                        toTranslateBlocks[idx].second.translation = cand
+                        producedAny = true
+                    }
+                }
+                if (producedAny) {
+                    TranslationCircuitBreaker.recordSuccess(providerTag)
+                    primaryWinnerTag = providerTag
+                    primarySucceeded = true
+                    primaryError = null
+                    break
+                } else {
+                    TranslationCircuitBreaker.recordFailure(providerTag, "empty_response")
+                    TranslationCircuitBreaker.recordFallback(providerTag)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                primaryError = err
+                TranslationCircuitBreaker.recordFailure(
+                    providerId = providerTag,
+                    reason = err.message ?: err::class.simpleName.orEmpty(),
+                    openImmediately = TranslationCircuitBreaker.isImmediateTripError(err),
+                )
+                TranslationCircuitBreaker.recordFallback(providerTag)
+                logcat(LogPriority.WARN) {
+                    "[MegaTranslator] Provider $providerTag failed (${err::class.simpleName}); cascading to next free engine"
+                }
+            }
+        }
+        if (!primarySucceeded && primaryError != null) {
             logcat(LogPriority.WARN) {
-                "[MegaTranslator] Primary online pass failed (${err::class.simpleName}); falling back across free engines"
+                "[MegaTranslator] All primary Google pools unavailable; escalating to MyMemory + ML Kit offline"
             }
         }
 
@@ -594,7 +667,7 @@ class MegaTranslator(
             val (_, block) = toTranslateBlocks[idx]
             val pool = buildList {
                 primaryCandidates[idx]?.takeIf { it.isNotBlank() }?.let {
-                    add(MegaTranslatorConsensus.EngineCandidate("google", it))
+                    add(MegaTranslatorConsensus.EngineCandidate(primaryWinnerTag, it))
                 }
                 secondaryCandidates[idx]?.takeIf { it.isNotBlank() }?.let {
                     add(MegaTranslatorConsensus.EngineCandidate("mymemory", it))
@@ -611,7 +684,7 @@ class MegaTranslator(
                     toLang = toLang,
                 )
                 if (selected.text.isNotBlank()) {
-                    if (selected.winnerEngine != "google") rescuedCount++
+                    if (selected.winnerEngine != primaryWinnerTag) rescuedCount++
                     block.translation = selected.text
                     anyProduced = true
                 }
@@ -706,10 +779,12 @@ class MegaTranslator(
 
     override fun close() {
         synchronized(engineLock) {
-            listOfNotNull(cachedGoogle, cachedMyMemory, cachedMlKitOnline, cachedMlKitOffline).forEach {
+            listOfNotNull(cachedClients5, cachedGoogle, cachedGoogleAt, cachedMyMemory, cachedMlKitOnline, cachedMlKitOffline).forEach {
                 runCatching { it.close() }
             }
+            cachedClients5 = null
             cachedGoogle = null
+            cachedGoogleAt = null
             cachedMyMemory = null
             cachedMlKitOnline = null
             cachedMlKitOffline = null
@@ -717,6 +792,15 @@ class MegaTranslator(
     }
 
     internal companion object {
+        private val DEFAULT_CLIENTS5_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
+            GoogleClients5BatchTranslator(from, to)
+        }
+        private val DEFAULT_GOOGLE_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
+            GoogleTranslator(from, to, useCache = false)
+        }
+        private val DEFAULT_GOOGLE_AT_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
+            GoogleAndroidAtTranslator(from, to)
+        }
         private val acronymRegex = Regex(
             """\b(?:HP|MP|XP|RPG|NPC|OK|ID|VIP|AI|DNA|CEO|USA|UK|TV|KO|MVP|SS|SSS|NOXTERM\d{4}ZXQ)\b""",
             RegexOption.IGNORE_CASE,
