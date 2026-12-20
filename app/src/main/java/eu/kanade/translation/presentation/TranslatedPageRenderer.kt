@@ -374,6 +374,7 @@ object TranslatedPageRenderer {
                         renderedCount++
                     }
                 }
+                runCatching { patchBmp.prepareToDraw() }
                 patches += OverlayPatch(
                     destRectImg = RectF(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat()),
                     bitmap = patchBmp,
@@ -1134,6 +1135,24 @@ object TranslatedPageRenderer {
         }
     }
 
+    internal fun shouldUseSolidDarkBubbleErasure(
+        balloonDetected: Boolean,
+        layoutCustomized: Boolean,
+        backgroundColor: Int?,
+    ): Boolean = balloonDetected &&
+        !layoutCustomized &&
+        backgroundColor != null &&
+        luminance(backgroundColor) <= 85
+
+    internal fun shouldUseSolidWhiteBubbleErasure(
+        balloonDetected: Boolean,
+        layoutCustomized: Boolean,
+        backgroundColor: Int?,
+    ): Boolean = balloonDetected &&
+        !layoutCustomized &&
+        backgroundColor != null &&
+        luminance(backgroundColor) >= 235
+
     private fun drawBlockCleanup(
         bitmap: Bitmap?,
         canvas: Canvas,
@@ -1155,12 +1174,32 @@ object TranslatedPageRenderer {
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }.getOrNull()
                 val bg = block.backgroundColor
-                val solidDarkBubble = bg != null &&
-                    !block.layoutCustomized &&
-                    bitmap != null &&
-                    luminance(bg) <= 85
-                var handledSolidDark = false
-                if (solidDarkBubble && decoded != null && decoded.width >= 3 && decoded.height >= 3) {
+                // Never run closed-balloon dark BFS on loose text over scenery (blocks at line 1 and leaves English exposed).
+                val solidDarkBubble = bitmap != null && shouldUseSolidDarkBubbleErasure(block.balloonDetected, block.layoutCustomized, bg)
+                val solidWhiteBubble = bitmap != null && shouldUseSolidWhiteBubbleErasure(block.balloonDetected, block.layoutCustomized, bg)
+                var handledSolidBubble = false
+                if (solidWhiteBubble && bg != null) {
+                    val safeX = max(5f, block.symHeight * 0.24f)
+                    val safeY = max(5f, block.symHeight * 0.26f)
+                    val rects = (block.sourceRegions + block.sourceRegion() + cleanup.region).distinct().map { s ->
+                        RectF(
+                            (s.x - safeX).coerceAtLeast(0f) * scaleX,
+                            (s.y - safeY).coerceAtLeast(0f) * scaleY,
+                            min(pageW, s.x + s.width + safeX) * scaleX,
+                            min(pageH, s.y + s.height + safeY) * scaleY,
+                        )
+                    }
+                    handledSolidBubble = erasePatchesInsideBalloonInterior(
+                        bitmap = bitmap!!,
+                        canvas = canvas,
+                        bg = bg,
+                        region = region,
+                        scaleX = scaleX,
+                        scaleY = scaleY,
+                        patchRects = rects,
+                        retainBitmaps = retainBitmaps,
+                    )
+                } else if (solidDarkBubble && decoded != null && decoded.width >= 3 && decoded.height >= 3) {
                     val cleanFill = sampleCleanDarkFillColor(bitmap!!, region, block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }, scaleX, scaleY) ?: bg!!
                     val bgR = Color.red(cleanFill)
                     val bgG = Color.green(cleanFill)
@@ -1194,7 +1233,7 @@ object TranslatedPageRenderer {
                                 min(pageH, s.y + s.height + safeY) * scaleY,
                             )
                         }
-                        handledSolidDark = erasePatchesInsideBalloonInterior(
+                        handledSolidBubble = erasePatchesInsideBalloonInterior(
                             bitmap = bitmap!!,
                             canvas = canvas,
                             bg = cleanFill,
@@ -1206,18 +1245,27 @@ object TranslatedPageRenderer {
                         )
                     }
                 }
-                if (handledSolidDark) {
+                if (handledSolidBubble) {
                     decoded?.recycle()
                 } else if (decoded != null) {
+                    val cr = cleanup.region
+                    val srcBox = block.sourceRegion()
+                    val missesSource = srcBox.x < cr.x + 2f ||
+                        srcBox.y < cr.y + 2f ||
+                        srcBox.x + srcBox.width > cr.x + cr.width - 2f ||
+                        srcBox.y + srcBox.height > cr.y + cr.height - 2f
+                    if (!block.balloonDetected && !block.layoutCustomized && bitmap != null && missesSource) {
+                        drawLooseTextBackdropErasure(bitmap, canvas, block, scaleX, scaleY, retainBitmaps)
+                    }
                     if (block.balloonDetected && !block.layoutCustomized && bitmap != null && block.backgroundColor != null) {
-                        val cr = cleanup.region
-                        val safeX = max(4f, block.symHeight * 0.18f)
-                        val safeY = max(4f, block.symHeight * 0.20f)
-                        val uncoveredSources = block.sourceRegions.filter { s ->
-                            s.x < cr.x - 1.5f ||
-                                s.y < cr.y - 1.5f ||
-                                s.x + s.width > cr.x + cr.width + 1.5f ||
-                                s.y + s.height > cr.y + cr.height + 1.5f
+                        val safeX = max(5f, block.symHeight * 0.24f)
+                        val safeY = max(5f, block.symHeight * 0.26f)
+                        val allSources = (block.sourceRegions + srcBox).distinct()
+                        val uncoveredSources = allSources.filter { s ->
+                            s.x < cr.x + 2.5f ||
+                                s.y < cr.y + 2.5f ||
+                                s.x + s.width > cr.x + cr.width - 2.5f ||
+                                s.y + s.height > cr.y + cr.height - 2.5f
                         }.map { s ->
                             RectF(
                                 (s.x - safeX).coerceAtLeast(0f) * scaleX,
@@ -1393,12 +1441,15 @@ object TranslatedPageRenderer {
     ) {
         if (bitmap == null) return
         if (block.eraseOnly || block.captionOnly || block.translation.isBlank()) return
-        val sources = block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }
+        val baseSource = block.sourceRegion()
+        // Always include the full enclosing block.sourceRegion() so loose multi-line captions
+        // whose partial sourceRegions miss the top/side line never leave raw English exposed.
+        val sources = (block.sourceRegions + baseSource).distinct()
         val w = bitmap.width
         val h = bitmap.height
         if (w < 8 || h < 8) return
         val margin = 4
-        val srcPad = max(3, (block.symHeight * scaleY * 0.18f).roundToInt()).coerceAtMost(12)
+        val srcPad = max(5, (block.symHeight * scaleY * 0.30f).roundToInt()).coerceAtMost(18)
         for (src in sources) {
             val l = (src.x * scaleX - srcPad).roundToInt().coerceIn(margin, w - margin - 1)
             val t = (src.y * scaleY - srcPad).roundToInt().coerceIn(margin, h - margin - 1)

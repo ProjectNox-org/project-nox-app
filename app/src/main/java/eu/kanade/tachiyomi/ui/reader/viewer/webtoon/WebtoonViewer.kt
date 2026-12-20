@@ -183,11 +183,16 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         config.sidePaddingChangedListener = {
             preserveScrollAnchor {
                 recycler.sidePaddingPercent = config.sidePadding
+                var anyChanged = false
                 for (i in 0 until recycler.childCount) {
                     val child = recycler.getChildAt(i) ?: continue
-                    (recycler.getChildViewHolder(child) as? WebtoonPageHolder)?.refreshHorizontalMargins()
+                    if ((recycler.getChildViewHolder(child) as? WebtoonPageHolder)?.refreshHorizontalMargins() == true) {
+                        anyChanged = true
+                    }
                 }
-                recycler.requestLayout()
+                if (anyChanged) {
+                    recycler.requestLayout()
+                }
             }
         }
 
@@ -455,15 +460,10 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         } else if (recycler.isComputingLayout) {
             recycler.post {
                 val recheck = recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder
-                if (recheck != null) {
-                    recheck.refreshTranslationOverlay(forceOverlay)
-                } else {
-                    adapter.notifyItemChanged(position)
-                }
+                recheck?.refreshTranslationOverlay(forceOverlay)
             }
-        } else {
-            adapter.notifyItemChanged(position)
         }
+        // Off-screen pages read page.preparedLiveOverlay directly on bind(); avoid wasteful notifyItemChanged rebinds.
     }
 }
 

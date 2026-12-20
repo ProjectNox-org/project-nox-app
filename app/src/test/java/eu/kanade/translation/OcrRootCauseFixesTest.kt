@@ -112,6 +112,58 @@ class OcrRootCauseFixesTest {
     }
 
     @Test
+    fun `normalizeRecognizedEnglishText rejoins PaddleOCR split uppercase fragments without merging valid pairs`() {
+        assertEquals(
+            "HELPING\nOTHER\nPEOPLE...",
+            MlKitOcrEngine.normalizeRecognizedEnglishText("HELPING\nOT H E R\nPE OP L E..."),
+        )
+        assertEquals(
+            "HEE HEE HEE.",
+            MlKitOcrEngine.normalizeRecognizedEnglishText("HEE HEE HE E."),
+        )
+        assertEquals(
+            "SERVES\nYA\nRIGHT!",
+            MlKitOcrEngine.normalizeRecognizedEnglishText("SERVES SE RVE S\nYA\nRI GH T!"),
+        )
+        assertEquals(
+            ".. THEY'RE\nALL\nDEAD.",
+            MlKitOcrEngine.normalizeRecognizedEnglishText(".. TH EY'RE\nALL\nDE AD."),
+        )
+        assertEquals(
+            "THERE'S\nNO GOING BACK TO BEING HUMAN.",
+            MlKitOcrEngine.normalizeRecognizedEnglishText("THERE'S\nN O G OIN G BACK TO BEING HUMAN."),
+        )
+        assertEquals(
+            "NO THIS\nIS WRONG.\nI MEAN.",
+            MlKitOcrEngine.normalizeRecognizedEnglishText("NO THIS\nIS WR O NG.\nI M E AN."),
+        )
+        // Ensure valid short English word pairs are NEVER glued together
+        for (phrase in listOf("I AM", "IN A", "TO BE", "GO ON", "SO I", "HE IS", "NOT FOR", "NO WAY", "OF MY")) {
+            assertEquals(phrase, MlKitOcrEngine.normalizeRecognizedEnglishText(phrase), "Must not glue $phrase")
+        }
+        // Extra scanlator banners caught in real manga/manhwa audit
+        listOf(
+            "READ AT EN-THUNDERSCANS.COM",
+            "READER THATDOES NOT SUPPORT OURWEBSITEHASBEENDETECTED!",
+            "TO SUPPORT US IN CONTINUING TO PUBLISH THUNDERSCANS TEAM",
+            "demonicscans.org",
+            "lagoonscans",
+        ).forEach { banner ->
+            assertTrue(TranslationRecoveryPolicy.isWatermarkOrCredit(banner), "Expected banner filtered: $banner")
+        }
+    }
+
+    @Test
+    fun `solid dark bubble erasure never triggers on loose text over scenery`() {
+        val renderer = eu.kanade.translation.presentation.TranslatedPageRenderer
+        assertFalse(renderer.shouldUseSolidDarkBubbleErasure(balloonDetected = false, layoutCustomized = false, backgroundColor = Color.rgb(12, 14, 20)))
+        assertTrue(renderer.shouldUseSolidDarkBubbleErasure(balloonDetected = true, layoutCustomized = false, backgroundColor = Color.rgb(12, 14, 20)))
+        assertFalse(renderer.shouldUseSolidDarkBubbleErasure(balloonDetected = true, layoutCustomized = true, backgroundColor = Color.rgb(12, 14, 20)))
+        assertTrue(renderer.shouldUseSolidWhiteBubbleErasure(balloonDetected = true, layoutCustomized = false, backgroundColor = Color.rgb(252, 252, 252)))
+        assertFalse(renderer.shouldUseSolidWhiteBubbleErasure(balloonDetected = false, layoutCustomized = false, backgroundColor = Color.rgb(252, 252, 252)))
+    }
+
+    @Test
     fun `expressive interjections are not dropped as sfx while true onomatopoeia remain sfx`() {
         assertFalse(SpeechBubbleAnalyzer.isTrueLexicalSfx("WOWWW!!!"))
         assertFalse(SpeechBubbleAnalyzer.isTrueLexicalSfx("NOOOO!!"))

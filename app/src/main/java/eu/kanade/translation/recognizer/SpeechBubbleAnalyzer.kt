@@ -1728,8 +1728,14 @@ class SpeechBubbleAnalyzer(
                     }
                 }
                 if (finalCount > 0) {
-                    bodyCenterX = sumX.toFloat() / finalCount
-                    bodyCenterY = sumY.toFloat() / finalCount
+                    val rawBodyCx = sumX.toFloat() / finalCount
+                    val rawBodyCy = sumY.toFloat() / finalCount
+                    // Prevent an adjacent connected lobe or long curved tail from pulling
+                    // the target rectangle center far off the source dialogue cluster.
+                    val maxPullX = (source.width * scaleX * 0.25f).coerceAtLeast(10f)
+                    val maxPullY = (source.height * scaleY * 0.25f).coerceAtLeast(10f)
+                    bodyCenterX = rawBodyCx.coerceIn(anchorX - maxPullX, anchorX + maxPullX)
+                    bodyCenterY = rawBodyCy.coerceIn(anchorY - maxPullY, anchorY + maxPullY)
                 }
             }
         }
@@ -1794,6 +1800,28 @@ class SpeechBubbleAnalyzer(
                 maxOf(best.y + best.height, source.y + source.height) - minOf(best.y, source.y),
             )
             return cover.clamped(pageWidth.toFloat(), pageHeight.toFloat())
+        }
+        // Guard against corner collapse: if the chosen rectangle center shifted excessively
+        // relative to the source text box center inside an asymmetric/connected lobe, recenter it.
+        if (!containSource) {
+            val srcCx = source.x + source.width * 0.5f
+            val srcCy = source.y + source.height * 0.5f
+            val bestCx = best.x + best.width * 0.5f
+            val bestCy = best.y + best.height * 0.5f
+            val maxShiftX = source.width * 0.45f
+            val maxShiftY = source.height * 0.45f
+            if (abs(bestCx - srcCx) > maxShiftX || abs(bestCy - srcCy) > maxShiftY) {
+                val halfW = maxOf(best.width * 0.5f, source.width * 0.58f)
+                val halfH = maxOf(best.height * 0.5f, source.height * 0.58f)
+                val clampedCx = bestCx.coerceIn(srcCx - maxShiftX * 0.6f, srcCx + maxShiftX * 0.6f)
+                val clampedCy = bestCy.coerceIn(srcCy - maxShiftY * 0.6f, srcCy + maxShiftY * 0.6f)
+                return TranslationRegion(
+                    clampedCx - halfW,
+                    clampedCy - halfH,
+                    halfW * 2f,
+                    halfH * 2f,
+                ).clamped(pageWidth.toFloat(), pageHeight.toFloat())
+            }
         }
         return best
     }

@@ -482,6 +482,104 @@ class MlKitOcrEngine(
             "ANDASKHIM" to "AND ASK HIM",
         )
 
+        private val COMMON_SPLIT_WORDS = setOf(
+            "PEOPLE", "OTHER", "GOING", "BEING", "DEAD", "THEYRE", "THEY", "THEIR", "THERE", "THIS",
+            "THAT", "THESE", "THOSE", "ONCE", "WRONG", "MEAN", "HAVE", "JUST", "RIGHT", "SERVES",
+            "WHAT", "WHEN", "WHERE", "WHICH", "WHILE", "WITH", "WITHOUT", "WITHIN", "WOULD", "COULD",
+            "SHOULD", "MIGHT", "NEVER", "ALWAYS", "AGAIN", "STILL", "BEFORE", "AFTER", "FIRST", "HEART",
+            "WORLD", "FIGHT", "POWER", "HUMAN", "DEATH", "BLOOD", "SORRY", "PLEASE", "ENOUGH", "REALLY",
+            "LITTLE", "NOTHING", "SOMETHING", "EVERYTHING", "BECAUSE", "ALREADY", "THROUGH", "ANOTHER",
+            "KNOW", "BEEN", "WERE", "WILL", "YOUR", "LIKE", "WANT", "STOP", "COME", "BACK", "LOOK",
+            "WAIT", "NEED", "MAKE", "TAKE", "FEEL", "CALL", "TELL", "HELP", "TIME", "LIFE", "GOOD",
+            "MUST", "ONLY", "MORE", "SOME", "VERY", "INTO", "OVER", "EVEN", "MOST", "ALSO", "THAN",
+            "THEN", "HERE", "THINK", "DOWN", "FROM", "GET", "NOT", "FOR", "AND", "ARE", "BUT", "YOU",
+            "OUT", "NOW", "HOW", "WHO", "WHY", "ALL", "ONE", "TWO", "YES", "HEE", "HAA", "NO", "SO",
+            "GOING", "COME", "GIVE", "FIND", "KEEP", "LEFT", "NEXT", "DONE", "SAID", "EYES", "HAND",
+            "HEAD", "MIND", "BODY", "KILL", "DIED", "SAVE", "LOST", "FEAR", "PAIN", "HOPE", "LOVE",
+            "HATE", "TRUE", "REAL", "WELL", "MUCH", "MANY", "EACH", "SUCH", "BOTH", "AWAY", "STAY",
+            "HEAR", "WORK", "TURN", "MOVE", "PLAY", "OPEN", "LIVE", "NEAR", "LONG", "LAST", "HARD",
+            "FAST", "SELF", "ABLE", "USED", "SEEN", "HEARD", "HURT", "FINE", "SURE", "KIND", "UNDER",
+            "ABOUT", "AGAINST", "BETWEEN", "CHANGE", "ENOUGH", "FRIEND", "LISTEN", "MATTER", "MOMENT",
+            "MOTHER", "FATHER", "PERSON", "REASON", "RETURN", "SECOND", "STRONG", "SYSTEM", "THINGS",
+            "TOWARD", "UNLESS", "BELIEVE", "CONTROL", "DESTROY", "EXPLAIN", "FORGET", "FORGIVE",
+            "HAPPEN", "HIMSELF", "HOWEVER", "INSTEAD", "MEANING", "MISSION", "MONSTER", "NO", "OUTSIDE",
+            "PROMISE", "PROTECT", "REMEMBER", "SOMEONE", "STRANGE", "SUPPORT", "TERRIBLE", "TOGETHER",
+            "TRULY", "UNDERSTAND", "WEAK", "STRONG", "ESCAPE", "SILENCE", "SURVIVE", "WONDER",
+        )
+        private val DO_NOT_MERGE_PAIRS = setOf(
+            "IAM", "INA", "TOBE", "GOON", "SOI", "HEIS", "ISIT", "ITIN", "OFME", "ONME",
+            "ATME", "BEME", "DOIT", "NOI", "NOTO", "SOON", "ASIN", "OFMY", "INMY", "ONMY",
+            "IFHE", "IFWE", "ISHE", "ISWE", "ORNO", "TOGO", "TOMY", "TOME", "TOUS", "BYME",
+            "MYNO", "NOWE", "GOIN", "NOGO", "SONO", "HEGO",
+        )
+        private val REPEATED_OCR_WORD_REGEX = Regex("""(?i)\b([a-z]{4,12})\s+\1\b""")
+
+        /**
+         * Repairs PaddleOCR/condensed-manga-font over-splitting where single words are returned
+         * as space-separated 1-3 character uppercase fragments (e.g., "PE OP L E" -> "PEOPLE",
+         * "TH EY'RE" -> "THEY'RE", "DE AD" -> "DEAD", "SERVES SE RVE S" -> "SERVES").
+         */
+        internal fun mergeSplitOcrFragments(raw: String): String {
+            if (raw.isBlank() || !raw.contains(' ')) return raw
+            return raw.lines().joinToString("\n") { line ->
+                val tokens = line.split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableList()
+                if (tokens.size < 2) return@joinToString line
+                val out = ArrayList<String>(tokens.size)
+                var i = 0
+                while (i < tokens.size) {
+                    var merged: String? = null
+                    var consumed = 1
+                    val maxSpan = minOf(5, tokens.size - i)
+                    for (span in maxSpan downTo 2) {
+                        val slice = tokens.subList(i, i + span)
+                        // Only merge short fragments (allow up to 5 when holding an apostrophe like "EY'RE")
+                        if (slice.any {
+                                val stripped = it.replace(Regex("[^A-Za-z']"), "")
+                                val limit = if (stripped.contains('\'')) 5 else 3
+                                stripped.length > limit
+                            }
+                        ) {
+                            continue
+                        }
+                        if (slice.any { t ->
+                                val core = t.trimStart('"', '\'', '“', '(', '[').trimEnd('"', '”', '.', ',', '!', '?', ':', ';', '…', ')', ']')
+                                core.isEmpty() || !core.all { ch -> ch in 'A'..'Z' || ch == '\'' || ch == '’' }
+                            }
+                        ) {
+                            continue
+                        }
+                        val leadPunct = slice.first().takeWhile { it in "\"'“([" }
+                        val trailPunct = slice.last().takeLastWhile { it in "\"”.,!?:;…)]" }
+                        val cores = slice.mapIndexed { idx, t ->
+                            var c = t
+                            if (idx == 0) c = c.removePrefix(leadPunct)
+                            if (idx == slice.lastIndex) c = c.removeSuffix(trailPunct)
+                            c
+                        }
+                        // Require at least one fragment of length <= 2 so two normal 3-letter words ("NOT FOR") never merge
+                        if (cores.none { it.length <= 2 }) continue
+                        val joinedRaw = cores.joinToString("")
+                        val joinedKey = joinedRaw.replace("'", "").replace("’", "").uppercase()
+                        if (joinedKey in DO_NOT_MERGE_PAIRS) continue
+                        if (joinedKey in COMMON_SPLIT_WORDS || (span == 2 && joinedRaw.contains("'") && joinedKey in COMMON_SPLIT_WORDS)) {
+                            merged = leadPunct + joinedRaw + trailPunct
+                            consumed = span
+                            break
+                        }
+                    }
+                    if (merged != null) {
+                        out += merged
+                        i += consumed
+                    } else {
+                        out += tokens[i]
+                        i++
+                    }
+                }
+                val joinedLine = out.joinToString(" ")
+                REPEATED_OCR_WORD_REGEX.replace(joinedLine, "$1")
+            }
+        }
+
         internal fun normalizeRecognizedEnglishText(raw: String): String {
             if (raw.isBlank()) return raw
             val splitExt = EXTENDED_LATIN_BEFORE_CAPS_REGEX.replace(raw, " ")
@@ -498,7 +596,8 @@ class MlKitOcrEngine(
             }
             val splitLeadingI = I_GLUED_VERB_REGEX.replace(knownCompounds, "I ")
             val splitWasSurname = WAS_SURNAME_REGEX.replace(splitLeadingI, "$1 ")
-            return EAST_ASIAN_GLUED_SURNAME_REGEX.replace(splitWasSurname, "$1 ")
+            val surnameFixed = EAST_ASIAN_GLUED_SURNAME_REGEX.replace(splitWasSurname, "$1 ")
+            return mergeSplitOcrFragments(surnameFixed)
         }
     }
 }

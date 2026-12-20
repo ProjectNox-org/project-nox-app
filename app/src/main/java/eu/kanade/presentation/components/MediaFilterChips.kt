@@ -10,6 +10,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,6 +29,7 @@ fun MediaFilterChips(
         "ANIME" to stringResource(MR.strings.browse_media_anime),
         "NOVEL" to stringResource(MR.strings.browse_media_novel),
     )
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     SingleChoiceSegmentedButtonRow(
         modifier = modifier
             .fillMaxWidth()
@@ -48,7 +50,11 @@ fun MediaFilterChips(
                 contentPadding = PaddingValues(horizontal = 4.dp),
                 colors = SegmentedButtonDefaults.colors(
                     activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    activeContentColor = if (isDark) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    },
                 ),
             ) {
                 Text(

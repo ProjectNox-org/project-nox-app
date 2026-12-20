@@ -137,8 +137,14 @@ fun HeadingItem(labelRes: StringResource) {
 
 @Composable
 fun HeadingItem(text: String) {
+    val headingColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
     Text(
         text = text,
+        color = headingColor,
         style = MaterialTheme.typography.header,
         modifier = Modifier
             .fillMaxWidth()

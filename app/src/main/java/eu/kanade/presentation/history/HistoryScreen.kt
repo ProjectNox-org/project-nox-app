@@ -65,6 +65,7 @@ fun HistoryScreen(
     onClickResume: (mangaId: Long, chapterId: Long) -> Unit,
     onClickFavorite: (mangaId: Long) -> Unit,
     onDialogChange: (HistoryViewModel.Dialog?) -> Unit,
+    navigateUp: (() -> Unit)? = null,
 ) {
     var selectedMediaFilter by rememberSaveable { mutableStateOf("ALL") }
     val sourceManager = remember { Injekt.get<SourceManager>() }
@@ -125,6 +126,7 @@ fun HistoryScreen(
                 backgroundColor = if (LocalNoxBackgroundActive.current) Color.Transparent else null,
                 searchQuery = state.searchQuery,
                 onChangeSearchQuery = onSearchQueryChange,
+                navigateUp = navigateUp,
                 actions = {
                     val actionList = buildList {
                         add(

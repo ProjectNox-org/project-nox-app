@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -298,6 +299,7 @@ fun MoreScreen(
 
 @Composable
 private fun NoxMoreLogoHeader(compact: Boolean = false) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -311,7 +313,11 @@ private fun NoxMoreLogoHeader(compact: Boolean = false) {
                 .clip(CircleShape)
                 .border(
                     width = 1.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    color = if (isDark) {
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    },
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -329,11 +335,34 @@ private fun NoxMoreLogoHeader(compact: Boolean = false) {
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
         )
-        Text(
-            text = "v${BuildConfig.VERSION_NAME}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Surface(
+            shape = CircleShape,
+            color = if (isDark) {
+                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+            } else {
+                MaterialTheme.colorScheme.primaryContainer
+            },
+            border = BorderStroke(
+                1.dp,
+                if (isDark) {
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                },
+            ),
+        ) {
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isDark) {
+                    MaterialTheme.colorScheme.tertiary
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                },
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
         HorizontalDivider(
             modifier = Modifier.padding(top = 6.dp),
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
@@ -365,7 +394,11 @@ private fun TadamiMoreGroupCard(
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
         )

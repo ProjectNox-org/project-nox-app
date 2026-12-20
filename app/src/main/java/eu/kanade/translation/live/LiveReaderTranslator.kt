@@ -469,9 +469,13 @@ class LiveReaderTranslator(
                         val pageJob = coroutineScope {
                             val jobHandle = launch {
                                 try {
-                                    // Pause prefetch work cleanly while active scrolling/fling is happening.
+                                    // Pause prefetch work cleanly while active scrolling/fling is happening
+                                    // and demote background worker thread priority so UI/RenderThread wins CPU.
                                     if (page.index != focus.value && isScrolling.value) {
+                                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
                                         withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
+                                    } else {
+                                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                                     }
                                     if (!ensurePageStreamReady(page)) {
                                         isFailure = true

@@ -18,6 +18,7 @@ import androidx.core.view.isVisible
 class WebtoonTranslationOverlayView(context: Context) : View(context) {
 
     private var overlay: PreparedTranslationOverlay? = null
+    val currentOverlay: PreparedTranslationOverlay? get() = overlay
     private var showOverlay: Boolean = true
     private val scratchClip = Rect()
     private val scratchDst = RectF()
@@ -27,9 +28,14 @@ class WebtoonTranslationOverlayView(context: Context) : View(context) {
         setWillNotDraw(false)
         isClickable = false
         isFocusable = false
+        visibility = INVISIBLE
     }
 
     fun setPreparedOverlay(prepared: PreparedTranslationOverlay?) {
+        if (overlay === prepared) {
+            updateVisibility()
+            return
+        }
         overlay = prepared
         updateVisibility()
         invalidate()
@@ -44,13 +50,16 @@ class WebtoonTranslationOverlayView(context: Context) : View(context) {
     }
 
     fun clearOverlay() {
+        if (overlay == null && visibility == INVISIBLE) return
         overlay = null
-        isVisible = false
+        // Use INVISIBLE (draw-only) instead of GONE to avoid RecyclerView measure/layout passes on recycle.
+        visibility = INVISIBLE
     }
 
     private fun updateVisibility() {
         val hasContent = overlay != null && showOverlay && (overlay?.blocksRendered ?: 0) > 0
-        isVisible = hasContent
+        val next = if (hasContent) VISIBLE else INVISIBLE
+        if (visibility != next) visibility = next
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = false

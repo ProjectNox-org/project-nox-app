@@ -166,21 +166,6 @@ object HistoryRouteScreen : Screen() {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(stringResource(MR.strings.label_recent_manga)) },
-                    navigationIcon = {
-                        IconButton(onClick = { navigator.pop() }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
-                        }
-                    },
-                )
-            },
-        ) { padding ->
-            Box(modifier = Modifier.padding(padding)) {
-                HistoryTab.Content()
-            }
-        }
+        eu.kanade.tachiyomi.ui.history.HistoryTab.Content(navigateUp = { navigator.pop() })
     }
 }

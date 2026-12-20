@@ -64,6 +64,11 @@ data object HistoryTab : Tab {
 
     @Composable
     override fun Content() {
+        Content(navigateUp = null)
+    }
+
+    @Composable
+    fun Content(navigateUp: (() -> Unit)?) {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
         val viewModel = viewModel<HistoryViewModel>()
@@ -77,6 +82,7 @@ data object HistoryTab : Tab {
             onClickResume = viewModel::getNextChapterForManga,
             onDialogChange = viewModel::setDialog,
             onClickFavorite = viewModel::addFavorite,
+            navigateUp = navigateUp,
         )
 
         val onDismissRequest = { viewModel.setDialog(null) }

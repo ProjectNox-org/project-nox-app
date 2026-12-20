@@ -525,22 +525,25 @@ class Stage1VisualAndJankAndroidTest {
             val viewer = activity.viewModel.state.value.viewer as? WebtoonViewer
             assertNotNull("Reader viewer must be WebtoonViewer", viewer)
             val adapterBefore = viewer!!.recycler.adapter
-            for (step in 1..6) {
+            for (step in 1..10) {
                 instrumentation.runOnMainSync {
                     viewer.recycler.smoothScrollBy(0, 320)
                 }
-                if (step == 2) readerPrefs.webtoonSidePadding.set(15)
-                if (step == 4) readerPrefs.webtoonSidePadding.set(25)
-                if (step == 6) readerPrefs.webtoonSidePadding.set(10)
+                if (step == 3) readerPrefs.webtoonSidePadding.set(15)
+                if (step == 6) readerPrefs.webtoonSidePadding.set(25)
+                if (step == 9) readerPrefs.webtoonSidePadding.set(10)
                 delay(220)
             }
             val adapterAfter = viewer.recycler.adapter
             assertEquals("Padding updates must NOT recreate/swap Webtoon adapter", adapterBefore, adapterAfter)
 
             val gfxDump = runShell("dumpsys gfxinfo org.projectnox.nox.dev")
+            val totalFramesLine = gfxDump.lineSequence().firstOrNull { it.contains("Total frames rendered:") } ?: "n/a"
             val jankyLine = gfxDump.lineSequence().firstOrNull { it.contains("Janky frames:") } ?: "n/a"
+            val p50Line = gfxDump.lineSequence().firstOrNull { it.contains("50th percentile:") } ?: "n/a"
             val p90Line = gfxDump.lineSequence().firstOrNull { it.contains("90th percentile:") } ?: "n/a"
             val p95Line = gfxDump.lineSequence().firstOrNull { it.contains("95th percentile:") } ?: "n/a"
+            val p99Line = gfxDump.lineSequence().firstOrNull { it.contains("99th percentile:") } ?: "n/a"
 
             // Wait briefly for cached pages & finish reader before testing Live -> Download cache reuse
             delay(800)
@@ -575,11 +578,16 @@ class Stage1VisualAndJankAndroidTest {
             val flowBMs = SystemClock.elapsedRealtime() - tFlowB
             assertEquals("Flow B must complete cleanly with LiveTranslationCache hit", Translation.State.TRANSLATED, st)
 
+            val perfTag = Injekt.get<eu.kanade.domain.ui.UiPreferences>().performanceProfile.get().name
             File(outDir, "jank_and_cache_metrics.json").writeText(
                 JSONObject()
+                    .put("performanceMode", perfTag)
+                    .put("totalFramesLine", totalFramesLine.trim())
                     .put("jankyFramesLine", jankyLine.trim())
+                    .put("p50Line", p50Line.trim())
                     .put("p90Line", p90Line.trim())
                     .put("p95Line", p95Line.trim())
+                    .put("p99Line", p99Line.trim())
                     .put("liveCachedKeys", JSONArray(liveCachedMap.keys.toList()))
                     .put("flowBTotalMs", flowBMs)
                     .toString(2),

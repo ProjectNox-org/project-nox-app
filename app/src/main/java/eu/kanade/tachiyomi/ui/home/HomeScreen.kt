@@ -630,6 +630,8 @@ object HomeScreen : Screen() {
             },
             colors = NavigationBarItemDefaults.colors(
                 selectedTextColor = activeLabelColor,
+                selectedIconColor = activeLabelColor,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
             ),
             alwaysShowLabel = alwaysShowLabel,
         )
@@ -667,6 +669,8 @@ object HomeScreen : Screen() {
             },
             colors = NavigationRailItemDefaults.colors(
                 selectedTextColor = activeLabelColor,
+                selectedIconColor = activeLabelColor,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
             ),
             alwaysShowLabel = false,
         )
@@ -687,7 +691,11 @@ object HomeScreen : Screen() {
                                 .collectLatest { value = it }
                         }
                         if (count > 0) {
-                            Badge {
+                            val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                            Badge(
+                                containerColor = if (isDark) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                                contentColor = if (isDark) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onError,
+                            ) {
                                 val desc = pluralStringResource(
                                     MR.plurals.notification_chapters_generic,
                                     count = count,
@@ -706,7 +714,11 @@ object HomeScreen : Screen() {
                                 .collectLatest { value = it }
                         }
                         if (count > 0) {
-                            Badge {
+                            val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                            Badge(
+                                containerColor = if (isDark) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                                contentColor = if (isDark) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onError,
+                            ) {
                                 val desc = pluralStringResource(
                                     MR.plurals.update_check_notification_ext_updates,
                                     count = count,

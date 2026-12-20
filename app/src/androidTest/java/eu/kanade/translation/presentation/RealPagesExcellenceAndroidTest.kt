@@ -240,6 +240,8 @@ class RealPagesExcellenceAndroidTest {
         val samples = listOf(
             RealSampleSpec("lutg_168_02", "lutg_168/02.jpg", "Level Up with the Gods", "Ch 168"),
             RealSampleSpec("lutg_168_13", "lutg_168/13.jpg", "Level Up with the Gods", "Ch 168"),
+            RealSampleSpec("lutg_169_02", "lutg_169/02.jpg", "Level Up with the Gods", "Ch 169"),
+            RealSampleSpec("lutg_169_03", "lutg_169/03.jpg", "Level Up with the Gods", "Ch 169"),
             RealSampleSpec("lutg_169_04", "lutg_169/04.jpg", "Level Up with the Gods", "Ch 169"),
             RealSampleSpec("lutg_169_05", "lutg_169/05.jpg", "Level Up with the Gods", "Ch 169"),
             RealSampleSpec("lutg_169_06", "lutg_169/06.jpg", "Level Up with the Gods", "Ch 169"),
@@ -838,6 +840,169 @@ class RealPagesExcellenceAndroidTest {
                 )
             }
             File(outDir, "real_pages_new_report.json").writeText(reportArr.toString(2))
+        } finally {
+            prefs.ocrEngine().set(origOcr)
+            prefs.translationEngine().set(origTr)
+            prefs.onlineTranslationConsentGranted().set(origConsent)
+            prefs.translateFromLanguage().set(origFrom)
+            prefs.translateToLanguage().set(origTo)
+        }
+    }
+
+    @Test
+    fun stageE_randomNewChaptersRealOcrParityAndVisualE2E(): Unit = runBlocking {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val realBase = File(ctx.getExternalFilesDir(null), "real_excelencia_random")
+        Assume.assumeTrue("real_excelencia_random fixtures required at $realBase", realBase.isDirectory)
+
+        val outDir = File(ctx.getExternalFilesDir(null), "real_out_random").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val stripsDir = File(outDir, "strips").apply { mkdirs() }
+
+        val samples = listOf(
+            RealSampleSpec("dandadan_253_04", "dandadan/04.jpg", "Dandadan", "Ch 253"),
+            RealSampleSpec("dandadan_253_07", "dandadan/07.jpg", "Dandadan", "Ch 253"),
+            RealSampleSpec("dandadan_253_11", "dandadan/11.jpg", "Dandadan", "Ch 253"),
+            RealSampleSpec("dandadan_253_15", "dandadan/15.jpg", "Dandadan", "Ch 253"),
+            RealSampleSpec("orv_262_03", "orv/03.png", "Omniscient Reader's Viewpoint", "Ch 262"),
+            RealSampleSpec("orv_262_06", "orv/06.png", "Omniscient Reader's Viewpoint", "Ch 262"),
+            RealSampleSpec("orv_262_09", "orv/09.jpg", "Omniscient Reader's Viewpoint", "Ch 262"),
+            RealSampleSpec("orv_262_12", "orv/12.jpg", "Omniscient Reader's Viewpoint", "Ch 262"),
+            RealSampleSpec("me_01_04", "magic_emperor/04.jpeg", "Magic Emperor", "Ch 1"),
+            RealSampleSpec("me_01_06", "magic_emperor/06.jpeg", "Magic Emperor", "Ch 1"),
+            RealSampleSpec("me_01_08", "magic_emperor/08.jpeg", "Magic Emperor", "Ch 1"),
+            RealSampleSpec("nano_338_01", "random_work4/01.jpg", "Nano Machine", "Ch 338.2"),
+            RealSampleSpec("nano_338_02", "random_work4/02.jpg", "Nano Machine", "Ch 338.2"),
+            RealSampleSpec("nano_338_03", "random_work4/03.jpg", "Nano Machine", "Ch 338.2"),
+            RealSampleSpec("nano_338_04", "random_work4/04.jpg", "Nano Machine", "Ch 338.2"),
+        ).filter { File(realBase, it.relPath).isFile }
+        assertTrue("Expected at least 12 random real pages in $realBase, found ${samples.size}", samples.size >= 12)
+
+        val prefs = Injekt.get<TranslationPreferences>()
+        val origOcr = prefs.ocrEngine().get()
+        val origTr = prefs.translationEngine().get()
+        val origConsent = prefs.onlineTranslationConsentGranted().get()
+        val origFrom = prefs.translateFromLanguage().get()
+        val origTo = prefs.translateToLanguage().get()
+        val reportArr = JSONArray()
+        val cbzOut = File(outDir, "random_translated_export.cbz")
+        val cbzPickKeys = setOf("dandadan_253_07", "orv_262_06", "me_01_06", "nano_338_02")
+        val cbzFiles = mutableListOf<Pair<String, File>>()
+        try {
+            prefs.ocrEngine().set(OcrEngineType.MEGA_OCR.preferenceValue)
+            prefs.translationEngine().set(TextTranslators.MEGA.ordinal)
+            prefs.onlineTranslationConsentGranted().set(true)
+            prefs.translateFromLanguage().set("ENGLISH")
+            prefs.translateToLanguage().set("PORTUGUESE")
+            prefs.translateSoundEffects().set(true)
+
+            val tm = Injekt.get<TranslationManager>()
+            val noxOptions = TranslatedPageRenderer.RenderOptions(
+                font = TranslationFont.DEFAULT,
+                fontPerBalloonType = true,
+                contourFitting = true,
+                blendLettering = false,
+            )
+
+            for (spec in samples) {
+                val file = File(realBase, spec.relPath)
+                val t0 = System.currentTimeMillis()
+                val res = tm.translateLivePage(
+                    imageFile = file,
+                    fromLang = TextRecognizerLanguage.ENGLISH,
+                    toLang = TextTranslatorLanguage.PORTUGUESE,
+                    mangaTitle = spec.mangaTitle,
+                    chapterName = spec.chapterName,
+                    pcServerEngine = null,
+                )
+                val ocrElapsedMs = System.currentTimeMillis() - t0
+                val page = res.page ?: PageTranslation()
+
+                val dlRender = TranslatedPageRenderer.renderPage(
+                    context = ctx,
+                    openSourceStream = { file.inputStream() },
+                    page = page,
+                    options = noxOptions,
+                )
+                assertNotNull("Flow B render failed on ${spec.key}", dlRender)
+
+                val liveOverlay = TranslatedPageRenderer.prepareLiveOverlay(
+                    context = ctx,
+                    page = page,
+                    openSourceStream = { file.inputStream() },
+                    options = noxOptions,
+                )
+                if (page.blocks.any { it.translation.isNotBlank() }) {
+                    assertNotNull("Live overlay must be prepared on ${spec.key}", liveOverlay)
+                    assertEquals(
+                        "Live overlay & Flow B must render identical block counts on ${spec.key}",
+                        dlRender!!.blocksRendered,
+                        liveOverlay!!.blocksRendered,
+                    )
+                }
+
+                BitmapFactory.decodeFile(file.absolutePath)?.let { origBmp ->
+                    saveReadableStrips(origBmp, stripsDir, "${spec.key}_before")
+                    origBmp.recycle()
+                }
+                dlRender?.let { r ->
+                    saveReadableStrips(r.bitmap, stripsDir, "${spec.key}_dl")
+                    if (spec.key in cbzPickKeys) {
+                        val cbzPage = File(outDir, "cbz_src_${spec.key}.webp")
+                        cbzPage.outputStream().use { r.bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 90, it) }
+                        cbzFiles += "${spec.key}.webp" to cbzPage
+                    }
+                    r.bitmap.recycle()
+                }
+                if (liveOverlay != null && dlRender != null) {
+                    compositeOverlayOverSource(file, liveOverlay, dlRender.bitmap.width, dlRender.bitmap.height)?.let { liveBmp ->
+                        saveReadableStrips(liveBmp, stripsDir, "${spec.key}_live")
+                        liveBmp.recycle()
+                    }
+                }
+
+                val blocksArr = JSONArray()
+                page.blocks.forEachIndexed { idx, b ->
+                    blocksArr.put(
+                        JSONObject()
+                            .put("idx", idx)
+                            .put("text", b.text)
+                            .put("translation", b.translation)
+                            .put("regionType", b.regionType ?: "")
+                            .put("balloonDetected", b.balloonDetected)
+                            .put("x", b.x)
+                            .put("y", b.y)
+                            .put("w", b.width)
+                            .put("h", b.height)
+                            .put("contourPts", b.contourLeftFractions.size)
+                            .put("srcCount", b.sourceRegions.size),
+                    )
+                }
+                reportArr.put(
+                    JSONObject()
+                        .put("key", spec.key)
+                        .put("relPath", spec.relPath)
+                        .put("imgW", page.imgWidth)
+                        .put("imgH", page.imgHeight)
+                        .put("ocrMs", ocrElapsedMs)
+                        .put("blockCount", page.blocks.size)
+                        .put("blocksRenderedDl", dlRender?.blocksRendered ?: 0)
+                        .put("blocksRenderedLive", liveOverlay?.blocksRendered ?: 0)
+                        .put("blocks", blocksArr),
+                )
+            }
+            // Write standalone translated CBZ (zero .json inside!)
+            java.util.zip.ZipOutputStream(cbzOut.outputStream()).use { zos ->
+                cbzFiles.forEachIndexed { i, (name, f) ->
+                    zos.putNextEntry(java.util.zip.ZipEntry("${String.format("%02d", i + 1)}_$name"))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            cbzFiles.forEach { it.second.delete() }
+            File(outDir, "real_pages_random_report.json").writeText(reportArr.toString(2))
         } finally {
             prefs.ocrEngine().set(origOcr)
             prefs.translationEngine().set(origTr)

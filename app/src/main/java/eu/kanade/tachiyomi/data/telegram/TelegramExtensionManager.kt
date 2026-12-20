@@ -967,6 +967,7 @@ class TelegramExtensionManager(
 
         // Newly authorized TDLib sessions often do not have the supergroup cached locally yet.
         runCatching { sendTdObject(TdApi.LoadChats(TdApi.ChatListMain(), 100)) }
+        runCatching { sendTdObject(TdApi.LoadChats(TdApi.ChatListArchive(), 100)) }
         val afterLoad = sendTdObject(TdApi.GetChat(chatId))
         if (afterLoad is TdApi.Chat) return Result.success(afterLoad)
 
@@ -1180,13 +1181,20 @@ class TelegramExtensionManager(
         if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
             return@withContext Result.failure(IllegalStateException("NEEDS_AUTH"))
         }
-        val chatsRes = sendTdObject(TdApi.GetChats(TdApi.ChatListMain(), limit.coerceIn(10, 200)))
+        val safeLimit = limit.coerceIn(10, 200)
+        runCatching { sendTdObject(TdApi.LoadChats(TdApi.ChatListMain(), safeLimit)) }
+        runCatching { sendTdObject(TdApi.LoadChats(TdApi.ChatListArchive(), safeLimit)) }
+        val chatsRes = sendTdObject(TdApi.GetChats(TdApi.ChatListMain(), safeLimit))
         if (chatsRes is TdApi.Error) {
             return@withContext Result.failure(IllegalStateException(classifyTdError(chatsRes.code, chatsRes.message)))
         }
-        val chats = chatsRes as? TdApi.Chats ?: return@withContext Result.success(emptyList())
+        val archiveRes = sendTdObject(TdApi.GetChats(TdApi.ChatListArchive(), safeLimit)) as? TdApi.Chats
+        val mainIds = (chatsRes as? TdApi.Chats)?.chatIds?.toList().orEmpty()
+        val archiveIds = archiveRes?.chatIds?.toList().orEmpty()
+        val allChatIds = (mainIds + archiveIds).distinct()
+        if (allChatIds.isEmpty()) return@withContext Result.success(emptyList())
         val items = mutableListOf<TelegramAccountChat>()
-        for (chatId in chats.chatIds) {
+        for (chatId in allChatIds) {
             val chat = sendTdObject(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
             var isForum = false
             var isChannel = false
@@ -1771,10 +1779,11 @@ class TelegramExtensionManager(
             }
         }
 
-        // 2. If chatId already verified, use GetChat + GetSupergroup
+        // 2. If chatId already verified, use resolveChatForCloud (handles uncached supergroups/archives)
         if (channel.chatId != 0L) {
-            val chatObj = sendTdObject(TdApi.GetChat(channel.chatId))
-            if (chatObj is TdApi.Chat) {
+            val chatRes = resolveChatForCloud(channel.chatId)
+            val chatObj = chatRes.getOrNull()
+            if (chatObj != null) {
                 val (kind, isForum) = inspectChatStructure(chatObj)
                 return ChatResolution(
                     chatId = chatObj.id,
@@ -1820,22 +1829,24 @@ class TelegramExtensionManager(
                 }
             }
             is TelegramReference.PrivateInternal -> {
-                when (val chatObj = sendTdObject(TdApi.GetChat(ref.tdChatId))) {
-                    is TdApi.Chat -> {
-                        val (kind, isForum) = inspectChatStructure(chatObj)
-                        ChatResolution(
-                            chatId = chatObj.id,
-                            chatTitle = chatObj.title.orEmpty(),
-                            chatKind = kind,
-                            isForum = isForum,
-                            topicId = ref.topicId?.toInt() ?: channel.targetTopicId,
-                        )
-                    }
-                    is TdApi.Error -> ChatResolution(
-                        errorStatus = classifyTdError(chatObj.code, chatObj.message),
-                        errorDetail = chatObj.message,
+                val resolved = resolveChatForCloud(ref.tdChatId)
+                val chatObj = resolved.getOrNull()
+                if (chatObj != null) {
+                    val (kind, isForum) = inspectChatStructure(chatObj)
+                    ChatResolution(
+                        chatId = chatObj.id,
+                        chatTitle = chatObj.title.orEmpty(),
+                        chatKind = kind,
+                        isForum = isForum,
+                        topicId = ref.topicId?.toInt() ?: channel.targetTopicId,
                     )
-                    else -> ChatResolution(errorStatus = "ACCESS_DENIED")
+                } else {
+                    val errMsg = resolved.exceptionOrNull()?.message.orEmpty()
+                    val code = errMsg.split(':').getOrNull(1)?.toIntOrNull() ?: 404
+                    ChatResolution(
+                        errorStatus = classifyTdError(code, errMsg),
+                        errorDetail = errMsg,
+                    )
                 }
             }
             is TelegramReference.PublicChannel -> {

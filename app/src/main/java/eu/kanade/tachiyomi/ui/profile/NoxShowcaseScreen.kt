@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -106,12 +107,10 @@ class NoxShowcaseScreen : Screen() {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val manager = remember { Injekt.get<NoxGamificationManager>() }
-        val noxSiteManager = remember { Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>() }
 
         val state by manager.state.collectAsState()
         val profile by manager.profile.collectAsState()
         val gamificationEnabled by manager.enabledPref.collectAsState()
-        val noxSession by noxSiteManager.session.collectAsState()
 
         androidx.compose.runtime.LaunchedEffect(Unit) {
             val incognito = runCatching {
@@ -452,10 +451,6 @@ class NoxShowcaseScreen : Screen() {
                     }
                 }
 
-                item(key = "nox_cloud_account") {
-                    eu.kanade.presentation.nox.NoxShowcaseCloudSection()
-                }
-
                 if (!gamificationEnabled) {
                     item(key = "gamification_paused") {
                         Surface(
@@ -513,8 +508,11 @@ class NoxShowcaseScreen : Screen() {
                                         1,
                                     )
                                     ).coerceIn(0f, 1f)
+                                val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                                 LinearProgressIndicator(
                                     progress = { progress },
+                                    color = if (isDark) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                     drawStopIndicator = {},
                                     gapSize = 0.dp,
                                     modifier = Modifier
@@ -797,8 +795,11 @@ class NoxShowcaseScreen : Screen() {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                                     LinearProgressIndicator(
                                         progress = { frac },
+                                        color = if (isDark) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                         drawStopIndicator = {},
                                         gapSize = 0.dp,
                                         modifier = Modifier
@@ -989,22 +990,6 @@ class NoxShowcaseScreen : Screen() {
                                 ) {
                                     Text(stringResource(MR.strings.showcase_remove_banner))
                                 }
-                            }
-                        }
-
-                        noxSession?.let { siteSession ->
-                            val importedToast = stringResource(MR.strings.showcase_imported_from_site)
-                            OutlinedButton(
-                                onClick = {
-                                    val siteName = siteSession.displayName.ifBlank { siteSession.username }.trim()
-                                    if (siteName.isNotBlank()) draftName = siteName.take(40)
-                                    val siteBio = siteSession.bio.trim()
-                                    if (siteBio.isNotBlank()) draftBio = siteBio.take(120)
-                                    context.toast(importedToast)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(stringResource(MR.strings.showcase_import_from_site))
                             }
                         }
 

@@ -170,13 +170,13 @@ object BalloonTextShaper {
         }
         val centroidX = if (weightSum > 0.0001f) weightedX / weightSum else 0.5f
         val rect = inscribedRect(contourLeftFractions, contourRightFractions)
-        val blended = if (rect != null) {
+        val blended = if (rect != null && (rect[1] - rect[0]) >= 0.35f && (rect[3] - rect[2]) >= 0.35f) {
             val rectMidX = (rect[0] + rect[1]) * 0.5f
             rectMidX * 0.55f + centroidX * 0.45f
         } else {
             centroidX
         }
-        return blended.coerceIn(0.30f, 0.70f)
+        return blended.coerceIn(0.36f, 0.64f)
     }
 
     /**
