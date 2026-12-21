@@ -21,6 +21,7 @@ internal object TranslationTypeFonts {
     private val effect by lazy { Font(resId = R.font.comic_spice, weight = FontWeight.Bold).toFontFamily() }
     private val handwritten by lazy { Font(resId = R.font.patrick_hand, weight = FontWeight.Normal).toFontFamily() }
     private val whisper by lazy { Font(resId = R.font.comic_neue_bold_italic, weight = FontWeight.Bold).toFontFamily() }
+    private val systemUi by lazy { FontFamily.SansSerif }
     private val arabic by lazy { Font(resId = R.font.noto_sans_arabic_bold, weight = FontWeight.Bold).toFontFamily() }
 
     fun familyFor(
@@ -37,6 +38,7 @@ internal object TranslationTypeFonts {
             return FontFamily.SansSerif
         }
         return when {
+            fontStyle == "sistema" || regionType == TranslationBlock.REGION_TYPE_SYSTEM -> systemUi
             fontStyle == "manuscrita" -> handwritten
             fontStyle == "sussurro" || fontStyle == "whisper" || fontStyle == "italico" -> whisper
             fontStyle == "grito" -> shout
@@ -82,6 +84,9 @@ internal object TranslationTypeFonts {
         }
         if (text.isNotEmpty() && TranslationScriptHelper.containsNonLatinSystemFallbackScript(text)) {
             return Typeface.DEFAULT_BOLD
+        }
+        if (fontPerBalloonType && (fontStyle == "sistema" || regionType == TranslationBlock.REGION_TYPE_SYSTEM)) {
+            return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val resId = fontResIdFor(
             regionType = regionType,

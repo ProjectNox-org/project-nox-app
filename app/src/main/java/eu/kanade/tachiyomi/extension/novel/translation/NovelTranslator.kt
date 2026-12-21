@@ -17,6 +17,7 @@ import eu.kanade.translation.memory.TranslationMemory
 import eu.kanade.translation.translator.ComicTranslationContext
 import eu.kanade.translation.translator.SeriesProperNounProtector
 import eu.kanade.translation.translator.TextTranslatorLanguage
+import eu.kanade.translation.translator.googleTranslateCode
 import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslationFallbackEngine
 import eu.kanade.translation.translator.TranslationNetworkHelper
@@ -142,8 +143,8 @@ object NovelTranslator {
         } else {
             prefValue.trim()
         }
-        val langEnum = runCatching { TextTranslatorLanguage.valueOf(effectivePref) }.getOrNull()
-        return langEnum?.code ?: fallbackCode
+        val langEnum = TextTranslatorLanguage.fromCode(effectivePref)
+        return langEnum?.googleTranslateCode() ?: fallbackCode
     }
 
     private fun resolveActiveAppLocale(targetContext: Context?): Locale {

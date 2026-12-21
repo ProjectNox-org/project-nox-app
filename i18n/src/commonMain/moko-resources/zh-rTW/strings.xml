@@ -2044,7 +2044,7 @@
     <string name="feed_no_saved_searches_hint">此圖源尚無已儲存的篩選器。請直接在上方或圖源內設定篩選器。</string>
     <string name="pref_translation_active_status">目前 OCR：%1$s • 翻譯器：%2$s</string>
     <string name="pref_translation_tutorial_title">引導式翻譯教學</string>
-    <string name="pref_translation_tutorial_summary">了解 Mega OCR、Mega Translator、離線語言包與 PC OCR 的運作方式</string>
+    <string name="pref_translation_tutorial_summary">了解 Ultra OCR、Ultra Translator、離線語言包與 PC OCR 的運作方式</string>
     <string name="translation_full_bubble_title">完整對話框翻譯</string>
     <string name="api_credential_save_profile">儲存憑證設定檔</string>
     <string name="dialog_understood">我知道了</string>
@@ -2163,13 +2163,13 @@
     <string name="nox_tut_step_by_step">逐步指南</string>
     <string name="nox_tut_faq_header">常見問題</string>
     <string name="nox_tut_tr_header">Nox 翻譯指南</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega 翻譯</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra 翻譯</string>
     <string name="nox_tut_tr_hero_subtitle">無需 API 金鑰即可在手機上免費獲得高品質翻譯，支援即時或預先算圖閱讀模式。</string>
     <string name="nox_tut_tr_tip_title">OCR 與翻譯 — 了解差異</string>
     <string name="nox_tut_tr_tip_body">OCR 負責辨識圖像中的文字並區分氣泡；翻譯器則將辨識結果轉為您的語言，在不破壞氣泡邊框下清除原文並重新排版譯文。</string>
-    <string name="nox_tut_tr_step1_title">預設啟用 Mega OCR 辨識</string>
+    <string name="nox_tut_tr_step1_title">預設啟用 Ultra OCR 辨識</string>
     <string name="nox_tut_tr_step1_body">結合免費本地偵測（PP-OCRv6、ML Kit 與氣泡輪廓分析），支援直排日文、韓文、中文、英文及長條韓漫。</string>
-    <string name="nox_tut_tr_step2_title">免費混合型 Mega 翻譯器</string>
+    <string name="nox_tut_tr_step2_title">免費混合型 Ultra 翻譯器</string>
     <string name="nox_tut_tr_step2_body">協調離線神經翻譯、依作品學習的術語表與免金鑰免費線上引擎（經允許時），在嚴格離線模式下提供明確回退。</string>
     <string name="nox_tut_tr_step3_title">預先算圖已下載章節</string>
     <string name="nox_tut_tr_step3_body">只有當每一頁都完成清除並排版儲存至本機後才會顯示完成標記（✓）。在閱讀器中開啟與捲動將與原章節一樣流暢。</string>

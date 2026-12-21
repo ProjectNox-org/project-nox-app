@@ -49,6 +49,12 @@ object TranslationScriptHelper {
 
     fun containsThai(text: String): Boolean = text.any { it in '\u0E00'..'\u0E7F' }
 
+    fun containsDevanagari(text: String): Boolean = text.any { it in '\u0900'..'\u097F' }
+
+    fun containsGreek(text: String): Boolean = text.any { it in '\u0370'..'\u03FF' }
+
+    fun containsTamilOrTelugu(text: String): Boolean = text.any { it in '\u0B80'..'\u0C7F' }
+
     fun containsNonLatinSystemFallbackScript(text: String): Boolean = text.any { ch ->
         ch in '\u0370'..'\u03FF' || // Greek
             ch in '\u0400'..'\u052F' || // Cyrillic

@@ -54,7 +54,7 @@ object OcrEngineCatalog {
     val all: List<OcrEngineRatingInfo> = listOf(
         OcrEngineRatingInfo(
             type = OcrEngineType.MEGA_OCR,
-            title = "Mega OCR (Recomendado • Híbrido Local)",
+            title = "Ultra OCR (Recomendado • Híbrido Local)",
             categoryLabel = "OCR local — Gratuito e offline",
             isLocalOffline = true,
             overallScore = 9.5,
@@ -389,7 +389,7 @@ object OcrEngineCatalog {
             pricingSummary = "Gratuito usando seu próprio computador na rede local",
             requiresApiKey = false,
             requiresAccount = false,
-            methodologySummary = "Envia páginas ao servidor local na LAN com fallback automático para o Mega OCR do celular se o PC estiver desligado.",
+            methodologySummary = "Envia páginas ao servidor local na LAN com fallback automático para o Ultra OCR do celular se o PC estiver desligado.",
             pros = listOf(
                 "Retorna polígonos de balões, ordem de painéis, cor/gradiente e patches limpos pelo servidor.",
                 "Descoberta na LAN + pareamento autenticado por chave sem túneis públicos automáticos.",

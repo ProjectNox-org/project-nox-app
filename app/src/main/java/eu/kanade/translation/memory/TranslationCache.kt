@@ -37,8 +37,8 @@ private data class TranslationCacheScope(
  * language pair or the approved translation flow.
  */
 object TranslationCache {
-    private const val PREF_PREFIX = "translation_cache_y7_"
-    private const val SCOPE_INDEX_KEY = "translation_cache_scopes_y12"
+    private const val PREF_PREFIX = "translation_cache_y8_"
+    private const val SCOPE_INDEX_KEY = "translation_cache_scopes_y13"
     private const val RECORD_VERSION = "r56_ocr_v3"
     private const val DEFAULT_ENGINE_TIER = "std"
     private const val SEPARATOR = "\u001F"

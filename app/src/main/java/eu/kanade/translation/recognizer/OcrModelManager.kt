@@ -133,6 +133,51 @@ class OcrModelManager(private val context: Context) {
             requiresArm64 = false,
         ),
         PackSpec(
+            id = PACK_PPOCR_HINDI_V5,
+            title = "PaddleOCR Hindi/Devanagari PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Hindi, Marathi e Nepali (~9,0 MB, Apache-2.0)",
+            relativeDir = PADDLE_HINDI_RELATIVE_DIR,
+            assets = HINDI_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_THAI_V5,
+            title = "PaddleOCR Tailandês PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Tailandês (~7,9 MB, Apache-2.0)",
+            relativeDir = PADDLE_THAI_RELATIVE_DIR,
+            assets = THAI_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_GREEK_V5,
+            title = "PaddleOCR Grego PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Grego (~7,8 MB, Apache-2.0)",
+            relativeDir = PADDLE_GREEK_RELATIVE_DIR,
+            assets = GREEK_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_TAMIL_V5,
+            title = "PaddleOCR Tâmil PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Tâmil (~9,0 MB, Apache-2.0)",
+            relativeDir = PADDLE_TAMIL_RELATIVE_DIR,
+            assets = TAMIL_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
+            id = PACK_PPOCR_TELUGU_V5,
+            title = "PaddleOCR Telugu PP-OCRv5 Mobile",
+            subtitle = "Reconhecedor dedicado para Telugu (~9,0 MB, Apache-2.0)",
+            relativeDir = PADDLE_TELUGU_RELATIVE_DIR,
+            assets = TELUGU_PPOCRV5_ASSETS,
+            bundled = false,
+            requiresArm64 = false,
+        ),
+        PackSpec(
             id = PACK_PPOCR_KO_V5,
             title = "PaddleOCR Coreano PP-OCRv5 Mobile",
             subtitle = "Reconhecedor Hangul/EN dedicado para Manhwas e Webtoons (~13,4 MB, Apache-2.0, ARM64 + x86_64)",
@@ -579,6 +624,11 @@ class OcrModelManager(private val context: Context) {
         const val PACK_PPOCR_LATIN_V5 = "ppocr_latin_v5"
         const val PACK_PPOCR_CYRILLIC_V5 = "ppocr_cyrillic_v5"
         const val PACK_PPOCR_ARABIC_V5 = "ppocr_arabic_v5"
+        const val PACK_PPOCR_HINDI_V5 = "ppocr_hindi_v5"
+        const val PACK_PPOCR_THAI_V5 = "ppocr_thai_v5"
+        const val PACK_PPOCR_GREEK_V5 = "ppocr_greek_v5"
+        const val PACK_PPOCR_TAMIL_V5 = "ppocr_tamil_v5"
+        const val PACK_PPOCR_TELUGU_V5 = "ppocr_telugu_v5"
         const val PACK_PPOCR_KO_V5 = "ppocr_korean_v5"
         const val PACK_PPOCR_MEDIUM_V6 = "ppocr_medium_v6"
         const val PACK_MANGA_OCR_JP = "manga_ocr_mobile_jp"
@@ -602,6 +652,11 @@ class OcrModelManager(private val context: Context) {
         const val PADDLE_LATIN_RELATIVE_DIR = "models/paddle/latin"
         const val PADDLE_CYRILLIC_RELATIVE_DIR = "models/paddle/cyrillic"
         const val PADDLE_ARABIC_RELATIVE_DIR = "models/paddle/arabic"
+        const val PADDLE_HINDI_RELATIVE_DIR = "models/paddle/hindi"
+        const val PADDLE_THAI_RELATIVE_DIR = "models/paddle/thai"
+        const val PADDLE_GREEK_RELATIVE_DIR = "models/paddle/greek"
+        const val PADDLE_TAMIL_RELATIVE_DIR = "models/paddle/tamil"
+        const val PADDLE_TELUGU_RELATIVE_DIR = "models/paddle/telugu"
 
         val COMIC_TEXT_DETECTOR_ASSETS = listOf(
             DbnetModelAsset(
@@ -672,6 +727,81 @@ class OcrModelManager(private val context: Context) {
             ),
         )
 
+        val HINDI_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/hindi/rec.onnx",
+                size = 8_980_224L,
+                sha256 = "43df175fa3c877fbf7bcc4e5bd1e203e24ec450cd3ea96c9e802c86e39a4d4cf",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/hindi/dict.txt",
+                size = 508L,
+                sha256 = "b5f1be6d8bbff1a19fb96c5d4ca96a423380234bb7d2ce0e07b5838adb4d18ea",
+            ),
+        )
+
+        val THAI_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/thai/rec.onnx",
+                size = 7_873_480L,
+                sha256 = "2b6e56b1872200349e227574c25aeb0e0f9af9b8356e9ff5f75ac543a535669a",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/thai/dict.txt",
+                size = 1_767L,
+                sha256 = "57f5406f94bb6688fb7077f7be65f08bbd71cecf48c01ea26c522cb5c4836b7a",
+            ),
+        )
+
+        val GREEK_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/greek/rec.onnx",
+                size = 7_791_200L,
+                sha256 = "13373f736dbb229e96945fc41c2573403d91503b0775c7b7294839e0c5f3a7a3",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/greek/dict.txt",
+                size = 1_103L,
+                sha256 = "31defc62c0c3ad3674a82da6192226a2ba98ef4ff014a7045cb88d59f9c3de31",
+            ),
+        )
+
+        val TAMIL_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/tamil/rec.onnx",
+                size = 8_970_084L,
+                sha256 = "fba9a00af746c8f3ef4f091cf966880222cd7245a60f6a953670593630c0ca4f",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/tamil/dict.txt",
+                size = 352L,
+                sha256 = "e93e694814afd9ff1e918b6f4bb4267fb4c65a9344ee5d7464f9135b90c0a270",
+            ),
+        )
+
+        val TELUGU_PPOCRV5_ASSETS = listOf(
+            DbnetModelAsset(
+                name = "inference.onnx",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/telugu/rec.onnx",
+                size = 8_976_064L,
+                sha256 = "669946d9ad4de93e8d1b13f7e72c59cc2cc2de91bb24e22aad7503a6cc5757ee",
+            ),
+            DbnetModelAsset(
+                name = "dict.txt",
+                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/telugu/dict.txt",
+                size = 429L,
+                sha256 = "ee9946a60d7701977474e89883694a4ca20eaa3868a23334bf7940dcd008f0f9",
+            ),
+        )
+
         fun isComicTextDetectorInstalled(context: Context): Boolean =
             assetsInstalled(context, COMIC_TEXT_DETECTOR_RELATIVE_DIR, COMIC_TEXT_DETECTOR_ASSETS)
 
@@ -684,6 +814,11 @@ class OcrModelManager(private val context: Context) {
                 "latin" -> PADDLE_LATIN_RELATIVE_DIR to LATIN_PPOCRV5_ASSETS
                 "cyrillic", "eslav", "ru", "uk" -> PADDLE_CYRILLIC_RELATIVE_DIR to CYRILLIC_PPOCRV5_ASSETS
                 "arabic", "ar" -> PADDLE_ARABIC_RELATIVE_DIR to ARABIC_PPOCRV5_ASSETS
+                "hindi", "devanagari", "hi", "mr", "ne" -> PADDLE_HINDI_RELATIVE_DIR to HINDI_PPOCRV5_ASSETS
+                "thai", "th" -> PADDLE_THAI_RELATIVE_DIR to THAI_PPOCRV5_ASSETS
+                "greek", "el" -> PADDLE_GREEK_RELATIVE_DIR to GREEK_PPOCRV5_ASSETS
+                "tamil", "ta" -> PADDLE_TAMIL_RELATIVE_DIR to TAMIL_PPOCRV5_ASSETS
+                "telugu", "te" -> PADDLE_TELUGU_RELATIVE_DIR to TELUGU_PPOCRV5_ASSETS
                 "korean", "ko" -> "models/paddle/korean" to KOREAN_PPOCRV5_ASSETS
                 else -> return false
             }

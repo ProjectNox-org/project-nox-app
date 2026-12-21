@@ -111,9 +111,7 @@ class Rodada058MarathonAndroidTest {
                 ?: imgFile.name.substringBefore('_')
             val fromLang = TextRecognizerLanguage.forSourceLangCode(langCode)
             val toLang = when {
-                targetCode.isNotBlank() -> TextTranslatorLanguage.entries.firstOrNull {
-                    it.code.equals(targetCode, ignoreCase = true) || it.name.equals(targetCode, ignoreCase = true)
-                } ?: TextTranslatorLanguage.PORTUGUESE
+                targetCode.isNotBlank() -> TextTranslatorLanguage.fromCode(targetCode) ?: TextTranslatorLanguage.PORTUGUESE
                 fromLang == TextRecognizerLanguage.PORTUGUESE -> TextTranslatorLanguage.ENGLISH
                 else -> TextTranslatorLanguage.PORTUGUESE
             }

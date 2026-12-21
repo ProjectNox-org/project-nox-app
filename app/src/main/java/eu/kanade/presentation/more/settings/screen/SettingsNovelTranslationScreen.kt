@@ -56,7 +56,51 @@ object SettingsNovelTranslationScreen : SearchableSettings {
             mutableStateOf<Pair<TranslationLlmProvider, PreferenceData<String>>?>(null)
         }
         var showTranslatorSelector by remember { mutableStateOf(false) }
+        var showNovelSourcePicker by remember { mutableStateOf(false) }
+        var showNovelTargetPicker by remember { mutableStateOf(false) }
         var tutorialGuide by remember { mutableStateOf<ApiProviderGuide?>(null) }
+
+        if (showNovelSourcePicker) {
+            val fromEntries = localizedNovelSourceLanguageEntries()
+            val currentFrom by translationPreferences.novelTranslateFromLanguage().collectAsState()
+            val popularFrom = remember(fromEntries) {
+                listOf("AUTO", "ENGLISH", "JAPANESE", "KOREAN", "CHINESE", "PORTUGUESE", "SPANISH", "RUSSIAN", "ARABIC", "FRENCH", "GERMAN", "ITALIAN")
+                    .filter { it in fromEntries.keys }
+            }
+            SearchableLanguagePickerDialog(
+                title = stringResource(ATMR.strings.pref_translate_from),
+                entries = fromEntries,
+                selectedKey = currentFrom,
+                popularKeys = popularFrom,
+                onSelect = {
+                    translationPreferences.novelTranslateFromLanguage().set(it)
+                    showNovelSourcePicker = false
+                },
+                onDismiss = { showNovelSourcePicker = false },
+            )
+        }
+        if (showNovelTargetPicker) {
+            val toEntries = localizedNovelTargetLanguageEntries()
+            val currentTo by translationPreferences.novelTranslateToLanguage().collectAsState()
+            val popularTo = remember(toEntries) {
+                listOf(
+                    TranslationPreferences.AUTO_TARGET_LANGUAGE,
+                    "PORTUGUESE", "ENGLISH", "SPANISH_CASTILIAN", "JAPANESE", "KOREAN",
+                    "CHINESESIM", "CHINESETRAD", "ARABIC", "RUSSIAN", "FRENCH", "GERMAN", "ITALIAN",
+                ).filter { it in toEntries.keys }
+            }
+            SearchableLanguagePickerDialog(
+                title = stringResource(ATMR.strings.pref_translate_to),
+                entries = toEntries,
+                selectedKey = currentTo,
+                popularKeys = popularTo,
+                onSelect = {
+                    translationPreferences.novelTranslateToLanguage().set(it)
+                    showNovelTargetPicker = false
+                },
+                onDismiss = { showNovelTargetPicker = false },
+            )
+        }
 
         llmModelPickerTarget?.let { (provider, targetPreference) ->
             val apiKey by translationPreferences.llmApiKey(provider).collectAsState()
@@ -132,7 +176,11 @@ object SettingsNovelTranslationScreen : SearchableSettings {
         }
 
         return listOf(
-            getGeneralAndLanguagesGroup(translationPreferences),
+            getGeneralAndLanguagesGroup(
+                translationPreferences = translationPreferences,
+                onOpenSourcePicker = { showNovelSourcePicker = true },
+                onOpenTargetPicker = { showNovelTargetPicker = true },
+            ),
             getTranslatorGroup(
                 translationPreferences = translationPreferences,
                 targetOfflinePackMissing = targetOfflinePackMissing,
@@ -153,9 +201,15 @@ object SettingsNovelTranslationScreen : SearchableSettings {
     @Composable
     private fun getGeneralAndLanguagesGroup(
         translationPreferences: TranslationPreferences,
+        onOpenSourcePicker: () -> Unit,
+        onOpenTargetPicker: () -> Unit,
     ): Preference.PreferenceGroup {
         val fromEntries = localizedNovelSourceLanguageEntries()
         val toEntries = localizedNovelTargetLanguageEntries()
+        val fromKey by translationPreferences.novelTranslateFromLanguage().collectAsState()
+        val toKey by translationPreferences.novelTranslateToLanguage().collectAsState()
+        val fromSubtitle = fromEntries[fromKey] ?: fromKey
+        val toSubtitle = toEntries[toKey] ?: toKey
         return Preference.PreferenceGroup(
             title = stringResource(ATMR.strings.pref_novel_group_general),
             preferenceItems = persistentListOf(
@@ -164,15 +218,15 @@ object SettingsNovelTranslationScreen : SearchableSettings {
                     title = stringResource(ATMR.strings.pref_auto_translate_novels),
                     subtitle = stringResource(ATMR.strings.pref_auto_translate_novels_summary),
                 ),
-                Preference.PreferenceItem.ListPreference(
-                    preference = translationPreferences.novelTranslateFromLanguage(),
+                Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_translate_from),
-                    entries = fromEntries,
+                    subtitle = fromSubtitle,
+                    onClick = onOpenSourcePicker,
                 ),
-                Preference.PreferenceItem.ListPreference(
-                    preference = translationPreferences.novelTranslateToLanguage(),
+                Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_translate_to),
-                    entries = toEntries,
+                    subtitle = toSubtitle,
+                    onClick = onOpenTargetPicker,
                 ),
             ),
         )

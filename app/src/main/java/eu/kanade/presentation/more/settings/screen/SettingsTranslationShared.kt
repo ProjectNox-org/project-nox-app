@@ -98,18 +98,22 @@ internal fun localizedSourceLanguageLabel(language: TextRecognizerLanguage): Str
 
 @Composable
 internal fun localizedNovelSourceLanguageEntries(): ImmutableMap<String, String> {
-    return buildMap {
-        put("AUTO", stringResource(ATMR.strings.language_auto))
-        put("ENGLISH", stringResource(ATMR.strings.language_english))
-        put("JAPANESE", stringResource(ATMR.strings.language_japanese))
-        put("KOREAN", stringResource(ATMR.strings.language_korean))
-        put("CHINESE", stringResource(ATMR.strings.language_chinese))
-        TextTranslatorLanguage.entries.forEach { lang ->
-            if (!containsKey(lang.name)) {
-                put(lang.name, lang.label)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val locale = remember(context.resources.configuration) {
+        context.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
+    }
+    val autoLabel = stringResource(ATMR.strings.language_auto)
+    return remember(locale, autoLabel) {
+        val verified = TextTranslatorLanguage.verifiedSupportedTargetLanguages()
+        val pinned = TextTranslatorLanguage.POPULAR_ORDER.filter { it in verified }
+        val rest = verified.filterNot { it in pinned }.sortedBy { it.localizedDisplayName(locale) }
+        buildMap {
+            put("AUTO", autoLabel)
+            (pinned + rest).forEach { lang ->
+                put(lang.name, lang.localizedDisplayName(locale))
             }
-        }
-    }.toImmutableMap()
+        }.toImmutableMap()
+    }
 }
 
 @Composable

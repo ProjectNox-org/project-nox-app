@@ -247,7 +247,7 @@ object NovelTranslatorEngineCatalog {
         ),
         NovelTranslatorEngineInfo(
             engine = TextTranslators.MEGA,
-            title = "Mega Tradutor (Recomendado • Híbrido Gratuito)",
+            title = "Ultra Tradução (Recomendado • Híbrido Gratuito)",
             category = "Offline + Online gratuito consensual",
             isOffline = false,
             supportsHtmlPreservation = true,

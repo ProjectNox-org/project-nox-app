@@ -2044,7 +2044,7 @@
     <string name="feed_no_saved_searches_hint">Для цього джерела ще немає збережених фільтрів. Налаштуйте їх вище або в самому джерелі.</string>
     <string name="pref_translation_active_status">Активний OCR: %1$s • Перекладач: %2$s</string>
     <string name="pref_translation_tutorial_title">Покроковий посібник із перекладу</string>
-    <string name="pref_translation_tutorial_summary">Як працюють Mega OCR, Mega Translator, офлайн-пакети та PC OCR</string>
+    <string name="pref_translation_tutorial_summary">Як працюють Ultra OCR, Ultra Translator, офлайн-пакети та PC OCR</string>
     <string name="translation_full_bubble_title">Повний переклад хмарки</string>
     <string name="api_credential_save_profile">Зберегти профіль облікових даних</string>
     <string name="dialog_understood">Зрозуміло</string>
@@ -2163,13 +2163,13 @@
     <string name="nox_tut_step_by_step">Крок за кроком</string>
     <string name="nox_tut_faq_header">Часті запитання</string>
     <string name="nox_tut_tr_header">Посібник із перекладу Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Translator</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Translator</string>
     <string name="nox_tut_tr_hero_subtitle">Максимальна безкоштовна якість просто на телефоні, без обов’язкових API-ключів та з миттєвими режимами живого або попередньо відрендереного читання.</string>
     <string name="nox_tut_tr_tip_title">OCR проти перекладу — знайте різницю</string>
     <string name="nox_tut_tr_tip_body">OCR зчитує намальовані літери із зображення та відокремлює хмарки діалогів; Перекладач перекладає розпізнаний текст вашою мовою, очищає оригінальні написи без пошкодження меж хмарок і верстає нові рядки поверх малюнка.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR як основний зчитувач</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR як основний зчитувач</string>
     <string name="nox_tut_tr_step1_body">Поєднує безкоштовне локальне розпізнавання (PP-OCRv6, ML Kit та аналіз контурів хмарок) і підтримує вертикальну японську, корейську, китайську, англійську й довгі вебтуни.</string>
-    <string name="nox_tut_tr_step2_title">Безкоштовний гібридний Mega Translator</string>
+    <string name="nox_tut_tr_step2_title">Безкоштовний гібридний Ultra Translator</string>
     <string name="nox_tut_tr_step2_body">Координує офлайн-нейроперекладач, вивчений глосарій твору та безкоштовні онлайн-провайдери без ключів (коли дозволено), із чітким резервом у суворому офлайн-режимі.</string>
     <string name="nox_tut_tr_step3_title">Попередньо відрендерені завантажені розділи</string>
     <string name="nox_tut_tr_step3_body">Позначка готовності (✓) з’являється лише тоді, коли кожну сторінку очищено та зверстано на диску. Відкриття й гортання в читалці такі ж плавні, як у оригінальному розділі.</string>

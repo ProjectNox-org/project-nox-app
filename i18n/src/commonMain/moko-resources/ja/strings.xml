@@ -2038,7 +2038,7 @@
     <string name="feed_no_saved_searches_hint">このソースに保存済みフィルターはまだありません。上またはソース内で直接フィルターを設定してください。</string>
     <string name="pref_translation_active_status">有効な OCR: %1$s • 翻訳エンジン: %2$s</string>
     <string name="pref_translation_tutorial_title">ガイド付き翻訳チュートリアル</string>
-    <string name="pref_translation_tutorial_summary">Mega OCR、Mega Translator、オフラインパック、PC OCR の仕組み</string>
+    <string name="pref_translation_tutorial_summary">Ultra OCR、Ultra Translator、オフラインパック、PC OCR の仕組み</string>
     <string name="translation_full_bubble_title">吹き出し全文翻訳</string>
     <string name="api_credential_save_profile">認証プロファイルを保存</string>
     <string name="dialog_understood">了解</string>
@@ -2157,13 +2157,13 @@
     <string name="nox_tut_step_by_step">ステップガイド</string>
     <string name="nox_tut_faq_header">よくある質問</string>
     <string name="nox_tut_tr_header">Nox 翻訳ガイド</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega 翻訳</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra 翻訳</string>
     <string name="nox_tut_tr_hero_subtitle">APIキー不要で端末上から最高の無料翻訳品質を提供し、即時ライブ翻訳または事前レンダリング読書に対応します。</string>
     <string name="nox_tut_tr_tip_title">OCR と翻訳の違い</string>
     <string name="nox_tut_tr_tip_body">OCRは画像内の文字と吹き出しを検出し、翻訳エンジンが認識文をあなたの言語へ変換して枠線を傷つけずに原文を消し、新しい訳文を清書します。</string>
-    <string name="nox_tut_tr_step1_title">既定エンジンとしての Mega OCR</string>
+    <string name="nox_tut_tr_step1_title">既定エンジンとしての Ultra OCR</string>
     <string name="nox_tut_tr_step1_body">無料のローカル検出（PP-OCRv6・ML Kit・吹き出し輪郭解析）を統合し、縦書き日本語・韓国語・中国語・英語や縦長ウェブトゥーンに対応します。</string>
-    <string name="nox_tut_tr_step2_title">無料ハイブリッド Mega 翻訳</string>
+    <string name="nox_tut_tr_step2_title">無料ハイブリッド Ultra 翻訳</string>
     <string name="nox_tut_tr_step2_body">オフライン神経翻訳、作品別学習用語集、無料のキー不要オンラインエンジン（許可時）を協調させ、厳格オフライン時は明示的なローカル処理にフォールバックします。</string>
     <string name="nox_tut_tr_step3_title">事前レンダリング済みダウンロード話</string>
     <string name="nox_tut_tr_step3_body">完了マーク（✓）は各ページの消去と清書がディスクに保存されてから表示されます。リーダーでの閲覧とスクロールは原本と同様に滑らかです。</string>

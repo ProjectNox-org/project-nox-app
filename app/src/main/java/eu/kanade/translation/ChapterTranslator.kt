@@ -3851,9 +3851,13 @@ class ChapterTranslator(
                     }
                     if (distinct.size < 2) continue
                     val sumChildArea = distinct.sumOf { areas[it].toDouble() }.toFloat()
-                    if (sumChildArea > pArea * 0.72f) continue
+                    if (sumChildArea > pArea * 0.85f) continue
                     val covered = distinct.flatMapTo(HashSet()) { srcTokens[it] }
-                    if (pTokens.count { it in covered }.toFloat() / pTokens.size.toFloat() >= 0.35f) {
+                    val tokenRatio = pTokens.count { it in covered }.toFloat() / pTokens.size.toFloat()
+                    // Catch cross-panel composite boxes even when merged punctuation/spacing diluted tokens,
+                    // as long as >=2 non-overlapping child blocks sit cleanly inside the giant parent box.
+                    val childSpanRatio = sumChildArea / pArea
+                    if (tokenRatio >= 0.30f || (distinct.size >= 2 && childSpanRatio in 0.12f..0.72f && pTokens.size >= 3)) {
                         drop[i] = true
                     }
                 }

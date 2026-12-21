@@ -87,6 +87,7 @@ data class TranslationBlock(
         const val REGION_TYPE_SHOUT = "SHOUT"
         const val REGION_TYPE_THOUGHT = "THOUGHT"
         const val REGION_TYPE_LABEL = "LABEL"
+        const val REGION_TYPE_SYSTEM = "SYSTEM"
     }
 }
 

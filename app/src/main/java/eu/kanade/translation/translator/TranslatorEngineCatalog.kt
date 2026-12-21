@@ -38,7 +38,7 @@ object TranslatorEngineCatalog {
         TranslatorEngineRatingInfo(
             ordinalId = 10,
             id = "mega",
-            title = "Mega Tradutor (Recomendado • Híbrido Gratuito)",
+            title = "Ultra Tradução (Recomendado • Híbrido Gratuito)",
             isLocalOffline = false,
             overallScore = 8.4,
             qualityNote = "Orquestra Google + verificação MyMemory/ML Kit apenas em blocos ambíguos/fracos, com glossário da obra e pós-edição PT-BR/RTL.",

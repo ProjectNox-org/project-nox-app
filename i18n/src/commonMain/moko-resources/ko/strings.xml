@@ -2045,7 +2045,7 @@
     <string name="feed_no_saved_searches_hint">이 소스에 저장된 필터가 아직 없습니다. 위에서 또는 소스 내에서 직접 필터를 구성하세요.</string>
     <string name="pref_translation_active_status">활성 OCR: %1$s • 번역기: %2$s</string>
     <string name="pref_translation_tutorial_title">단계별 번역 튜토리얼</string>
-    <string name="pref_translation_tutorial_summary">Mega OCR, Mega Translator, 오프라인 팩 및 PC OCR 작동 방식</string>
+    <string name="pref_translation_tutorial_summary">Ultra OCR, Ultra Translator, 오프라인 팩 및 PC OCR 작동 방식</string>
     <string name="translation_full_bubble_title">말풍선 전체 번역</string>
     <string name="api_credential_save_profile">자격 증명 프로필 저장</string>
     <string name="dialog_understood">확인</string>
@@ -2164,13 +2164,13 @@
     <string name="nox_tut_step_by_step">단계별 안내</string>
     <string name="nox_tut_faq_header">자주 묻는 질문</string>
     <string name="nox_tut_tr_header">Nox 번역 가이드</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega 번역기</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra 번역기</string>
     <string name="nox_tut_tr_hero_subtitle">필수 API 키 없이 휴대폰에서 바로 무료 최고 품질을 제공하며 실시간 또는 사전 렌더링 읽기를 지원합니다.</string>
     <string name="nox_tut_tr_tip_title">OCR과 번역의 차이 이해하기</string>
     <string name="nox_tut_tr_tip_body">OCR은 이미지의 글자를 읽고 말풍선을 분리하며, 번역기는 인식된 텍스트를 내 언어로 변환하고 말풍선 테두리를 자르지 않고 원문을 지운 뒤 새 문장을 식자합니다.</string>
-    <string name="nox_tut_tr_step1_title">기본 인식기로 Mega OCR 사용</string>
+    <string name="nox_tut_tr_step1_title">기본 인식기로 Ultra OCR 사용</string>
     <string name="nox_tut_tr_step1_body">무료 로컬 감지(PP-OCRv6, ML Kit, 말풍선 윤곽 분석)를 결합하여 세로 일본어, 한국어, 중국어, 영어 및 긴 웹툰을 지원합니다.</string>
-    <string name="nox_tut_tr_step2_title">무료 하이브리드 Mega 번역기</string>
+    <string name="nox_tut_tr_step2_title">무료 하이브리드 Ultra 번역기</string>
     <string name="nox_tut_tr_step2_body">오프라인 신경망 번역기, 작품별 학습 용어집, 무료 무키 온라인 제공자(허용 시)를 조율하며 엄격한 오프라인 모드에서는 명시적 폴백을 제공합니다.</string>
     <string name="nox_tut_tr_step3_title">사전 렌더링된 다운로드 챕터</string>
     <string name="nox_tut_tr_step3_body">완료 표시(✓)는 모든 페이지가 디스크에 정리 및 식자된 후에만 나타납니다. 리더에서 열고 스크롤하는 속도가 원본 챕터처럼 부드럽습니다.</string>

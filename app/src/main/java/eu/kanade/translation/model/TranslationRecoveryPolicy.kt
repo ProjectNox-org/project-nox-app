@@ -176,6 +176,10 @@ internal object TranslationRecoveryPolicy {
             return false
         }
         if (noiseSymbolCount >= 3 && noiseRatio >= 0.12f) return true
+        // Reject asterisk-run / corrupted spreadsheet rune leaks (e.g. "034+*+?@**", "**P2")
+        if (compact.contains("**") || (noiseSymbolCount >= 2 && compact.any(Char::isDigit) && compact.count(Char::isLetter) <= 3)) {
+            return true
+        }
 
         val rawTokens = trimmed.split(Regex("""[\s\-]+""")).filter { it.isNotBlank() }
 

@@ -2048,7 +2048,7 @@
     <string name="feed_no_saved_searches_hint">Belum ada filter tersimpan untuk sumber ini. Atur filter langsung di atas atau di dalam sumber.</string>
     <string name="pref_translation_active_status">OCR Aktif: %1$s • Penerjemah: %2$s</string>
     <string name="pref_translation_tutorial_title">Tutorial terjemahan terpandu</string>
-    <string name="pref_translation_tutorial_summary">Cara kerja Mega OCR, Mega Translator, paket offline, dan OCR PC</string>
+    <string name="pref_translation_tutorial_summary">Cara kerja Ultra OCR, Ultra Translator, paket offline, dan OCR PC</string>
     <string name="translation_full_bubble_title">Terjemahan balon penuh</string>
     <string name="api_credential_save_profile">Simpan profil kredensial</string>
     <string name="dialog_understood">Mengerti</string>
@@ -2167,13 +2167,13 @@
     <string name="nox_tut_step_by_step">Langkah demi langkah</string>
     <string name="nox_tut_faq_header">Pertanyaan yang sering diajukan</string>
     <string name="nox_tut_tr_header">Panduan Terjemahan Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Translator</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Translator</string>
     <string name="nox_tut_tr_hero_subtitle">Kualitas gratis maksimal langsung di ponsel Anda, tanpa kunci API wajib serta mode baca langsung atau pra-render instan.</string>
     <string name="nox_tut_tr_tip_title">OCR vs Terjemahan — pahami perbedaannya</string>
     <string name="nox_tut_tr_tip_body">OCR membaca huruf yang digambar pada gambar dan memisahkan balon ucapan; Penerjemah mengubah teks yang dikenali ke bahasa Anda, membersihkan teks asli tanpa memotong garis tepi balon, dan menata baris baru di atas ilustrasi.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR sebagai pembaca bawaan</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR sebagai pembaca bawaan</string>
     <string name="nox_tut_tr_step1_body">Menggabungkan deteksi lokal gratis (PP-OCRv6, ML Kit, dan analisis kontur balon) serta mendukung bahasa Jepang vertikal, Korea, Mandarin, Inggris, dan webtoon panjang.</string>
-    <string name="nox_tut_tr_step2_title">Mega Translator hibrida gratis</string>
+    <string name="nox_tut_tr_step2_title">Ultra Translator hibrida gratis</string>
     <string name="nox_tut_tr_step2_body">Mengorkestrasi penerjemah saraf offline, glosarium yang dipelajari per karya, dan penyedia online gratis tanpa kunci (bila diizinkan), dengan cadangan eksplisit pada mode offline ketat.</string>
     <string name="nox_tut_tr_step3_title">Bab unduhan pra-render</string>
     <string name="nox_tut_tr_step3_body">Tanda centang selesai (✓) hanya muncul setelah setiap halaman dibersihkan dan ditata di disk. Membuka dan menggulir di pembaca terasa semulus bab aslinya.</string>

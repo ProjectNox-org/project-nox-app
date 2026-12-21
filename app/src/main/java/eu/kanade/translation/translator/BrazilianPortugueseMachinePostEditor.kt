@@ -235,6 +235,8 @@ private val comicGameTermCalques: List<Pair<Regex, (MatchResult) -> String>> = l
     Regex("""(?<!\p{L})po[cç][aã]o\s+de\s+sa[uú]de(?!\p{L})""", RegexOption.IGNORE_CASE) to { "poção de vida" },
     Regex("""(?<!\p{L})porta\s+s-?rank(?!\p{L})""", RegexOption.IGNORE_CASE) to { "portão Rank S" },
     Regex("""(?<!\p{L})masmorra\s+de\s+grau\s+([SABCDEF])(?!\p{L})""", RegexOption.IGNORE_CASE) to { m -> "masmorra Rank ${m.groupValues[1].uppercase()}" },
+    Regex("""(?<!\p{L})rank\s+eletr[oô]nico(?!\p{L})""", RegexOption.IGNORE_CASE) to { "Rank E" },
+    Regex("""(?<!\p{L})les[aã]o\s+um(?!\p{L})""", RegexOption.IGNORE_CASE) to { "Lesão A" },
 )
 
 private val novelLiteraryCalques: List<Pair<Regex, (MatchResult) -> String>> = listOf(
@@ -242,6 +244,10 @@ private val novelLiteraryCalques: List<Pair<Regex, (MatchResult) -> String>> = l
     Regex("""(?<!\p{L})fazer\s+o\s+meu\s+melhor(?!\p{L})""", RegexOption.IGNORE_CASE) to { "dar o meu melhor" },
     Regex("""(?<!\p{L})ter\s+uma\s+palavra\s+com(?!\p{L})""", RegexOption.IGNORE_CASE) to { "conversar com" },
     Regex("""(?<!\p{L})pegou\s+f[oô]lego(?!\p{L})""", RegexOption.IGNORE_CASE) to { "tomou fôlego" },
+    Regex("""(?<!\p{L})eu\s+sinto\s+muito\s+por\s+incomodar(?!\p{L})""", RegexOption.IGNORE_CASE) to { "desculpe incomodar" },
+    Regex("""(?<!\p{L})n[aã]o\s+importa\s+o\s+que(?!\p{L})""", RegexOption.IGNORE_CASE) to { "não importa o quê" },
+    Regex("""(?<!\p{L})olhos\s+se\s+arregalaram\s+em\s+choque(?!\p{L})""", RegexOption.IGNORE_CASE) to { "olhos se arregalaram de choque" },
+    Regex("""(?<!\p{L})uma\s+respira[cç][aã]o\s+profunda(?!\p{L})""", RegexOption.IGNORE_CASE) to { "um suspiro fundo" },
 )
 
 private val leadingDialogueDashRegex = Regex("""^—\s*(?=[^\s])""")

@@ -239,12 +239,9 @@ object TranslationBlockGrouper {
         )
         if (unionRegion.area() > sumAreas * 3.6f && nonBalloonGap > lineStepH * 1.15f) return false
         val horizOverlapNonBalloon = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
-        val vertOverlapNonBalloon = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
-        val minNonBalloonH = minOf(a.height, b.height).coerceAtLeast(1f)
-        if (vertOverlapNonBalloon > minNonBalloonH * 0.35f) {
-            val horizGapNonBalloon = maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f)
-            if (horizGapNonBalloon > maxOf(a.symWidth, b.symWidth, 12f) * 2.5f) return false
-        }
+        val horizGapNonBalloon = maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f)
+        if (horizGapNonBalloon > maxOf(a.symWidth, b.symWidth, 14f) * 2.2f) return false
+        if (horizOverlapNonBalloon <= 0f && unionRegion.width > maxOf(a.width, b.width) * 2.2f) return false
         return visualSizeCompatible && !diagonallySeparated && (continuousParagraph || connectorContinuation || shouldMergeByProximity(a, b, paragraphGlyphGap))
     }
 

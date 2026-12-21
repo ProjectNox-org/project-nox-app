@@ -42,7 +42,8 @@ class MLKitTranslator(
         if (sequentialBlocks.isEmpty()) return
 
         val normalizedTexts = sequentialBlocks.map { normalizeOcrText(it.text) }
-        val preparedTexts = normalizedTexts.map { TranslationGlossary.prepare(it, context) }
+        val mtSourceTexts = normalizedTexts.map { if (isCasedNonAsianSource()) normalizeAllCapsForOfflineMt(it) else it }
+        val preparedTexts = mtSourceTexts.map { TranslationGlossary.prepare(it, context) }
         val cached = if (useCache) {
             normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it) }
         } else {
@@ -182,14 +183,35 @@ class MLKitTranslator(
             fromLang == TextRecognizerLanguage.KOREAN ||
             fromLang == TextRecognizerLanguage.CHINESE
 
-    private suspend fun translateSingleWithGuard(sourceText: String): String {
-        val initial = translator.translate(sourceText).await()
-        if (!needsSingleRescue(initial)) return initial
+    private fun isCasedNonAsianSource(): Boolean =
+        !isCjkLanguage() && fromLang.code !in NON_CASED_SOURCE_LANGS
 
-        val punctCleaned = normalizeAsianPunctuationForMt(sourceText)
-        if (punctCleaned != sourceText && punctCleaned.isNotBlank()) {
+    private suspend fun translateSingleWithGuard(sourceText: String): String {
+        val initialInput = if (isCasedNonAsianSource()) normalizeAllCapsForOfflineMt(sourceText) else sourceText
+        val initial = translator.translate(initialInput).await()
+        if (!needsSingleRescue(sourceText, initial)) return initial
+
+        if (isCasedNonAsianSource()) {
+            val sentenceCase = normalizeAllCapsForOfflineMt(sourceText)
+            if (sentenceCase != initialInput && sentenceCase.isNotBlank()) {
+                val retriedCase = runCatching { translator.translate(sentenceCase).await() }.getOrNull()
+                if (!retriedCase.isNullOrBlank() && !needsSingleRescue(sourceText, retriedCase)) {
+                    return retriedCase
+                }
+            }
+            val lower = sourceText.lowercase()
+            if (lower != initialInput && lower != sentenceCase && lower.isNotBlank()) {
+                val retriedLower = runCatching { translator.translate(lower).await() }.getOrNull()
+                if (!retriedLower.isNullOrBlank() && !needsSingleRescue(sourceText, retriedLower)) {
+                    return retriedLower
+                }
+            }
+        }
+
+        val punctCleaned = normalizeAsianPunctuationForMt(initialInput)
+        if (punctCleaned != initialInput && punctCleaned.isNotBlank()) {
             val retried = runCatching { translator.translate(punctCleaned).await() }.getOrNull()
-            if (!retried.isNullOrBlank() && !needsSingleRescue(retried)) {
+            if (!retried.isNullOrBlank() && !needsSingleRescue(sourceText, retried)) {
                 return retried
             }
         }
@@ -201,7 +223,7 @@ class MLKitTranslator(
             val joined = clauses.mapNotNull { clause ->
                 runCatching { translator.translate(clause).await().trim() }.getOrNull()?.takeIf { it.isNotBlank() }
             }.joinToString(", ")
-            if (joined.isNotBlank() && !needsSingleRescue(joined)) {
+            if (joined.isNotBlank() && !needsSingleRescue(sourceText, joined)) {
                 return joined
             }
         }
@@ -209,9 +231,15 @@ class MLKitTranslator(
         return collapseDegenerateRepetitions(initial)
     }
 
-    private fun needsSingleRescue(output: String): Boolean {
+    private fun needsSingleRescue(sourceText: String, output: String): Boolean {
         if (output.isBlank()) return true
         if (hasRepetitiveLoop(output)) return true
+        if (fromLang.code != targetLanguageTag &&
+            sourceText.count(Char::isLetter) >= 3 &&
+            output.trim().equals(sourceText.trim(), ignoreCase = true)
+        ) {
+            return true
+        }
         if (isCjkLanguage() && !toLang.code.startsWith("ja") && !toLang.code.startsWith("zh") && !toLang.code.startsWith("ko")) {
             val letters = output.filter(Char::isLetter)
             if (letters.isNotEmpty()) {
@@ -227,6 +255,37 @@ class MLKitTranslator(
         const val MLKIT_CONTEXT_MAX_ITEMS = 16
         const val MLKIT_CONCURRENT_REQUESTS = 4
         private val CLAUSE_SPLIT_REGEX = Regex("""[、，,;；。]+""")
+        private val NON_CASED_SOURCE_LANGS = setOf("ar", "he", "hi", "mr", "ne", "bn", "ta", "te", "th")
+        private val ENGLISH_FIRST_PERSON_REGEX = Regex("""\bi(?='(?:m|ll|ve|d)\b|\b)""", RegexOption.IGNORE_CASE)
+
+        internal fun normalizeAllCapsForOfflineMt(text: String, isEnglish: Boolean = true): String {
+            val letters = text.filter(Char::isLetter)
+            if (letters.length < 3) return text
+            val upperRatio = letters.count(Char::isUpperCase).toFloat() / letters.length.toFloat()
+            if (upperRatio < 0.85f) return text
+            val lowered = text.lowercase()
+            val out = StringBuilder(lowered.length)
+            var capitalizeNext = true
+            for (ch in lowered) {
+                if (capitalizeNext && ch.isLetter()) {
+                    out.append(ch.uppercaseChar())
+                    capitalizeNext = false
+                } else {
+                    out.append(ch)
+                    if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') {
+                        capitalizeNext = true
+                    }
+                }
+            }
+            val sentenceCased = out.toString()
+            return if (isEnglish) {
+                ENGLISH_FIRST_PERSON_REGEX.replace(sentenceCased) { m ->
+                    "I" + m.value.substring(1)
+                }
+            } else {
+                sentenceCased
+            }
+        }
 
         internal fun normalizeAsianPunctuationForMt(text: String): String = text
             .replace("！？", "?!")

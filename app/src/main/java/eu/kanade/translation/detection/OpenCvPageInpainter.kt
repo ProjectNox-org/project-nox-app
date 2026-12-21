@@ -460,6 +460,39 @@ object OpenCvPageInpainter {
                                 }
                             }
                         }
+                        // Clean dark-gray anti-alias fringe around bold dark display titles on monochrome light/mid backgrounds
+                        if (ringLuma >= 120 && ringMeanChroma <= 18.0) {
+                            val aaMaxLum = minOf(132, ringLuma - 20)
+                            for (y in marginT until ph - marginB) {
+                                val rowOff = y * pw
+                                for (x in marginL until pw - marginR) {
+                                    if (darkSnapshot[rowOff + x] != 0.toByte() || maskBytes[rowOff + x] != 0.toByte()) continue
+                                    val px = rawPixels[rowOff + x]
+                                    val pr = Color.red(px); val pg = Color.green(px); val pb = Color.blue(px)
+                                    val lum = (pr * 299 + pg * 587 + pb * 114) / 1000
+                                    val chroma = maxOf(pr, pg, pb) - minOf(pr, pg, pb)
+                                    if (lum >= aaMaxLum || chroma > 36) continue
+                                    var nearDarkAa = false
+                                    val y0 = maxOf(0, y - 2)
+                                    val y1 = minOf(ph - 1, y + 2)
+                                    val x0 = maxOf(0, x - 2)
+                                    val x1 = minOf(pw - 1, x + 2)
+                                    for (ny in y0..y1) {
+                                        val nOff = ny * pw
+                                        for (nx in x0..x1) {
+                                            if (darkSnapshot[nOff + nx] != 0.toByte()) {
+                                                nearDarkAa = true
+                                                break
+                                            }
+                                        }
+                                        if (nearDarkAa) break
+                                    }
+                                    if (nearDarkAa) {
+                                        maskBytes[rowOff + x] = 255.toByte()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -582,6 +615,14 @@ object OpenCvPageInpainter {
                 val allowFlatFill = block.balloonDetected ||
                     (block.regionType != TranslationBlock.REGION_TYPE_SFX && (rawPw.toLong() * rawPh.toLong()) <= (pageW * pageH * 0.03f).toLong())
                 if (allRegionsUniformLight && isKnownLightBubble && allowFlatFill) {
+                    System.arraycopy(rawPixels, 0, outPixels, 0, rawPixels.size)
+                    for (i in clearedMask.indices) {
+                        if (clearedMask[i] != 0.toByte()) {
+                            outPixels[i] = blockRingBg
+                        }
+                    }
+                } else if (block.balloonDetected && allowFlatFill && ringLuma < 52 && !isHeterogeneousArtRing) {
+                    // Clean uniform dark-balloon fast path: skip OpenCV Telea PDE on solid black balloons
                     System.arraycopy(rawPixels, 0, outPixels, 0, rawPixels.size)
                     for (i in clearedMask.indices) {
                         if (clearedMask[i] != 0.toByte()) {

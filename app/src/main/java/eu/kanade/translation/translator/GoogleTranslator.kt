@@ -143,7 +143,7 @@ class GoogleTranslator(
         val totalBatches = chunks.size.coerceAtLeast(1)
         val totalPages = pages.size.coerceAtLeast(1)
         val sl = fromLang.code
-        val tl = toLang.translationApiCode()
+        val tl = toLang.googleTranslateCode()
 
         chunks.forEachIndexed { batchIdx, chunk ->
             val chunkResult = translateChunkBounded(

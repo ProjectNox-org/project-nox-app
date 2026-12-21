@@ -363,6 +363,14 @@ class PaddleOcrEngine(
             TextRecognizerLanguage.PERSIAN,
             TextRecognizerLanguage.URDU,
             -> listOf(language.name.lowercase(), "arabic")
+            TextRecognizerLanguage.HINDI,
+            TextRecognizerLanguage.MARATHI,
+            TextRecognizerLanguage.NEPALI,
+            -> listOf(language.name.lowercase(), "hindi")
+            TextRecognizerLanguage.THAI -> listOf("thai")
+            TextRecognizerLanguage.GREEK -> listOf("greek")
+            TextRecognizerLanguage.TAMIL -> listOf("tamil")
+            TextRecognizerLanguage.TELUGU -> listOf("telugu")
             TextRecognizerLanguage.JAPANESE,
             TextRecognizerLanguage.CHINESE,
             -> listOf(language.name.lowercase())

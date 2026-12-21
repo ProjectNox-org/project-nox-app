@@ -662,13 +662,18 @@ class MegaOcrEngine(
             language == TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
             language.isCyrillicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
             language.isArabicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
+            language.isDevanagariScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "hindi")
+            language.isThaiScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "thai")
+            language.isGreekScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "greek")
+            language.isTamilScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "tamil")
+            language.isTeluguScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "telugu")
             else -> true
         }
         if (!canUsePaddle) {
             return MlKitOcrEngine(appContext, language) to "mlkit"
         }
         val detLimit = when {
-            fastLive -> 736
+            fastLive -> 832
             tier == MemoryTier.HIGH -> 1280
             else -> 960
         }
@@ -683,6 +688,11 @@ class MegaOcrEngine(
             language == TextRecognizerLanguage.ENGLISH -> if (OcrModelManager.isPaddleLangPackInstalled(appContext, "english")) "paddle_en_v5" else "paddle_v6"
             language.isCyrillicScript -> "paddle_cyrillic_v5"
             language.isArabicScript -> "paddle_arabic_v5"
+            language.isDevanagariScript -> "paddle_hindi_v5"
+            language.isThaiScript -> "paddle_thai_v5"
+            language.isGreekScript -> "paddle_greek_v5"
+            language.isTamilScript -> "paddle_tamil_v5"
+            language.isTeluguScript -> "paddle_telugu_v5"
             else -> if (language.isLatinScript && OcrModelManager.isPaddleLangPackInstalled(appContext, "latin")) "paddle_latin_v5" else "paddle_v6"
         }
         val canUseDbnet = !isMemoryTightNow() &&
@@ -708,6 +718,11 @@ class MegaOcrEngine(
             language == TextRecognizerLanguage.KOREAN -> OcrModelManager.isKoreanPaddlePackInstalled(appContext)
             language.isCyrillicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "cyrillic")
             language.isArabicScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "arabic")
+            language.isDevanagariScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "hindi")
+            language.isThaiScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "thai")
+            language.isGreekScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "greek")
+            language.isTamilScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "tamil")
+            language.isTeluguScript -> OcrModelManager.isPaddleLangPackInstalled(appContext, "telugu")
             else -> true
         }
         val canUseDbnet = !fastLive && tier != MemoryTier.LOW && canUsePaddle && !isMemoryTightNow() &&

@@ -110,7 +110,10 @@ class LiveReaderTranslator(
 
         // Downloaded or local archive chapters already carry disk translations or pre-rendered pages.
         val loader = readerChapter.pageLoader
-        if (loader is DownloadPageLoader || loader is ArchivePageLoader) return
+        if (loader is DownloadPageLoader || loader is ArchivePageLoader) {
+            if (forced) liveTranslateCallsForDownloadedChapters.incrementAndGet()
+            return
+        }
         if (!forced && !preferences.liveTranslateOnline().get()) return
 
         val chapterId = readerChapter.chapter.id ?: return
@@ -125,6 +128,7 @@ class LiveReaderTranslator(
             )
         }.getOrDefault(false)
         if (downloaded && !forced) return
+        if (downloaded && forced) liveTranslateCallsForDownloadedChapters.incrementAndGet()
 
         val sourceLang = TextRecognizerLanguage.fromPref(
             preferences.translateFromLanguage(),
@@ -465,8 +469,9 @@ class LiveReaderTranslator(
                             delay(IDLE_RETRY_MS)
                             continue
                         }
-                        if (isScrolling.value && _waitingPage.value == null && results.containsKey(focus.value)) {
-                            withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
+                        if (isScrolling.value) {
+                            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
+                            withTimeoutOrNull(FOCUS_SCROLL_YIELD_MS) { isScrolling.first { !it } }
                         }
                         val page = claimNext()
                         if (page == null) {
@@ -492,9 +497,8 @@ class LiveReaderTranslator(
                                     // and demote background worker thread priority so UI/RenderThread wins CPU.
                                     if (isScrolling.value) {
                                         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
-                                        if (page.index != focus.value) {
-                                            withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
-                                        }
+                                        val waitMs = if (page.index != focus.value) SCROLL_YIELD_MS else FOCUS_SCROLL_YIELD_MS
+                                        withTimeoutOrNull(waitMs) { isScrolling.first { !it } }
                                     } else {
                                         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                                     }
@@ -721,6 +725,81 @@ class LiveReaderTranslator(
                     null
                 }
                 val decodeMs = android.os.SystemClock.elapsedRealtime() - decodeStart
+                // Viewport-first Webtoon tile streaming: for tall vertical strips (>= 3600px or aspect >= 3.2x),
+                // detect/translate/emit the top visible band (~2200px) first so balloons appear rapidly while
+                // the full strip finishes seamlessly right after.
+                if (isFocusedPage && pcServer == null && stitch == null && file.isFile) {
+                    val bOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath, bOpts)
+                    val fullW = bOpts.outWidth
+                    val fullH = bOpts.outHeight
+                    if (fullW > 0 && (fullH >= WEBTOON_TILE_MIN_HEIGHT || fullH.toFloat() / fullW >= WEBTOON_TILE_MIN_ASPECT)) {
+                        val tileH = minOf(WEBTOON_FIRST_TILE_HEIGHT, fullH)
+                        val tileFile = File(file.parentFile, "$chapterId-${page.index}-tile0.jpg")
+                        val wroteTile = runCatching {
+                            val dec = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                android.graphics.BitmapRegionDecoder.newInstance(file.absolutePath)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                android.graphics.BitmapRegionDecoder.newInstance(file.absolutePath, false)
+                            }
+                            try {
+                                val bmp = dec.decodeRegion(android.graphics.Rect(0, 0, fullW, tileH), null)
+                                if (bmp != null) {
+                                    tileFile.outputStream().use { out ->
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                                    }
+                                    bmp.recycle()
+                                    true
+                                } else {
+                                    false
+                                }
+                            } finally {
+                                dec.recycle()
+                            }
+                        }.getOrDefault(false)
+                        if (wroteTile && tileFile.isFile && tileFile.length() > 0L) {
+                            try {
+                                val tileStart = android.os.SystemClock.elapsedRealtime()
+                                val tileRes = runCatching {
+                                    translationManager.translateLivePage(
+                                        imageFile = tileFile,
+                                        fromLang = fromLang,
+                                        toLang = toLang,
+                                        mangaTitle = manga.title,
+                                        chapterName = readerChapter.chapter.name,
+                                        pcServerEngine = null,
+                                        fastLive = true,
+                                    )
+                                }.getOrNull()
+                                val tilePage = tileRes?.page
+                                if (tilePage != null && tilePage.blocks.isNotEmpty()) {
+                                    val partialPage = tilePage.copy(
+                                        imgWidth = fullW.toFloat(),
+                                        imgHeight = fullH.toFloat(),
+                                        pageIndex = page.index,
+                                        mangaId = manga.id,
+                                        imageSha256 = page.stream?.let { s -> LiveTranslationCache.computeSha256Hex(s) },
+                                        pipelineVersion = LiveTranslationCache.CURRENT_PIPELINE_VERSION,
+                                        pipelineSignature = LiveTranslationCache.computePipelineSignature(context, preferences),
+                                    )
+                                    logcat(LogPriority.INFO) {
+                                        "LiveWebtoonTileFirst page=${page.index} tileH=$tileH/$fullH " +
+                                            "tileMs=${android.os.SystemClock.elapsedRealtime() - tileStart} blocks=${partialPage.blocks.size}"
+                                    }
+                                    results[page.index] = partialPage
+                                    scheduleSave(LiveTranslationCache.file(context, chapterId, fromLang, toLang))
+                                    show(page, partialPage)
+                                }
+                            } finally {
+                                tileFile.delete()
+                            }
+                        }
+                    }
+                }
+                if (isScrolling.value && !isFocusedPage) {
+                    withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
+                }
                 val translation = translationManager.translateLivePage(
                     imageFile = file,
                     fromLang = fromLang,
@@ -892,6 +971,9 @@ class LiveReaderTranslator(
                 page.renderedTranslationReady = false
                 page.renderedVersion++
             }
+            if (isScrolling.value) {
+                withTimeoutOrNull(UI_SWAP_DEFER_MS) { isScrolling.first { !it } }
+            }
             val preparedOverlay = if (translation.blocks.isNotEmpty()) {
                 val options = buildRenderOptions()
                 withContext(liveTranslateBgDispatcher) {
@@ -907,8 +989,8 @@ class LiveReaderTranslator(
                 null
             }
             // Instant overlay-first display on Main (zero synchronous WebP rasterization stall);
-            // only yield briefly on background prefetch pages while user is actively flinging.
-            if (page.index != focus.value && isScrolling.value && _waitingPage.value == null) {
+            // yield briefly while user is actively flinging so overlay swaps never hitch RenderThread.
+            if (isScrolling.value) {
                 withTimeoutOrNull(UI_SWAP_DEFER_MS) { isScrolling.first { !it } }
             }
             withContext(Dispatchers.Main) {
@@ -1010,9 +1092,14 @@ class LiveReaderTranslator(
                 priority = Thread.MIN_PRIORITY
             }
         }.asCoroutineDispatcher()
-        private const val SCROLL_YIELD_MS = 150L
+        private const val SCROLL_YIELD_MS = 1_200L
+        private const val FOCUS_SCROLL_YIELD_MS = 650L
         private const val FOCUS_LOAD_YIELD_MS = 2_500L
-        private const val UI_SWAP_DEFER_MS = 180L
+        private const val UI_SWAP_DEFER_MS = 850L
+        private const val WEBTOON_TILE_MIN_HEIGHT = 4_800
+        private const val WEBTOON_TILE_MIN_ASPECT = 4.0f
+        private const val WEBTOON_FIRST_TILE_HEIGHT = 2_200
+        val liveTranslateCallsForDownloadedChapters = java.util.concurrent.atomic.AtomicInteger(0)
         private const val INTERACTIVE_PREFETCH_AHEAD = 3
         private const val INTERACTIVE_PREFETCH_BEHIND = 1
         private const val MAX_IMAGE_LOAD_ATTEMPTS = 3

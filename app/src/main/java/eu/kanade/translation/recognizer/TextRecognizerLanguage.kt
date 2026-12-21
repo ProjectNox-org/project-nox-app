@@ -54,6 +54,16 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
     // Expanded verified Arabic script languages (backed by PP-OCRv5 arabic)
     PERSIAN(TranslateLanguage.PERSIAN, "Persian"),
     URDU(TranslateLanguage.URDU, "Urdu"),
+    // Rodada 05.9: Expanded verified non-Latin script languages (backed by PP-OCRv5 ONNX packs / ML Kit fallback)
+    HINDI(TranslateLanguage.HINDI, "Hindi"),
+    MARATHI(TranslateLanguage.MARATHI, "Marathi"),
+    NEPALI("ne", "Nepali"),
+    THAI(TranslateLanguage.THAI, "Thai"),
+    GREEK(TranslateLanguage.GREEK, "Greek"),
+    TAMIL(TranslateLanguage.TAMIL, "Tamil"),
+    TELUGU(TranslateLanguage.TELUGU, "Telugu"),
+    HEBREW(TranslateLanguage.HEBREW, "Hebrew"),
+    BENGALI(TranslateLanguage.BENGALI, "Bengali"),
     ;
 
     val isCjkScript: Boolean
@@ -66,8 +76,31 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
     val isArabicScript: Boolean
         get() = this == ARABIC || this == PERSIAN || this == URDU
 
+    val isDevanagariScript: Boolean
+        get() = this == HINDI || this == MARATHI || this == NEPALI
+
+    val isThaiScript: Boolean
+        get() = this == THAI
+
+    val isGreekScript: Boolean
+        get() = this == GREEK
+
+    val isTamilScript: Boolean
+        get() = this == TAMIL
+
+    val isTeluguScript: Boolean
+        get() = this == TELUGU
+
+    val isHebrewScript: Boolean
+        get() = this == HEBREW
+
+    val isBengaliScript: Boolean
+        get() = this == BENGALI
+
     val isLatinScript: Boolean
-        get() = !isCjkScript && !isCyrillicScript && !isArabicScript
+        get() = !isCjkScript && !isCyrillicScript && !isArabicScript &&
+            !isDevanagariScript && !isThaiScript && !isGreekScript &&
+            !isTamilScript && !isTeluguScript && !isHebrewScript && !isBengaliScript
 
     fun localizedDisplayName(locale: java.util.Locale = java.util.Locale.getDefault()): String {
         val tag = when (this) {
@@ -138,6 +171,15 @@ enum class TextRecognizerLanguage(var code: String, val label: String) {
                 "hr", "croatian" -> CROATIAN
                 "sk", "slovak" -> SLOVAK
                 "sl", "slovenian" -> SLOVENIAN
+                "hi", "hindi" -> HINDI
+                "mr", "marathi" -> MARATHI
+                "ne", "nepali" -> NEPALI
+                "th", "thai" -> THAI
+                "el", "greek" -> GREEK
+                "ta", "tamil" -> TAMIL
+                "te", "telugu" -> TELUGU
+                "he", "iw", "hebrew" -> HEBREW
+                "bn", "bengali" -> BENGALI
                 "lt", "lithuanian" -> LITHUANIAN
                 "lv", "latvian" -> LATVIAN
                 "et", "estonian" -> ESTONIAN

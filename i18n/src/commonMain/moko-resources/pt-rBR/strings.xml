@@ -2069,7 +2069,7 @@
     <string name="feed_no_saved_searches_hint">Ainda não há filtros salvos para esta fonte. Configure filtros diretamente acima ou na fonte.</string>
     <string name="pref_translation_active_status">OCR ativo: %1$s • Tradutor: %2$s</string>
     <string name="pref_translation_tutorial_title">Tutorial guiado de tradução</string>
-    <string name="pref_translation_tutorial_summary">Como funcionam o Mega OCR, Mega Translator, pacotes offline e OCR no PC</string>
+    <string name="pref_translation_tutorial_summary">Como funcionam o Ultra OCR, Ultra Translator, pacotes offline e OCR no PC</string>
     <string name="translation_full_bubble_title">Tradução completa de balão</string>
     <string name="api_credential_save_profile">Salvar perfil de credenciais</string>
     <string name="dialog_understood">Entendi</string>
@@ -2201,13 +2201,13 @@
     <string name="nox_tut_step_by_step">Passo a passo</string>
     <string name="nox_tut_faq_header">Dúvidas frequentes</string>
     <string name="nox_tut_tr_header">Guia de Tradução do Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Tradutor</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Tradução</string>
     <string name="nox_tut_tr_hero_subtitle">Qualidade máxima gratuita direto no celular, sem chave de API obrigatória e com opção de leitor instantâneo ou pré-renderizado.</string>
     <string name="nox_tut_tr_tip_title">OCR × Tradução — entenda a diferença</string>
     <string name="nox_tut_tr_tip_body">O OCR lê as letras desenhadas na imagem e separa os balões; o Tradutor converte o texto reconhecido para o seu idioma, limpa a letra original sem cortar a borda do balão e diagrama a frase nova por cima.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR como leitor padrão</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR como leitor padrão</string>
     <string name="nox_tut_tr_step1_body">Combina detecção local gratuita (PP-OCRv6, ML Kit e análise de contorno dos balões) e suporta japonês vertical, coreano, chinês, inglês e webtoons longos.</string>
-    <string name="nox_tut_tr_step2_title">Mega Tradutor gratuito e híbrido</string>
+    <string name="nox_tut_tr_step2_title">Ultra Tradução gratuito e híbrido</string>
     <string name="nox_tut_tr_step2_body">Orquestra o tradutor neural offline, glossário aprendido por obra e provedores online gratuitos sem chave (quando permitidos), com fallback explícito em modo offline estrito.</string>
     <string name="nox_tut_tr_step3_title">Capítulos baixados pré-renderizados</string>
     <string name="nox_tut_tr_step3_body">A marca de concluído (✓) só aparece depois que cada página já está limpa e diagramada em disco. Abrir e rolar no leitor fica tão fluido quanto o capítulo original.</string>

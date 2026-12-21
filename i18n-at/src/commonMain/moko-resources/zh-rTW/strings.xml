@@ -218,7 +218,7 @@
     <string name="pref_ocr_custom_key">自訂 Vision API 金鑰（選填）</string>
     <string name="ocr_paddle_v6_local">本機漫畫文字辨識（離線）</string>
     <string name="ocr_auto_smart_local">智慧自動（本機）</string>
-    <string name="ocr_mega_local">Mega OCR（建議 • 混合本機）</string>
+    <string name="ocr_mega_local">Ultra OCR（建議 • 混合本機）</string>
     <string name="ocr_pc_server">PC OCR 伺服器（選用區域網路）</string>
     <string name="ocr_dbnet_hybrid">特殊漫畫偵測（選填）</string>
     <string name="ocr_space_api">OCR.space（自有金鑰）</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">柔和氛圍模糊（預設）</string>
     <string name="pref_discord_cover_backdrop_dark">純深色背景</string>
     <string name="translator_mymemory">MyMemory（線上免費）</string>
-    <string name="translator_mega">Mega Translator（建議 • 混合免費）</string>
+    <string name="translator_mega">Ultra Translator（建議 • 混合免費）</string>
     <string name="pref_mymemory_email">聯絡電子郵件（選填）</string>
     <string name="pref_mymemory_email_sub">無需 API 金鑰即可每日免費使用高達 50,000 字元（匿名每日 5,000 字元）。</string>
     <string name="translation_error_google_busy_resumable">Google 翻譯暫時忙碌。您的 OCR 進度已儲存，翻譯將會恢復。</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">用於區域網路請求驗證的選用共用金鑰。</string>
     <string name="pref_pc_ocr_server_test">測試區域網路連線</string>
     <string name="pref_pc_ocr_server_test_sub">在不傳送頁面的情況下檢查區域網路中的 /saude 端點。</string>
-    <string name="pref_pc_ocr_server_lan_notice">傳送至 PC OCR 的頁面僅在區域網路內傳輸（絕不經由公開通道）。Mega OCR 不需要此服務。</string>
-    <string name="pref_translation_mode_transparency_info">Mega Translator 結合免費的本機離線模型 (ML Kit) 與經同意後使用的選用線上服務 (Google + MyMemory)。嚴格離線模式會封鎖所有外部文字傳輸。</string>
+    <string name="pref_pc_ocr_server_lan_notice">傳送至 PC OCR 的頁面僅在區域網路內傳輸（絕不經由公開通道）。Ultra OCR 不需要此服務。</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Translator 結合免費的本機離線模型 (ML Kit) 與經同意後使用的選用線上服務 (Google + MyMemory)。嚴格離線模式會封鎖所有外部文字傳輸。</string>
     <string name="glossary_learned_section_title">自動學習的詞彙表</string>
     <string name="glossary_learned_section_sub">翻譯期間自動擷取的詞彙。移除錯誤條目可避免誤譯延續。</string>
     <string name="glossary_learned_clear_manga">清除此作品</string>
@@ -441,14 +441,14 @@
     <string name="language_ukrainian">烏克蘭語</string>
     <string name="language_arabic">阿拉伯語</string>
     <string name="dialog_local_models_title">下載本機 OCR 與翻譯模型？</string>
-    <string name="dialog_local_models_body">本機模型可保持應用程式輕量，支援離線運作，搭配線上引擎可釋放 Mega OCR + Mega 翻譯的完整效能。\n\n預計下載大小：%1$s</string>
+    <string name="dialog_local_models_body">本機模型可保持應用程式輕量，支援離線運作，搭配線上引擎可釋放 Ultra OCR + Ultra 翻譯的完整效能。\n\n預計下載大小：%1$s</string>
     <string name="dialog_local_models_install">立即安裝本機模型</string>
     <string name="dialog_local_models_later">暫不</string>
     <string name="pref_status_online_declined_title">使用者已選擇停用線上翻譯</string>
-    <string name="pref_status_online_declined_sub">與本機模型一同啟用可大幅提升 Mega 翻譯品質。</string>
+    <string name="pref_status_online_declined_sub">與本機模型一同啟用可大幅提升 Ultra 翻譯品質。</string>
     <string name="pref_status_online_enable_cta">啟用線上翻譯</string>
     <string name="pref_status_local_missing_title">尚未安裝本機模型 — 點擊此處安裝</string>
-    <string name="pref_status_local_missing_sub">預計大小：%1$s。支援離線並強化 Mega OCR + Mega 翻譯。</string>
+    <string name="pref_status_local_missing_sub">預計大小：%1$s。支援離線並強化 Ultra OCR + Ultra 翻譯。</string>
     <string name="pref_status_local_installing_title">正在安裝本機模型…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">取消</string>

@@ -214,7 +214,7 @@
     <string name="pref_ocr_custom_key">Kunci API Visi Kustom (opsional)</string>
     <string name="ocr_paddle_v6_local">Pembaca Teks Manga Lokal (Offline)</string>
     <string name="ocr_auto_smart_local">Cerdas Otomatis (Lokal)</string>
-    <string name="ocr_mega_local">Mega OCR (Disarankan • Lokal Hibrida)</string>
+    <string name="ocr_mega_local">Ultra OCR (Disarankan • Lokal Hibrida)</string>
     <string name="ocr_pc_server">Server OCR PC (LAN Opsional)</string>
     <string name="ocr_dbnet_hybrid">Deteksi Komik Khusus (Opsional)</string>
     <string name="ocr_space_api">OCR.space (Kunci sendiri)</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">Buram ambien lembut (bawaan)</string>
     <string name="pref_discord_cover_backdrop_dark">Latar belakang gelap solid</string>
     <string name="translator_mymemory">MyMemory (Online Gratis)</string>
-    <string name="translator_mega">Mega Translator (Disarankan • Hibrida Gratis)</string>
+    <string name="translator_mega">Ultra Translator (Disarankan • Hibrida Gratis)</string>
     <string name="pref_mymemory_email">Email kontak (opsional)</string>
     <string name="pref_mymemory_email_sub">Membuka hingga 50.000 karakter gratis/hari tanpa kunci API (5.000/hari anonim).</string>
     <string name="translation_error_google_busy_resumable">Google Translate sedang sibuk sementara. Progres OCR Anda sudah disimpan dan terjemahan akan dilanjutkan.</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">Rahasia bersama opsional untuk mengautentikasi permintaan LAN.</string>
     <string name="pref_pc_ocr_server_test">Uji koneksi LAN</string>
     <string name="pref_pc_ocr_server_test_sub">Memeriksa endpoint /saude di jaringan lokal Anda tanpa mengirim halaman.</string>
-    <string name="pref_pc_ocr_server_lan_notice">Halaman yang dikirim ke OCR PC hanya tetap berada di jaringan lokal Anda (tidak pernah dialihkan melalui terowongan publik). Tidak pernah diwajibkan untuk Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Translator menggabungkan model offline lokal gratis (ML Kit) dengan layanan online opsional (Google + MyMemory setelah persetujuan). Mode Offline Ketat memblokir semua pengiriman teks eksternal.</string>
+    <string name="pref_pc_ocr_server_lan_notice">Halaman yang dikirim ke OCR PC hanya tetap berada di jaringan lokal Anda (tidak pernah dialihkan melalui terowongan publik). Tidak pernah diwajibkan untuk Ultra OCR.</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Translator menggabungkan model offline lokal gratis (ML Kit) dengan layanan online opsional (Google + MyMemory setelah persetujuan). Mode Offline Ketat memblokir semua pengiriman teks eksternal.</string>
     <string name="glossary_learned_section_title">Glosarium dipelajari otomatis</string>
     <string name="glossary_learned_section_sub">Istilah yang ditangkap otomatis selama penerjemahan. Hapus entri yang salah agar galat tidak berlanjut.</string>
     <string name="glossary_learned_clear_manga">Bersihkan judul ini</string>
@@ -441,14 +441,14 @@ Otomatis: %2$s</string>
     <string name="language_ukrainian">Ukraina</string>
     <string name="language_arabic">Arab</string>
     <string name="dialog_local_models_title">Unduh model OCR &amp; terjemahan lokal?</string>
-    <string name="dialog_local_models_body">Model lokal menjaga aplikasi tetap ringan, berfungsi offline, dan saat digabungkan dengan mesin online membuka performa penuh Mega OCR + Mega Translator.\n\nPerkiraan ukuran: %1$s</string>
+    <string name="dialog_local_models_body">Model lokal menjaga aplikasi tetap ringan, berfungsi offline, dan saat digabungkan dengan mesin online membuka performa penuh Ultra OCR + Ultra Translator.\n\nPerkiraan ukuran: %1$s</string>
     <string name="dialog_local_models_install">Pasang model lokal sekarang</string>
     <string name="dialog_local_models_later">Nanti saja</string>
     <string name="pref_status_online_declined_title">Terjemahan online dinonaktifkan oleh pilihan pengguna</string>
-    <string name="pref_status_online_declined_sub">Mengaktifkannya bersama model lokal meningkatkan kualitas Mega Translator secara signifikan.</string>
+    <string name="pref_status_online_declined_sub">Mengaktifkannya bersama model lokal meningkatkan kualitas Ultra Translator secara signifikan.</string>
     <string name="pref_status_online_enable_cta">Aktifkan terjemahan online</string>
     <string name="pref_status_local_missing_title">Model lokal belum terpasang — ketuk di sini untuk memasang</string>
-    <string name="pref_status_local_missing_sub">Perkiraan ukuran: %1$s. Bekerja offline dan memperkuat Mega OCR + Mega Translator.</string>
+    <string name="pref_status_local_missing_sub">Perkiraan ukuran: %1$s. Bekerja offline dan memperkuat Ultra OCR + Ultra Translator.</string>
     <string name="pref_status_local_installing_title">Memasang model lokal…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">Batal</string>

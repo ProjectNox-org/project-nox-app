@@ -214,7 +214,7 @@
     <string name="pref_ocr_custom_key">API-ключ користувацького Vision (необов’язково)</string>
     <string name="ocr_paddle_v6_local">Локальний зчитувач тексту манґи (офлайн)</string>
     <string name="ocr_auto_smart_local">Розумний автовибір (локальний)</string>
-    <string name="ocr_mega_local">Mega OCR (рекомендовано • гібридний локальний)</string>
+    <string name="ocr_mega_local">Ultra OCR (рекомендовано • гібридний локальний)</string>
     <string name="ocr_pc_server">ПК-сервер OCR (опційно по LAN)</string>
     <string name="ocr_dbnet_hybrid">Спеціальне розпізнавання коміксів (опційно)</string>
     <string name="ocr_space_api">OCR.space (власний ключ)</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">М’яке фонове розмиття (типово)</string>
     <string name="pref_discord_cover_backdrop_dark">Суцільний темний фон</string>
     <string name="translator_mymemory">MyMemory (безкоштовний онлайн)</string>
-    <string name="translator_mega">Mega Translator (рекомендовано • гібридний безкоштовний)</string>
+    <string name="translator_mega">Ultra Translator (рекомендовано • гібридний безкоштовний)</string>
     <string name="pref_mymemory_email">Контактний e-mail (необов’язково)</string>
     <string name="pref_mymemory_email_sub">Відкриває до 50 000 безкоштовних символів/день без API-ключа (5 000/день анонімно).</string>
     <string name="translation_error_google_busy_resumable">Google Перекладач тимчасово перевантажений. Прогрес OCR збережено, переклад буде продовжено.</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">Необов’язковий спільний секрет для автентифікації запитів у локальній мережі.</string>
     <string name="pref_pc_ocr_server_test">Перевірити з’єднання LAN</string>
     <string name="pref_pc_ocr_server_test_sub">Перевіряє кінцеву точку /saude у локальній мережі без надсилання сторінок.</string>
-    <string name="pref_pc_ocr_server_lan_notice">Сторінки, надіслані на PC OCR, залишаються виключно у вашій локальній мережі (ніколи не йдуть через публічні тунелі). Не є обов’язковим для Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Translator поєднує безкоштовні локальні офлайн-моделі (ML Kit) із додатковими онлайн-сервісами (Google + MyMemory після згоди). Суворий офлайн-режим блокує будь-яку зовнішню передачу тексту.</string>
+    <string name="pref_pc_ocr_server_lan_notice">Сторінки, надіслані на PC OCR, залишаються виключно у вашій локальній мережі (ніколи не йдуть через публічні тунелі). Не є обов’язковим для Ultra OCR.</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Translator поєднує безкоштовні локальні офлайн-моделі (ML Kit) із додатковими онлайн-сервісами (Google + MyMemory після згоди). Суворий офлайн-режим блокує будь-яку зовнішню передачу тексту.</string>
     <string name="glossary_learned_section_title">Автовивчений глосарій</string>
     <string name="glossary_learned_section_sub">Терміни, автоматично зафіксовані під час перекладу. Видаліть помилкові записи, щоб уникнути повторення помилок.</string>
     <string name="glossary_learned_clear_manga">Очистити цей твір</string>
@@ -441,14 +441,14 @@
     <string name="language_ukrainian">Українська</string>
     <string name="language_arabic">Арабська</string>
     <string name="dialog_local_models_title">Завантажити локальні моделі OCR та перекладу?</string>
-    <string name="dialog_local_models_body">Локальні моделі зберігають застосунок легким, працюють офлайн, а разом з онлайн-рушіями розкривають повну силу Mega OCR + Mega Перекладача.\n\nОрієнтовний розмір: %1$s</string>
+    <string name="dialog_local_models_body">Локальні моделі зберігають застосунок легким, працюють офлайн, а разом з онлайн-рушіями розкривають повну силу Ultra OCR + Ultra Перекладача.\n\nОрієнтовний розмір: %1$s</string>
     <string name="dialog_local_models_install">Встановити локальні моделі зараз</string>
     <string name="dialog_local_models_later">Не зараз</string>
     <string name="pref_status_online_declined_title">Онлайн-переклад вимкнено за вибором користувача</string>
-    <string name="pref_status_online_declined_sub">Увімкнення разом із локальними моделями значно покращує якість Mega Перекладача.</string>
+    <string name="pref_status_online_declined_sub">Увімкнення разом із локальними моделями значно покращує якість Ultra Перекладача.</string>
     <string name="pref_status_online_enable_cta">Увімкнути онлайн-переклад</string>
     <string name="pref_status_local_missing_title">Локальні моделі не встановлено — торкніться для встановлення</string>
-    <string name="pref_status_local_missing_sub">Орієнтовний розмір: %1$s. Працює офлайн і підсилює Mega OCR + Mega Перекладач.</string>
+    <string name="pref_status_local_missing_sub">Орієнтовний розмір: %1$s. Працює офлайн і підсилює Ultra OCR + Ultra Перекладач.</string>
     <string name="pref_status_local_installing_title">Встановлення локальних моделей…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">Скасувати</string>

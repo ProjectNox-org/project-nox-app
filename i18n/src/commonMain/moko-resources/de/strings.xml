@@ -2048,7 +2048,7 @@
     <string name="feed_no_saved_searches_hint">Noch keine gespeicherten Filter für diese Quelle. Konfiguriere Filter oben oder direkt in der Quelle.</string>
     <string name="pref_translation_active_status">Aktive OCR: %1$s • Übersetzer: %2$s</string>
     <string name="pref_translation_tutorial_title">Geführtes Übersetzungstutorial</string>
-    <string name="pref_translation_tutorial_summary">Wie Mega OCR, Mega-Übersetzer, Offline-Pakete und PC-OCR funktionieren</string>
+    <string name="pref_translation_tutorial_summary">Wie Ultra OCR, Ultra-Übersetzer, Offline-Pakete und PC-OCR funktionieren</string>
     <string name="translation_full_bubble_title">Vollständige Sprechblasen-Übersetzung</string>
     <string name="api_credential_save_profile">Zugangsdatenprofil speichern</string>
     <string name="dialog_understood">Verstanden</string>
@@ -2167,13 +2167,13 @@
     <string name="nox_tut_step_by_step">Schritt für Schritt</string>
     <string name="nox_tut_faq_header">Häufig gestellte Fragen</string>
     <string name="nox_tut_tr_header">Nox-Übersetzungsanleitung</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega-Übersetzer</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra-Übersetzer</string>
     <string name="nox_tut_tr_hero_subtitle">Maximale kostenlose Qualität direkt auf deinem Handy, ohne zwingenden API-Schlüssel und mit sofortigem Live- oder vorab gerendertem Lesemodus.</string>
     <string name="nox_tut_tr_tip_title">OCR vs. Übersetzung — den Unterschied kennen</string>
     <string name="nox_tut_tr_tip_body">OCR liest die gezeichneten Buchstaben im Bild und trennt Sprechblasen; der Übersetzer überträgt den erkannten Text in deine Sprache, entfernt die Originalschrift sauber ohne Blasenränder zu beschädigen und setzt die neuen Zeilen über die Zeichnung.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR als Standard-Texterkennung</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR als Standard-Texterkennung</string>
     <string name="nox_tut_tr_step1_body">Kombiniert kostenlose lokale Erkennung (PP-OCRv6, ML Kit und Blasenkontur-Analyse) und unterstützt vertikales Japanisch, Koreanisch, Chinesisch, Englisch sowie lange Webtoons.</string>
-    <string name="nox_tut_tr_step2_title">Kostenloser hybrider Mega-Übersetzer</string>
+    <string name="nox_tut_tr_step2_title">Kostenloser hybrider Ultra-Übersetzer</string>
     <string name="nox_tut_tr_step2_body">Koordiniert den neuronalen Offline-Übersetzer, das werkbezogen gelernte Glossar und kostenlose schlüssellose Online-Anbieter (sofern erlaubt), mit klarem Fallback im strengen Offline-Modus.</string>
     <string name="nox_tut_tr_step3_title">Vorab gerenderte heruntergeladene Kapitel</string>
     <string name="nox_tut_tr_step3_body">Das Häkchen (✓) erscheint erst, wenn jede Seite bereinigt und fertig auf dem Speicher gesetzt wurde. Öffnen und Scrollen im Reader fühlen sich genauso flüssig an wie das Originalkapitel.</string>

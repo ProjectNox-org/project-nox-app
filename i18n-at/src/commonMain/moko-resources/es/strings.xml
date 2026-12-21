@@ -209,7 +209,7 @@
     <string name="pref_ocr_custom_key">Clave API (opcional)</string>
     <string name="ocr_paddle_v6_local">Lector local de manga (Sin conexión)</string>
     <string name="ocr_auto_smart_local">Automático Inteligente (Local)</string>
-    <string name="ocr_mega_local">Mega OCR (Recomendado • Híbrido Local)</string>
+    <string name="ocr_mega_local">Ultra OCR (Recomendado • Híbrido Local)</string>
     <string name="ocr_pc_server">Servidor OCR en PC (LAN Opcional)</string>
     <string name="ocr_dbnet_hybrid">Detección especial para cómics (Opcional)</string>
     <string name="ocr_space_api">OCR.space (Clave propia)</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">Desenfoque suave (predeterminado)</string>
     <string name="pref_discord_cover_backdrop_dark">Fondo oscuro sólido</string>
     <string name="translator_mymemory">MyMemory (En línea gratis)</string>
-    <string name="translator_mega">Mega Traductor (Recomendado • Híbrido Gratis)</string>
+    <string name="translator_mega">Ultra Traductor (Recomendado • Híbrido Gratis)</string>
     <string name="pref_mymemory_email">Correo de contacto (opcional)</string>
     <string name="pref_mymemory_email_sub">Amplía gratis de 5.000 a 50.000 caracteres/día sin clave API.</string>
     <string name="translation_error_google_busy_resumable">Google Translate está temporalmente ocupado. El progreso del OCR se guardó y la traducción se reanudará.</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">Secreto opcional para autenticar peticiones en red local.</string>
     <string name="pref_pc_ocr_server_test">Probar conexión LAN</string>
     <string name="pref_pc_ocr_server_test_sub">Comprueba el endpoint /saude en la red local sin enviar páginas.</string>
-    <string name="pref_pc_ocr_server_lan_notice">Las páginas enviadas al servidor PC permanecen en tu red local. Nunca es obligatorio para Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Traductor combina traducción local sin conexión (ML Kit) con servicios en línea gratuitos tras consentimiento. El Modo sin conexión estricto bloquea envíos externos.</string>
+    <string name="pref_pc_ocr_server_lan_notice">Las páginas enviadas al servidor PC permanecen en tu red local. Nunca es obligatorio para Ultra OCR.</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Traductor combina traducción local sin conexión (ML Kit) con servicios en línea gratuitos tras consentimiento. El Modo sin conexión estricto bloquea envíos externos.</string>
     <string name="glossary_learned_section_title">Glosario aprendido automáticamente</string>
     <string name="glossary_learned_section_sub">Términos guardados al traducir. Elimina entradas erróneas para evitar errores repetidos.</string>
     <string name="glossary_learned_clear_manga">Limpiar de esta obra</string>
@@ -441,14 +441,14 @@ Auto: %2$s</string>
     <string name="language_ukrainian">Ucraniano</string>
     <string name="language_arabic">Árabe</string>
     <string name="dialog_local_models_title">¿Descargar modelos locales de OCR y traducción?</string>
-    <string name="dialog_local_models_body">Los modelos locales mantienen la app ligera, funcionan sin conexión y, combinados con los motores en línea, desbloquean el máximo rendimiento de Mega OCR + Mega Traductor.\n\nTamaño aproximado: %1$s</string>
+    <string name="dialog_local_models_body">Los modelos locales mantienen la app ligera, funcionan sin conexión y, combinados con los motores en línea, desbloquean el máximo rendimiento de Ultra OCR + Ultra Traductor.\n\nTamaño aproximado: %1$s</string>
     <string name="dialog_local_models_install">Instalar modelos locales ahora</string>
     <string name="dialog_local_models_later">Ahora no</string>
     <string name="pref_status_online_declined_title">Traducción en línea desactivada por elección del usuario</string>
-    <string name="pref_status_online_declined_sub">Activarla junto con los modelos locales mejora mucho la calidad en Mega Traductor.</string>
+    <string name="pref_status_online_declined_sub">Activarla junto con los modelos locales mejora mucho la calidad en Ultra Traductor.</string>
     <string name="pref_status_online_enable_cta">Activar traducción en línea</string>
     <string name="pref_status_local_missing_title">Modelos locales no instalados — toca aquí para instalar</string>
-    <string name="pref_status_local_missing_sub">Tamaño estimado: %1$s. Funciona sin conexión y potencia Mega OCR + Mega Traductor.</string>
+    <string name="pref_status_local_missing_sub">Tamaño estimado: %1$s. Funciona sin conexión y potencia Ultra OCR + Ultra Traductor.</string>
     <string name="pref_status_local_installing_title">Instalando modelos locales…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">Cancelar</string>

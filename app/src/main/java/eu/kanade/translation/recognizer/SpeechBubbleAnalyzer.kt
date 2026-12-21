@@ -225,7 +225,15 @@ class SpeechBubbleAnalyzer(
             blockArea < pageArea * 0.0055f &&
             minOf(block.width, block.height) < 64f &&
             !block.text.any { it in ".!?。！？…" }
+        val isSystemPanel = isSystemWindowPanel(
+            text = block.text,
+            overlayColor = overlayColor,
+            isCaptionBox = isCaptionBox,
+            hasUniformRectContour = hasUniformRectContour,
+            isConfirmedBalloon = isConfirmedBalloon,
+        )
         val regionType = when {
+            isSystemPanel -> TranslationBlock.REGION_TYPE_SYSTEM
             (isLexicalTrueSfx || isolatedArtworkNoise) && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
             smallNonBalloonLabel -> TranslationBlock.REGION_TYPE_LABEL
             isCaptionBox && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_CAPTION
@@ -2133,6 +2141,32 @@ class SpeechBubbleAnalyzer(
     private fun List<Int>.median()=sorted()[size/2]; private fun lerp(start:Int,end:Int,fraction:Float)=(start+(end-start)*fraction).roundToInt()
     private data class ScanResult(val lastMatch:Int,val foundBoundary:Boolean); private data class BackgroundSample(val color:Int,val confidence:Float)
     internal companion object {
+        private val systemWindowTextRegex = Regex(
+            pattern = """(?iu)(?:\[\s*(?:system|sistema|quest|miss[aã]o|skill|habilidade|status|notification|notifica[cç][aã]o|alert|alerta|warning|aviso|reward|recompensa|title|t[ií]tulo)\b|\b(?:lv\.?|lvl\.?|level|hp|mp|sp|xp|exp|str|agi|vit|int|dex|luk)\s*[:.]?\s*[+-]?\d)""",
+        )
+
+        internal fun isSystemWindowPanel(
+            text: String,
+            overlayColor: Int?,
+            isCaptionBox: Boolean,
+            hasUniformRectContour: Boolean,
+            isConfirmedBalloon: Boolean,
+        ): Boolean {
+            val hasSystemText = systemWindowTextRegex.containsMatchIn(text)
+            if (hasSystemText && (isCaptionBox || hasUniformRectContour || !isConfirmedBalloon)) {
+                return true
+            }
+            if (overlayColor != null && (isCaptionBox || hasUniformRectContour)) {
+                val r = (overlayColor ushr 16) and 0xFF
+                val g = (overlayColor ushr 8) and 0xFF
+                val b = overlayColor and 0xFF
+                val isCoolHudBlue = b >= 95 && b >= r + 28 && (g >= r + 8 || b >= 145) &&
+                    ((r * 299 + g * 587 + b * 114) / 1000) in 28..195
+                if (isCoolHudBlue) return true
+            }
+            return false
+        }
+
         private val PURE_REPEATED_SFX_REGEX = Regex("""(?i)^[\p{L}]*([\p{L}])\1{2,}[\p{L}!?~～ー….]*$""")
         private val KANA_OR_HANGUL_SFX_REGEX = Regex("""^[\u3040-\u30FF\uAC00-\uD7AFーっッ!?~～…\s]{1,10}$""")
         private val EXPLICIT_LATIN_SFX = setOf(

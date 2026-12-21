@@ -45,7 +45,7 @@ internal fun TextTranslatorLanguage.translationApiCode(): String = when (this) {
     TextTranslatorLanguage.HEBREW -> "he"
     TextTranslatorLanguage.TAGALOG -> "tl"
     TextTranslatorLanguage.NORWEGIAN -> "no"
-    else -> code
+    else -> googleTranslateCode()
 }
 
 internal fun buildComicInputJson(

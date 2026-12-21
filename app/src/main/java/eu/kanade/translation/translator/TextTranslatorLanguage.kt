@@ -225,14 +225,47 @@ enum class TextTranslatorLanguage(val code: String, val label: String) {
 
         fun fromPref(pref: Preference<String>): TextTranslatorLanguage {
             val name = pref.get()
-            var lang = entries.firstOrNull { it.name.equals(name, true) }
+            var lang = fromCode(name)
             if (lang == null) {
                 pref.set(ENGLISH.name)
                 return ENGLISH
             }
             return lang
         }
+
+        /**
+         * Case-insensitive resolver covering enum names, BCP-47 tags, script subtags, and legacy aliases.
+         * Ensures `zh-tw`/`zh-TW`/`zh-Hant`/`zh-HK` map to [CHINESETRAD] and never silently fall back to `pt`.
+         */
+        fun fromCode(raw: String?): TextTranslatorLanguage? {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return null
+            val lower = clean.lowercase(java.util.Locale.ROOT).replace('_', '-')
+            when (lower) {
+                "zh-tw", "zh-hk", "zh-mo", "zh-hant", "zh-hant-tw", "zh-hant-hk", "chinesetrad", "chinese-traditional" -> return CHINESETRAD
+                "zh-cn", "zh-sg", "zh-hans", "zh-hans-cn", "zh", "chinesesim", "chinese-simplified" -> return CHINESESIM
+                "pt-br", "pt-pt", "pt", "ptbr", "portuguese" -> return PORTUGUESE
+                "iw", "he", "hebrew" -> return HEBREW
+                "in", "id", "indonesian" -> return INDONESIAN
+                "nb", "nn", "no", "norwegian" -> return NORWEGIAN
+                "fil", "tl", "tagalog", "filipino" -> return TAGALOG
+                "el", "greek", "greek-modern" -> return GREEK_MODERN
+                "es", "spanish" -> return SPANISH_CASTILIAN
+                "fa", "farsi", "persian" -> return PERSIAN
+            }
+            entries.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { return it }
+            entries.firstOrNull { it.code.equals(lower, ignoreCase = true) }?.let { return it }
+            val primary = lower.substringBefore('-')
+            return entries.firstOrNull { it.code.equals(primary, ignoreCase = true) }
+        }
     }
+}
+
+fun TextTranslatorLanguage.googleTranslateCode(): String = when (this) {
+    TextTranslatorLanguage.CHINESETRAD -> "zh-TW"
+    TextTranslatorLanguage.CHINESESIM -> "zh-CN"
+    TextTranslatorLanguage.PORTUGUESE -> "pt"
+    else -> code.lowercase(java.util.Locale.ROOT)
 }
 
 fun TextTranslatorLanguage.localizedDisplayName(locale: java.util.Locale = java.util.Locale.getDefault()): String {

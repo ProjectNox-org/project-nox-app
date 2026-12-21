@@ -2045,7 +2045,7 @@
     <string name="feed_no_saved_searches_hint">Для этого источника пока нет сохранённых фильтров. Настройте фильтры выше или внутри источника.</string>
     <string name="pref_translation_active_status">Активный OCR: %1$s • Переводчик: %2$s</string>
     <string name="pref_translation_tutorial_title">Пошаговое руководство по переводу</string>
-    <string name="pref_translation_tutorial_summary">Как работают Mega OCR, Mega Translator, офлайн-пакеты и PC OCR</string>
+    <string name="pref_translation_tutorial_summary">Как работают Ultra OCR, Ultra Translator, офлайн-пакеты и PC OCR</string>
     <string name="translation_full_bubble_title">Полный перевод облачка</string>
     <string name="api_credential_save_profile">Сохранить профиль ключей</string>
     <string name="dialog_understood">Понятно</string>
@@ -2164,11 +2164,11 @@
     <string name="nox_tut_step_by_step">Пошагово</string>
     <string name="nox_tut_faq_header">Частые вопросы</string>
     <string name="nox_tut_tr_header">Руководство по переводу Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Мега-переводчик</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Мега-переводчик</string>
     <string name="nox_tut_tr_hero_subtitle">Максимальное бесплатное качество прямо на телефоне без обязательного API-ключа, с мгновенным и предрендер-режимом.</string>
     <string name="nox_tut_tr_tip_title">OCR и перевод — в чём разница</string>
     <string name="nox_tut_tr_tip_body">OCR распознаёт текст на изображении и разделяет облачка, а переводчик переводит распознанный текст, аккуратно очищает оригинал без повреждения контура и верстает новый текст.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR по умолчанию</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR по умолчанию</string>
     <string name="nox_tut_tr_step1_body">Объединяет бесплатное локальное распознавание (PP-OCRv6, ML Kit и анализ контуров облачков), поддерживая вертикальный японский, корейский, китайский, английский и длинные вебтуны.</string>
     <string name="nox_tut_tr_step2_title">Бесплатный гибридный Мега-переводчик</string>
     <string name="nox_tut_tr_step2_body">Объединяет офлайн-нейропереводчик, глоссарий тайтла и бесплатные онлайн-сервисы без ключа (если разрешено), с явным откатом в строгом офлайн-режиме.</string>

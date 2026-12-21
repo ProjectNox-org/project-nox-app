@@ -214,7 +214,7 @@
     <string name="pref_ocr_custom_key">Khóa API Vision tùy chỉnh (tùy chọn)</string>
     <string name="ocr_paddle_v6_local">Trình đọc chữ Manga cục bộ (Ngoại tuyến)</string>
     <string name="ocr_auto_smart_local">Thông minh tự động (Cục bộ)</string>
-    <string name="ocr_mega_local">Mega OCR (Khuyên dùng • Lai cục bộ)</string>
+    <string name="ocr_mega_local">Ultra OCR (Khuyên dùng • Lai cục bộ)</string>
     <string name="ocr_pc_server">Máy chủ OCR trên PC (LAN tùy chọn)</string>
     <string name="ocr_dbnet_hybrid">Nhận diện truyện tranh đặc biệt (Tùy chọn)</string>
     <string name="ocr_space_api">OCR.space (Khóa riêng)</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">Làm mờ nền dịu nhẹ (mặc định)</string>
     <string name="pref_discord_cover_backdrop_dark">Nền tối đặc</string>
     <string name="translator_mymemory">MyMemory (Trực tuyến miễn phí)</string>
-    <string name="translator_mega">Mega Translator (Khuyên dùng • Lai miễn phí)</string>
+    <string name="translator_mega">Ultra Translator (Khuyên dùng • Lai miễn phí)</string>
     <string name="pref_mymemory_email">Email liên hệ (tùy chọn)</string>
     <string name="pref_mymemory_email_sub">Mở khóa tối đa 50.000 ký tự miễn phí/ngày không cần khóa API (5.000/ngày nếu ẩn danh).</string>
     <string name="translation_error_google_busy_resumable">Google Dịch tạm thời bận. Tiến độ OCR đã được lưu và quá trình dịch sẽ tiếp tục.</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">Mã bí mật tùy chọn để xác thực các yêu cầu trong mạng LAN.</string>
     <string name="pref_pc_ocr_server_test">Kiểm tra kết nối LAN</string>
     <string name="pref_pc_ocr_server_test_sub">Kiểm tra điểm cuối /saude trên mạng nội bộ mà không gửi trang truyện.</string>
-    <string name="pref_pc_ocr_server_lan_notice">Các trang gửi tới PC OCR chỉ nằm trong mạng nội bộ của bạn (không bao giờ đi qua đường hầm công cộng). Không bắt buộc với Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Translator kết hợp mô hình ngoại tuyến miễn phí trên máy (ML Kit) với dịch vụ trực tuyến tùy chọn (Google + MyMemory sau khi bạn đồng ý). Chế độ ngoại tuyến nghiêm ngặt chặn mọi truyền tải văn bản ra ngoài.</string>
+    <string name="pref_pc_ocr_server_lan_notice">Các trang gửi tới PC OCR chỉ nằm trong mạng nội bộ của bạn (không bao giờ đi qua đường hầm công cộng). Không bắt buộc với Ultra OCR.</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Translator kết hợp mô hình ngoại tuyến miễn phí trên máy (ML Kit) với dịch vụ trực tuyến tùy chọn (Google + MyMemory sau khi bạn đồng ý). Chế độ ngoại tuyến nghiêm ngặt chặn mọi truyền tải văn bản ra ngoài.</string>
     <string name="glossary_learned_section_title">Bảng thuật ngữ tự học</string>
     <string name="glossary_learned_section_sub">Các thuật ngữ được ghi nhận tự động trong quá trình dịch. Xóa các mục sai để tránh lặp lại lỗi dịch.</string>
     <string name="glossary_learned_clear_manga">Xóa của bộ này</string>
@@ -441,14 +441,14 @@ Tự động: %2$s</string>
     <string name="language_ukrainian">Tiếng Ukraina</string>
     <string name="language_arabic">Tiếng Ả Rập</string>
     <string name="dialog_local_models_title">Tải xuống mô hình OCR và dịch cục bộ?</string>
-    <string name="dialog_local_models_body">Mô hình cục bộ giúp ứng dụng nhẹ, hoạt động ngoại tuyến và khi kết hợp với công cụ trực tuyến sẽ mở khóa toàn bộ sức mạnh của Mega OCR + Mega Dịch.\n\nDung lượng ước tính: %1$s</string>
+    <string name="dialog_local_models_body">Mô hình cục bộ giúp ứng dụng nhẹ, hoạt động ngoại tuyến và khi kết hợp với công cụ trực tuyến sẽ mở khóa toàn bộ sức mạnh của Ultra OCR + Ultra Dịch.\n\nDung lượng ước tính: %1$s</string>
     <string name="dialog_local_models_install">Cài đặt mô hình cục bộ ngay</string>
     <string name="dialog_local_models_later">Để sau</string>
     <string name="pref_status_online_declined_title">Dịch trực tuyến đã tắt theo lựa chọn của người dùng</string>
-    <string name="pref_status_online_declined_sub">Bật cùng mô hình cục bộ sẽ cải thiện đáng kể chất lượng Mega Dịch.</string>
+    <string name="pref_status_online_declined_sub">Bật cùng mô hình cục bộ sẽ cải thiện đáng kể chất lượng Ultra Dịch.</string>
     <string name="pref_status_online_enable_cta">Bật dịch trực tuyến</string>
     <string name="pref_status_local_missing_title">Chưa cài mô hình cục bộ — nhấn vào đây để cài</string>
-    <string name="pref_status_local_missing_sub">Dung lượng ước tính: %1$s. Hoạt động ngoại tuyến và tăng cường Mega OCR + Mega Dịch.</string>
+    <string name="pref_status_local_missing_sub">Dung lượng ước tính: %1$s. Hoạt động ngoại tuyến và tăng cường Ultra OCR + Ultra Dịch.</string>
     <string name="pref_status_local_installing_title">Đang cài mô hình cục bộ…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">Hủy</string>

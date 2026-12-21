@@ -2039,7 +2039,7 @@
     <string name="feed_no_saved_searches_hint">لا توجد فلاتر محفوظة لهذا المصدر بعد. اضبط الفلاتر أعلاه مباشرة أو داخل المصدر.</string>
     <string name="pref_translation_active_status">قارئ النصوص النشط: %1$s • المترجم: %2$s</string>
     <string name="pref_translation_tutorial_title">دليل الترجمة الموجّه</string>
-    <string name="pref_translation_tutorial_summary">كيف يعمل Mega OCR وMega Translator والحزم دون اتصال وPC OCR</string>
+    <string name="pref_translation_tutorial_summary">كيف يعمل Ultra OCR وUltra Translator والحزم دون اتصال وPC OCR</string>
     <string name="translation_full_bubble_title">ترجمة الفقاعة بالكامل</string>
     <string name="api_credential_save_profile">حفظ ملف بيانات الاعتماد</string>
     <string name="dialog_understood">فهمت</string>
@@ -2158,13 +2158,13 @@
     <string name="nox_tut_step_by_step">خطوة بخطوة</string>
     <string name="nox_tut_faq_header">الأسئلة الشائعة</string>
     <string name="nox_tut_tr_header">دليل ترجمة Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + المترجم الشامل Mega</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + مترجم Ultra الشامل</string>
     <string name="nox_tut_tr_hero_subtitle">أعلى جودة مجانية مباشرة على هاتفك دون الحاجة لمفتاح API، مع خيار القراءة الفورية أو الصفحات المجهزة مسبقًا.</string>
     <string name="nox_tut_tr_tip_title">OCR مقابل الترجمة — افهم الفرق</string>
     <string name="nox_tut_tr_tip_body">يقرأ OCR الحروف المرسومة في الصورة ويفصل الفقاعات، بينما يحوّل المترجم النص المتعرَّف عليه إلى لغتك، وينظف النص الأصلي دون قطع حدود الفقاعة، ويرسم الترجمة الجديدة بدقة.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR كقارئ افتراضي</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR كقارئ افتراضي</string>
     <string name="nox_tut_tr_step1_body">يجمع بين الكشف المحلي المجاني (PP-OCRv6 و ML Kit وتحليل حواف الفقاعات) ويدعم اليابانية العمودية والكورية والصينية والإنجليزية والويبتون الطويل.</string>
-    <string name="nox_tut_tr_step2_title">المترجم الشامل Mega المجاني والهجين</string>
+    <string name="nox_tut_tr_step2_title">مترجم Ultra الشامل المجاني والهجين</string>
     <string name="nox_tut_tr_step2_body">ينسّق المترجم العصبي دون اتصال ومسرد المصطلحات المتعلَّم لكل عمل والمزودين المجانيين دون مفتاح (عند السماح)، مع تراجع صريح في وضع عدم الاتصال الصارم.</string>
     <string name="nox_tut_tr_step3_title">فصول محمّلة مجهزة مسبقًا</string>
     <string name="nox_tut_tr_step3_body">لا تظهر علامة الاكتمال (✓) إلا بعد تنظيف كل صفحة وتنسيقها على القرص. يصبح الفتح والتمرير في القارئ سلسًا تمامًا مثل الفصل الأصلي.</string>
@@ -2516,7 +2516,7 @@
     <string name="pref_image_sharpening">زيادة الحدة</string>
     <string name="pref_image_denoise">تقليل الضوضاء (Denoise)</string>
     <string name="pref_image_adaptive_binarization">التحويل الثنائي التكيفي (E-Ink)</string>
-    <string name="tg_cloud_single_file_requires_tdlib">تتطلب الملفات الأكبر من 20 ميجابايت ربط حساب تيليجرام (TDLib) للرفع كملف واحد دون تقسيم. تم الاحتفاظ بالملف المحلي.</string>
+    <string name="tg_cloud_single_file_requires_tdlib">تتطلب الملفات الأكبر من 20 ألترابايت ربط حساب تيليجرام (TDLib) للرفع كملف واحد دون تقسيم. تم الاحتفاظ بالملف المحلي.</string>
     <string name="debug_copy_local_diagnostics">نسخ التشخيص المحلي</string>
     <string name="debug_copy_local_diagnostics_summary">الإصدارات والذاكرة والمساحة الحرة وحزم OCR وقائمة الروايات. بدون سجلات أو بيانات دخول.</string>
     <string name="ext_install_all_count">تثبيت الكل (%1$d)</string>

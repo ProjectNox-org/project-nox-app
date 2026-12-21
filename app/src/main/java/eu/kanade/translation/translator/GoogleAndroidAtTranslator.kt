@@ -53,7 +53,7 @@ class GoogleAndroidAtTranslator(
         if (uniqueSources.isEmpty()) return
 
         val sl = fromLang.code
-        val tl = toLang.translationApiCode()
+        val tl = toLang.googleTranslateCode()
         val translatedUnique = Array(uniqueSources.size) { "" }
         val chunks = buildMachineTranslationChunks(
             texts = uniqueSources,

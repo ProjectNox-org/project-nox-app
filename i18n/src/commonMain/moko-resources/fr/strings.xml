@@ -2048,7 +2048,7 @@
     <string name="feed_no_saved_searches_hint">Aucun filtre enregistré pour cette source. Configurez les filtres ci-dessus ou directement dans la source.</string>
     <string name="pref_translation_active_status">OCR actif : %1$s • Traducteur : %2$s</string>
     <string name="pref_translation_tutorial_title">Tutoriel guidé de traduction</string>
-    <string name="pref_translation_tutorial_summary">Comment fonctionnent Mega OCR, Mega Traducteur, les packs hors ligne et l\'OCR sur PC</string>
+    <string name="pref_translation_tutorial_summary">Comment fonctionnent Ultra OCR, Ultra Traducteur, les packs hors ligne et l\'OCR sur PC</string>
     <string name="translation_full_bubble_title">Traduction complète de bulle</string>
     <string name="api_credential_save_profile">Enregistrer le profil d\'identifiants</string>
     <string name="dialog_understood">Compris</string>
@@ -2167,13 +2167,13 @@
     <string name="nox_tut_step_by_step">Étape par étape</string>
     <string name="nox_tut_faq_header">Questions fréquentes</string>
     <string name="nox_tut_tr_header">Guide de traduction Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Traducteur</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Traducteur</string>
     <string name="nox_tut_tr_hero_subtitle">Qualité maximale gratuite directement sur votre téléphone, sans clé API obligatoire et avec lecture instantanée en direct ou pré-rendue.</string>
     <string name="nox_tut_tr_tip_title">OCR vs Traduction — connaître la différence</string>
     <string name="nox_tut_tr_tip_body">L\'OCR lit les lettres dessinées dans l\'image et isole les bulles ; le Traducteur convertit le texte reconnu dans votre langue, nettoie le lettrage d\'origine sans couper les bords des bulles et compose les nouvelles lignes par-dessus le dessin.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR comme lecteur par défaut</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR comme lecteur par défaut</string>
     <string name="nox_tut_tr_step1_body">Combine la détection locale gratuite (PP-OCRv6, ML Kit et analyse du contour des bulles) et prend en charge le japonais vertical, le coréen, le chinois, l\'anglais et les longs webtoons.</string>
-    <string name="nox_tut_tr_step2_title">Mega Traducteur hybride gratuit</string>
+    <string name="nox_tut_tr_step2_title">Ultra Traducteur hybride gratuit</string>
     <string name="nox_tut_tr_step2_body">Orchestre le traducteur neuronal hors ligne, le glossaire appris par œuvre et les fournisseurs en ligne gratuits sans clé (lorsqu\'autorisés), avec repli explicite en mode hors ligne strict.</string>
     <string name="nox_tut_tr_step3_title">Chapitres téléchargés pré-rendus</string>
     <string name="nox_tut_tr_step3_body">La coche terminée (✓) n\'apparaît qu\'une fois chaque page nettoyée et composée sur disque. L\'ouverture et le défilement dans le lecteur sont aussi fluides que le chapitre original.</string>

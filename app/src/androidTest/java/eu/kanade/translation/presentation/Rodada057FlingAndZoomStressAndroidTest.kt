@@ -275,6 +275,7 @@ class Rodada057FlingAndZoomStressAndroidTest {
 
             // --- SCENARIO 1: 22-page Offline Overlay Chapter (fast fling 1->20+, slow scroll, zoom) ---
             prefs.liveTranslateOnline().set(false)
+            eu.kanade.translation.live.LiveReaderTranslator.liveTranslateCallsForDownloadedChapters.set(0)
             PreparedOverlayCache.clear()
             PreparedOverlayCache.resetTelemetry()
             val intent1 = ReaderActivity.newIntent(ctx, manga.id, ch.id, liveTranslate = false)
@@ -327,6 +328,7 @@ class Rodada057FlingAndZoomStressAndroidTest {
                 val gfxRaw = runShell("dumpsys gfxinfo org.projectnox.nox.dev")
                 val gfx = parseGfxMetrics(gfxRaw)
                 gfx.put("wallMs", wallMs)
+                    .put("liveCallsOnDownloaded", eu.kanade.translation.live.LiveReaderTranslator.liveTranslateCallsForDownloadedChapters.get())
                     .put("cacheHits", PreparedOverlayCache.hits.get())
                     .put("cacheMisses", PreparedOverlayCache.misses.get())
                     .put("deferredDuringFling", PreparedOverlayCache.deferredDuringFling.get())

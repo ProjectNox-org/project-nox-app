@@ -2048,7 +2048,7 @@
     <string name="feed_no_saved_searches_hint">Bu kaynak için henüz kayıtlı filtre yok. Filtreleri doğrudan yukarıdan veya kaynaktan yapılandırın.</string>
     <string name="pref_translation_active_status">Etkin OCR: %1$s • Çevirmen: %2$s</string>
     <string name="pref_translation_tutorial_title">Rehberli çeviri eğitimi</string>
-    <string name="pref_translation_tutorial_summary">Mega OCR, Mega Translator, çevrimdışı paketler ve PC OCR nasıl çalışır</string>
+    <string name="pref_translation_tutorial_summary">Ultra OCR, Ultra Translator, çevrimdışı paketler ve PC OCR nasıl çalışır</string>
     <string name="translation_full_bubble_title">Tam balon çevirisi</string>
     <string name="api_credential_save_profile">Kimlik bilgisi profilini kaydet</string>
     <string name="dialog_understood">Anladım</string>
@@ -2167,13 +2167,13 @@
     <string name="nox_tut_step_by_step">Adım adım</string>
     <string name="nox_tut_faq_header">Sık sorulan sorular</string>
     <string name="nox_tut_tr_header">Nox Çeviri Rehberi</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Translator</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Translator</string>
     <string name="nox_tut_tr_hero_subtitle">Zorunlu API anahtarı olmadan ve anlık canlı veya önceden işlenmiş okuma modlarıyla doğrudan telefonunuzda maksimum ücretsiz kalite.</string>
     <string name="nox_tut_tr_tip_title">OCR ve Çeviri — farkı bilin</string>
     <string name="nox_tut_tr_tip_body">OCR görseldeki çizili harfleri okur ve konuşma balonlarını ayırır; Çevirmen tanınan metni dilinize çevirir, balon kenarlarını kesmeden orijinal yazıyı temizler ve yeni satırları çizimin üzerine yerleştirir.</string>
-    <string name="nox_tut_tr_step1_title">Varsayılan okuyucu olarak Mega OCR</string>
+    <string name="nox_tut_tr_step1_title">Varsayılan okuyucu olarak Ultra OCR</string>
     <string name="nox_tut_tr_step1_body">Ücretsiz yerel algılamayı (PP-OCRv6, ML Kit ve balon kenar analizi) birleştirir ve dikey Japonca, Korece, Çince, İngilizce ile uzun webtoon\'ları destekler.</string>
-    <string name="nox_tut_tr_step2_title">Ücretsiz hibrit Mega Translator</string>
+    <string name="nox_tut_tr_step2_title">Ücretsiz hibrit Ultra Translator</string>
     <string name="nox_tut_tr_step2_body">Katı çevrimdışı modda açık yedekleme desteğiyle çevrimdışı nöral çevirmeni, eser bazlı öğrenilen sözlüğü ve (izin verildiğinde) anahtarsız ücretsiz çevrimiçi sağlayıcıları yönetir.</string>
     <string name="nox_tut_tr_step3_title">Önceden işlenmiş indirilen bölümler</string>
     <string name="nox_tut_tr_step3_body">Tamamlandı onay işareti (✓) yalnızca her sayfa diskte temizlenip dizgi yapıldıktan sonra görünür. Okuyucuda açma ve kaydırma deneyimi orijinal bölüm kadar akıcı olur.</string>

@@ -214,7 +214,7 @@
     <string name="pref_ocr_custom_key">Własny klucz API Vision (opcjonalnie)</string>
     <string name="ocr_paddle_v6_local">Lokalny czytnik tekstu mangi (Offline)</string>
     <string name="ocr_auto_smart_local">Auto Smart (Lokalny)</string>
-    <string name="ocr_mega_local">Mega OCR (Zalecany • Hybrydowy lokalny)</string>
+    <string name="ocr_mega_local">Ultra OCR (Zalecany • Hybrydowy lokalny)</string>
     <string name="ocr_pc_server">Serwer OCR na PC (opcjonalnie przez LAN)</string>
     <string name="ocr_dbnet_hybrid">Specjalne wykrywanie tekstu komiksowego (opcjonalnie)</string>
     <string name="ocr_space_api">OCR.space (własny klucz)</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">Miękkie rozmycie tła (domyślnie)</string>
     <string name="pref_discord_cover_backdrop_dark">Jednolite ciemne tło</string>
     <string name="translator_mymemory">MyMemory (Online, darmowy)</string>
-    <string name="translator_mega">Mega Translator (Zalecany • Hybrydowy darmowy)</string>
+    <string name="translator_mega">Ultra Translator (Zalecany • Hybrydowy darmowy)</string>
     <string name="pref_mymemory_email">E-mail kontaktowy (opcjonalnie)</string>
     <string name="pref_mymemory_email_sub">Zwiększa darmowy limit do 50 000 znaków dziennie bez klucza API (5 000/dzień anonimowo).</string>
     <string name="translation_error_google_busy_resumable">Google Translate jest chwilowo przeciążony. Postęp OCR został zapisany i tłumaczenie zostanie wznowione.</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">Opcjonalny klucz współdzielony do uwierzytelniania żądań w sieci LAN.</string>
     <string name="pref_pc_ocr_server_test">Testuj połączenie LAN</string>
     <string name="pref_pc_ocr_server_test_sub">Sprawdza punkt końcowy /saude w sieci lokalnej bez wysyłania stron.</string>
-    <string name="pref_pc_ocr_server_lan_notice">Strony wysyłane do serwera PC OCR pozostają wyłącznie w sieci lokalnej (nigdy nie przechodzą przez publiczne tunele). Nie jest to wymagane dla Mega OCR.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Translator łączy darmowe lokalne modele offline (ML Kit) z opcjonalnymi usługami online (Google + MyMemory po wyrażeniu zgody). Ścisły tryb offline blokuje wszelkie przesyłanie tekstu na zewnątrz.</string>
+    <string name="pref_pc_ocr_server_lan_notice">Strony wysyłane do serwera PC OCR pozostają wyłącznie w sieci lokalnej (nigdy nie przechodzą przez publiczne tunele). Nie jest to wymagane dla Ultra OCR.</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Translator łączy darmowe lokalne modele offline (ML Kit) z opcjonalnymi usługami online (Google + MyMemory po wyrażeniu zgody). Ścisły tryb offline blokuje wszelkie przesyłanie tekstu na zewnątrz.</string>
     <string name="glossary_learned_section_title">Glosariusz uczony automatycznie</string>
     <string name="glossary_learned_section_sub">Pojęcia zapamiętane automatycznie podczas tłumaczenia. Usuń błędne wpisy, aby uniknąć powielania pomyłek.</string>
     <string name="glossary_learned_clear_manga">Wyczyść dla tego tytułu</string>
@@ -441,14 +441,14 @@ Auto: %2$s</string>
     <string name="language_ukrainian">Ukraiński</string>
     <string name="language_arabic">Arabski</string>
     <string name="dialog_local_models_title">Pobrać lokalne modele OCR i tłumaczenia?</string>
-    <string name="dialog_local_models_body">Lokalne modele utrzymują aplikację lekką, działają offline, a w połączeniu z silnikami online odblokowują pełną moc Mega OCR + Mega Tłumacza.\n\nSzacowany rozmiar: %1$s</string>
+    <string name="dialog_local_models_body">Lokalne modele utrzymują aplikację lekką, działają offline, a w połączeniu z silnikami online odblokowują pełną moc Ultra OCR + Ultra Tłumacza.\n\nSzacowany rozmiar: %1$s</string>
     <string name="dialog_local_models_install">Zainstaluj modele lokalne teraz</string>
     <string name="dialog_local_models_later">Nie teraz</string>
     <string name="pref_status_online_declined_title">Tłumaczenie online wyłączone przez użytkownika</string>
-    <string name="pref_status_online_declined_sub">Włączenie go razem z modelami lokalnymi znacznie poprawia jakość Mega Tłumacza.</string>
+    <string name="pref_status_online_declined_sub">Włączenie go razem z modelami lokalnymi znacznie poprawia jakość Ultra Tłumacza.</string>
     <string name="pref_status_online_enable_cta">Włącz tłumaczenie online</string>
     <string name="pref_status_local_missing_title">Modele lokalne niezainstalowane — dotknij, aby zainstalować</string>
-    <string name="pref_status_local_missing_sub">Szacowany rozmiar: %1$s. Działa offline i wzmacnia Mega OCR + Mega Tłumacza.</string>
+    <string name="pref_status_local_missing_sub">Szacowany rozmiar: %1$s. Działa offline i wzmacnia Ultra OCR + Ultra Tłumacza.</string>
     <string name="pref_status_local_installing_title">Instalowanie modeli lokalnych…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">Anuluj</string>

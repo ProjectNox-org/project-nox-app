@@ -317,6 +317,7 @@ class MegaTranslator(
     private val cachePrefStoreProvider: () -> PreferenceStore = { Injekt.get() },
     private val isOnlineFn: () -> Boolean = { true },
     private val clients5Factory: ((TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator)? = null,
+    private val googleWebDictFactory: ((TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator)? = null,
     private val googleFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = DEFAULT_GOOGLE_FACTORY,
     private val googleAtFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = DEFAULT_GOOGLE_AT_FACTORY,
     private val myMemoryFactory: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
@@ -328,6 +329,7 @@ class MegaTranslator(
 
     private val engineLock = Any()
     private var cachedClients5: TextTranslator? = null
+    private var cachedGoogleWebDict: TextTranslator? = null
     private var cachedGoogle: TextTranslator? = null
     private var cachedGoogleAt: TextTranslator? = null
     private var cachedMyMemory: TextTranslator? = null
@@ -336,6 +338,10 @@ class MegaTranslator(
 
     private fun obtainClients5(): TextTranslator = synchronized(engineLock) {
         cachedClients5 ?: (clients5Factory ?: DEFAULT_CLIENTS5_FACTORY)(fromLang, toLang).also { cachedClients5 = it }
+    }
+
+    private fun obtainGoogleWebDict(): TextTranslator = synchronized(engineLock) {
+        cachedGoogleWebDict ?: (googleWebDictFactory ?: DEFAULT_GOOGLE_WEB_DICT_FACTORY)(fromLang, toLang).also { cachedGoogleWebDict = it }
     }
 
     private fun obtainGoogle(): TextTranslator = synchronized(engineLock) {
@@ -505,6 +511,7 @@ class MegaTranslator(
         } else {
             listOf(
                 GoogleClients5BatchTranslator.PROVIDER_ID to ::obtainClients5,
+                GoogleWebDictTranslator.PROVIDER_ID to ::obtainGoogleWebDict,
                 "google" to ::obtainGoogle,
                 GoogleAndroidAtTranslator.PROVIDER_ID to ::obtainGoogleAt,
             )
@@ -796,6 +803,7 @@ class MegaTranslator(
                 runCatching { it.close() }
             }
             cachedClients5 = null
+            cachedGoogleWebDict = null
             cachedGoogle = null
             cachedGoogleAt = null
             cachedMyMemory = null
@@ -808,6 +816,9 @@ class MegaTranslator(
         private const val MYMEMORY_ESCALATION_TIMEOUT_MS = 3_000L
         private val DEFAULT_CLIENTS5_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
             GoogleClients5BatchTranslator(from, to)
+        }
+        private val DEFAULT_GOOGLE_WEB_DICT_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage) -> TextTranslator = { from, to ->
+            GoogleWebDictTranslator(from, to)
         }
         private val DEFAULT_MLKIT_FACTORY: (TextRecognizerLanguage, TextTranslatorLanguage, Boolean) -> TextTranslator = { from, to, strict ->
             MLKitTranslator(from, to, strictOffline = strict, useCache = false)

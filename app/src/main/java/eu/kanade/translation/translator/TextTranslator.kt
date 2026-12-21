@@ -50,7 +50,7 @@ enum class TextTranslators(
     LIBRE_TRANSLATE("LibreTranslate [Open Source]"),
     CUSTOM_OPENAI("Custom OpenAI / Ollama [API]"),
     MYMEMORY("MyMemory [Online Gratuito]"),
-    MEGA("Mega Tradutor [Recomendado • Híbrido Gratuito]"),
+    MEGA("Ultra Tradução [Recomendado • Híbrido Gratuito]"),
     GROK("Grok (xAI) [API KEY]", TranslationLlmProvider.GROK),
     ;
 

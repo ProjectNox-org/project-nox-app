@@ -2047,7 +2047,7 @@
     <string name="feed_no_saved_searches_hint">Aún no hay filtros guardados para esta fuente. Configura filtros directamente arriba o en la fuente.</string>
     <string name="pref_translation_active_status">OCR activo: %1$s • Traductor: %2$s</string>
     <string name="pref_translation_tutorial_title">Tutorial guiado de traducción</string>
-    <string name="pref_translation_tutorial_summary">Cómo funcionan Mega OCR, Mega Translator, los paquetes sin conexión y el OCR en PC</string>
+    <string name="pref_translation_tutorial_summary">Cómo funcionan Ultra OCR, Ultra Translator, los paquetes sin conexión y el OCR en PC</string>
     <string name="translation_full_bubble_title">Traducción completa de globo</string>
     <string name="api_credential_save_profile">Guardar perfil de credenciales</string>
     <string name="dialog_understood">Entendido</string>
@@ -2179,13 +2179,13 @@
     <string name="nox_tut_step_by_step">Paso a paso</string>
     <string name="nox_tut_faq_header">Preguntas frecuentes</string>
     <string name="nox_tut_tr_header">Guía de Traducción de Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Traductor</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Traductor</string>
     <string name="nox_tut_tr_hero_subtitle">Máxima calidad gratuita directamente en tu teléfono, sin clave de API obligatoria y con lectura instantánea o prerrenderizada.</string>
     <string name="nox_tut_tr_tip_title">OCR vs Traducción — entiende la diferencia</string>
     <string name="nox_tut_tr_tip_body">El OCR lee las letras dibujadas en la imagen y separa los globos; el Traductor convierte el texto reconocido a tu idioma, limpia el texto original sin dañar el borde del globo y maqueta la frase nueva encima.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR como lector predeterminado</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR como lector predeterminado</string>
     <string name="nox_tut_tr_step1_body">Combina detección local gratuita (PP-OCRv6, ML Kit y análisis de contorno de globos) y soporta japonés vertical, coreano, chino, inglés y webtoons largos.</string>
-    <string name="nox_tut_tr_step2_title">Mega Traductor gratuito e híbrido</string>
+    <string name="nox_tut_tr_step2_title">Ultra Traductor gratuito e híbrido</string>
     <string name="nox_tut_tr_step2_body">Orquesta el traductor neuronal sin conexión, el glosario aprendido por obra y proveedores en línea gratuitos sin clave (si se permiten), con respaldo explícito en modo sin conexión estricto.</string>
     <string name="nox_tut_tr_step3_title">Capítulos descargados prerrenderizados</string>
     <string name="nox_tut_tr_step3_body">La marca de completado (✓) solo aparece cuando cada página ya está limpia y maquetada en disco. Abrir y desplazarse en el lector resulta tan fluido como el capítulo original.</string>

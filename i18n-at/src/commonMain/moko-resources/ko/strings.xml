@@ -218,7 +218,7 @@
     <string name="pref_ocr_custom_key">사용자 지정 Vision API 키 (선택 사항)</string>
     <string name="ocr_paddle_v6_local">로컬 만화 텍스트 리더 (오프라인)</string>
     <string name="ocr_auto_smart_local">자동 스마트 (로컬)</string>
-    <string name="ocr_mega_local">Mega OCR (권장 • 하이브리드 로컬)</string>
+    <string name="ocr_mega_local">Ultra OCR (권장 • 하이브리드 로컬)</string>
     <string name="ocr_pc_server">PC OCR 서버 (LAN 선택 사항)</string>
     <string name="ocr_dbnet_hybrid">특수 코믹 감지 (선택 사항)</string>
     <string name="ocr_space_api">OCR.space (개인 키)</string>
@@ -363,7 +363,7 @@
     <string name="pref_discord_cover_backdrop_blur">부드러운 앰비언트 흐림 (기본값)</string>
     <string name="pref_discord_cover_backdrop_dark">단색 어두운 배경</string>
     <string name="translator_mymemory">MyMemory (온라인 무료)</string>
-    <string name="translator_mega">Mega Translator (권장 • 하이브리드 무료)</string>
+    <string name="translator_mega">Ultra Translator (권장 • 하이브리드 무료)</string>
     <string name="pref_mymemory_email">연락처 이메일 (선택 사항)</string>
     <string name="pref_mymemory_email_sub">API 키 없이 하루 최대 50,000자를 무료로 사용할 수 있습니다 (익명 시 하루 5,000자).</string>
     <string name="translation_error_google_busy_resumable">Google 번역이 일시적으로 혼잡합니다. OCR 진행 상황이 저장되었으며 번역이 다시 시작됩니다.</string>
@@ -418,8 +418,8 @@
     <string name="pref_pc_ocr_server_password_sub">LAN 요청 인증을 위한 선택적 공유 비밀 키입니다.</string>
     <string name="pref_pc_ocr_server_test">LAN 연결 테스트</string>
     <string name="pref_pc_ocr_server_test_sub">페이지를 전송하지 않고 로컬 네트워크의 /saude 엔드포인트를 확인합니다.</string>
-    <string name="pref_pc_ocr_server_lan_notice">PC OCR로 전송되는 페이지는 로컬 네트워크 내부에만 머뭅니다 (공개 터널을 거치지 않음). Mega OCR에는 필요하지 않습니다.</string>
-    <string name="pref_translation_mode_transparency_info">Mega Translator는 무료 로컬 오프라인 모델(ML Kit)과 동의 후 사용하는 선택적 온라인 서비스(Google + MyMemory)를 결합합니다. 엄격한 오프라인 모드는 모든 외부 텍스트 전송을 차단합니다.</string>
+    <string name="pref_pc_ocr_server_lan_notice">PC OCR로 전송되는 페이지는 로컬 네트워크 내부에만 머뭅니다 (공개 터널을 거치지 않음). Ultra OCR에는 필요하지 않습니다.</string>
+    <string name="pref_translation_mode_transparency_info">Ultra Translator는 무료 로컬 오프라인 모델(ML Kit)과 동의 후 사용하는 선택적 온라인 서비스(Google + MyMemory)를 결합합니다. 엄격한 오프라인 모드는 모든 외부 텍스트 전송을 차단합니다.</string>
     <string name="glossary_learned_section_title">자동 학습된 용어집</string>
     <string name="glossary_learned_section_sub">번역 중에 자동으로 수집된 용어입니다. 잘못된 항목을 제거하여 오류 전파를 방지하세요.</string>
     <string name="glossary_learned_clear_manga">이 작품 지우기</string>
@@ -441,14 +441,14 @@
     <string name="language_ukrainian">우크라이나어</string>
     <string name="language_arabic">아랍어</string>
     <string name="dialog_local_models_title">로컬 OCR 및 번역 모델을 다운로드할까요?</string>
-    <string name="dialog_local_models_body">로컬 모델은 앱을 가볍게 유지하고 오프라인으로 작동하며, 온라인 엔진과 함께 사용하면 Mega OCR + Mega 번역기의 최대 성능을 발휘합니다.\n\n예상 다운로드 크기: %1$s</string>
+    <string name="dialog_local_models_body">로컬 모델은 앱을 가볍게 유지하고 오프라인으로 작동하며, 온라인 엔진과 함께 사용하면 Ultra OCR + Ultra 번역기의 최대 성능을 발휘합니다.\n\n예상 다운로드 크기: %1$s</string>
     <string name="dialog_local_models_install">지금 로컬 모델 설치</string>
     <string name="dialog_local_models_later">나중에</string>
     <string name="pref_status_online_declined_title">사용자 선택으로 온라인 번역이 비활성화되었습니다</string>
-    <string name="pref_status_online_declined_sub">로컬 모델과 함께 활성화하면 Mega 번역기 품질이 크게 향상됩니다.</string>
+    <string name="pref_status_online_declined_sub">로컬 모델과 함께 활성화하면 Ultra 번역기 품질이 크게 향상됩니다.</string>
     <string name="pref_status_online_enable_cta">온라인 번역 활성화</string>
     <string name="pref_status_local_missing_title">로컬 모델 미설치 — 여기를 눌러 설치</string>
-    <string name="pref_status_local_missing_sub">예상 크기: %1$s. 오프라인으로 작동하며 Mega OCR + Mega 번역기를 강화합니다.</string>
+    <string name="pref_status_local_missing_sub">예상 크기: %1$s. 오프라인으로 작동하며 Ultra OCR + Ultra 번역기를 강화합니다.</string>
     <string name="pref_status_local_installing_title">로컬 모델 설치 중…</string>
     <string name="pref_status_local_installing_sub">%1$s / %2$s (%3$d%%)</string>
     <string name="pref_status_local_cancel">취소</string>

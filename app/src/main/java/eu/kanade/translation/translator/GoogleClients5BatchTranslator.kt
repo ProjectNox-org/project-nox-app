@@ -57,7 +57,7 @@ class GoogleClients5BatchTranslator(
         if (uniqueSources.isEmpty()) return
 
         val sl = fromLang.code
-        val tl = toLang.translationApiCode()
+        val tl = toLang.googleTranslateCode()
         val translatedUnique = Array(uniqueSources.size) { "" }
         val chunks = buildUrlSafeChunks(uniqueSources, MAX_ITEMS_PER_CHUNK, MAX_URL_CHARS)
 

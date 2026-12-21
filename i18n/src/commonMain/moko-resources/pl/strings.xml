@@ -2052,7 +2052,7 @@
     <string name="feed_no_saved_searches_hint">Brak zapisanych filtrów dla tego źródła. Skonfiguruj filtry powyżej lub w samym źródle.</string>
     <string name="pref_translation_active_status">Aktywny OCR: %1$s • Tłumacz: %2$s</string>
     <string name="pref_translation_tutorial_title">Przewodnik po tłumaczeniu</string>
-    <string name="pref_translation_tutorial_summary">Jak działają Mega OCR, Mega Translator, pakiety offline i OCR na PC</string>
+    <string name="pref_translation_tutorial_summary">Jak działają Ultra OCR, Ultra Translator, pakiety offline i OCR na PC</string>
     <string name="translation_full_bubble_title">Pełne tłumaczenie dymków</string>
     <string name="api_credential_save_profile">Zapisz profil danych uwierzytelniających</string>
     <string name="dialog_understood">Rozumiem</string>
@@ -2171,13 +2171,13 @@
     <string name="nox_tut_step_by_step">Krok po kroku</string>
     <string name="nox_tut_faq_header">Najczęstsze pytania</string>
     <string name="nox_tut_tr_header">Przewodnik tłumaczenia Nox</string>
-    <string name="nox_tut_tr_hero_title">Mega OCR + Mega Translator</string>
+    <string name="nox_tut_tr_hero_title">Ultra OCR + Ultra Translator</string>
     <string name="nox_tut_tr_hero_subtitle">Najwyższa darmowa jakość prosto na telefonie, bez wymaganego klucza API, z trybem czytania na żywo lub wstępnym renderowaniem.</string>
     <string name="nox_tut_tr_tip_title">OCR a tłumaczenie — poznaj różnicę</string>
     <string name="nox_tut_tr_tip_body">OCR odczytuje narysowane litery z obrazu i oddziela dymki; Tłumacz przekłada rozpoznany tekst na Twój język, czyści oryginalny napis bez naruszania krawędzi dymku i składa nowe wiersze na grafice.</string>
-    <string name="nox_tut_tr_step1_title">Mega OCR jako domyślny czytnik</string>
+    <string name="nox_tut_tr_step1_title">Ultra OCR jako domyślny czytnik</string>
     <string name="nox_tut_tr_step1_body">Łączy darmowe lokalne rozpoznawanie (PP-OCRv6, ML Kit oraz analizę konturów dymków) i obsługuje pionowy japoński, koreański, chiński, angielski oraz długie webtoony.</string>
-    <string name="nox_tut_tr_step2_title">Darmowy hybrydowy Mega Translator</string>
+    <string name="nox_tut_tr_step2_title">Darmowy hybrydowy Ultra Translator</string>
     <string name="nox_tut_tr_step2_body">Łączy tłumacz neuronowy offline, wyuczony glosariusz danej serii i darmowych dostawców online bez klucza (gdy na to zezwolisz), z jawnym trybem zapasowym przy ścisłym trybie offline.</string>
     <string name="nox_tut_tr_step3_title">Wstępnie wyrenderowane pobrane rozdziały</string>
     <string name="nox_tut_tr_step3_body">Znacznik ukończenia (✓) pojawia się dopiero po wyczyszczeniu i złożeniu każdej strony na dysku. Otwieranie i przewijanie w czytniku działa równie płynnie jak w oryginale.</string>

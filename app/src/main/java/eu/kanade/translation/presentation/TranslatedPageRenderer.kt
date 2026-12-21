@@ -679,26 +679,35 @@ object TranslatedPageRenderer {
         val sourceCeiling = (symH * if (block.balloonDetected) 1.65f else 1.45f).coerceIn(12f, 96f)
         val isSmallPreserve = TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())
         val areaCeiling = if (block.balloonDetected && !isSmallPreserve) {
-            kotlin.math.sqrt((boxW * boxH * 0.54f) / cleanText.length.coerceAtLeast(1).toFloat())
-                .coerceIn(sourceCeiling, min(boxH * 0.52f, 92f).coerceAtLeast(sourceCeiling))
+            kotlin.math.sqrt((boxW * boxH * 0.72f) / cleanText.length.coerceAtLeast(1).toFloat())
+                .coerceIn(sourceCeiling, min(boxH * 0.56f, 96f).coerceAtLeast(sourceCeiling))
         } else {
             sourceCeiling
         }
-        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(92f) else min(sourceCeiling, 64f)
+        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(96f) else min(sourceCeiling, 64f)
         val minFontPx = if (isSmallPreserve) {
             max(10f, boxH.coerceAtMost(24f) * 0.35f)
         } else {
             9f
         }.coerceAtMost(maxFontPx)
 
-        val allowRotation = !block.balloonDetected && cleanText.length <= 24 && block.text.lines().size <= 2
-        val rotation = if (allowRotation) block.angle.takeIf { abs(it) in 12f..55f } ?: 0f else 0f
+        val isSystemOrTiltedHud = block.regionType == TranslationBlock.REGION_TYPE_SYSTEM ||
+            block.fontStyle == "sistema" ||
+            (block.regionType == TranslationBlock.REGION_TYPE_CAPTION && abs(block.angle) in 4f..45f)
+        val allowRotation = isSystemOrTiltedHud || (!block.balloonDetected && cleanText.length <= 24 && block.text.lines().size <= 2)
+        val rotation = if (allowRotation) {
+            val minAng = if (isSystemOrTiltedHud) 4f else 12f
+            block.angle.takeIf { abs(it) in minAng..55f } ?: 0f
+        } else {
+            0f
+        }
         val hasContour = options.contourFitting &&
             !block.layoutCustomized &&
             rotation == 0f &&
             leftFracs.size >= 3 &&
             leftFracs.size == rightFracs.size &&
-            block.regionType != TranslationBlock.REGION_TYPE_CAPTION
+            block.regionType != TranslationBlock.REGION_TYPE_CAPTION &&
+            block.regionType != TranslationBlock.REGION_TYPE_SYSTEM
 
         val minEdgeInset = if (block.regionType == TranslationBlock.REGION_TYPE_SHOUT) 0.07f else 0.055f
         val effLeft = if (hasContour) leftFracs.map { it.coerceIn(minEdgeInset, 0.85f) } else listOf(0.055f, 0.055f, 0.055f)
@@ -918,6 +927,9 @@ object TranslatedPageRenderer {
                 probePaint.measureText(s) * 1.04f
             },
         )
+        val isEmergencySystemOrTilted = block.regionType == TranslationBlock.REGION_TYPE_SYSTEM ||
+            block.fontStyle == "sistema" ||
+            (block.regionType == TranslationBlock.REGION_TYPE_CAPTION && abs(block.angle) in 4f..45f)
         return PlannedText(
             lines = shaped.lines,
             fontSizePx = shaped.fontSizePx,
@@ -929,7 +941,13 @@ object TranslatedPageRenderer {
             rightFracs = rectRightFracs,
             typeface = typeface,
             fitsInsideBubble = shaped.fitsInside,
-            rotationDeg = if (!block.balloonDetected && cleanText.length <= 24) block.angle.takeIf { abs(it) in 12f..55f } ?: 0f else 0f,
+            rotationDeg = if (isEmergencySystemOrTilted) {
+                block.angle.takeIf { abs(it) in 4f..55f } ?: 0f
+            } else if (!block.balloonDetected && cleanText.length <= 24) {
+                block.angle.takeIf { abs(it) in 12f..55f } ?: 0f
+            } else {
+                0f
+            },
         )
     }
 
@@ -1093,10 +1111,12 @@ object TranslatedPageRenderer {
 
         val dir = if (plan.isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
         canvas.save()
+        val isSystemOrCaption = block.regionType == TranslationBlock.REGION_TYPE_SYSTEM ||
+            block.regionType == TranslationBlock.REGION_TYPE_CAPTION
         if (plan.rotationDeg != 0f) {
-            canvas.rotate(plan.rotationDeg, boxRect.centerX(), boxRect.centerY())
+            canvas.rotate(plan.rotationDeg, targetRect.centerX(), targetRect.centerY())
         }
-        if (block.balloonDetected && !block.layoutCustomized) {
+        if ((block.balloonDetected || isSystemOrCaption) && !block.layoutCustomized) {
             canvas.clipRect(
                 targetRect.left + 1f,
                 targetRect.top + 1f,

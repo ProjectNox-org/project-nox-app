@@ -991,7 +991,7 @@ object SettingsMangaAdvancedTranslationScreen : SearchableSettings {
                                 healthyBase != null && password.isNotEmpty() ->
                                     PcServerConnection.pairNow(client, translationPreferences, password).message(healthyBase)
                                 healthyBase != null -> "LAN PC OCR OK: $healthyBase"
-                                else -> "PC OCR server not found on LAN (local Mega OCR stays active)"
+                                else -> "PC OCR server not found on LAN (local Ultra OCR stays active)"
                             }
                             withContext(Dispatchers.Main) {
                                 android.widget.Toast.makeText(context, statusText, android.widget.Toast.LENGTH_LONG).show()
