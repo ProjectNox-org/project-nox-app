@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.History
@@ -70,7 +69,6 @@ fun MoreScreen(
     animeDownloadQueueStateProvider: () -> DownloadQueueState,
     onClickAnimeDownloadQueue: () -> Unit,
     onClickCategories: () -> Unit,
-    onClickShowcase: () -> Unit = {},
     onClickStats: () -> Unit,
     onClickDataAndStorage: () -> Unit,
     onClickSettings: () -> Unit,
@@ -156,12 +154,6 @@ fun MoreScreen(
                                 )
                             }
                             TextPreferenceWidget(
-                                title = stringResource(MR.strings.label_showcase),
-                                subtitle = stringResource(MR.strings.showcase_summary),
-                                icon = Icons.Outlined.AccountCircle,
-                                onPreferenceClick = onClickShowcase,
-                            )
-                            TextPreferenceWidget(
                                 title = stringResource(MR.strings.label_download_queue),
                                 subtitle = downloadQueueSubtitle,
                                 icon = Icons.Outlined.GetApp,
@@ -240,14 +232,6 @@ fun MoreScreen(
                                 onPreferenceClick = onClickHistory,
                             )
                         }
-                    }
-                    item {
-                        TextPreferenceWidget(
-                            title = stringResource(MR.strings.label_showcase),
-                            subtitle = stringResource(MR.strings.showcase_summary),
-                            icon = Icons.Outlined.AccountCircle,
-                            onPreferenceClick = onClickShowcase,
-                        )
                     }
                     item {
                         TextPreferenceWidget(
