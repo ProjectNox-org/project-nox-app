@@ -18,9 +18,11 @@ import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
+import eu.kanade.domain.manga.fetchSourceRelatedAnime
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.SetExcludedScanlators
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.domain.manga.mergeRecommendationsWithSourceRelated
 import eu.kanade.domain.manga.model.chaptersFiltered
 import eu.kanade.domain.manga.model.downloadedFilter
 import eu.kanade.domain.track.interactor.AddTracks
@@ -34,6 +36,8 @@ import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterTranslationAction
 import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
+import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.data.animedownload.AnimeDownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -594,9 +598,10 @@ class MangaViewModel(
                 else -> eu.kanade.tachiyomi.data.recommendations.RecommendationMediaKind.MANGA
             }
 
-            // Launch remote trackers (AniList/MAL/MangaUpdates) IMMEDIATELY in parallel with
-            // secondary local source lookup so fast tracker results stream onto screen right away.
+            // Launch remote trackers (AniList/MAL/MangaUpdates) and the anime extension's own
+            // related-titles endpoint IMMEDIATELY in parallel with secondary source lookup.
             supervisorScope {
+                val sourceRelatedDeferred = async { fetchRelatedFromSource(manga) }
                 val sourceSuggestionsDeferred = async {
                     runCatching {
                         fetchSourceSuggestions(manga, relatedIds + librarySuggestions.map { it.id }.toSet())
@@ -633,15 +638,44 @@ class MangaViewModel(
                     }
                 }
 
-                val networkSuggestions = sourceSuggestionsDeferred.await()
-                val combinedLocal = (groupSuggestions + librarySuggestions + networkSuggestions)
-                    .distinctBy { it.id }
-                    .take(RECOMMENDATIONS_LIMIT)
-                if (combinedLocal.isNotEmpty()) {
+                // Seasons, movies and spin-offs reported by the anime extension always appear first
+                // in extension order and are never truncated by RECOMMENDATIONS_LIMIT.
+                val relatedFromSource = sourceRelatedDeferred.await()
+                if (relatedFromSource.isNotEmpty()) {
+                    val prioritized = mergeRecommendationsWithSourceRelated(
+                        groupSuggestions = groupSuggestions,
+                        relatedFromSource = relatedFromSource,
+                        librarySuggestions = librarySuggestions,
+                        networkSuggestions = emptyList(),
+                        defaultLimit = RECOMMENDATIONS_LIMIT,
+                    )
                     updateSuccessState { state ->
-                        val merged = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
-                            .mergeAdditiveById(state.recommendations, combinedLocal, RECOMMENDATIONS_LIMIT)
-                        state.copy(recommendations = merged)
+                        state.copy(recommendations = prioritized)
+                    }
+                }
+
+                val networkSuggestions = sourceSuggestionsDeferred.await()
+                if (relatedFromSource.isNotEmpty() || networkSuggestions.isNotEmpty()) {
+                    if (relatedFromSource.isNotEmpty()) {
+                        val prioritized = mergeRecommendationsWithSourceRelated(
+                            groupSuggestions = groupSuggestions,
+                            relatedFromSource = relatedFromSource,
+                            librarySuggestions = librarySuggestions,
+                            networkSuggestions = networkSuggestions,
+                            defaultLimit = RECOMMENDATIONS_LIMIT,
+                        )
+                        updateSuccessState { state ->
+                            state.copy(recommendations = prioritized)
+                        }
+                    } else {
+                        val combinedLocal = (groupSuggestions + librarySuggestions + networkSuggestions)
+                            .distinctBy { it.id }
+                            .take(RECOMMENDATIONS_LIMIT)
+                        updateSuccessState { state ->
+                            val merged = eu.kanade.tachiyomi.data.recommendations.RecommendationRelevanceFilter
+                                .mergeAdditiveById(state.recommendations, combinedLocal, RECOMMENDATIONS_LIMIT)
+                            state.copy(recommendations = merged)
+                        }
                     }
                 }
                 externalCollector.join()
@@ -651,6 +685,29 @@ class MangaViewModel(
                 it.copy(isLoadingRecommendations = false)
             }
         }
+    }
+
+    /**
+     * Other seasons, movies and spin-offs reported by the anime's own extension (adapted from PR #91).
+     */
+    private suspend fun fetchRelatedFromSource(manga: Manga): List<Manga> {
+        val source = sourceManager.get(manga.source) as? AnimeCatalogueSource ?: return emptyList()
+        val anime = SAnime.create().apply {
+            url = manga.url
+            title = manga.title
+            thumbnail_url = manga.thumbnailUrl
+            initialized = manga.initialized
+        }
+        val related = source.fetchSourceRelatedAnime(anime, SOURCE_TIMEOUT_MS)
+        if (related.isEmpty()) return emptyList()
+        val persisted = try {
+            networkToLocalManga(related.map { it.toDomainManga(manga.source) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return persisted.filterNot { it.id == manga.id }
     }
 
     /**

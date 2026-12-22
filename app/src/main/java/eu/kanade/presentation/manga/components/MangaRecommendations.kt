@@ -40,9 +40,11 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.i18n.action_see_more
 
 /**
- * Horizontal recommendations shelf shown on the details screen (even without favoriting).
- * Mirrors Komikku's RelatedMangasRow cadence: compact spinner while loading, clean cover cards
- * without cluttered provider overlays, and "See more" opening the multi-provider screen.
+ * Horizontal recommendations shelf shown on the details screen (even without favoriting):
+ * merge-group siblings, titles the anime extension reports as related, library matches, and
+ * external tracker suggestions. Mirrors Komikku's RelatedMangasRow cadence: compact spinner while
+ * loading, clean cover cards without cluttered provider overlays, and "See more" opening the
+ * multi-provider screen.
  */
 @Composable
 fun MangaRecommendations(
