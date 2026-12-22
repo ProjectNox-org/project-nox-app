@@ -46,7 +46,10 @@ class SettingsScreen(
         val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
         val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
         CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
-            NoxAppBackground(modifier = Modifier.fillMaxSize()) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (parentNavigator.lastItem != this) false else null,
+            ) {
                 if (!isTabletUi()) {
                     Navigator(
                         screen = when (destination) {

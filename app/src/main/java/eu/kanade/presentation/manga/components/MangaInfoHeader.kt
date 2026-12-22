@@ -146,6 +146,13 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
+private val CoverBackdropDissolveBrush = Brush.verticalGradient(
+    0.0f to Color.Black.copy(alpha = 0.90f),
+    0.45f to Color.Black.copy(alpha = 0.62f),
+    0.78f to Color.Black.copy(alpha = 0.20f),
+    1.0f to Color.Transparent,
+)
+
 @Composable
 fun MangaInfoBox(
     isTabletUi: Boolean,
@@ -159,20 +166,28 @@ fun MangaInfoBox(
 ) {
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     var panoramaCover by remember { mutableStateOf(uiPreferences.panoramaCover.get()) }
+    val context = LocalContext.current
+    val backdropModel = remember(manga.id, manga.thumbnailUrl, manga.coverLastModified, context) {
+        ImageRequest.Builder(context)
+            .data(manga)
+            .size(320, 480)
+            .crossfade(100)
+            .build()
+    }
 
     val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
+    val surfaceBg = MaterialTheme.colorScheme.background
+    val backdropGradientColors = remember(surfaceBg) {
+        listOf(
+            Color.Transparent,
+            surfaceBg.copy(alpha = 0.45f),
+            surfaceBg,
+        )
+    }
     Box(modifier = modifier) {
         // Backdrop
-        val backdropGradientColors = listOf(
-            Color.Transparent,
-            MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
-            MaterialTheme.colorScheme.background,
-        )
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(manga)
-                .crossfade(true)
-                .build(),
+            model = backdropModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -186,12 +201,7 @@ fun MangaInfoBox(
                             .drawWithContent {
                                 drawContent()
                                 drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.0f to Color.Black.copy(alpha = 0.90f),
-                                        0.45f to Color.Black.copy(alpha = 0.62f),
-                                        0.78f to Color.Black.copy(alpha = 0.20f),
-                                        1.0f to Color.Transparent,
-                                    ),
+                                    brush = CoverBackdropDissolveBrush,
                                     blendMode = BlendMode.DstIn,
                                 )
                             }
@@ -731,6 +741,14 @@ private fun MangaSummary(
                             if (bgActive) {
                                 // True alpha fade on the last collapsed synopsis lines so no opaque
                                 // black bar ever floats above the cosmic AMOLED purple background.
+                                val cachedFadeBrush = remember {
+                                    object {
+                                        var vh = -1f
+                                        var fadeH = -1f
+                                        var alpha = -1f
+                                        var brush: Brush? = null
+                                    }
+                                }
                                 Modifier
                                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                                     .drawWithContent {
@@ -738,15 +756,30 @@ private fun MangaSummary(
                                         if (animProgress < 0.99f && visibleHeightPx > 0) {
                                             val vh = visibleHeightPx.toFloat().coerceAtMost(size.height)
                                             val fadeH = 34.dp.toPx().coerceAtMost(vh)
-                                            drawRect(
-                                                brush = Brush.verticalGradient(
+                                            val brush = if (
+                                                cachedFadeBrush.brush != null &&
+                                                cachedFadeBrush.vh == vh &&
+                                                cachedFadeBrush.fadeH == fadeH &&
+                                                cachedFadeBrush.alpha == animProgress
+                                            ) {
+                                                cachedFadeBrush.brush!!
+                                            } else {
+                                                Brush.verticalGradient(
                                                     colors = listOf(
                                                         Color.Black,
                                                         Color.Black.copy(alpha = animProgress),
                                                     ),
                                                     startY = vh - fadeH,
                                                     endY = vh,
-                                                ),
+                                                ).also {
+                                                    cachedFadeBrush.vh = vh
+                                                    cachedFadeBrush.fadeH = fadeH
+                                                    cachedFadeBrush.alpha = animProgress
+                                                    cachedFadeBrush.brush = it
+                                                }
+                                            }
+                                            drawRect(
+                                                brush = brush,
                                                 topLeft = Offset(0f, vh - fadeH),
                                                 size = Size(size.width, fadeH),
                                                 blendMode = BlendMode.DstIn,

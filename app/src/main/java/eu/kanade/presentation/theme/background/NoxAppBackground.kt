@@ -61,6 +61,7 @@ import eu.kanade.tachiyomi.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -319,6 +320,9 @@ private fun halton(index: Int, base: Int): Float {
  * `identidade-mestre.json`: obsidian diagonal gradient, soft purple/indigo glows,
  * night vignette, and 38 three-depth cosmic snow/star particles.
  */
+private val cosmicBackdropCache = ConcurrentHashMap<Int, ImageBitmap>(3)
+private val cosmicParticleFieldCache = ConcurrentHashMap<Int, CosmicParticleField>(4)
+
 @Composable
 private fun NoxCosmicBackground(
     isDark: Boolean,
@@ -326,11 +330,13 @@ private fun NoxCosmicBackground(
     animate: Boolean,
     reduced: Boolean,
 ) {
-    // Pre-bake the 4 overlapping cosmic purple gradients once into a tiny 128x256 bitmap (~128 KB).
-    // Rendering a single bilinear-upscaled textured quad replaces 4x full-screen Skia fragment shaders
-    // (~10M shaded pixels/frame -> <1ms GPU on 120 Hz OLED panels) with zero visual banding.
+    // Pre-bake and share the 3 cosmic purple gradient bitmaps (~128 KB each) across screens so
+    // pushing MangaScreen, SettingsScreen, or SupportUsScreen allocates 0 bitmaps mid-transition.
     val cachedBackdrop = remember(isDark, isAmoled) {
-        buildCosmicBackdropBitmap(isDark = isDark, isAmoled = isAmoled)
+        val key = (if (isDark) 2 else 0) or (if (isAmoled) 1 else 0)
+        cosmicBackdropCache.getOrPut(key) {
+            buildCosmicBackdropBitmap(isDark = isDark, isAmoled = isAmoled)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -468,7 +474,10 @@ private fun NoxCosmicParticlesLayer(
     val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 0L)
     val particleCount = if (reduced) 28 else 42
     val field = remember(isDark, particleCount) {
-        CosmicParticleField.create(particleCount, isDark)
+        val key = (particleCount shl 1) or (if (isDark) 1 else 0)
+        cosmicParticleFieldCache.getOrPut(key) {
+            CosmicParticleField.create(particleCount, isDark)
+        }
     }
     val fillPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {

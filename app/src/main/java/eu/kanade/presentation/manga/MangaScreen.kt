@@ -223,8 +223,9 @@ fun MangaScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val cloudManager =
-        remember { uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.telegram.TelegramCloudManager>() }
+    val getCloudManager = {
+        uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.data.telegram.TelegramCloudManager>()
+    }
     val onCopyTagToClipboard: (tag: String) -> Unit = {
         if (it.isNotEmpty()) {
             context.copyToClipboard(it, it)
@@ -256,7 +257,7 @@ fun MangaScreen(
             if (targets.isNotEmpty()) {
                 scope.launch {
                     pendingCloudChapters = targets
-                    pendingCloudPreview = cloudManager.previewLocalChaptersUpload(state.manga, targets)
+                    pendingCloudPreview = getCloudManager().previewLocalChaptersUpload(state.manga, targets)
                 }
             } else {
                 scope.launch {
@@ -299,7 +300,7 @@ fun MangaScreen(
             val chatId = effectiveDest?.chatId?.toString()?.trim().orEmpty()
             if (chatId.isNotBlank()) {
                 discoveringTopics = true
-                runCatching { cloudManager.discoverForumTopicsWithStatus(rawChatId = chatId) }
+                runCatching { getCloudManager().discoverForumTopicsWithStatus(rawChatId = chatId) }
                 discoveringTopics = false
             }
         }
@@ -440,7 +441,7 @@ fun MangaScreen(
                                     scope.launch {
                                         discoveringTopics = true
                                         runCatching {
-                                            cloudManager.discoverForumTopicsWithStatus(rawChatId = effectiveDest.chatId.toString())
+                                            getCloudManager().discoverForumTopicsWithStatus(rawChatId = effectiveDest.chatId.toString())
                                         }
                                         discoveringTopics = false
                                     }
@@ -711,7 +712,7 @@ fun MangaScreen(
                         pendingCloudPreview = null
                         showWorkTopicInput = false
                         scope.launch {
-                            val queued = cloudManager.enqueueLocalChaptersUpload(
+                            val queued = getCloudManager().enqueueLocalChaptersUpload(
                                 manga = state.manga,
                                 chapters = targets,
                                 skipDuplicates = true,

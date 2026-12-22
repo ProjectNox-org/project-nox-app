@@ -68,7 +68,10 @@ class SupportUsScreen : Screen() {
         val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
 
         CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
-            NoxAppBackground(modifier = Modifier.fillMaxSize()) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
+            ) {
                 Scaffold(
                     containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
                     topBar = { scrollBehavior ->

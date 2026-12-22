@@ -86,24 +86,28 @@ internal fun LanguageBadge(
         )
     } else if (sourceLanguage.isNotEmpty()) {
         val extensionManager = remember { Injekt.get<ExtensionManager>() }
-        val extInitialized by extensionManager.isInitialized.collectAsState()
         val cachedIcon = remember(sourceId) {
             sourceId?.let { extensionManager.getCachedSourceIconBitmap(it) }
         }
-        val icon by produceState<ImageBitmap?>(
-            initialValue = cachedIcon,
-            key1 = sourceId,
-            key2 = extInitialized,
-        ) {
-            if (value == null && sourceId != null && extInitialized) {
-                value = withContext(Dispatchers.IO) {
-                    runCatching { extensionManager.getSourceIconBitmap(sourceId) }.getOrNull()
+        val iconBitmap = if (cachedIcon != null || sourceId == null) {
+            cachedIcon
+        } else {
+            val extInitialized by extensionManager.isInitialized.collectAsState()
+            val loadedIcon by produceState<ImageBitmap?>(
+                initialValue = null,
+                key1 = sourceId,
+                key2 = extInitialized,
+            ) {
+                if (extInitialized) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching { extensionManager.getSourceIconBitmap(sourceId) }.getOrNull()
+                    }
                 }
             }
+            loadedIcon
         }
         val flag = remember(sourceLanguage) { getFlagEmoji(sourceLanguage) }
 
-        val iconBitmap = icon
         if (iconBitmap != null) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
