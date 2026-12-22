@@ -246,11 +246,15 @@ internal object BalloonInteriorInkRescuer {
             val rowOff = y * imgW
 
             // Measure continuous background+ink corridor centered around midX bounded by dark walls
+            val leftLimit = max(0, srcL - (srcR - srcL))
             var leftWall = -1
+            var leftHitEdge = false
+            var bgSeenLeft = 0
             var darkStreak = 0
-            for (x in midX downTo max(0, srcL - (srcR - srcL))) {
+            for (x in midX downTo leftLimit) {
                 val px = pixels[rowOff + x]
                 if (bgDistanceMatch(px, bg) || coveredBySource(x, y, allSources)) {
+                    if (bgDistanceMatch(px, bg)) bgSeenLeft++
                     darkStreak = 0
                 } else {
                     darkStreak++
@@ -270,11 +274,19 @@ internal object BalloonInteriorInkRescuer {
                     }
                 }
             }
+            if (leftWall < 0 && leftLimit == 0 && bgSeenLeft >= 4) {
+                leftWall = 0
+                leftHitEdge = true
+            }
+            val rightLimit = min(imgW - 1, srcR + (srcR - srcL))
             var rightWall = -1
+            var rightHitEdge = false
+            var bgSeenRight = 0
             darkStreak = 0
-            for (x in midX..min(imgW - 1, srcR + (srcR - srcL))) {
+            for (x in midX..rightLimit) {
                 val px = pixels[rowOff + x]
                 if (bgDistanceMatch(px, bg) || coveredBySource(x, y, allSources)) {
+                    if (bgDistanceMatch(px, bg)) bgSeenRight++
                     darkStreak = 0
                 } else {
                     darkStreak++
@@ -294,8 +306,12 @@ internal object BalloonInteriorInkRescuer {
                     }
                 }
             }
+            if (rightWall < 0 && rightLimit == imgW - 1 && bgSeenRight >= 4) {
+                rightWall = imgW - 1
+                rightHitEdge = true
+            }
 
-            if (leftWall >= 0 && rightWall > leftWall) {
+            if (leftWall >= 0 && rightWall > leftWall && !(leftHitEdge && rightHitEdge)) {
                 wallConfirmCount++
                 corridorMissingCount = 0
             } else {

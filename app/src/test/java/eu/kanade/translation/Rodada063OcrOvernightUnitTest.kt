@@ -472,6 +472,84 @@ class Rodada063OcrOvernightUnitTest {
         assertFalse(det.hasBarrierBetween(topBlk, farBotBlk))
     }
 
+    @Test
+    fun deduplicatePrefersConfirmedBalloonOverGiantNonBalloonSfxComposite() {
+        val balloonSources = listOf(
+            TranslationRegion(212f, 86f, 103f, 23f),
+            TranslationRegion(215f, 109f, 93f, 25f),
+        )
+        val confirmedBalloon = TranslationBlock(
+            text = "BUT THIS PLACE...",
+            translation = "MAS ESSE LUGAR...",
+            x = 212f, y = 86f, width = 103f, height = 48f, symHeight = 20f, symWidth = 12f, angle = 0f,
+            backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true,
+            sourceRegions = balloonSources,
+            layoutRegion = TranslationRegion(190f, 60f, 150f, 100f),
+        )
+        val giantSfxComposite = TranslationBlock(
+            text = "PSSHAH BUT THIS PLACE...",
+            translation = "Psshah, mas esse lugar...",
+            x = 299f, y = 60f, width = 431f, height = 249f, symHeight = 172f, symWidth = 67f, angle = 0f,
+            backgroundColor = 0xFF000400.toInt(), balloonDetected = false,
+            sourceRegions = listOf(TranslationRegion(299f, 60f, 431f, 249f)) + balloonSources,
+            layoutRegion = TranslationRegion(150f, 0f, 728f, 391f),
+        )
+        val deduped = ChapterTranslator.deduplicateSameBalloonBlocks(listOf(giantSfxComposite, confirmedBalloon))
+        assertEquals(1, deduped.size, "Expected confirmed balloon to replace giant non-balloon SFX composite")
+        assertTrue(deduped.single().balloonDetected)
+        assertEquals("BUT THIS PLACE...", deduped.single().text)
+        assertEquals(balloonSources, deduped.single().sourceRegions)
+    }
+
+    @Test
+    fun kissingSideBySideColumnsStaySeparateAndDehyphenateOrganization() {
+        val sharedKey = listOf("page|10")
+        val rightCol = listOf(
+            TranslationBlock(text = "BUT WHEN", x = 835f, y = 117f, width = 115f, height = 31f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "SEE", x = 875f, y = 139f, width = 53f, height = 30f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "I", x = 856f, y = 143f, width = 23f, height = 23f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "UPSTARTS", x = 831f, y = 159f, width = 117f, height = 32f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "LIKE", x = 861f, y = 184f, width = 59f, height = 26f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "THIS..", x = 853f, y = 199f, width = 75f, height = 37f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+        )
+        val leftCol = listOf(
+            TranslationBlock(text = "DO WORRY", x = 697f, y = 134f, width = 126f, height = 28f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "ABOUT YOUR", x = 692f, y = 157f, width = 141f, height = 28f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "ORGANIZA-", x = 698f, y = 180f, width = 125f, height = 24f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+            TranslationBlock(text = "TION.", x = 729f, y = 200f, width = 62f, height = 28f, symHeight = 28.6f, symWidth = 15.3f, angle = 0f, backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey),
+        )
+        val grouped = TranslationBlockGrouper.group(rightCol + leftCol, readingOrderMode = 2)
+        assertEquals(2, grouped.size, "Expected kissing side-by-side columns to stay separate, got ${grouped.map { it.text }}")
+        assertTrue(grouped.any { it.text.contains("ORGANIZATION.") }, "Expected de-hyphenated ORGANIZATION., got ${grouped.map { it.text }}")
+        assertTrue(grouped.any { it.text.contains("BUT WHEN") && it.text.contains("UPSTARTS") })
+    }
+
+    @Test
+    fun balloonInteriorInkRescuerHandlesOpenPageEdgeBalloons() {
+        val w = 400
+        val h = 360
+        val darkOuter = 0xFF202020.toInt()
+        val whiteFill = 0xFFFFFFFF.toInt()
+        val blackInk = 0xFF000000.toInt()
+        val bmp = mockBitmap(w, h) { x, y ->
+            // Left wall at x=180, RIGHT side open straight to x=w-1 (page-edge bleeding balloon)
+            val inBalloon = x >= 180 && y in 60..280
+            val inBoldStroke = y in 110..135 && ((x in 230..235) || (x in 255..260) || (x in 280..285) || (x in 305..310))
+            when {
+                !inBalloon -> darkOuter
+                inBoldStroke -> blackInk
+                else -> whiteFill
+            }
+        }
+        val known = TranslationBlock(
+            text = "NOBODY AROUND!",
+            x = 240f, y = 165f, width = 130f, height = 60f, symHeight = 24f, symWidth = 14f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val bands = BalloonInteriorInkRescuer.findUncoveredInteriorBands(bmp, w, h, listOf(known))
+        assertTrue(bands.isNotEmpty(), "Expected open page-edge balloon with real left wall to detect uncovered ink band")
+    }
+
     private fun mockBitmap(w: Int, h: Int, pixel: (Int, Int) -> Int): Bitmap = mockk<Bitmap> {
         every { width } returns w
         every { height } returns h

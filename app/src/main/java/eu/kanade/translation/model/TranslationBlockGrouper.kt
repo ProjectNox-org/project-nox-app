@@ -71,10 +71,15 @@ object TranslationBlockGrouper {
         run {
             val vOverlap = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
             val minH = minOf(a.height, b.height).coerceAtLeast(1f)
+            val hOverlap = (minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)).coerceAtLeast(0f)
+            val minW = minOf(a.width, b.width).coerceAtLeast(1f)
             val hGap = maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f)
+            val centerDiffX = abs((a.x + a.width * 0.5f) - (b.x + b.width * 0.5f))
             val symWRef = maxOf(a.symWidth, b.symWidth, 12f)
             val symHRef = maxOf(a.symHeight, b.symHeight, 12f)
-            if (vOverlap >= minH * 0.25f && hGap >= symWRef * 1.25f) {
+            val sideBySideSpan = hGap >= symWRef * 1.25f ||
+                (hOverlap / minW <= 0.12f && centerDiffX >= minW * 0.85f)
+            if (vOverlap >= minH * 0.25f && sideBySideSpan) {
                 val cyDiff = abs((a.y + a.height * 0.5f) - (b.y + b.height * 0.5f))
                 val eitherMultiLine = a.height >= symHRef * 1.75f || b.height >= symHRef * 1.75f ||
                     a.sourceRegions.size >= 2 || b.sourceRegions.size >= 2

@@ -4021,11 +4021,14 @@ class ChapterTranslator(
             } else {
                 blocks
             }
-            val sorted = cleaned.sortedByDescending { b ->
-                val trLen = b.translation.count(Char::isLetterOrDigit)
-                val srcLen = b.text.count(Char::isLetterOrDigit)
-                trLen * 3 + srcLen
-            }
+            val sorted = cleaned.sortedWith(
+                compareByDescending<TranslationBlock> { it.balloonDetected }
+                    .thenByDescending { b ->
+                        val trLen = b.translation.count(Char::isLetterOrDigit)
+                        val srcLen = b.text.count(Char::isLetterOrDigit)
+                        trLen * 3 + srcLen
+                    },
+            )
             val kept = mutableListOf<TranslationBlock>()
             for (cand in sorted) {
                 val cSrc = norm(cand.text)
@@ -4085,6 +4088,18 @@ class ChapterTranslator(
                         cTokens.isNotEmpty() && eTokens.isNotEmpty() &&
                             (cTokens.intersect(eTokens).size.toFloat() / cTokens.size.toFloat()) >= 0.75f
                     }
+                    val nonBalloonSwallowsBalloon = ex.balloonDetected && !cand.balloonDetected &&
+                        (eSrc.length >= 4 && cSrc.contains(eSrc)) &&
+                        (
+                            layoutOverlap >= 0.35f ||
+                                boxContainedRatio(eSrcBox) >= 0.25f ||
+                                run {
+                                    val sOvW = (minOf(eSrcBox.x + eSrcBox.width, cSrcBox.x + cSrcBox.width) - maxOf(eSrcBox.x, cSrcBox.x)).coerceAtLeast(0f)
+                                    val sOvH = (minOf(eSrcBox.y + eSrcBox.height, cSrcBox.y + cSrcBox.height) - maxOf(eSrcBox.y, cSrcBox.y)).coerceAtLeast(0f)
+                                    (sOvW * sOvH) / (eSrcBox.width * eSrcBox.height).coerceAtLeast(1f) >= 0.20f
+                                }
+                            )
+                    if (nonBalloonSwallowsBalloon) return@indexOfFirst true
                     if (!sharedInstance &&
                         !verticallyStackedSameBalloon &&
                         layoutOverlap < 0.50f &&
@@ -4098,6 +4113,10 @@ class ChapterTranslator(
                 }
                 if (dupIdx >= 0) {
                     val ex = kept[dupIdx]
+                    if (ex.balloonDetected && !cand.balloonDetected) {
+                        // Never let a giant non-balloon SFX composite pollute a confirmed balloon's cleanup regions
+                        continue
+                    }
                     val mergedSources = (ex.sourceRegions.ifEmpty { listOf(ex.sourceRegion()) } +
                         cand.sourceRegions.ifEmpty { listOf(cand.sourceRegion()) }).distinct()
                     kept[dupIdx] = ex.copy(
