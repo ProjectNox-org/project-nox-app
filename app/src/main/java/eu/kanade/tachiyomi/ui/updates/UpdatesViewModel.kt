@@ -88,13 +88,18 @@ class UpdatesViewModel(
 
             val downloadRefreshSignals = combine(
                 downloadCache.changes,
-                downloadManager.queueState,
+                downloadManager.queueState
+                    .map { queue -> queue.map { it.chapter.id to it.status } }
+                    .distinctUntilChanged(),
                 animeDownloadCache.changes,
-                animeDownloadManager.queueState,
+                animeDownloadManager.queueState
+                    .map { queue -> queue.map { it.episode.id to it.status } }
+                    .distinctUntilChanged(),
                 combine(
                     eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager.downloadedChapters,
                     eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager.downloadingChapters,
-                ) { downloaded, downloading -> downloaded to downloading },
+                ) { downloaded, downloading -> downloaded to downloading }
+                    .distinctUntilChanged(),
             ) { _, _, _, _, _ -> Unit }
 
             val allMembershipsFlow = combine(
