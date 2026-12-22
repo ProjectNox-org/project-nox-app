@@ -2142,7 +2142,7 @@ class SpeechBubbleAnalyzer(
     private data class ScanResult(val lastMatch:Int,val foundBoundary:Boolean); private data class BackgroundSample(val color:Int,val confidence:Float)
     internal companion object {
         private val systemWindowTextRegex = Regex(
-            pattern = """(?iu)(?:\[\s*(?:system|sistema|quest|miss[aã]o|skill|habilidade|status|notification|notifica[cç][aã]o|alert|alerta|warning|aviso|reward|recompensa|title|t[ií]tulo)\b|\b(?:lv\.?|lvl\.?|level|hp|mp|sp|xp|exp|str|agi|vit|int|dex|luk)\s*[:.]?\s*[+-]?\d)""",
+            pattern = """(?iu)(?:\[\s*(?:system|sistema|quest|miss[aã]o|skill|habilidade|status|notification|notifica[cç][aã]o|alert|alerta|warning|aviso|reward|recompensa|title|t[ií]tulo|class|classe|inventory|invent[aá]rio|dungeon|guild|party|stats|atributo)\b|\b(?:lv\.?|lvl\.?|level|hp|mp|sp|xp|exp|str|agi|vit|int|dex|luk|def|atk|rank)\s*[:.]?\s*(?:[+-]?\d|ex|sss|ss|[sabcdef]\b)|level\s+up)""",
         )
 
         internal fun isSystemWindowPanel(
@@ -2153,16 +2153,23 @@ class SpeechBubbleAnalyzer(
             isConfirmedBalloon: Boolean,
         ): Boolean {
             val hasSystemText = systemWindowTextRegex.containsMatchIn(text)
-            if (hasSystemText && (isCaptionBox || hasUniformRectContour || !isConfirmedBalloon)) {
+            val hasBracketHeader = text.trimStart().startsWith('[') && text.contains(']')
+            if (hasSystemText && (isCaptionBox || hasUniformRectContour || hasBracketHeader || !isConfirmedBalloon)) {
+                return true
+            }
+            if (hasBracketHeader && (isCaptionBox || hasUniformRectContour) && text.length in 6..160) {
                 return true
             }
             if (overlayColor != null && (isCaptionBox || hasUniformRectContour)) {
                 val r = (overlayColor ushr 16) and 0xFF
                 val g = (overlayColor ushr 8) and 0xFF
                 val b = overlayColor and 0xFF
-                val isCoolHudBlue = b >= 95 && b >= r + 28 && (g >= r + 8 || b >= 145) &&
-                    ((r * 299 + g * 587 + b * 114) / 1000) in 28..195
-                if (isCoolHudBlue) return true
+                val lum = (r * 299 + g * 587 + b * 114) / 1000
+                // Recognize cool HUD blue/cyan, dark-purple RPG panels, dark-gold frames, and neon-green system boxes
+                val isCoolHudBlue = b >= 90 && b >= r + 24 && (g >= r + 6 || b >= 140) && lum in 22..205
+                val isHudPurple = b >= 85 && r >= 65 && g < minOf(r, b) - 18 && lum in 24..165
+                val isHudNeonGreen = g >= 115 && g >= r + 28 && g >= b + 28 && lum in 32..190
+                if (isCoolHudBlue || isHudPurple || isHudNeonGreen) return true
             }
             return false
         }

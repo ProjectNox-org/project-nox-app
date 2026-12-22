@@ -114,6 +114,7 @@ internal object TranslationRecoveryPolicy {
     private val validSingleLetterWords = setOf("i", "a", "e", "o", "u", "y")
 
     private val suspiciousConsonantDumpRegex = Regex("""^[A-Za-z]{3,}$""")
+    private val impossibleUpperOnsetRegex = Regex("""^(?:JZ|ZB|ZX|XQ|QX|VQ|QJ|VJ|WJ|XJ|ZJ|KJ|BZ|DZ|FZ|GZ|HZ|MZ|NZ|PZ|RZ|VZ|WZ)[A-Z]+$""")
 
     private val commonYWords = setOf(
         "myth", "myths", "rhythm", "rhythms", "crypt", "crypts", "glyph", "glyphs",
@@ -296,6 +297,15 @@ internal object TranslationRecoveryPolicy {
         }
         // Short rune header line containing an embedded noise symbol token (e.g. "PIYP* 0121014")
         if (embeddedNoiseTokens >= 1 && rawTokens.size <= 3 && !trimmed.any { it in ".?!\"'" }) return true
+        // Impossible English/Latin uppercase consonant onset clusters from misread art/CJK strokes (e.g. "JZE ABDE ULT")
+        if (!balloonDetected && !trimmed.any { it in ".?!\"'" } && rawTokens.size in 1..5 &&
+            rawTokens.any { raw ->
+                val t = raw.trim(',', ';', ':', '(', ')', '[', ']')
+                t.length in 3..8 && t.all { it in 'A'..'Z' } && impossibleUpperOnsetRegex.containsMatchIn(t)
+            }
+        ) {
+            return true
+        }
         if (erraticCaseTokens >= 2) return true
         // Short 1–2 token line with erratic mixed case or implausible digit-letter code (e.g. "wean 2StN", "IELA B")
         val cleanNonWords = rawTokens.count { raw ->

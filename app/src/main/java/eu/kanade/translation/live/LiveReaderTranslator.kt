@@ -728,6 +728,7 @@ class LiveReaderTranslator(
                 // Viewport-first Webtoon tile streaming: for tall vertical strips (>= 3600px or aspect >= 3.2x),
                 // detect/translate/emit the top visible band (~2200px) first so balloons appear rapidly while
                 // the full strip finishes seamlessly right after.
+                var partialTileEmitted = false
                 if (isFocusedPage && pcServer == null && stitch == null && file.isFile) {
                     val bOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     android.graphics.BitmapFactory.decodeFile(file.absolutePath, bOpts)
@@ -790,6 +791,7 @@ class LiveReaderTranslator(
                                     results[page.index] = partialPage
                                     scheduleSave(LiveTranslationCache.file(context, chapterId, fromLang, toLang))
                                     show(page, partialPage)
+                                    partialTileEmitted = true
                                 }
                             } finally {
                                 tileFile.delete()
@@ -797,7 +799,7 @@ class LiveReaderTranslator(
                         }
                     }
                 }
-                if (isScrolling.value && !isFocusedPage) {
+                if (isScrolling.value && (!isFocusedPage || partialTileEmitted)) {
                     withTimeoutOrNull(SCROLL_YIELD_MS) { isScrolling.first { !it } }
                 }
                 val translation = translationManager.translateLivePage(
@@ -1096,8 +1098,8 @@ class LiveReaderTranslator(
         private const val FOCUS_SCROLL_YIELD_MS = 650L
         private const val FOCUS_LOAD_YIELD_MS = 2_500L
         private const val UI_SWAP_DEFER_MS = 850L
-        private const val WEBTOON_TILE_MIN_HEIGHT = 4_800
-        private const val WEBTOON_TILE_MIN_ASPECT = 4.0f
+        private const val WEBTOON_TILE_MIN_HEIGHT = 3_600
+        private const val WEBTOON_TILE_MIN_ASPECT = 3.2f
         private const val WEBTOON_FIRST_TILE_HEIGHT = 2_200
         val liveTranslateCallsForDownloadedChapters = java.util.concurrent.atomic.AtomicInteger(0)
         private const val INTERACTIVE_PREFETCH_AHEAD = 3

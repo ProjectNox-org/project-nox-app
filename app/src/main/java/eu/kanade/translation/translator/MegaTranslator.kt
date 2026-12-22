@@ -36,6 +36,24 @@ internal object MegaTranslatorConsensus {
         val winnerEngine: String,
     )
 
+    internal fun isUntranslatedLatinLeakForNonLatinTarget(
+        source: String,
+        candidate: String,
+        toLang: TextTranslatorLanguage,
+    ): Boolean {
+        val code = toLang.code.lowercase(Locale.ROOT).substringBefore('-')
+        if (code !in NON_LATIN_TARGET_CODES) return false
+        if (isLikelyInvariant(source)) return false
+        val letters = candidate.filter(Char::isLetter)
+        if (letters.length < 4) return false
+        val latinAscii = letters.count { it in 'a'..'z' || it in 'A'..'Z' }
+        return latinAscii.toFloat() / letters.length.toFloat() >= 0.70f
+    }
+
+    private val NON_LATIN_TARGET_CODES = setOf(
+        "el", "hi", "th", "ta", "te", "he", "bn", "mr", "ne", "ru", "uk", "ar", "fa", "ur", "ja", "ko", "zh", "bg", "sr", "be", "mk", "ka", "hy",
+    )
+
     private val noxtermRegex = Regex("""NOXTERM\d{4}ZXQ""", RegexOption.IGNORE_CASE)
     private val ptEuLeakRegex = Regex(
         """(?iu)(?<!\p{L})(est[aá]s?|estou|estamos|est[aã]o|estava)\s+a\s+\p{L}{2,}(ar|er|ir)(?!\p{L})""",
@@ -111,6 +129,12 @@ internal object MegaTranslatorConsensus {
             return true
         }
 
+        // Universal non-Latin output check: detect untranslated Latin/English leaks for ANY non-Latin target
+        // (Greek, Indic, Thai, Hebrew, Cyrillic, Arabic, CJK) so cascade retries next free provider.
+        if (isUntranslatedLatinLeakForNonLatinTarget(cleanSource, cleanCand, toLang)) {
+            return true
+        }
+
         if (cleanSource.length >= 12) {
             val ratio = cleanCand.length.toFloat() / cleanSource.length.toFloat()
             if (ratio < 0.25f || ratio > 4.0f) return true
@@ -168,7 +192,10 @@ internal object MegaTranslatorConsensus {
             score -= 40.0
         }
 
-        // Script fidelity
+        // Script fidelity (universal non-Latin leak guard)
+        if (isUntranslatedLatinLeakForNonLatinTarget(cleanSource, cleanCand, toLang)) {
+            score -= 75.0
+        }
         when (toLang) {
             TextTranslatorLanguage.ARABIC -> {
                 val arabicChars = cleanCand.count { TranslationScriptHelper.containsArabicOrRtl(it.toString()) }
@@ -465,7 +492,7 @@ class MegaTranslator(
             val offlineInputs = toTranslateBlocks.mapIndexed { idx, (_, _) ->
                 val flattened = flattenBalloonLinesForMt(preparedGlossaryInputs[idx], fromLang.isLatinScript)
                 if (fromLang == TextRecognizerLanguage.ENGLISH) {
-                    normalizeAllCapsEnglishForMt(flattened)
+                    MLKitTranslator.expandColloquialEnglishForOfflineMt(flattened)
                 } else {
                     flattened
                 }

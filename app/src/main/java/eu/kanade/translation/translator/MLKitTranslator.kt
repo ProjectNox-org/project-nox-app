@@ -42,7 +42,13 @@ class MLKitTranslator(
         if (sequentialBlocks.isEmpty()) return
 
         val normalizedTexts = sequentialBlocks.map { normalizeOcrText(it.text) }
-        val mtSourceTexts = normalizedTexts.map { if (isCasedNonAsianSource()) normalizeAllCapsForOfflineMt(it) else it }
+        val mtSourceTexts = normalizedTexts.map {
+            when {
+                fromLang == TextRecognizerLanguage.ENGLISH -> expandColloquialEnglishForOfflineMt(it)
+                isCasedNonAsianSource() -> normalizeAllCapsForOfflineMt(it)
+                else -> it
+            }
+        }
         val preparedTexts = mtSourceTexts.map { TranslationGlossary.prepare(it, context) }
         val cached = if (useCache) {
             normalizedTexts.map { TranslationCache.get(context, fromLang, toLang, it) }
@@ -192,11 +198,27 @@ class MLKitTranslator(
         if (!needsSingleRescue(sourceText, initial)) return initial
 
         if (isCasedNonAsianSource()) {
+            val expanded = expandColloquialEnglishForOfflineMt(sourceText)
+            if (expanded != sourceText && expanded.isNotBlank()) {
+                val retriedExp = runCatching { translator.translate(expanded).await() }.getOrNull()
+                if (!retriedExp.isNullOrBlank() && !needsSingleRescue(sourceText, retriedExp)) {
+                    return retriedExp
+                }
+            }
             val sentenceCase = normalizeAllCapsForOfflineMt(sourceText)
             if (sentenceCase != initialInput && sentenceCase.isNotBlank()) {
                 val retriedCase = runCatching { translator.translate(sentenceCase).await() }.getOrNull()
                 if (!retriedCase.isNullOrBlank() && !needsSingleRescue(sourceText, retriedCase)) {
                     return retriedCase
+                }
+            }
+            val strippedPunct = sourceText.trimEnd('!', '?', '.', '~', '…')
+            if (strippedPunct != sourceText && strippedPunct.isNotBlank()) {
+                val tail = sourceText.substring(strippedPunct.length)
+                val core = normalizeAllCapsForOfflineMt(expandColloquialEnglishForOfflineMt(strippedPunct))
+                val retriedStrip = runCatching { translator.translate(core).await() }.getOrNull()
+                if (!retriedStrip.isNullOrBlank() && !needsSingleRescue(strippedPunct, retriedStrip)) {
+                    return retriedStrip.trimEnd('.', '!', '?') + tail
                 }
             }
             val lower = sourceText.lowercase()
@@ -205,6 +227,9 @@ class MLKitTranslator(
                 if (!retriedLower.isNullOrBlank() && !needsSingleRescue(sourceText, retriedLower)) {
                     return retriedLower
                 }
+            }
+            if (toLang == TextTranslatorLanguage.PORTUGUESE) {
+                lookupComicInterjectionFallbackPt(sourceText)?.let { return it }
             }
         }
 
@@ -257,6 +282,92 @@ class MLKitTranslator(
         private val CLAUSE_SPLIT_REGEX = Regex("""[、，,;；。]+""")
         private val NON_CASED_SOURCE_LANGS = setOf("ar", "he", "hi", "mr", "ne", "bn", "ta", "te", "th")
         private val ENGLISH_FIRST_PERSON_REGEX = Regex("""\bi(?='(?:m|ll|ve|d)\b|\b)""", RegexOption.IGNORE_CASE)
+        private val COLLOQUIAL_EN_MAP = listOf(
+            Regex("""\bi\s+ain't\b""", RegexOption.IGNORE_CASE) to "I am not",
+            Regex("""\b(you|we|they)\s+ain't\b""", RegexOption.IGNORE_CASE) to "$1 are not",
+            Regex("""\bain't\b""", RegexOption.IGNORE_CASE) to "is not",
+            Regex("""\bgonna\b""", RegexOption.IGNORE_CASE) to "going to",
+            Regex("""\bwanna\b""", RegexOption.IGNORE_CASE) to "want to",
+            Regex("""\bgotta\b""", RegexOption.IGNORE_CASE) to "have to",
+            Regex("""\bdunno\b""", RegexOption.IGNORE_CASE) to "do not know",
+            Regex("""\by'all\b""", RegexOption.IGNORE_CASE) to "you all",
+            Regex("""\blemme\b""", RegexOption.IGNORE_CASE) to "let me",
+            Regex("""\bgimme\b""", RegexOption.IGNORE_CASE) to "give me",
+            Regex("""\bc'mon\b""", RegexOption.IGNORE_CASE) to "come on",
+            Regex("""\bkinda\b""", RegexOption.IGNORE_CASE) to "kind of",
+            Regex("""\bsorta\b""", RegexOption.IGNORE_CASE) to "sort of",
+            Regex("""\boutta\b""", RegexOption.IGNORE_CASE) to "out of",
+            Regex("""\b'cause\b""", RegexOption.IGNORE_CASE) to "because",
+            // Missing-apostrophe comic OCR contractions (seen in strict_offline WARN:echo audits)
+            Regex("""\bcant\b""", RegexOption.IGNORE_CASE) to "cannot",
+            Regex("""\bdont\b""", RegexOption.IGNORE_CASE) to "do not",
+            Regex("""\bwont\b""", RegexOption.IGNORE_CASE) to "will not",
+            Regex("""\bdidnt\b""", RegexOption.IGNORE_CASE) to "did not",
+            Regex("""\bisnt\b""", RegexOption.IGNORE_CASE) to "is not",
+            Regex("""\barent\b""", RegexOption.IGNORE_CASE) to "are not",
+            Regex("""\bwasnt\b""", RegexOption.IGNORE_CASE) to "was not",
+            Regex("""\bwerent\b""", RegexOption.IGNORE_CASE) to "were not",
+            Regex("""\bcouldnt\b""", RegexOption.IGNORE_CASE) to "could not",
+            Regex("""\bwouldnt\b""", RegexOption.IGNORE_CASE) to "would not",
+            Regex("""\bshouldnt\b""", RegexOption.IGNORE_CASE) to "should not",
+            Regex("""\btheres\b""", RegexOption.IGNORE_CASE) to "there is",
+            Regex("""\bthats\b""", RegexOption.IGNORE_CASE) to "that is",
+            Regex("""\bwhats\b""", RegexOption.IGNORE_CASE) to "what is",
+            Regex("""\bim\b""", RegexOption.IGNORE_CASE) to "I am",
+            Regex("""\bwoah\b""", RegexOption.IGNORE_CASE) to "whoa",
+        )
+        private val COMIC_ELONGATED_A_REGEX = Regex("""\b([bcdfghjklmnpqrstvwxyz]+)(a{2,})([bcdfghjklmnpqrstvwxyz]*)\b""", RegexOption.IGNORE_CASE)
+        private val COMIC_TRIPLE_LETTER_REGEX = Regex("""([a-z])\1{2,}""", RegexOption.IGNORE_CASE)
+        private val COMIC_INTERJECTION_PT = mapOf(
+            "huh" to "Hein", "wait" to "Espera", "what" to "O quê", "wha" to "O quê", "no way" to "Sem chance",
+            "damn" to "Droga", "dammit" to "Droga", "shit" to "Merda", "fuck" to "Porra",
+            "shut up" to "Cala a boca", "hold on" to "Espera aí", "let's go" to "Vamos lá",
+            "lets go" to "Vamos lá", "stop" to "Pare", "seriously" to "Sério", "really" to "Mesmo",
+            "come on" to "Vamos lá", "my bad" to "Foi mal", "of course" to "Claro",
+            "not yet" to "Ainda não", "so what" to "E daí", "never mind" to "Deixa pra lá",
+            "watch out" to "Cuidado", "look out" to "Cuidado", "excuse me" to "Com licença",
+            "sorry" to "Desculpa", "thanks" to "Obrigado", "thank you" to "Obrigado",
+            "hey" to "Ei", "yo" to "E aí", "yeah" to "É", "yep" to "Sim", "nope" to "Não",
+            "right" to "Certo", "sure" to "Claro", "fine" to "Tudo bem", "please" to "Por favor",
+            "whoa" to "Uau", "woah" to "Uau", "wow" to "Uau", "ugh" to "Argh", "geez" to "Nossa",
+            "ugh, geez" to "Argh, nossa", "ouch" to "Ai", "ouchie" to "Ai, ai",
+            "ouchie, ouchie" to "Ai, ai", "idiot" to "Idiota", "sulking" to "Emburrado",
+            "sigh" to "Suspiro", "gasp" to "Arf", "pant" to "Arf", "huff" to "Arf",
+            "gulp" to "Glup", "tsk" to "Tsc", "whew" to "Ufa", "eek" to "Eita", "ack" to "Argh",
+            "y-you" to "V-você", "i-i" to "E-eu", "cant" to "Não pode", "cannot" to "Não pode",
+        )
+
+        internal fun expandColloquialEnglishForOfflineMt(text: String): String {
+            var res = normalizeAllCapsForOfflineMt(text)
+            // Squash elongated comic vowels (e.g. "Whaaat?!" -> "What?!", "Nooooo!" -> "No!")
+            res = COMIC_TRIPLE_LETTER_REGEX.replace(res) { m -> m.groupValues[1] }
+            res = COMIC_ELONGATED_A_REGEX.replace(res) { m ->
+                val word = m.value.lowercase()
+                if (word.startsWith("wha")) "${m.groupValues[1]}a${m.groupValues[3]}" else m.value
+            }
+            for ((rx, repl) in COLLOQUIAL_EN_MAP) {
+                res = rx.replace(res) { m ->
+                    val expanded = m.value.replace(rx, repl)
+                    val mFirst = m.value.firstOrNull()
+                    if (mFirst != null && mFirst.isUpperCase() && !m.value.equals("i ain't", ignoreCase = true) && !expanded.startsWith("I ")) {
+                        expanded.replaceFirstChar { it.uppercaseChar() }
+                    } else {
+                        expanded
+                    }
+                }
+            }
+            return res
+        }
+
+        internal fun lookupComicInterjectionFallbackPt(sourceText: String): String? {
+            val trimmed = sourceText.trim()
+            val stripped = trimmed.trimEnd('!', '?', '.', '~', '…')
+            val tail = trimmed.substring(stripped.length)
+            val key = stripped.lowercase().replace(Regex("""\s+"""), " ").trim()
+            val pt = COMIC_INTERJECTION_PT[key] ?: return null
+            val allCaps = stripped.count(Char::isUpperCase) >= stripped.count(Char::isLetter).coerceAtLeast(1) * 0.8
+            return (if (allCaps) pt.uppercase() else pt) + tail
+        }
 
         internal fun normalizeAllCapsForOfflineMt(text: String, isEnglish: Boolean = true): String {
             val letters = text.filter(Char::isLetter)

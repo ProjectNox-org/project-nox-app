@@ -570,6 +570,7 @@ class WebtoonPageHolder(
                     }
                     if (this@WebtoonPageHolder.page !== expectedPage) return@launch
                     if (computed != null) {
+                        PreparedOverlayCache.recordOverlayComposition()
                         expectedPage.preparedLiveOverlay = computed
                         PreparedOverlayCache.put(context, cacheKey, computed)
                         attachOrUpdateOverlayView(expectedPage, computed)

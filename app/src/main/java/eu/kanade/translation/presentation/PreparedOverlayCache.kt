@@ -27,6 +27,7 @@ object PreparedOverlayCache : ComponentCallbacks2 {
     val misses = AtomicLong(0L)
     val deferredDuringFling = AtomicLong(0L)
     val cancelledOnRecycle = AtomicLong(0L)
+    val overlayCompositionsDuringScroll = AtomicLong(0L)
 
     fun ensureInitialized(context: Context) {
         if (initialized) return
@@ -101,6 +102,11 @@ object PreparedOverlayCache : ComponentCallbacks2 {
         misses.set(0L)
         deferredDuringFling.set(0L)
         cancelledOnRecycle.set(0L)
+        overlayCompositionsDuringScroll.set(0L)
+    }
+
+    fun recordOverlayComposition() {
+        overlayCompositionsDuringScroll.incrementAndGet()
     }
 
     fun recordDeferredDuringFling() {

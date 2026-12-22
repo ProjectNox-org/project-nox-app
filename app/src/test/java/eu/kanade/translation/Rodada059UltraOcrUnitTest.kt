@@ -58,7 +58,10 @@ class Rodada059UltraOcrUnitTest {
             assets.forEach { asset ->
                 assertTrue(asset.size > 0L)
                 assertEquals(64, asset.sha256.length)
-                assertTrue(asset.url.startsWith("https://huggingface.co/monkt/paddleocr-onnx/"))
+                assertTrue(
+                    asset.url.startsWith("https://huggingface.co/monkt/paddleocr-onnx/") ||
+                        asset.url.startsWith("https://huggingface.co/PaddlePaddle/"),
+                )
             }
         }
     }

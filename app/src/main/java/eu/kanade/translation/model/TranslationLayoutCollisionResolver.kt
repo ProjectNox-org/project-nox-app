@@ -130,7 +130,7 @@ object TranslationLayoutCollisionResolver {
         }
 
         // 2. Partition overlapping layout regions between distinct translated blocks.
-        repeat(2) {
+        repeat(4) {
             for (i in 0 until blocks.size) {
                 if (blocks[i].translation.isBlank()) continue
                 for (j in i + 1 until blocks.size) {
@@ -152,6 +152,8 @@ object TranslationLayoutCollisionResolver {
                     val cbx = sb.x + sb.width / 2f
                     val cby = sb.y + sb.height / 2f
 
+                    val prevA = regions[i]
+                    val prevB = regions[j]
                     if (abs(cby - cay) >= abs(cbx - cax) * 0.45f) {
                         val (topIdx, botIdx) = if (cay <= cby) i to j else j to i
                         val topBlock = blocks[topIdx]
@@ -164,23 +166,26 @@ object TranslationLayoutCollisionResolver {
                         val rawSplit = ((topSrc.y + topSrc.height) + botSrc.y) / 2f
                         val minSplit = topReg.y + minReadableHeight(topBlock, topReg)
                         val maxSplit = (botReg.y + botReg.height) - minReadableHeight(botBlock, botReg)
-                        if (maxSplit >= minSplit) {
-                            val splitY = when {
+                        val splitY = if (maxSplit >= minSplit) {
+                            when {
                                 isCustomSized(topBlock) -> topReg.y + topReg.height + HALF_GAP
                                 isCustomSized(botBlock) -> botReg.y - HALF_GAP
                                 else -> rawSplit.coerceIn(minSplit, maxSplit)
                             }
-                            if (!isCustomSized(topBlock)) {
-                                val nextBottom = min(topReg.y + topReg.height, splitY - HALF_GAP)
-                                val nextH = (nextBottom - topReg.y).coerceAtLeast(1f)
-                                regions[topIdx] = topReg.copy(height = nextH).clamped(pageWidth, pageHeight)
-                            }
-                            if (!isCustomSized(botBlock)) {
-                                val nextTop = max(botReg.y, splitY + HALF_GAP)
-                                val nextH = ((botReg.y + botReg.height) - nextTop).coerceAtLeast(1f)
-                                regions[botIdx] = TranslationRegion(botReg.x, nextTop, botReg.width, nextH)
-                                    .clamped(pageWidth, pageHeight)
-                            }
+                        } else {
+                            // Guaranteed midpoint fallback so severely overlapping balloons still separate cleanly.
+                            ((topReg.y + topReg.height * 0.5f) + (botReg.y + botReg.height * 0.5f)) * 0.5f
+                        }
+                        if (!isCustomSized(topBlock)) {
+                            val nextBottom = min(topReg.y + topReg.height, splitY - HALF_GAP)
+                            val nextH = (nextBottom - topReg.y).coerceAtLeast(10f)
+                            regions[topIdx] = topReg.copy(height = nextH).clamped(pageWidth, pageHeight)
+                        }
+                        if (!isCustomSized(botBlock)) {
+                            val nextTop = max(botReg.y, splitY + HALF_GAP)
+                            val nextH = ((botReg.y + botReg.height) - nextTop).coerceAtLeast(10f)
+                            regions[botIdx] = TranslationRegion(botReg.x, nextTop, botReg.width, nextH)
+                                .clamped(pageWidth, pageHeight)
                         }
                     } else {
                         val (leftIdx, rightIdx) = if (cax <= cbx) i to j else j to i
@@ -194,23 +199,44 @@ object TranslationLayoutCollisionResolver {
                         val rawSplit = ((leftSrc.x + leftSrc.width) + rightSrc.x) / 2f
                         val minSplit = leftReg.x + minReadableWidth(leftBlock, leftReg)
                         val maxSplit = (rightReg.x + rightReg.width) - minReadableWidth(rightBlock, rightReg)
-                        if (maxSplit >= minSplit) {
-                            val splitX = when {
+                        val splitX = if (maxSplit >= minSplit) {
+                            when {
                                 isCustomSized(leftBlock) -> leftReg.x + leftReg.width + HALF_GAP
                                 isCustomSized(rightBlock) -> rightReg.x - HALF_GAP
                                 else -> rawSplit.coerceIn(minSplit, maxSplit)
                             }
-                            if (!isCustomSized(leftBlock)) {
-                                val nextRight = min(leftReg.x + leftReg.width, splitX - HALF_GAP)
-                                val nextW = (nextRight - leftReg.x).coerceAtLeast(1f)
-                                regions[leftIdx] = leftReg.copy(width = nextW).clamped(pageWidth, pageHeight)
-                            }
-                            if (!isCustomSized(rightBlock)) {
-                                val nextLeft = max(rightReg.x, splitX + HALF_GAP)
-                                val nextW = ((rightReg.x + rightReg.width) - nextLeft).coerceAtLeast(1f)
-                                regions[rightIdx] = TranslationRegion(nextLeft, rightReg.y, nextW, rightReg.height)
-                                    .clamped(pageWidth, pageHeight)
-                            }
+                        } else {
+                            ((leftReg.x + leftReg.width * 0.5f) + (rightReg.x + rightReg.width * 0.5f)) * 0.5f
+                        }
+                        if (!isCustomSized(leftBlock)) {
+                            val nextRight = min(leftReg.x + leftReg.width, splitX - HALF_GAP)
+                            val nextW = (nextRight - leftReg.x).coerceAtLeast(12f)
+                            regions[leftIdx] = leftReg.copy(width = nextW).clamped(pageWidth, pageHeight)
+                        }
+                        if (!isCustomSized(rightBlock)) {
+                            val nextLeft = max(rightReg.x, splitX + HALF_GAP)
+                            val nextW = ((rightReg.x + rightReg.width) - nextLeft).coerceAtLeast(12f)
+                            regions[rightIdx] = TranslationRegion(nextLeft, rightReg.y, nextW, rightReg.height)
+                                .clamped(pageWidth, pageHeight)
+                        }
+                    }
+                    // Final safety guard: if intersection ratio still exceeds 35% (e.g. near-identical centers),
+                    // partition horizontally or vertically along the exact center of overlap.
+                    val newA = regions[i]
+                    val newB = regions[j]
+                    val postInter = intersectionArea(newA, newB)
+                    val postMin = min(newA.width * newA.height, newB.width * newB.height).coerceAtLeast(1f)
+                    if (newA == prevA && newB == prevB || postInter / postMin >= 0.30f) {
+                        val cyAvg = ((newA.y + newA.height * 0.5f) + (newB.y + newB.height * 0.5f)) * 0.5f
+                        val (tIdx, bIdx) = if (newA.y <= newB.y) i to j else j to i
+                        if (!isCustomSized(blocks[tIdx])) {
+                            val tR = regions[tIdx]
+                            regions[tIdx] = tR.copy(height = (cyAvg - HALF_GAP - tR.y).coerceAtLeast(10f)).clamped(pageWidth, pageHeight)
+                        }
+                        if (!isCustomSized(blocks[bIdx])) {
+                            val bR = regions[bIdx]
+                            val nTop = (cyAvg + HALF_GAP).coerceAtMost(bR.y + bR.height - 10f)
+                            regions[bIdx] = TranslationRegion(bR.x, nTop, bR.width, (bR.y + bR.height - nTop).coerceAtLeast(10f)).clamped(pageWidth, pageHeight)
                         }
                     }
                 }

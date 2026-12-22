@@ -126,7 +126,7 @@ class OcrModelManager(private val context: Context) {
         PackSpec(
             id = PACK_PPOCR_ARABIC_V5,
             title = "PaddleOCR Árabe PP-OCRv5 Mobile",
-            subtitle = "Reconhecedor dedicado para Árabe RTL (~9,0 MB, Apache-2.0)",
+            subtitle = "Reconhecedor dedicado para Árabe RTL (~8,0 MB, Apache-2.0)",
             relativeDir = PADDLE_ARABIC_RELATIVE_DIR,
             assets = ARABIC_PPOCRV5_ASSETS,
             bundled = false,
@@ -135,7 +135,7 @@ class OcrModelManager(private val context: Context) {
         PackSpec(
             id = PACK_PPOCR_HINDI_V5,
             title = "PaddleOCR Hindi/Devanagari PP-OCRv5 Mobile",
-            subtitle = "Reconhecedor dedicado para Hindi, Marathi e Nepali (~9,0 MB, Apache-2.0)",
+            subtitle = "Reconhecedor dedicado para Hindi, Marathi e Nepali (~7,9 MB, Apache-2.0)",
             relativeDir = PADDLE_HINDI_RELATIVE_DIR,
             assets = HINDI_PPOCRV5_ASSETS,
             bundled = false,
@@ -162,7 +162,7 @@ class OcrModelManager(private val context: Context) {
         PackSpec(
             id = PACK_PPOCR_TAMIL_V5,
             title = "PaddleOCR Tâmil PP-OCRv5 Mobile",
-            subtitle = "Reconhecedor dedicado para Tâmil (~9,0 MB, Apache-2.0)",
+            subtitle = "Reconhecedor dedicado para Tâmil (~7,9 MB, Apache-2.0)",
             relativeDir = PADDLE_TAMIL_RELATIVE_DIR,
             assets = TAMIL_PPOCRV5_ASSETS,
             bundled = false,
@@ -171,7 +171,7 @@ class OcrModelManager(private val context: Context) {
         PackSpec(
             id = PACK_PPOCR_TELUGU_V5,
             title = "PaddleOCR Telugu PP-OCRv5 Mobile",
-            subtitle = "Reconhecedor dedicado para Telugu (~9,0 MB, Apache-2.0)",
+            subtitle = "Reconhecedor dedicado para Telugu (~7,9 MB, Apache-2.0)",
             relativeDir = PADDLE_TELUGU_RELATIVE_DIR,
             assets = TELUGU_PPOCRV5_ASSETS,
             bundled = false,
@@ -715,30 +715,30 @@ class OcrModelManager(private val context: Context) {
         val ARABIC_PPOCRV5_ASSETS = listOf(
             DbnetModelAsset(
                 name = "inference.onnx",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/arabic/rec.onnx",
-                size = 8_978_664L,
-                sha256 = "7982d371612785238fd99080cff36354deaec84fdc6ff7da9c82af4243fa0c9a",
+                url = "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+                size = 7_998_947L,
+                sha256 = "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110",
             ),
             DbnetModelAsset(
-                name = "dict.txt",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/arabic/dict.txt",
-                size = 405L,
-                sha256 = "637c27c88512c22089bef927b34ada08f748dc132ac70facd68d8202384c2726",
+                name = "inference.yml",
+                url = "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+                size = 6_165L,
+                sha256 = "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6",
             ),
         )
 
         val HINDI_PPOCRV5_ASSETS = listOf(
             DbnetModelAsset(
                 name = "inference.onnx",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/hindi/rec.onnx",
-                size = 8_980_224L,
-                sha256 = "43df175fa3c877fbf7bcc4e5bd1e203e24ec450cd3ea96c9e802c86e39a4d4cf",
+                url = "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+                size = 7_912_311L,
+                sha256 = "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986",
             ),
             DbnetModelAsset(
-                name = "dict.txt",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/hindi/dict.txt",
-                size = 508L,
-                sha256 = "b5f1be6d8bbff1a19fb96c5d4ca96a423380234bb7d2ce0e07b5838adb4d18ea",
+                name = "inference.yml",
+                url = "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+                size = 5_027L,
+                sha256 = "9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54",
             ),
         )
 
@@ -775,30 +775,30 @@ class OcrModelManager(private val context: Context) {
         val TAMIL_PPOCRV5_ASSETS = listOf(
             DbnetModelAsset(
                 name = "inference.onnx",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/tamil/rec.onnx",
-                size = 8_970_084L,
-                sha256 = "fba9a00af746c8f3ef4f091cf966880222cd7245a60f6a953670593630c0ca4f",
+                url = "https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+                size = 7_885_691L,
+                sha256 = "c6d2b682d2a0ea4cb1fccdba295976f93fd439964d16cdc666cadef531accbee",
             ),
             DbnetModelAsset(
-                name = "dict.txt",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/tamil/dict.txt",
-                size = 352L,
-                sha256 = "e93e694814afd9ff1e918b6f4bb4267fb4c65a9344ee5d7464f9135b90c0a270",
+                name = "inference.yml",
+                url = "https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+                size = 4_579L,
+                sha256 = "88a28f5a1bb30cabe38a0985cb5e6619fa4f0c7c78e57a08274674228c5219a6",
             ),
         )
 
         val TELUGU_PPOCRV5_ASSETS = listOf(
             DbnetModelAsset(
                 name = "inference.onnx",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/telugu/rec.onnx",
-                size = 8_976_064L,
-                sha256 = "669946d9ad4de93e8d1b13f7e72c59cc2cc2de91bb24e22aad7503a6cc5757ee",
+                url = "https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+                size = 7_898_759L,
+                sha256 = "8238bfc46d4cffe720ed6706e3842802467343497428693ff2bfb4e6b3caa36b",
             ),
             DbnetModelAsset(
-                name = "dict.txt",
-                url = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/telugu/dict.txt",
-                size = 429L,
-                sha256 = "ee9946a60d7701977474e89883694a4ca20eaa3868a23334bf7940dcd008f0f9",
+                name = "inference.yml",
+                url = "https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+                size = 4_795L,
+                sha256 = "acebbe53f1831bf28ddfed75aedf58225d7aa5d09100c1d5a9140a2a53b137ce",
             ),
         )
 

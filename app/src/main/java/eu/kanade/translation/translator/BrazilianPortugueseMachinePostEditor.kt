@@ -226,6 +226,15 @@ private val ptBrDialogueCalques: List<Pair<Regex, (MatchResult) -> String>> = li
     Regex("""(?<!\p{L})cale\s+a\s+boca(?!\p{L})""", RegexOption.IGNORE_CASE) to { "cala a boca" },
     Regex("""(?<!\p{L})fique\s+quieto(?!\p{L})""", RegexOption.IGNORE_CASE) to { "fica quieto" },
     Regex("""(?<!\p{L})eu\s+entendo(?=[.!…]*\s*$)""", RegexOption.IGNORE_CASE) to { "entendi" },
+    Regex("""(?<!\p{L})(?:isto|isso)\s+[eé]\s+mau(?!\p{L})""", RegexOption.IGNORE_CASE) to { "isso é ruim" },
+    Regex("""(?<!\p{L})eu\s+n[aã]o\s+tenho\s+ideia(?!\p{L})""", RegexOption.IGNORE_CASE) to { "não faço ideia" },
+    Regex("""(?<!\p{L})voc[eê]\s+n[aã]o\s+tem\s+ideia(?!\p{L})""", RegexOption.IGNORE_CASE) to { "você não faz ideia" },
+    Regex("""(?<!\p{L})tenha\s+cuidado(?!\p{L})""", RegexOption.IGNORE_CASE) to { "toma cuidado" },
+    Regex("""(?<!\p{L})me\s+deixe\s+em\s+paz(?!\p{L})""", RegexOption.IGNORE_CASE) to { "me deixa em paz" },
+    Regex("""(?<!\p{L})fique\s+longe\s+de\s+mim(?!\p{L})""", RegexOption.IGNORE_CASE) to { "fica longe de mim" },
+    Regex("""(?<!\p{L})voc[eê]\s+est[aá]\s+certo(?!\p{L})""", RegexOption.IGNORE_CASE) to { "você tem razão" },
+    Regex("""(?<!\p{L})eu\s+me\s+pergunto\s+se(?!\p{L})""", RegexOption.IGNORE_CASE) to { "será que" },
+    Regex("""(?<!\p{L})d[eê]\s+uma\s+olhada\s+nisso(?!\p{L})""", RegexOption.IGNORE_CASE) to { "olha só isso" },
 )
 
 private val comicGameTermCalques: List<Pair<Regex, (MatchResult) -> String>> = listOf(

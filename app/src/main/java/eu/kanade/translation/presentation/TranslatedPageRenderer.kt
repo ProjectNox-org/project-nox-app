@@ -679,24 +679,26 @@ object TranslatedPageRenderer {
         val sourceCeiling = (symH * if (block.balloonDetected) 1.65f else 1.45f).coerceIn(12f, 96f)
         val isSmallPreserve = TranslationBlockFitGuard.isSmallPreserveCandidate(block, boxW.roundToInt(), boxH.roundToInt())
         val areaCeiling = if (block.balloonDetected && !isSmallPreserve) {
-            kotlin.math.sqrt((boxW * boxH * 0.72f) / cleanText.length.coerceAtLeast(1).toFloat())
-                .coerceIn(sourceCeiling, min(boxH * 0.56f, 96f).coerceAtLeast(sourceCeiling))
+            kotlin.math.sqrt((boxW * boxH * 0.62f) / cleanText.length.coerceAtLeast(1).toFloat())
+                .coerceIn(sourceCeiling, min(boxH * 0.50f, 92f).coerceAtLeast(sourceCeiling))
         } else {
             sourceCeiling
         }
-        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(96f) else min(sourceCeiling, 64f)
+        val maxFontPx = if (block.balloonDetected) areaCeiling.coerceAtMost(92f) else min(sourceCeiling, 62f)
         val minFontPx = if (isSmallPreserve) {
             max(10f, boxH.coerceAtMost(24f) * 0.35f)
         } else {
             9f
         }.coerceAtMost(maxFontPx)
 
+        // Only apply 2D perspective rotation on true SYSTEM windows, rectangular captions,
+        // or short floating non-balloon signs — NEVER tilt normal rounded speech bubbles.
         val isSystemOrTiltedHud = block.regionType == TranslationBlock.REGION_TYPE_SYSTEM ||
             block.fontStyle == "sistema" ||
-            (block.regionType == TranslationBlock.REGION_TYPE_CAPTION && abs(block.angle) in 4f..45f)
-        val allowRotation = isSystemOrTiltedHud || (!block.balloonDetected && cleanText.length <= 24 && block.text.lines().size <= 2)
+            (block.regionType == TranslationBlock.REGION_TYPE_CAPTION && !block.balloonDetected && abs(block.angle) in 7f..55f)
+        val allowRotation = isSystemOrTiltedHud || (!block.balloonDetected && cleanText.length <= 22 && block.text.lines().size <= 2)
         val rotation = if (allowRotation) {
-            val minAng = if (isSystemOrTiltedHud) 4f else 12f
+            val minAng = if (isSystemOrTiltedHud) 7f else 12f
             block.angle.takeIf { abs(it) in minAng..55f } ?: 0f
         } else {
             0f

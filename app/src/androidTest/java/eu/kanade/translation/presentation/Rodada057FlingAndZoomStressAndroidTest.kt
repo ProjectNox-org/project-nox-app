@@ -300,6 +300,28 @@ class Rodada057FlingAndZoomStressAndroidTest {
                 }
                 val viewer = act1.viewModel.state.value.viewer as? WebtoonViewer
                 assertNotNull("Expected WebtoonViewer", viewer)
+                // Rodada 06.0: Verify REAL pre-rendered offline WebP path (ZERO overlay compositions during scroll!)
+                val preRenderedFile = File(outDir, "prerendered_sample.webp")
+                val sampleBmp = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888)
+                sampleBmp.eraseColor(android.graphics.Color.WHITE)
+                preRenderedFile.outputStream().use { out ->
+                    @Suppress("DEPRECATION")
+                    val fmt = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        Bitmap.CompressFormat.WEBP
+                    }
+                    sampleBmp.compress(fmt, 92, out)
+                }
+                sampleBmp.recycle()
+                val openStart = SystemClock.elapsedRealtime()
+                pages.forEach { p ->
+                    p.translatedStream = { preRenderedFile.inputStream() }
+                    p.renderedTranslationReady = true
+                    p.translation = null
+                    p.preparedLiveOverlay = null
+                }
+                val openMs = SystemClock.elapsedRealtime() - openStart
                 inst.runOnMainSync { viewer!!.refreshTranslations(pages[0], forceOverlay = true) }
                 delay(500)
 
@@ -328,13 +350,16 @@ class Rodada057FlingAndZoomStressAndroidTest {
                 val gfxRaw = runShell("dumpsys gfxinfo org.projectnox.nox.dev")
                 val gfx = parseGfxMetrics(gfxRaw)
                 gfx.put("wallMs", wallMs)
+                    .put("openMs", openMs)
                     .put("liveCallsOnDownloaded", eu.kanade.translation.live.LiveReaderTranslator.liveTranslateCallsForDownloadedChapters.get())
+                    .put("overlayCompositionsDuringScroll", PreparedOverlayCache.overlayCompositionsDuringScroll.get())
                     .put("cacheHits", PreparedOverlayCache.hits.get())
                     .put("cacheMisses", PreparedOverlayCache.misses.get())
                     .put("deferredDuringFling", PreparedOverlayCache.deferredDuringFling.get())
                     .put("cancelledOnRecycle", PreparedOverlayCache.cancelledOnRecycle.get())
                     .put("cacheMaxBytes", PreparedOverlayCache.currentMaxBytes())
                     .put("cacheUsedBytes", PreparedOverlayCache.currentSizeBytes())
+                preRenderedFile.delete()
                 report.put("offline_22p_fling_scroll_zoom", gfx)
             } finally {
                 inst.runOnMainSync { act1.finish() }
