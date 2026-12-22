@@ -903,7 +903,7 @@ class MegaOcrEngine(
             pagesSinceDetectorUse = 0
             workingPage = rescueWithComicTextDetector(image, workingPage, desiredEngine)
             val postNativeHeapMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
-            if (isMemoryTightNow() || postNativeHeapMb >= 280L) {
+            if (isMemoryTightNow() || postNativeHeapMb >= 240L) {
                 comicTextDetector?.close()
                 comicTextDetector = null
             }

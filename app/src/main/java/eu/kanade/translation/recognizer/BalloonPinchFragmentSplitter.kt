@@ -57,6 +57,56 @@ internal object BalloonPinchFragmentSplitter {
             out += buildBlockFromFragments(template, fragments)
             return
         }
+        // Split heterogeneous giant SFX vs speech-bubble fragments before vertical pinch analysis
+        // (e.g. Solo Leveling 073.jpg "PSSHAH" 249px dark SFX glued to 23px white "BUT THIS PLACE...").
+        val n = fragments.size
+        val bgs = Array(n) { i ->
+            val f = fragments[i]
+            sampleInteriorBg(bitmap, f.x, f.y, f.x + f.width, f.y + f.height, scaleX, scaleY)
+        }
+        val parent = IntArray(n) { it }
+        fun find(i: Int): Int {
+            var x = i
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            }
+            return x
+        }
+        fun union(a: Int, b: Int) {
+            val ra = find(a); val rb = find(b)
+            if (ra != rb) parent[rb] = ra
+        }
+        for (i in 0 until n) {
+            val fi = fragments[i]
+            val hi = fi.height.coerceAtLeast(1f)
+            val shi = fi.symbolHeight.coerceAtLeast(1f)
+            val bgi = bgs[i]
+            for (j in i + 1 until n) {
+                val fj = fragments[j]
+                val hj = fj.height.coerceAtLeast(1f)
+                val shj = fj.symbolHeight.coerceAtLeast(1f)
+                val hRatio = max(hi, hj) / min(hi, hj)
+                val shRatio = max(shi, shj) / min(shi, shj)
+                if (hRatio >= 2.6f || shRatio >= 2.6f) continue
+                val bgj = bgs[j]
+                if (bgi != null && bgj != null && colorDistSq(bgi, bgj) > 6400 && abs(luma(bgi) - luma(bgj)) >= 65) {
+                    continue
+                }
+                union(i, j)
+            }
+        }
+        val components = LinkedHashMap<Int, MutableList<OcrTextFragment>>()
+        for (i in 0 until n) {
+            components.getOrPut(find(i)) { mutableListOf() }.add(fragments[i])
+        }
+        if (components.size >= 2) {
+            for (comp in components.values) {
+                val sortedComp = comp.sortedWith(compareBy<OcrTextFragment> { it.y + it.height * 0.5f }.thenBy { it.x })
+                splitRecursive(template, sortedComp, bitmap, scaleX, scaleY, out)
+            }
+            return
+        }
         val splitIndex = findBestSplitBoundary(fragments, bitmap, scaleX, scaleY)
         if (splitIndex == null || splitIndex !in 0 until fragments.lastIndex) {
             out += buildBlockFromFragments(template, fragments)

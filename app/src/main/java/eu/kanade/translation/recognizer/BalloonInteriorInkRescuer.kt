@@ -255,9 +255,18 @@ internal object BalloonInteriorInkRescuer {
                 } else {
                     darkStreak++
                     if (darkStreak >= 3) {
-                        // Distinguish dark outline wall vs interior ink by scanning further out briefly
-                        leftWall = x + darkStreak
-                        break
+                        var bgAhead = 0
+                        if (darkStreak < 14) {
+                            for (px in (x - 1) downTo max(0, x - 16)) {
+                                if (bgDistanceMatch(pixels[rowOff + px], bg)) bgAhead++
+                            }
+                        }
+                        if (bgAhead >= 3 && darkStreak < 14) {
+                            darkStreak = 0
+                        } else {
+                            leftWall = x + darkStreak
+                            break
+                        }
                     }
                 }
             }
@@ -270,8 +279,18 @@ internal object BalloonInteriorInkRescuer {
                 } else {
                     darkStreak++
                     if (darkStreak >= 3) {
-                        rightWall = x - darkStreak
-                        break
+                        var bgAhead = 0
+                        if (darkStreak < 14) {
+                            for (px in (x + 1)..min(imgW - 1, x + 16)) {
+                                if (bgDistanceMatch(pixels[rowOff + px], bg)) bgAhead++
+                            }
+                        }
+                        if (bgAhead >= 3 && darkStreak < 14) {
+                            darkStreak = 0
+                        } else {
+                            rightWall = x - darkStreak
+                            break
+                        }
                     }
                 }
             }

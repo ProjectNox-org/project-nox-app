@@ -1246,7 +1246,7 @@ class ChapterTranslator(
                                 toLang = translation.toLang,
                                 context = comicCtx,
                             ) { map, ctx ->
-                                translator.translate(map, ctx)
+                                translateWithNormalizedRpgRanks(map) { m -> translator.translate(m, ctx) }
                             }
                         }
 
@@ -1331,7 +1331,7 @@ class ChapterTranslator(
                                     toLang = translation.toLang,
                                     context = chapterTranslationContext,
                                 ) { map, ctx ->
-                                    translator.translate(map, ctx)
+                                    translateWithNormalizedRpgRanks(map) { m -> translator.translate(m, ctx) }
                                 }
                             }
                             val translatedBlocks = absorbed
@@ -2248,7 +2248,7 @@ class ChapterTranslator(
             // so offline/pre-render chapters stay lean (< 450 MB) even across long webtoons.
             val heapNowMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
             val allowExtraDetectors = !fastLive && heapNowMb < OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB
-            val allowBubblePop = (allowExtraDetectors || (fastLive && heapNowMb < 280L)) &&
+            val allowBubblePop = (allowExtraDetectors || (fastLive && heapNowMb < 240L)) &&
                 effectiveRawRegions.isNotEmpty() &&
                 OcrModelManager.isBubblePopInstalled(context)
             val cachedBubbleMask = analysisBitmap?.let { bmp ->
@@ -2855,7 +2855,7 @@ class ChapterTranslator(
                     toLang = toLang,
                     context = comicContext,
                 ) { map, ctx ->
-                    translator.translate(map, ctx)
+                    translateWithNormalizedRpgRanks(map) { m -> translator.translate(m, ctx) }
                 }
             }
             targets.forEach { b -> if (b.translation.isNotBlank()) units[LiveRefinement.key(b.text)] = b.translation }
@@ -2945,12 +2945,17 @@ class ChapterTranslator(
                 }
             }
         }
-        // Release optional BubblePop/YOLO ONNX sessions proactively after offline page analysis
-        // whenever native heap exceeds threshold so consecutive pages never stack extra models.
-        if (!fastLive && android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L) >= OFFLINE_TRIM_HEAP_MB) {
+        // Release optional BubblePop/YOLO/AOT ONNX sessions proactively after page analysis
+        // whenever native heap exceeds threshold (both Live and Offline) so consecutive pages never stack models.
+        val trimThresholdMb = if (fastLive) 260L else OFFLINE_TRIM_HEAP_MB
+        val postHeapMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+        if (postHeapMb >= trimThresholdMb) {
             runCatching { bubblePopDetector.close() }
             runCatching { yoloBubbleDetector.close() }
-            runCatching { eu.kanade.translation.presentation.PreparedOverlayCache.clear() }
+            runCatching { aotInpaintClient.close() }
+            if (!fastLive || postHeapMb >= 300L) {
+                runCatching { eu.kanade.translation.presentation.PreparedOverlayCache.clear() }
+            }
         }
         val maskMs = android.os.SystemClock.elapsedRealtime() - maskStartMs
         TranslationCache.flush()
@@ -3792,7 +3797,7 @@ class ChapterTranslator(
     internal companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MAX_ANALYSIS_PIXELS = 4_000_000L
-        const val LIVE_MAX_ANALYSIS_PIXELS = 2_800_000L
+        const val LIVE_MAX_ANALYSIS_PIXELS = 1_600_000L
         private const val OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB = 300L
         private const val OFFLINE_TIGHT_HEAP_MB = 280L
         private const val OFFLINE_TRIM_HEAP_MB = 320L
@@ -3919,7 +3924,55 @@ class ChapterTranslator(
             if (out.contains("..")) {
                 out = out.replace(Regex("(?<![./\\\\])\\.\\.(?![./\\\\])"), "...")
             }
+            if (toLang == TextTranslatorLanguage.PORTUGUESE) {
+                if (Regex("(?iu)\\bE\\s*-\\s*RANK\\b").containsMatchIn(srcTrim)) {
+                    val mostlyUpper = out.count(Char::isLetter).let { n -> n > 0 && out.count(Char::isUpperCase) * 2 >= n }
+                    val rep = if (mostlyUpper) "RANK E" else "Rank E"
+                    out = out.replace(
+                        Regex("(?iu)\\b(?:n[ií]vel|classifica[cç][aã]o|categoria|ranque)\\s+eletr[oô]nic[oa]\\b"),
+                        rep,
+                    )
+                }
+                if (Regex("(?iu)^mornin(?:g|')\\b").containsMatchIn(srcTrim) &&
+                    Regex("(?iu)^manh[aã](?![\\p{L}\\p{N}])").containsMatchIn(out)
+                ) {
+                    val isUpper = srcTrim.take(7).filter(Char::isLetter).let { it.isNotEmpty() && it.all(Char::isUpperCase) }
+                    val rep = if (isUpper) "BOM DIA" else "Bom dia"
+                    out = out.replaceFirst(Regex("(?iu)^manh[aã](?![\\p{L}\\p{N}])"), rep)
+                }
+            }
             return out
+        }
+
+        private val rpgRankRegex = Regex("(?i)\\b(EX|SSS|SS|[SABCDEFG][+-]?)\\s*-\\s*RANK\\b")
+        private val rpgClassRegex = Regex("(?i)\\b(EX|SSS|SS|[SABCDEFG][+-]?)\\s*-\\s*CLASS\\b")
+
+        internal fun normalizeRpgRanksForMt(text: String): String {
+            if (!text.contains('-')) return text
+            var out = rpgRankRegex.replace(text) { "Rank ${it.groupValues[1].uppercase()}" }
+            out = rpgClassRegex.replace(out) { "Class ${it.groupValues[1].uppercase()}" }
+            return out
+        }
+
+        private inline fun translateWithNormalizedRpgRanks(
+            map: MutableMap<String, PageTranslation>,
+            block: (MutableMap<String, PageTranslation>) -> Unit,
+        ) {
+            val saved = ArrayList<Pair<TranslationBlock, String>>()
+            for (page in map.values) {
+                for (b in page.blocks) {
+                    val normalized = normalizeRpgRanksForMt(b.text)
+                    if (normalized != b.text) {
+                        saved += b to b.text
+                        b.text = normalized
+                    }
+                }
+            }
+            try {
+                block(map)
+            } finally {
+                for ((b, orig) in saved) b.text = orig
+            }
         }
 
         internal fun deduplicateSameBalloonBlocks(blocks: List<TranslationBlock>): List<TranslationBlock> {

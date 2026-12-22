@@ -4,10 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import eu.kanade.translation.model.CURRENT_TRANSLATION_GEOMETRY_VERSION
 import eu.kanade.translation.model.TranslationBlock
+import eu.kanade.translation.model.TranslationBlockGrouper
 import eu.kanade.translation.model.TranslationLayoutCollisionResolver
 import eu.kanade.translation.model.TranslationRecoveryPolicy
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.isSeamSpanning
+import eu.kanade.translation.recognizer.BalloonInteriorInkRescuer
+import eu.kanade.translation.recognizer.BalloonPinchFragmentSplitter
+import eu.kanade.translation.recognizer.OcrTextBlock
+import eu.kanade.translation.recognizer.OcrTextFragment
 import eu.kanade.translation.recognizer.PanelBarrierDetector
 import eu.kanade.translation.recognizer.SpeechBubbleAnalyzer
 import eu.kanade.translation.translator.TextTranslatorLanguage
@@ -315,9 +320,162 @@ class Rodada063OcrOvernightUnitTest {
         )
     }
 
+    @Test
+    fun sideBySideConnectedDoubleBalloonColumnsStaySeparateAndDehyphenate() {
+        val sharedKey = listOf("page|9")
+        val leftCol = TranslationBlock(
+            text = "I FIGURED",
+            x = 841f, y = 1292f, width = 134f, height = 32f, symHeight = 28f, symWidth = 18f, angle = 0f,
+            backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey,
+        )
+        val leftCol2 = TranslationBlock(
+            text = "AFTER YES-",
+            x = 839f, y = 1320f, width = 137f, height = 28f, symHeight = 28f, symWidth = 18f, angle = 0f,
+            backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey,
+        )
+        val leftCol3 = TranslationBlock(
+            text = "TERDAY..",
+            x = 848f, y = 1346f, width = 122f, height = 33f, symHeight = 28f, symWidth = 18f, angle = 0f,
+            backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey,
+        )
+        val rightCol = TranslationBlock(
+            text = "THAT YOU",
+            x = 1005f, y = 1282f, width = 119f, height = 27f, symHeight = 28f, symWidth = 18f, angle = 0f,
+            backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey,
+        )
+        val rightCol2 = TranslationBlock(
+            text = "ACTUALLY CAME TO TALK TO ME.",
+            x = 1007f, y = 1308f, width = 115f, height = 110f, symHeight = 28f, symWidth = 18f, angle = 0f,
+            backgroundColor = 0xFFFFFFFF.toInt(), balloonDetected = true, balloonInstanceKeys = sharedKey,
+        )
+        val grouped = TranslationBlockGrouper.group(listOf(leftCol, leftCol2, leftCol3, rightCol, rightCol2), readingOrderMode = 2)
+        assertEquals(2, grouped.size, "Expected side-by-side double-balloon columns to stay separate, got ${grouped.map { it.text }}")
+        assertTrue(grouped.any { it.text.contains("YESTERDAY..") }, "Expected de-hyphenated YESTERDAY.., got ${grouped.map { it.text }}")
+        assertTrue(grouped.any { it.text.contains("THAT YOU ACTUALLY CAME TO TALK TO ME.") })
+
+        // Verify hyphenation rules: ORGANIZA- + TION. -> ORGANIZATION., THIRTY- + EIGHT -> THIRTY-EIGHT, HORI- + SAN -> HORI-SAN
+        fun stacked(a: String, b: String) = TranslationBlockGrouper.group(
+            listOf(
+                TranslationBlock(text = a, x = 100f, y = 100f, width = 160f, height = 28f, symHeight = 24f, symWidth = 16f, angle = 0f, balloonDetected = true),
+                TranslationBlock(text = b, x = 100f, y = 130f, width = 160f, height = 28f, symHeight = 24f, symWidth = 16f, angle = 0f, balloonDetected = true),
+            ),
+            readingOrderMode = 2,
+        ).single().text
+        assertEquals("ORGANIZATION.", stacked("ORGANIZA-", "TION."))
+        assertEquals("THIRTY-EIGHT", stacked("THIRTY-", "EIGHT"))
+        assertEquals("HORI-SAN", stacked("HORI-", "SAN"))
+
+        // Same-line two-word split inside the same balloon still merges cleanly
+        val sharedOne = listOf("page|1")
+        val sameBalloonLayout = TranslationRegion(90f, 90f, 200f, 50f)
+        val sameLine = TranslationBlockGrouper.group(
+            listOf(
+                TranslationBlock(text = "HELLO", x = 100f, y = 100f, width = 80f, height = 28f, symHeight = 24f, symWidth = 14f, angle = 0f, balloonDetected = true, layoutRegion = sameBalloonLayout, balloonInstanceKeys = sharedOne),
+                TranslationBlock(text = "WORLD", x = 195f, y = 100f, width = 80f, height = 28f, symHeight = 24f, symWidth = 14f, angle = 0f, balloonDetected = true, layoutRegion = sameBalloonLayout, balloonInstanceKeys = sharedOne),
+            ),
+            readingOrderMode = 2,
+        )
+        assertEquals(1, sameLine.size)
+        assertEquals("HELLO WORLD", sameLine.single().text)
+    }
+
+    @Test
+    fun giantDarkSfxFragmentSplitsFromSmallWhiteBalloonFragment() {
+        val w = 900
+        val h = 500
+        val darkSfxBg = 0xFF000400.toInt()
+        val whiteBg = 0xFFFFFFFF.toInt()
+        val bmp = mockBitmap(w, h) { x, y ->
+            if (x in 180..360 && y in 60..170) whiteBg else darkSfxBg
+        }
+        val frags = listOf(
+            OcrTextFragment(text = "PSSHAH", x = 299f, y = 60f, width = 431f, height = 249f, symbolWidth = 60f, symbolHeight = 140f, angle = 0f),
+            OcrTextFragment(text = "BUT THIS", x = 212f, y = 86f, width = 103f, height = 23f, symbolWidth = 12f, symbolHeight = 20f, angle = 0f),
+            OcrTextFragment(text = "PLACE...", x = 215f, y = 109f, width = 93f, height = 25f, symbolWidth = 12f, symbolHeight = 20f, angle = 0f),
+        )
+        val merged = OcrTextBlock(
+            text = "PSSHAH BUT THIS PLACE...",
+            x = 212f, y = 60f, width = 518f, height = 249f, symbolWidth = 20f, symbolHeight = 60f, angle = 0f,
+            fragments = frags,
+        )
+        val split = BalloonPinchFragmentSplitter.splitBlocks(listOf(merged), bmp, w, h)
+        assertEquals(2, split.size, "Expected dark giant SFX to split from small white speech balloon, got ${split.map { it.text }}")
+        assertTrue(split.any { it.text == "PSSHAH" })
+        assertTrue(split.any { it.text.contains("BUT THIS") && it.text.contains("PLACE...") })
+    }
+
+    @Test
+    fun balloonInteriorInkRescuerDoesNotAbortOnBoldItalicStrokes() {
+        val w = 400
+        val h = 360
+        val darkOuter = 0xFF202020.toInt()
+        val whiteFill = 0xFFFFFFFF.toInt()
+        val blackInk = 0xFF000000.toInt()
+        val bmp = mockBitmap(w, h) { x, y ->
+            val inBalloon = x in 70..330 && y in 60..280
+            // 5px thick bold italic glyph strokes sitting above the known block (y=110..135)
+            val inBoldStroke = y in 110..135 && ((x in 115..120) || (x in 140..145) || (x in 165..170) || (x in 195..200) || (x in 225..230))
+            when {
+                !inBalloon -> darkOuter
+                inBoldStroke -> blackInk
+                else -> whiteFill
+            }
+        }
+        val known = TranslationBlock(
+            text = "NOBODY AROUND!",
+            x = 120f, y = 165f, width = 160f, height = 60f, symHeight = 24f, symWidth = 14f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val bands = BalloonInteriorInkRescuer.findUncoveredInteriorBands(bmp, w, h, listOf(known))
+        assertTrue(bands.isNotEmpty(), "Expected bold uncovered glyph strokes above balloon text to be detected as an uncovered band")
+    }
+
+    @Test
+    fun rpgRankAndMorningGreetingNormalizationPreventsMtHallucinations() {
+        assertEquals("AN Rank E ESSENCE STONE.", ChapterTranslator.normalizeRpgRanksForMt("AN E-RANK ESSENCE STONE."))
+        assertEquals("Class S HUNTER", ChapterTranslator.normalizeRpgRanksForMt("S-CLASS HUNTER"))
+        assertEquals(
+            "DEPOIS DE TUDO ISSO, UMA PEDRA ESSENCIAL DE RANK E.",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts(
+                "AFTER ALL THIS, ALL I GOT WAS AN E-RANK ESSENCE STONE.",
+                "DEPOIS DE TUDO ISSO, UMA PEDRA ESSENCIAL DE NÍVEL ELETRÔNICO.",
+                TextTranslatorLanguage.PORTUGUESE,
+            ),
+        )
+        assertEquals(
+            "BOM DIA, HORI!",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts(
+                "MORNING, HORI!",
+                "MANHÃ, HORI!",
+                TextTranslatorLanguage.PORTUGUESE,
+            ),
+        )
+    }
+
+    @Test
+    fun panelBarrierDetectorEarlyExitsDistantBlocks() {
+        val w = 720
+        val h = 1400
+        val whiteFill = 0xFFFFFFFF.toInt()
+        val bmp = mockBitmap(w, h) { _, _ -> whiteFill }
+        val topBlk = TranslationBlock(
+            text = "TOP.",
+            x = 100f, y = 80f, width = 120f, height = 40f, symHeight = 20f, symWidth = 14f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val farBotBlk = TranslationBlock(
+            text = "BOTTOM.",
+            x = 100f, y = 1180f, width = 120f, height = 40f, symHeight = 20f, symWidth = 14f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val det = PanelBarrierDetector(bmp, w, h)
+        assertFalse(det.hasBarrierBetween(topBlk, farBotBlk))
+    }
+
     private fun mockBitmap(w: Int, h: Int, pixel: (Int, Int) -> Int): Bitmap = mockk<Bitmap> {
         every { width } returns w
         every { height } returns h
+        every { isRecycled } returns false
         every { getPixel(any(), any()) } answers { pixel(firstArg(), secondArg()) }
         every { getPixels(any(), any(), any(), any(), any(), any(), any()) } answers {
             val out = firstArg<IntArray>()
@@ -338,6 +496,7 @@ class Rodada063OcrOvernightUnitTest {
         excludeRecords {
             it.width
             it.height
+            it.isRecycled
             it.getPixel(any(), any())
             it.getPixels(any(), any(), any(), any(), any(), any(), any())
         }

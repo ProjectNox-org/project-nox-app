@@ -73,8 +73,16 @@ object TranslationBlockGrouper {
             val minH = minOf(a.height, b.height).coerceAtLeast(1f)
             val hGap = maxOf(a.x - (b.x + b.width), b.x - (a.x + a.width), 0f)
             val symWRef = maxOf(a.symWidth, b.symWidth, 12f)
-            if (vOverlap >= minH * 0.30f && hGap >= symWRef * 2.1f && !shareSameConfirmedBalloonInstance(a, b)) {
-                return false
+            val symHRef = maxOf(a.symHeight, b.symHeight, 12f)
+            if (vOverlap >= minH * 0.25f && hGap >= symWRef * 1.25f) {
+                val cyDiff = abs((a.y + a.height * 0.5f) - (b.y + b.height * 0.5f))
+                val eitherMultiLine = a.height >= symHRef * 1.75f || b.height >= symHRef * 1.75f ||
+                    a.sourceRegions.size >= 2 || b.sourceRegions.size >= 2
+                val offBaseline = cyDiff >= symHRef * 0.32f
+                val wideColumnGap = hGap >= symWRef * 2.0f
+                if (eitherMultiLine || offBaseline || wideColumnGap) {
+                    return false
+                }
             }
         }
 
@@ -373,14 +381,49 @@ object TranslationBlockGrouper {
         if (cleaned.isEmpty()) return ""
         val sb = StringBuilder(cleaned.first())
         for (i in 1 until cleaned.size) {
+            val nextSeg = cleaned[i]
             val prev = sb.lastOrNull()
-            val next = cleaned[i].firstOrNull()
+            val next = nextSeg.firstOrNull()
             val bothCjk = prev != null && next != null && isCjkChar(prev) && isCjkChar(next)
+            val singleTrailingHyphen = sb.length >= 3 && sb[sb.length - 1] == '-' && sb[sb.length - 2] != '-' &&
+                sb[sb.length - 2].let { it in 'A'..'Z' || it in 'a'..'z' } &&
+                next != null && (next in 'A'..'Z' || next in 'a'..'z')
+            if (singleTrailingHyphen) {
+                var pwStart = sb.length - 2
+                while (pwStart > 0 && sb[pwStart - 1].let { it in 'A'..'Z' || it in 'a'..'z' }) pwStart--
+                val prevWord = sb.substring(pwStart, sb.length - 1)
+                var nwEnd = 0
+                while (nwEnd < nextSeg.length && nextSeg[nwEnd].let { it in 'A'..'Z' || it in 'a'..'z' }) nwEnd++
+                val nextWord = nextSeg.substring(0, nwEnd)
+                if (prevWord.length >= 2 && nextWord.isNotEmpty()) {
+                    val keepHyphen = prevWord.uppercase() in COMPOUND_HYPHEN_PREFIXES ||
+                        nextWord.uppercase() in HONORIFIC_OR_RANK_SUFFIXES
+                    if (keepHyphen) {
+                        sb.append(nextSeg)
+                    } else {
+                        sb.deleteCharAt(sb.length - 1)
+                        sb.append(nextSeg)
+                    }
+                    continue
+                }
+            }
             if (!bothCjk) sb.append(' ')
-            sb.append(cleaned[i])
+            sb.append(nextSeg)
         }
         return sb.toString()
     }
+
+    private val COMPOUND_HYPHEN_PREFIXES = setOf(
+        "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY", "NINETY",
+        "SELF", "NON", "ANTI", "HALF", "WELL", "HIGH", "LOW", "ALL", "EX", "CO", "RE",
+        "PRE", "POST", "SEMI", "MULTI", "SUB", "OVER", "UNDER",
+        "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN",
+        "MID", "FULL", "LONG", "SHORT",
+    )
+    private val HONORIFIC_OR_RANK_SUFFIXES = setOf(
+        "SAN", "KUN", "CHAN", "SAMA", "SENSEI", "SENPAI", "NIM", "HYUNG", "OPPA",
+        "NOONA", "UNNIE", "RANK", "CLASS", "SHI", "SSI",
+    )
 
     private fun isCjkChar(ch: Char): Boolean =
         ch in '\u4E00'..'\u9FFF' || ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7AF' ||

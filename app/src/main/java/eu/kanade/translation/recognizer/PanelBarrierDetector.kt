@@ -26,6 +26,12 @@ class PanelBarrierDetector(
 ) {
     private val scaleX = bitmap.width / pageWidth.coerceAtLeast(1).toFloat()
     private val scaleY = bitmap.height / pageHeight.coerceAtLeast(1).toFloat()
+    private val pixels = IntArray(bitmap.width * bitmap.height).apply {
+        bitmap.getPixels(this, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    }
+
+    private fun pixelAt(x: Int, y: Int): Int =
+        pixels[y.coerceIn(0, bitmap.height - 1) * bitmap.width + x.coerceIn(0, bitmap.width - 1)]
 
     fun hasBarrierBetween(a: TranslationBlock, b: TranslationBlock): Boolean {
         if (a.balloonCompartmentId != null && b.balloonCompartmentId != null && a.balloonCompartmentId != b.balloonCompartmentId) {
@@ -111,23 +117,41 @@ class PanelBarrierDetector(
         val dy = cyB - cyA
         val dist = kotlin.math.hypot(dx, dy)
         if (dist < 16f) return false
+        val vGapEarly = maxOf(regA.y - (regB.y + regB.height), regB.y - (regA.y + regA.height), 0f)
+        val hGapEarly = maxOf(regA.x - (regB.x + regB.width), regB.x - (regA.x + regA.width), 0f)
+        if (vGapEarly > maxOf(glyH * 6.5f, minOf(regA.height, regB.height) * 2.2f)) return false
+        if (hGapEarly > maxOf(glyH * 6.5f, minOf(regA.width, regB.width) * 1.8f)) return false
         val ux = dx / dist
         val uy = dy / dist
         val nx = -uy
         val ny = ux
 
-        val maxSearch = maxOf(bitmap.width, bitmap.height) / 2
+        val maxSearch = minOf(
+            maxOf(bitmap.width, bitmap.height) / 2,
+            (maxOf(regA.width, regB.width, regA.height, regB.height) * maxOf(scaleX, scaleY) * 1.5f)
+                .roundToInt()
+                .coerceAtLeast(180),
+        )
+        val padPage = maxSearch / minOf(scaleX, scaleY).coerceAtLeast(0.01f)
+        val corrL = minOf(regA.x, regB.x) - padPage
+        val corrT = minOf(regA.y, regB.y) - padPage
+        val corrR = maxOf(regA.x + regA.width, regB.x + regB.width) + padPage
+        val corrB = maxOf(regA.y + regA.height, regB.y + regB.height) + padPage
+        val nearbyTextRegions = allTextRegions.filter { r ->
+            r.x + r.width >= corrL && r.x <= corrR && r.y + r.height >= corrT && r.y <= corrB
+        }
+        val kStep = if (maxSearch > 200) 2 else 1
         val steps = 24
         fun isClearInterior(px: Int, py: Int, midColor: Int): Boolean {
             if (px !in 0 until bitmap.width || py !in 0 until bitmap.height) return false
             val pageX = px / scaleX
             val pageY = py / scaleY
             if (containsPoint(regA, pageX, pageY) || containsPoint(regB, pageX, pageY) ||
-                allTextRegions.any { containsPoint(it, pageX, pageY) }
+                nearbyTextRegions.any { containsPoint(it, pageX, pageY) }
             ) {
                 return true
             }
-            val c = bitmap.getPixel(px, py)
+            val c = pixelAt(px, py)
             if (nearColor(c, bgA) || nearColor(c, bgB)) return true
             // Dark glyph ink inside neighboring text can sit inside the clear lobe; stop only on border/exterior
             return luminance(c) >= BUBBLE_OUTLINE_LUMA && nearColor(c, midColor)
@@ -147,18 +171,18 @@ class PanelBarrierDetector(
             val cy = my.roundToInt()
             if (!isClearInterior(cx, cy, midBg)) return null
             var pos = 0
-            for (k in 1..maxSearch) {
+            for (k in kStep..maxSearch step kStep) {
                 val sx = (mx + nx * k).roundToInt()
                 val sy = (my + ny * k).roundToInt()
                 if (!isClearInterior(sx, sy, midBg)) break
-                pos++
+                pos += kStep
             }
             var neg = 0
-            for (k in 1..maxSearch) {
+            for (k in kStep..maxSearch step kStep) {
                 val sx = (mx - nx * k).roundToInt()
                 val sy = (my - ny * k).roundToInt()
                 if (!isClearInterior(sx, sy, midBg)) break
-                neg++
+                neg += kStep
             }
             return pos + neg + 1
         }
@@ -201,7 +225,7 @@ class PanelBarrierDetector(
             val midLum = luminance(midBg)
             fun isExteriorCorner(px: Int, py: Int): Boolean {
                 if (isClearInterior(px, py, midBg)) return false
-                val c = bitmap.getPixel(px.coerceIn(0, bitmap.width - 1), py.coerceIn(0, bitmap.height - 1))
+                val c = pixelAt(px.coerceIn(0, bitmap.width - 1), py.coerceIn(0, bitmap.height - 1))
                 return kotlin.math.abs(luminance(c) - midLum) >= 45
             }
             val bothOppositeExterior = if (upperCx > lowerCx) {
@@ -303,7 +327,7 @@ class PanelBarrierDetector(
             var brightBorderCount = 0
             var lumSum = 0L
             for (x in x0..x1 step stepX) {
-                val pixel = bitmap.getPixel(x, y)
+                val pixel = pixelAt(x, y)
                 val lum = luminance(pixel)
                 total++
                 lumSum += lum
@@ -379,7 +403,7 @@ class PanelBarrierDetector(
             var brightBorderCount = 0
             var lumSum = 0L
             for (y in y0..y1 step stepY) {
-                val pixel = bitmap.getPixel(x, y)
+                val pixel = pixelAt(x, y)
                 val lum = luminance(pixel)
                 total++
                 lumSum += lum
@@ -456,7 +480,7 @@ class PanelBarrierDetector(
                 if (containsPoint(regA, pageX, pageY) || containsPoint(regB, pageX, pageY) ||
                     allTextRegions.any { containsPoint(it, pageX, pageY) }
                 ) continue
-                val color = bitmap.getPixel(px, py)
+                val color = pixelAt(px, py)
                 val lum = luminance(color)
                 if (bothDarkBalloons) {
                     if (lum >= BRIGHT_BORDER_LUMA && !nearColor(color, bgA!!) && !nearColor(color, bgB!!)) {
