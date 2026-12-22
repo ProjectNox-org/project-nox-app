@@ -118,7 +118,6 @@ class PanelBarrierDetector(
 
         val maxSearch = maxOf(bitmap.width, bitmap.height) / 2
         val steps = 24
-        val chords = IntArray(steps + 1)
         fun isClearInterior(px: Int, py: Int, midColor: Int): Boolean {
             if (px !in 0 until bitmap.width || py !in 0 until bitmap.height) return false
             val pageX = px / scaleX
@@ -139,15 +138,14 @@ class PanelBarrierDetector(
             (Color.green(bgA) + Color.green(bgB)) / 2,
             (Color.blue(bgA) + Color.blue(bgB)) / 2,
         )
-        for (i in 0..steps) {
-            val mx = cxA + dx * (i.toFloat() / steps)
-            val my = cyA + dy * (i.toFloat() / steps)
+        val chords = LinkedHashMap<Int, Int>(45)
+        fun chordAtStep(i: Int): Int? {
+            val t = i.toFloat() / steps
+            val mx = cxA + dx * t
+            val my = cyA + dy * t
             val cx = mx.roundToInt()
             val cy = my.roundToInt()
-            if (!isClearInterior(cx, cy, midBg)) {
-                chords[i] = 0
-                continue
-            }
+            if (!isClearInterior(cx, cy, midBg)) return null
             var pos = 0
             for (k in 1..maxSearch) {
                 val sx = (mx + nx * k).roundToInt()
@@ -162,13 +160,116 @@ class PanelBarrierDetector(
                 if (!isClearInterior(sx, sy, midBg)) break
                 neg++
             }
-            chords[i] = pos + neg + 1
+            return pos + neg + 1
         }
-        val lobeA = (0..5).maxOf { chords[it] }
-        val lobeB = (19..24).maxOf { chords[it] }
-        val waistMin = (2..22).minOf { chords[it] }
+        for (i in 0..steps) {
+            chords[i] = chordAtStep(i) ?: 0
+        }
+        for (i in -1 downTo -10) {
+            val ch = chordAtStep(i) ?: break
+            chords[i] = ch
+        }
+        for (i in (steps + 1)..(steps + 10)) {
+            val ch = chordAtStep(i) ?: break
+            chords[i] = ch
+        }
+        val lobeA = chords.entries.filter { it.key <= 5 }.maxOfOrNull { it.value } ?: 0
+        val lobeB = chords.entries.filter { it.key >= 19 }.maxOfOrNull { it.value } ?: 0
+        val waistMin = (2..22).minOf { chords[it] ?: 0 }
         val minLobe = minOf(lobeA, lobeB)
-        return minLobe >= 14 && waistMin <= minLobe * 0.72f && lobeA >= waistMin * 1.28f && lobeB >= waistMin * 1.28f
+        if (minLobe >= 14 && waistMin <= minLobe * 0.75f && lobeA >= waistMin * 1.25f && lobeB >= waistMin * 1.25f) {
+            return true
+        }
+
+        // Diagonal figure-8 exterior-corner + horizontal row-span waist guard
+        val (upperBlock, lowerBlock) = if (regA.y + regA.height * 0.5f <= regB.y + regB.height * 0.5f) a to b else b to a
+        val upperReg = if (upperBlock === a) regA else regB
+        val lowerReg = if (lowerBlock === a) regA else regB
+        val vGap = lowerReg.y - (upperReg.y + upperReg.height)
+        val upperCx = upperReg.x + upperReg.width * 0.5f
+        val lowerCx = lowerReg.x + lowerReg.width * 0.5f
+        val centerShift = kotlin.math.abs(upperCx - lowerCx)
+        val minW = minOf(upperReg.width, lowerReg.width).coerceAtLeast(1f)
+        val upperEndsSentence = upperBlock.text.trimEnd()
+            .dropLastWhile { it in "\"'”’)]}" }
+            .lastOrNull()?.let { it == '.' || it == '!' || it == '?' || it == '…' } == true
+        if (vGap >= glyH * 0.65f && centerShift >= minW * 0.25f && upperEndsSentence) {
+            val uLeft = (minOf(upperReg.x, lowerReg.x) * scaleX).roundToInt().coerceIn(0, bitmap.width - 1)
+            val uTop = (minOf(upperReg.y, lowerReg.y) * scaleY).roundToInt().coerceIn(0, bitmap.height - 1)
+            val uRight = (maxOf(upperReg.x + upperReg.width, lowerReg.x + lowerReg.width) * scaleX).roundToInt().coerceIn(0, bitmap.width - 1)
+            val uBottom = (maxOf(upperReg.y + upperReg.height, lowerReg.y + lowerReg.height) * scaleY).roundToInt().coerceIn(0, bitmap.height - 1)
+            val midLum = luminance(midBg)
+            fun isExteriorCorner(px: Int, py: Int): Boolean {
+                if (isClearInterior(px, py, midBg)) return false
+                val c = bitmap.getPixel(px.coerceIn(0, bitmap.width - 1), py.coerceIn(0, bitmap.height - 1))
+                return kotlin.math.abs(luminance(c) - midLum) >= 45
+            }
+            val bothOppositeExterior = if (upperCx > lowerCx) {
+                isExteriorCorner(uLeft, uTop) && isExteriorCorner(uRight, uBottom)
+            } else {
+                isExteriorCorner(uRight, uTop) && isExteriorCorner(uLeft, uBottom)
+            }
+            if (bothOppositeExterior) {
+                val searchPad = maxOf(60, ((uRight - uLeft) * 0.25f).roundToInt())
+                val bx0 = (uLeft - searchPad).coerceIn(0, bitmap.width - 1)
+                val bx1 = (uRight + searchPad).coerceIn(bx0, bitmap.width - 1)
+                fun rowClearSpan(by: Int, seedX: Int): Int {
+                    val y = by.coerceIn(0, bitmap.height - 1)
+                    val sx = seedX.coerceIn(bx0, bx1)
+                    var bestStart = -1
+                    var bestLen = 0
+                    var curStart = -1
+                    var curLen = 0
+                    var hitSeed = false
+                    var fallbackBest = 0
+                    for (x in bx0..bx1) {
+                        if (isClearInterior(x, y, midBg)) {
+                            if (curStart < 0) curStart = x
+                            curLen++
+                            if (x == sx) hitSeed = true
+                        } else if (curStart >= 0) {
+                            if (curLen > fallbackBest) fallbackBest = curLen
+                            if (hitSeed && curLen > bestLen) {
+                                bestStart = curStart
+                                bestLen = curLen
+                            }
+                            curStart = -1
+                            curLen = 0
+                            hitSeed = false
+                        }
+                    }
+                    if (curStart >= 0) {
+                        if (curLen > fallbackBest) fallbackBest = curLen
+                        if (hitSeed && curLen > bestLen) {
+                            bestStart = curStart
+                            bestLen = curLen
+                        }
+                    }
+                    return if (bestStart >= 0) bestLen else fallbackBest
+                }
+                val uMidY = ((upperReg.y + upperReg.height * 0.5f) * scaleY).roundToInt()
+                val lMidY = ((lowerReg.y + lowerReg.height * 0.5f) * scaleY).roundToInt()
+                val uRowSpan = rowClearSpan(uMidY, (upperCx * scaleX).roundToInt())
+                val lRowSpan = rowClearSpan(lMidY, (lowerCx * scaleX).roundToInt())
+                val minLobeSpan = minOf(uRowSpan, lRowSpan)
+                if (minLobeSpan >= 24) {
+                    val gapY0 = ((upperReg.y + upperReg.height) * scaleY).roundToInt().coerceIn(0, bitmap.height - 1)
+                    val gapY1 = (lowerReg.y * scaleY).roundToInt().coerceIn(gapY0, bitmap.height - 1)
+                    val gapSpan = (gapY1 - gapY0).coerceAtLeast(1).toFloat()
+                    var minGapRowSpan = Int.MAX_VALUE
+                    for (by in gapY0..gapY1) {
+                        val t = (by - gapY0) / gapSpan
+                        val seedX = ((upperCx + (lowerCx - upperCx) * t) * scaleX).roundToInt()
+                        val s = rowClearSpan(by, seedX)
+                        if (s < minGapRowSpan) minGapRowSpan = s
+                    }
+                    if (minGapRowSpan <= minLobeSpan * 0.80f) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     private fun hasHorizontalPanelOrOutlineBarrier(

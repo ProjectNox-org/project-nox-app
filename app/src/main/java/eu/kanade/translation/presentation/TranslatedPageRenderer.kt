@@ -725,8 +725,22 @@ object TranslatedPageRenderer {
             block.regionType != TranslationBlock.REGION_TYPE_SYSTEM
 
         val minEdgeInset = if (block.regionType == TranslationBlock.REGION_TYPE_SHOUT) 0.07f else 0.055f
-        val effLeft = if (hasContour) leftFracs.map { it.coerceIn(minEdgeInset, 0.85f) } else listOf(0.055f, 0.055f, 0.055f)
-        val effRight = if (hasContour) rightFracs.map { it.coerceIn(0.15f, 1f - minEdgeInset) } else listOf(0.945f, 0.945f, 0.945f)
+        var effLeft = if (hasContour) leftFracs.map { it.coerceIn(minEdgeInset, 0.85f) } else listOf(0.055f, 0.055f, 0.055f)
+        var effRight = if (hasContour) rightFracs.map { it.coerceIn(0.15f, 1f - minEdgeInset) } else listOf(0.945f, 0.945f, 0.945f)
+        if (hasContour && block.balloonDetected && cleanText.length >= 35 && region.width > 1f && block.width >= region.width * 0.72f) {
+            val n = effLeft.size
+            val midSpans = (n / 4..(n * 3) / 4).map { idx ->
+                val i = idx.coerceIn(0, n - 1)
+                (effRight[i] - effLeft[i]).coerceAtLeast(0f)
+            }.sorted()
+            val medianSpan = midSpans.getOrNull(midSpans.size / 2) ?: 1f
+            if (medianSpan < 0.55f) {
+                val srcLeftF = ((block.x - region.x) / region.width).coerceIn(0.04f, 0.40f)
+                val srcRightF = (((block.x + block.width) - region.x) / region.width).coerceIn(0.60f, 0.96f)
+                effLeft = effLeft.map { minOf(it, srcLeftF) }
+                effRight = effRight.map { maxOf(it, srcRightF) }
+            }
+        }
         val padRatio = if (block.regionType == TranslationBlock.REGION_TYPE_SHOUT) 0.07f else 0.052f
         val padPx = if (hasContour) max(boxW * padRatio, 5.5f) else max(boxW * 0.045f, 4.5f)
         val anchorY = if (block.balloonDetected && hasContour) {

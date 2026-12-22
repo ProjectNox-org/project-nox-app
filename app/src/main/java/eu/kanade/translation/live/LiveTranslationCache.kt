@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object LiveTranslationCache {
     const val DIR = "nox_live_translations"
-    const val CURRENT_PIPELINE_VERSION = 4
+    const val CURRENT_PIPELINE_VERSION = 5
     const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
     private const val CHAPTER_DIR_PREFIX = "ch_"
 

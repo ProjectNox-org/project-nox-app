@@ -735,33 +735,34 @@ class SpeechBubbleAnalyzer(
                 val idx = row + rx
                 if (!connected[idx]) {
                     wallDist[idx] = 0
-                } else if (rx == 0 || ry == 0 || rx == w - 1 || ry == h - 1) {
-                    wallDist[idx] = 3
                 } else {
                     var d = infWall
-                    d = minOf(d, wallDist[idx - 1] + 3)
-                    d = minOf(d, wallDist[idx - w] + 3)
-                    d = minOf(d, wallDist[idx - w - 1] + 4)
-                    d = minOf(d, wallDist[idx - w + 1] + 4)
+                    if (rx > 0) d = minOf(d, wallDist[idx - 1] + 3)
+                    if (ry > 0) d = minOf(d, wallDist[idx - w] + 3)
+                    if (rx > 0 && ry > 0) d = minOf(d, wallDist[idx - w - 1] + 4)
+                    if (rx + 1 < w && ry > 0) d = minOf(d, wallDist[idx - w + 1] + 4)
                     wallDist[idx] = d
                 }
             }
         }
-        for (ry in h - 2 downTo 1) {
+        var maxWallDist = 0
+        for (ry in h - 1 downTo 0) {
             val row = ry * w
-            for (rx in w - 2 downTo 1) {
+            for (rx in w - 1 downTo 0) {
                 val idx = row + rx
                 val cur = wallDist[idx]
-                if (cur <= 3) continue
+                if (cur == 0) continue
                 var d = cur
-                d = minOf(d, wallDist[idx + 1] + 3)
-                d = minOf(d, wallDist[idx + w] + 3)
-                d = minOf(d, wallDist[idx + w - 1] + 4)
-                d = minOf(d, wallDist[idx + w + 1] + 4)
+                if (rx + 1 < w) d = minOf(d, wallDist[idx + 1] + 3)
+                if (ry + 1 < h) d = minOf(d, wallDist[idx + w] + 3)
+                if (rx > 0 && ry + 1 < h) d = minOf(d, wallDist[idx + w - 1] + 4)
+                if (rx + 1 < w && ry + 1 < h) d = minOf(d, wallDist[idx + w + 1] + 4)
                 wallDist[idx] = d
+                if (d > maxWallDist) maxWallDist = d
             }
         }
         val desiredErosionPx = when {
+            maxWallDist >= infWall -> 0
             spikyWall && segmentedByPinch -> maxOf(5f, minOf(minOf(w, h) * 0.085f, symHeightPx * 0.34f)).roundToInt()
             spikyWall -> maxOf(4f, minOf(minOf(w, h) * 0.075f, symHeightPx * 0.30f)).roundToInt()
             segmentedByPinch -> maxOf(3f, minOf(minOf(w, h) * 0.055f, symHeightPx * 0.22f)).roundToInt()
@@ -904,6 +905,7 @@ class SpeechBubbleAnalyzer(
         val bodyH = (trimBottom - trimTop + 1).coerceAtLeast(1)
         val leftFracs = MutableList(CONTOUR_SLICE_COUNT) { 0.05f }
         val rightFracs = MutableList(CONTOUR_SLICE_COUNT) { 0.95f }
+        val sliceFilled = BooleanArray(CONTOUR_SLICE_COUNT)
         var totalEdgeJitter = 0f
         var prevLf = -1f
         var prevRf = -1f
@@ -935,22 +937,57 @@ class SpeechBubbleAnalyzer(
                 val rf = rawR.coerceIn((lf + 0.14f).coerceAtMost(0.98f), 0.98f)
                 leftFracs[sliceIdx] = lf
                 rightFracs[sliceIdx] = rf
+                sliceFilled[sliceIdx] = true
                 if (prevLf >= 0f && prevRf >= 0f) {
                     totalEdgeJitter += (abs(lf - prevLf) + abs(rf - prevRf)) * 0.5f
                 }
                 prevLf = lf
                 prevRf = rf
-            } else if (sliceIdx > 0 && sliceIdx < CONTOUR_SLICE_COUNT - 2) {
+            } else if (sliceIdx > 0 && sliceFilled[sliceIdx - 1]) {
                 leftFracs[sliceIdx] = leftFracs[sliceIdx - 1]
                 rightFracs[sliceIdx] = rightFracs[sliceIdx - 1]
+                sliceFilled[sliceIdx] = true
             }
         }
-        // Backfill slice 0..k if leading edge slices had no wide span
-        val firstValidIdx = (0 until CONTOUR_SLICE_COUNT).firstOrNull { rightFracs[it] - leftFracs[it] >= 0.14f }
-        if (firstValidIdx != null && firstValidIdx > 0) {
+        // Backfill any unfilled leading/trailing slices from the nearest measured slice
+        val firstValidIdx = (0 until CONTOUR_SLICE_COUNT).firstOrNull { sliceFilled[it] }
+        if (firstValidIdx != null) {
             for (i in 0 until firstValidIdx) {
                 leftFracs[i] = leftFracs[firstValidIdx]
                 rightFracs[i] = rightFracs[firstValidIdx]
+                sliceFilled[i] = true
+            }
+            val lastValidIdx = (CONTOUR_SLICE_COUNT - 1 downTo 0).first { sliceFilled[it] }
+            for (i in (lastValidIdx + 1) until CONTOUR_SLICE_COUNT) {
+                leftFracs[i] = leftFracs[lastValidIdx]
+                rightFracs[i] = rightFracs[lastValidIdx]
+                sliceFilled[i] = true
+            }
+        }
+        // Physical-reality source-footprint floor: a balloon contour slice can never collapse
+        // narrower than the original printed text that already fit inside this lobe.
+        if (originalBounds.isNotEmpty() && bodyW > 1) {
+            for (sliceIdx in 0 until CONTOUR_SLICE_COUNT) {
+                val sStart = trimTop + ((bodyH * sliceIdx) / CONTOUR_SLICE_COUNT)
+                val sEnd = (trimTop + ((bodyH * (sliceIdx + 1)) / CONTOUR_SLICE_COUNT) - 1).coerceIn(sStart, trimBottom)
+                var srcL = Int.MAX_VALUE
+                var srcR = Int.MIN_VALUE
+                for (b in originalBounds) {
+                    val bTopRel = b[1] - top
+                    val bBotRel = b[3] - top
+                    if (bTopRel <= sEnd && bBotRel >= sStart) {
+                        val bLeftRel = (b[0] - left).coerceIn(trimLeft, trimRight)
+                        val bRightRel = (b[2] - left).coerceIn(trimLeft, trimRight)
+                        if (bLeftRel < srcL) srcL = bLeftRel
+                        if (bRightRel > srcR) srcR = bRightRel
+                    }
+                }
+                if (srcR > srcL) {
+                    val srcLeftF = ((srcL - trimLeft).toFloat() / bodyW).coerceIn(0.02f, 0.84f)
+                    val srcRightF = ((srcR - trimLeft + 1).toFloat() / bodyW).coerceIn((srcLeftF + 0.14f).coerceAtMost(0.98f), 0.98f)
+                    leftFracs[sliceIdx] = minOf(leftFracs[sliceIdx], srcLeftF)
+                    rightFracs[sliceIdx] = maxOf(rightFracs[sliceIdx], srcRightF)
+                }
             }
         }
 

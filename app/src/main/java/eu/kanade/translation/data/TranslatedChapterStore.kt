@@ -58,7 +58,7 @@ data class TranslatedChapterManifest(
     val pages: Map<String, RenderedPageEntry> = emptyMap(),
 ) {
     companion object {
-        const val CURRENT_PIPELINE_VERSION = 3
+        const val CURRENT_PIPELINE_VERSION = 4
     }
 }
 

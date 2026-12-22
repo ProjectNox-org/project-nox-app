@@ -8,6 +8,7 @@ import eu.kanade.translation.model.TranslationLayoutCollisionResolver
 import eu.kanade.translation.model.TranslationRecoveryPolicy
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.isSeamSpanning
+import eu.kanade.translation.recognizer.PanelBarrierDetector
 import eu.kanade.translation.recognizer.SpeechBubbleAnalyzer
 import eu.kanade.translation.translator.TextTranslatorLanguage
 import io.mockk.clearMocks
@@ -187,6 +188,130 @@ class Rodada063OcrOvernightUnitTest {
         assertTrue(
             lum in 205..232,
             "Expected gray balloon bg (~220), got lum=$lum (#${Integer.toHexString(bg)})",
+        )
+    }
+
+    @Test
+    fun twoDotOcrEllipsisNormalizedEvenWhenSourceHasTwoDots() {
+        assertEquals(
+            "O QUE...?",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("WHAT..?", "O QUE..?", TextTranslatorLanguage.PORTUGUESE),
+        )
+        assertEquals(
+            "DA NOITE PARA O DIA...",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("OVERNIGHT..", "DA NOITE PARA O DIA..", TextTranslatorLanguage.PORTUGUESE),
+        )
+        assertEquals(
+            "../foo/bar",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("path", "../foo/bar", TextTranslatorLanguage.PORTUGUESE),
+        )
+    }
+
+    @Test
+    fun connectedHexagonContourNeverCollapsesNarrowerThanSourceText() {
+        val w = 720
+        val h = 750
+        val darkOuter = 0xFF525252.toInt()
+        val whiteFill = 0xFFEFF3FF.toInt()
+        val bmp = mockBitmap(w, h) { x, y ->
+            // Upper-left lobe (x=80..410, y=180..440) + lower-right hexagon (x=230..570, y=420..650)
+            val inUpper = x in 80..410 && y in 180..440
+            val inLower = x in 230..570 && y in 420..650
+            if (inUpper || inLower) whiteFill else darkOuter
+        }
+        val peerRegion = TranslationRegion(90f, 250f, 300f, 110f)
+        val ownRegion = TranslationRegion(255f, 456f, 297f, 167f)
+        val block = TranslationBlock(
+            text = "THE REALITY OF HOW SOMEONE WHO ONCE SHARED THE SAME DREAM AS YOU MANAGED TO REACH THE TOP.",
+            width = ownRegion.width,
+            height = ownRegion.height,
+            x = ownRegion.x,
+            y = ownRegion.y,
+            symHeight = 27.6f,
+            symWidth = 20.3f,
+            angle = 0f,
+            balloonDetected = true,
+            sourceRegions = listOf(
+                TranslationRegion(313f, 456f, 182f, 28f),
+                TranslationRegion(277f, 484f, 253f, 27f),
+                TranslationRegion(269f, 512f, 269f, 27f),
+                TranslationRegion(255f, 539f, 297f, 29f),
+                TranslationRegion(277f, 567f, 251f, 28f),
+                TranslationRegion(290f, 594f, 227f, 29f),
+            ),
+        )
+        val analyzer = SpeechBubbleAnalyzer(bmp, w, h, listOf(peerRegion, ownRegion))
+        val res = analyzer.analyze(block)
+        assertTrue(res.contourLeftFractions.size >= 3)
+        val midSpans = (6..18).map { i ->
+            res.contourRightFractions[i] - res.contourLeftFractions[i]
+        }
+        val minMidSpan = midSpans.minOrNull() ?: 0f
+        assertTrue(
+            minMidSpan >= 0.75f,
+            "Expected connected hexagon contour middle span >= 0.75, got $minMidSpan (spans=$midSpans)",
+        )
+    }
+
+    @Test
+    fun diagonalFigure8DoubleOvalDetectedAsPinchBarrierWhileSingleOvalStaysMerged() {
+        val w = 720
+        val h = 600
+        val darkOuter = 0xFF525252.toInt()
+        val whiteFill = 0xFFFFFFFF.toInt()
+        // Replicate 025.jpg staggered double ovals (upper cx=460, cy=180, rx=240, ry=105; lower cx=310, cy=395, rx=240, ry=105)
+        val fig8Bmp = mockBitmap(w, h) { x, y ->
+            val d1 = ((x - 460f) / 240f) * ((x - 460f) / 240f) + ((y - 180f) / 105f) * ((y - 180f) / 105f)
+            val d2 = ((x - 310f) / 240f) * ((x - 310f) / 240f) + ((y - 395f) / 105f) * ((y - 395f) / 105f)
+            if (d1 <= 1f || d2 <= 1f) whiteFill else darkOuter
+        }
+        val upper = TranslationBlock(
+            text = "...SHE WAS SO SHY AND LACKED THE TALENT TO KEEP UP WITH OTHERS.",
+            x = 240f, y = 120f, width = 440f, height = 110f, symHeight = 30f, symWidth = 20f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val lower = TranslationBlock(
+            text = "I WAS SO CURIOUS HOW HER POPULARITY SKYROCKETED SEEMINGLY OVERNIGHT..",
+            x = 90f, y = 340f, width = 440f, height = 110f, symHeight = 30f, symWidth = 20f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val fig8Detector = PanelBarrierDetector(
+            fig8Bmp, w, h,
+            listOf(
+                TranslationRegion(upper.x, upper.y, upper.width, upper.height),
+                TranslationRegion(lower.x, lower.y, lower.width, lower.height),
+            ),
+        )
+        assertTrue(
+            fig8Detector.hasBarrierBetween(upper, lower),
+            "Expected diagonal figure-8 double oval to be detected as a pinch barrier",
+        )
+
+        // Single convex white oval with 2 stacked lines MUST stay merged (no barrier)
+        val singleBmp = mockBitmap(w, h) { x, y ->
+            val d = ((x - 360f) / 270f) * ((x - 360f) / 270f) + ((y - 280f) / 200f) * ((y - 280f) / 200f)
+            if (d <= 1f) whiteFill else darkOuter
+        }
+        val line1 = TranslationBlock(
+            text = "HELLO THERE.",
+            x = 220f, y = 190f, width = 280f, height = 45f, symHeight = 30f, symWidth = 20f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val line2 = TranslationBlock(
+            text = "HOW ARE YOU?",
+            x = 210f, y = 265f, width = 300f, height = 45f, symHeight = 30f, symWidth = 20f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val singleDetector = PanelBarrierDetector(
+            singleBmp, w, h,
+            listOf(
+                TranslationRegion(line1.x, line1.y, line1.width, line1.height),
+                TranslationRegion(line2.x, line2.y, line2.width, line2.height),
+            ),
+        )
+        assertFalse(
+            singleDetector.hasBarrierBetween(line1, line2),
+            "Expected single convex oval with 2 stacked lines to stay merged",
         )
     }
 

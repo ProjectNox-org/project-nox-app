@@ -3916,8 +3916,8 @@ class ChapterTranslator(
                     out = stem + trailing
                 }
             }
-            if ((srcTrim.contains("...") || srcTrim.contains('…')) && out.contains("..")) {
-                out = out.replace(Regex("(?<!\\.)\\.\\.(?!\\.)"), "...")
+            if (out.contains("..")) {
+                out = out.replace(Regex("(?<![./\\\\])\\.\\.(?![./\\\\])"), "...")
             }
             return out
         }
