@@ -862,13 +862,19 @@ class MegaOcrEngine(
             workingPage.width >= 300 &&
             workingPage.height >= 300 &&
             workingPage.blocks.size in 1..8
-        val needsContrastRescue = !fastLive && tier != MemoryTier.LOW &&
+        val needsContrastRescue = tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
             (workingPage.blocks.any { b ->
                 val c = b.confidence ?: 1f
-                c < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD ||
-                    (b.symbolHeight in 1f..15.5f && c < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP) ||
-                    (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
+                if (fastLive) {
+                    c < 0.72f ||
+                        (b.symbolHeight in 1f..15.5f && c < 0.88f) ||
+                        (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
+                } else {
+                    c < MegaOcrConsensus.SECONDARY_RESCUE_THRESHOLD ||
+                        (b.symbolHeight in 1f..15.5f && c < MegaOcrConsensus.HIGH_CONFIDENCE_KEEP) ||
+                        (kotlin.math.abs(b.angle) in 5f..38f && c < 0.86f)
+                }
             } || (workingPage.blocks.isEmpty() && workingPage.width >= 300 && workingPage.height >= 300))
         val needsEmptyLiveRescue = workingPage.blocks.isEmpty() &&
             tier != MemoryTier.LOW &&
@@ -881,14 +887,14 @@ class MegaOcrEngine(
                 page = workingPage,
                 primary = desiredEngine,
                 allowHeavyProbes = tier == MemoryTier.HIGH && !fastLive,
-                maxCrops = if (fastLive) 2 else if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
+                maxCrops = if (fastLive) 3 else if (tier == MemoryTier.HIGH) MAX_CONTRAST_RESCUE_CROPS_HIGH else MAX_CONTRAST_RESCUE_CROPS,
                 probeUncoveredDark = needsUncoveredDarkProbe,
             )
         }
 
         // Optional on-demand RT-DETR-v2 comic text & bubble detector rescues missed connected/stylized boxes.
-        val canUseComicDetector = !fastLive &&
-            tier != MemoryTier.LOW &&
+        // Enabled in fastLive too (authorized +1–2s quality budget) while keeping CPU arena off & heap guard.
+        val canUseComicDetector = tier != MemoryTier.LOW &&
             !isMemoryTightNow() &&
             OcrModelManager.isComicTextDetectorInstalled(appContext) &&
             workingPage.width >= 200 &&

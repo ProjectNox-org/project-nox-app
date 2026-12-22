@@ -225,6 +225,13 @@ class SpeechBubbleAnalyzer(
             blockArea < pageArea * 0.0055f &&
             minOf(block.width, block.height) < 64f &&
             !block.text.any { it in ".!?。！？…" }
+        val oversizedStylizedNonBalloonSfx = !isConfirmedBalloon &&
+            !hasVerticalColumnSibling &&
+            block.sourceRegions.size <= 1 &&
+            wordsTrimmed.size == 1 &&
+            block.text.trim().length <= 7 &&
+            block.height >= 95f &&
+            (block.text.none(Char::isUpperCase) || !block.text.any { it in ".?!…" })
         val isSystemPanel = isSystemWindowPanel(
             text = block.text,
             overlayColor = overlayColor,
@@ -234,7 +241,7 @@ class SpeechBubbleAnalyzer(
         )
         val regionType = when {
             isSystemPanel -> TranslationBlock.REGION_TYPE_SYSTEM
-            (isLexicalTrueSfx || isolatedArtworkNoise) && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
+            (isLexicalTrueSfx || isolatedArtworkNoise || oversizedStylizedNonBalloonSfx) && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_SFX
             smallNonBalloonLabel -> TranslationBlock.REGION_TYPE_LABEL
             isCaptionBox && !isConfirmedBalloon -> TranslationBlock.REGION_TYPE_CAPTION
             (contour2d.jaggedShoutRatio >= 0.042f && (strongShoutText || block.text.contains('!'))) ||
@@ -996,10 +1003,22 @@ class SpeechBubbleAnalyzer(
                 if (brightInterior != null) return brightInterior
             } else if (outerLum < BRIGHT_PANEL_CHECK_THRESHOLD) {
                 // Light-grey/pastel outer panels (e.g. #c9d0dc) around tight white bubbles can catch
-                // sampleRing() outside a narrow border. Prefer interior white when clearly brighter.
-                val brightInterior = sampleBrightInterior(block, nearby, outer.color, minRatio = 0.44f)
-                if (brightInterior != null && luminance(brightInterior.color) >= outerLum + 20) {
-                    return brightInterior
+                // sampleRing() outside a narrow border. If the nearby collar already matches outer,
+                // outer IS the true balloon fill (e.g. #DEDFDE gray hexagons); never snap it to white.
+                val nearbyMatchesOuter = dominantNearby != null &&
+                    dominantNearby.confidence >= 0.45f &&
+                    colorsMatch(dominantNearby.color, outer.color)
+                if (!nearbyMatchesOuter) {
+                    val brightInterior = sampleBrightInterior(
+                        block = block,
+                        nearby = nearby,
+                        darkCandidate = outer.color,
+                        minRatio = 0.44f,
+                        requirePureWhiteMedian = true,
+                    )
+                    if (brightInterior != null && luminance(brightInterior.color) >= outerLum + 20) {
+                        return brightInterior
+                    }
                 }
             }
             return outer
@@ -1015,7 +1034,13 @@ class SpeechBubbleAnalyzer(
                 val brightInterior = sampleBrightInterior(block, nearby, sampledNearby.color)
                 if (brightInterior != null) return brightInterior
             } else if (nearbyLum < BRIGHT_PANEL_CHECK_THRESHOLD) {
-                val brightInterior = sampleBrightInterior(block, nearby, sampledNearby.color, minRatio = 0.44f)
+                val brightInterior = sampleBrightInterior(
+                    block = block,
+                    nearby = nearby,
+                    darkCandidate = sampledNearby.color,
+                    minRatio = 0.44f,
+                    requirePureWhiteMedian = true,
+                )
                 if (brightInterior != null && luminance(brightInterior.color) >= nearbyLum + 20) {
                     return brightInterior
                 }
@@ -1033,8 +1058,10 @@ class SpeechBubbleAnalyzer(
         nearby: List<Int>,
         darkCandidate: Int?,
         minRatio: Float = MIN_INTERIOR_BRIGHT_RATIO,
+        requirePureWhiteMedian: Boolean = false,
     ): BackgroundSample? {
         val bright = mutableListOf<Int>()
+        val nonInkLums = if (requirePureWhiteMedian) mutableListOf<Int>() else null
         var totalSamples = 0
         for (source in block.sourceRegions.ifEmpty { listOf(block.sourceRegion()) }) {
             val left = toBitmapX(source.x)
@@ -1050,7 +1077,11 @@ class SpeechBubbleAnalyzer(
                         val pixel = pixels[y * bitmap.width + x]
                         if ((pixel ushr 24 and 0xff) < MIN_ALPHA) continue
                         totalSamples++
-                        if (luminance(pixel) >= BRIGHT_INTERIOR_MIN_LUMINANCE) {
+                        val lum = luminance(pixel)
+                        if (nonInkLums != null && lum >= 140) {
+                            nonInkLums.add(lum)
+                        }
+                        if (lum >= BRIGHT_INTERIOR_MIN_LUMINANCE) {
                             bright.add(pixel)
                         }
                     }
@@ -1058,6 +1089,13 @@ class SpeechBubbleAnalyzer(
             }
         }
         if (totalSamples < MIN_COLOR_SAMPLES) return null
+        if (requirePureWhiteMedian && nonInkLums != null) {
+            if (nonInkLums.size < MIN_COLOR_SAMPLES) return null
+            val sortedLums = nonInkLums.sorted()
+            val medianLum = sortedLums[sortedLums.size / 2]
+            val pureWhiteRatio = sortedLums.count { it >= 238 } / sortedLums.size.toFloat()
+            if (medianLum < 240 || pureWhiteRatio < 0.60f) return null
+        }
         val brightRatio = bright.size / totalSamples.toFloat()
         if (darkCandidate != null) {
             val nearbySupportsDark = nearby.size >= MIN_COLOR_SAMPLES &&

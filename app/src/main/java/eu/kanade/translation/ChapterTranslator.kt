@@ -1335,6 +1335,15 @@ class ChapterTranslator(
                                 }
                             }
                             val translatedBlocks = absorbed
+                                .onEach { b ->
+                                    if (b.translation.isNotBlank()) {
+                                        b.translation = fixPantingAndEllipsisArtifacts(
+                                            source = b.text,
+                                            translated = collapseRepeatedBalloonTranslation(b.translation),
+                                            toLang = translation.toLang,
+                                        )
+                                    }
+                                }
                                 .filterNot {
                                     it.translation.isBlank() ||
                                         it.translation.contains("RTMTH", ignoreCase = true) ||
@@ -2239,8 +2248,11 @@ class ChapterTranslator(
             // so offline/pre-render chapters stay lean (< 450 MB) even across long webtoons.
             val heapNowMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
             val allowExtraDetectors = !fastLive && heapNowMb < OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB
+            val allowBubblePop = (allowExtraDetectors || (fastLive && heapNowMb < 280L)) &&
+                effectiveRawRegions.isNotEmpty() &&
+                OcrModelManager.isBubblePopInstalled(context)
             val cachedBubbleMask = analysisBitmap?.let { bmp ->
-                if (allowExtraDetectors && effectiveRawRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
+                if (allowBubblePop) {
                     bubblePopDetector.detect(bmp)
                 } else {
                     null
@@ -2868,12 +2880,22 @@ class ChapterTranslator(
         val translateMs = android.os.SystemClock.elapsedRealtime() - translateStartMs
         val maskStartMs = android.os.SystemClock.elapsedRealtime()
 
-        val translatedBlocks = absorbedBlocks.filterNot {
-            it.translation.isBlank() ||
-                it.translation.contains("RTMTH", ignoreCase = true) ||
-                TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
-                TranslationRecoveryPolicy.isWatermarkOrCredit(it.translation)
-        }
+        val translatedBlocks = absorbedBlocks
+            .onEach { b ->
+                if (b.translation.isNotBlank()) {
+                    b.translation = fixPantingAndEllipsisArtifacts(
+                        source = b.text,
+                        translated = collapseRepeatedBalloonTranslation(b.translation),
+                        toLang = toLang,
+                    )
+                }
+            }
+            .filterNot {
+                it.translation.isBlank() ||
+                    it.translation.contains("RTMTH", ignoreCase = true) ||
+                    TranslationRecoveryPolicy.isWatermarkOrCredit(it.text) ||
+                    TranslationRecoveryPolicy.isWatermarkOrCredit(it.translation)
+            }
         val untranslatedInBalloon = absorbedBlocks.filter {
             it.translation.isBlank() && it.balloonDetected && !TranslationRecoveryPolicy.isWatermarkOrCredit(it.text)
         }
@@ -3770,7 +3792,7 @@ class ChapterTranslator(
     internal companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MAX_ANALYSIS_PIXELS = 4_000_000L
-        const val LIVE_MAX_ANALYSIS_PIXELS = 1_600_000L
+        const val LIVE_MAX_ANALYSIS_PIXELS = 2_800_000L
         private const val OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB = 300L
         private const val OFFLINE_TIGHT_HEAP_MB = 280L
         private const val OFFLINE_TRIM_HEAP_MB = 320L
@@ -3838,6 +3860,66 @@ class ChapterTranslator(
                 }
             }
             return false
+        }
+
+        internal fun collapseRepeatedBalloonTranslation(text: String): String {
+            val trimmed = text.trim()
+            if (trimmed.length < 16) return trimmed
+            fun normCmp(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            val paras = trimmed.split(Regex("\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (paras.size >= 2) {
+                val deduped = ArrayList<String>(paras.size)
+                var prevNorm = ""
+                for (p in paras) {
+                    val curNorm = normCmp(p)
+                    if (curNorm.length >= 8 && curNorm == prevNorm) continue
+                    deduped += p
+                    if (curNorm.isNotEmpty()) prevNorm = curNorm
+                }
+                if (deduped.size < paras.size) return deduped.joinToString("\n")
+            }
+            val sentences = trimmed.split(Regex("(?<=[.!?…])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (sentences.size >= 2) {
+                val deduped = ArrayList<String>(sentences.size)
+                var prevNorm = ""
+                for (s in sentences) {
+                    val curNorm = normCmp(s)
+                    if (curNorm.length >= 8 && curNorm == prevNorm) continue
+                    deduped += s
+                    if (curNorm.isNotEmpty()) prevNorm = curNorm
+                }
+                if (deduped.size < sentences.size) return deduped.joinToString(" ")
+            }
+            return trimmed
+        }
+
+        internal fun fixPantingAndEllipsisArtifacts(
+            source: String,
+            translated: String,
+            toLang: TextTranslatorLanguage,
+        ): String {
+            var out = translated.trim()
+            if (out.isEmpty()) return out
+            val srcTrim = source.trim()
+            val pantingMatch = Regex("(?i)^(h+a{2,}h*)([.…!~?\\s]*)$").matchEntire(srcTrim)
+            if (pantingMatch != null && !srcTrim.contains("haha", ignoreCase = true)) {
+                val isLaughTranslated = Regex("(?i)^(?:ha(?:ha)+|kkk+|rs(?:rs)+)\\b").containsMatchIn(out)
+                if (isLaughTranslated) {
+                    val trailing = pantingMatch.groupValues[2].trim()
+                    val stem = if (srcTrim.first().isUpperCase() && srcTrim.filter(Char::isLetter).all(Char::isUpperCase)) {
+                        "HAA"
+                    } else if (srcTrim.first().isUpperCase()) {
+                        "Haa"
+                    } else {
+                        "haa"
+                    }
+                    out = stem + trailing
+                }
+            }
+            if ((srcTrim.contains("...") || srcTrim.contains('…')) && out.contains("..")) {
+                out = out.replace(Regex("(?<!\\.)\\.\\.(?!\\.)"), "...")
+            }
+            return out
         }
 
         internal fun deduplicateSameBalloonBlocks(blocks: List<TranslationBlock>): List<TranslationBlock> {

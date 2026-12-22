@@ -28,7 +28,10 @@ import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationLayoutCollisionResolver
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.clamped
+import eu.kanade.translation.model.clampedHorizontal
+import eu.kanade.translation.model.crossesPageEdge
 import eu.kanade.translation.model.fontSourceSymHeight
+import eu.kanade.translation.model.isSeamSpanning
 import eu.kanade.translation.model.normalizeTranslationText
 import eu.kanade.translation.model.resolveCleanup
 import eu.kanade.translation.model.resolvedLayoutRegion
@@ -221,7 +224,12 @@ object TranslatedPageRenderer {
             page.blocks.forEachIndexed { index, block ->
                 val cleanText = normalizeTranslationText(block.translation)
                 val resolved = resolvedLayouts.getOrNull(index)
-                val region = (resolved?.region ?: block.resolvedLayoutRegion(pageW, pageH)).clamped(pageW, pageH)
+                val rawRegion = resolved?.region ?: block.resolvedLayoutRegion(pageW, pageH)
+                val region = if (block.crossesPageEdge(pageH) || rawRegion.isSeamSpanning(pageH)) {
+                    rawRegion.clampedHorizontal(pageW)
+                } else {
+                    rawRegion.clamped(pageW, pageH)
+                }
                 if (cleanText.isEmpty()) {
                     if (block.eraseOnly && !block.aotPatchBase64.isNullOrBlank()) {
                         val b = RectF(
@@ -479,7 +487,12 @@ object TranslatedPageRenderer {
             }
 
             val resolved = resolvedLayouts.getOrNull(index)
-            val region = (resolved?.region ?: block.resolvedLayoutRegion(pageW, pageH)).clamped(pageW, pageH)
+            val rawRegion = resolved?.region ?: block.resolvedLayoutRegion(pageW, pageH)
+            val region = if (block.crossesPageEdge(pageH) || rawRegion.isSeamSpanning(pageH)) {
+                rawRegion.clampedHorizontal(pageW)
+            } else {
+                rawRegion.clamped(pageW, pageH)
+            }
             val leftFracs = resolved?.contourLeftFractions?.takeIf { it.isNotEmpty() } ?: block.contourLeftFractions
             val rightFracs = resolved?.contourRightFractions?.takeIf { it.isNotEmpty() } ?: block.contourRightFractions
             val boxRect = RectF(

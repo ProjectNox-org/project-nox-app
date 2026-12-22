@@ -94,6 +94,12 @@ object TranslationLayoutCollisionResolver {
         if (blocks.size <= 1 || pageWidth <= 0f || pageHeight <= 0f) return regions
 
         // 1. Prevent a translated block's expanded layout from covering an untranslated neighbor's source text.
+        fun clampPreservingSeam(block: TranslationBlock, region: TranslationRegion): TranslationRegion =
+            if (block.crossesPageEdge(pageHeight) || region.isSeamSpanning(pageHeight)) {
+                region.clampedHorizontal(pageWidth)
+            } else {
+                region.clamped(pageWidth, pageHeight)
+            }
         for (i in blocks.indices) {
             val block = blocks[i]
             if (block.translation.isBlank() || isCustomSized(block)) continue
@@ -113,16 +119,14 @@ object TranslationLayoutCollisionResolver {
                     val clippedTop = u.y + u.height + BLOCK_SEPARATION_GAP
                     if (clippedTop < r.y + r.height - minH) {
                         val nextTop = max(r.y, clippedTop)
-                        r = TranslationRegion(r.x, nextTop, r.width, (r.y + r.height - nextTop).coerceAtLeast(1f))
-                            .clamped(pageWidth, pageHeight)
+                        r = clampPreservingSeam(block, TranslationRegion(r.x, nextTop, r.width, (r.y + r.height - nextTop).coerceAtLeast(1f)))
                         regions[i] = r
                     }
                 } else {
                     val clippedBottom = u.y - BLOCK_SEPARATION_GAP
                     if (clippedBottom > r.y + minH) {
                         val nextBottom = min(r.y + r.height, clippedBottom)
-                        r = TranslationRegion(r.x, r.y, r.width, (nextBottom - r.y).coerceAtLeast(1f))
-                            .clamped(pageWidth, pageHeight)
+                        r = clampPreservingSeam(block, TranslationRegion(r.x, r.y, r.width, (nextBottom - r.y).coerceAtLeast(1f)))
                         regions[i] = r
                     }
                 }

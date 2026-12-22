@@ -1,0 +1,220 @@
+package eu.kanade.translation
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import eu.kanade.translation.model.CURRENT_TRANSLATION_GEOMETRY_VERSION
+import eu.kanade.translation.model.TranslationBlock
+import eu.kanade.translation.model.TranslationLayoutCollisionResolver
+import eu.kanade.translation.model.TranslationRecoveryPolicy
+import eu.kanade.translation.model.TranslationRegion
+import eu.kanade.translation.model.isSeamSpanning
+import eu.kanade.translation.recognizer.SpeechBubbleAnalyzer
+import eu.kanade.translation.translator.TextTranslatorLanguage
+import io.mockk.clearMocks
+import io.mockk.clearStaticMockk
+import io.mockk.every
+import io.mockk.excludeRecords
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+class Rodada063OcrOvernightUnitTest {
+
+    private val bitmaps = mutableListOf<Bitmap>()
+
+    @BeforeEach
+    fun setupColors() {
+        mockkStatic(Color::class)
+        every { Color.alpha(any()) } answers { firstArg<Int>() ushr 24 and 0xff }
+        every { Color.red(any()) } answers { firstArg<Int>() ushr 16 and 0xff }
+        every { Color.green(any()) } answers { firstArg<Int>() ushr 8 and 0xff }
+        every { Color.blue(any()) } answers { firstArg<Int>() and 0xff }
+        every { Color.rgb(any<Int>(), any<Int>(), any<Int>()) } answers {
+            0xff000000.toInt() or (firstArg<Int>() shl 16) or (secondArg<Int>() shl 8) or thirdArg<Int>()
+        }
+        excludeRecords {
+            Color.alpha(any())
+            Color.red(any())
+            Color.green(any())
+            Color.blue(any())
+        }
+    }
+
+    @AfterEach
+    fun cleanup() {
+        bitmaps.forEach { clearMocks(it) }
+        clearStaticMockk(Color::class)
+        unmockkStatic(Color::class)
+    }
+
+    @Test
+    fun expressiveTildeDialoguePreservedWhileCorruptedTildeRunsRejected() {
+        assertFalse(TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise("CHAIRMAN~!!", balloonDetected = true))
+        assertFalse(TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise("OPPA~!!", balloonDetected = true))
+        assertFalse(TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise("WAIT~", balloonDetected = false))
+        assertTrue(TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise("~~~*+034", balloonDetected = false))
+        assertTrue(TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise("~~12~~", balloonDetected = true))
+    }
+
+    @Test
+    fun stylizedNonBalloonSfxGibberishRejectedWhileRealEnglishWordsPreserved() {
+        for (noise in listOf("tlot.", "btok", "yloh", "oldor")) {
+            assertTrue(
+                TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise(noise, balloonDetected = false),
+                "Expected '$noise' to be rejected as non-balloon SFX hallucination",
+            )
+        }
+        for (word in listOf("door", "older", "plot", "look", "slot", "blot", "took", "book")) {
+            assertFalse(
+                TranslationRecoveryPolicy.isGibberishOrArcaneRuneNoise(word, balloonDetected = false),
+                "Expected real English word '$word' to be preserved",
+            )
+        }
+    }
+
+    @Test
+    fun collapseRepeatedBalloonTranslationRemovesConsecutiveDuplicateSentences() {
+        val dupPara = "VOCÊ NÃO ESQUECEU, NÃO É?\n\nVOCÊ NÃO ESQUECEU, NÃO É?"
+        assertEquals("VOCÊ NÃO ESQUECEU, NÃO É?", ChapterTranslator.collapseRepeatedBalloonTranslation(dupPara))
+
+        val dupInline = "VOCÊ NÃO ESQUECEU, NÃO É? VOCÊ NÃO ESQUECEU, NÃO É?"
+        assertEquals("VOCÊ NÃO ESQUECEU, NÃO É?", ChapterTranslator.collapseRepeatedBalloonTranslation(dupInline))
+
+        val distinct = "Você não esqueceu, não é? Claro que não."
+        assertEquals(distinct, ChapterTranslator.collapseRepeatedBalloonTranslation(distinct))
+    }
+
+    @Test
+    fun pantingAndEllipsisArtifactsAreNormalizedCorrectly() {
+        assertEquals(
+            "HAA...",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("HAA...", "HAHA...", TextTranslatorLanguage.PORTUGUESE),
+        )
+        assertEquals(
+            "Haa!",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("Haah!", "Hahaha!", TextTranslatorLanguage.PORTUGUESE),
+        )
+        assertEquals(
+            "HAHA...",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("HAHA...", "HAHA...", TextTranslatorLanguage.PORTUGUESE),
+        )
+        assertEquals(
+            "O QUE...?",
+            ChapterTranslator.fixPantingAndEllipsisArtifacts("WHAT...?", "O QUE..?", TextTranslatorLanguage.PORTUGUESE),
+        )
+    }
+
+    @Test
+    fun seamSpanningBalloonPreservesUnclampedVerticalGeometryAcrossPages() {
+        val bottomSeam = TranslationBlock(
+            text = "YOU HAVEN'T FORGOTTEN, HAVE YOU?",
+            translation = "VOCÊ NÃO ESQUECEU, NÃO É?",
+            width = 232f,
+            height = 107f,
+            x = 356f,
+            y = 1338f,
+            symHeight = 20f,
+            symWidth = 14f,
+            angle = 0f,
+            layoutRegion = TranslationRegion(356f, 1313f, 232f, 158f),
+            balloonDetected = true,
+            geometryVersion = CURRENT_TRANSLATION_GEOMETRY_VERSION,
+        )
+        val topSeam = TranslationBlock(
+            text = "YOU HAVEN'T FORGOTTEN, HAVE YOU?",
+            translation = "VOCÊ NÃO ESQUECEU, NÃO É?",
+            width = 232f,
+            height = 107f,
+            x = 356f,
+            y = -61f,
+            symHeight = 20f,
+            symWidth = 14f,
+            angle = 0f,
+            layoutRegion = TranslationRegion(356f, -86f, 232f, 158f),
+            balloonDetected = true,
+            geometryVersion = CURRENT_TRANSLATION_GEOMETRY_VERSION,
+        )
+        assertTrue(bottomSeam.layoutRegion!!.isSeamSpanning(1399f))
+        assertTrue(topSeam.layoutRegion!!.isSeamSpanning(1393f))
+
+        val resBot = TranslationLayoutCollisionResolver.resolveLayoutsAndContours(listOf(bottomSeam), 720f, 1399f).single()
+        val resTop = TranslationLayoutCollisionResolver.resolveLayoutsAndContours(listOf(topSeam), 720f, 1393f).single()
+        assertEquals(1313f, resBot.region.y, 0.5f)
+        assertEquals(158f, resBot.region.height, 0.5f)
+        assertEquals(-86f, resTop.region.y, 0.5f)
+        assertEquals(158f, resTop.region.height, 0.5f)
+    }
+
+    @Test
+    fun grayBalloonInteriorWithWhiteTextHaloKeepsGrayBackgroundColor() {
+        val w = 400
+        val h = 300
+        val darkOuter = 0xFF525252.toInt()
+        val gray = 0xFFDEDFDE.toInt()
+        val halo = 0xFFF7F3F7.toInt()
+        val bmp = mockBitmap(w, h) { x, y ->
+            if (x !in 60..340 || y !in 50..250) {
+                darkOuter
+            } else if (x in 125..275 && y in 115..185 && (y - 115) % 16 < 5) {
+                halo
+            } else {
+                gray
+            }
+        }
+        val block = TranslationBlock(
+            text = "I'M A HUGE FAN OF THE SCREENWRITER!",
+            width = 160f,
+            height = 80f,
+            x = 120f,
+            y = 110f,
+            symHeight = 16f,
+            symWidth = 10f,
+            angle = 0f,
+            balloonDetected = true,
+        )
+        val analyzer = SpeechBubbleAnalyzer(bmp, w, h, listOf(TranslationRegion(120f, 110f, 160f, 80f)))
+        val res = analyzer.analyze(block)
+        assertNotNull(res.backgroundColor)
+        val bg = res.backgroundColor!!
+        val lum = (Color.red(bg) * 299 + Color.green(bg) * 587 + Color.blue(bg) * 114) / 1000
+        assertTrue(
+            lum in 205..232,
+            "Expected gray balloon bg (~220), got lum=$lum (#${Integer.toHexString(bg)})",
+        )
+    }
+
+    private fun mockBitmap(w: Int, h: Int, pixel: (Int, Int) -> Int): Bitmap = mockk<Bitmap> {
+        every { width } returns w
+        every { height } returns h
+        every { getPixel(any(), any()) } answers { pixel(firstArg(), secondArg()) }
+        every { getPixels(any(), any(), any(), any(), any(), any(), any()) } answers {
+            val out = firstArg<IntArray>()
+            val offset = secondArg<Int>()
+            val stride = thirdArg<Int>()
+            val x0 = arg<Int>(3)
+            val y0 = arg<Int>(4)
+            val bw = arg<Int>(5)
+            val bh = arg<Int>(6)
+            for (row in 0 until bh) {
+                for (col in 0 until bw) {
+                    out[offset + row * stride + col] = pixel(x0 + col, y0 + row)
+                }
+            }
+        }
+    }.also {
+        bitmaps += it
+        excludeRecords {
+            it.width
+            it.height
+            it.getPixel(any(), any())
+            it.getPixels(any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+}

@@ -102,7 +102,7 @@ internal object TranslationRecoveryPolicy {
     }
 
     private val noiseSymbolSet = setOf(
-        '*', '+', '↑', '↓', '←', '→', '$', '=', '<', '>', '^', '~', '|', '#', '@', '¥', '£', '€', '§', '¤', '°', '•', '十', 'ト', '小', '为',
+        '*', '+', '↑', '↓', '←', '→', '$', '=', '<', '>', '^', '|', '#', '@', '¥', '£', '€', '§', '¤', '°', '•', '十', 'ト', '小', '为',
     )
 
     private val cleanRpgStatRegex = Regex(
@@ -177,6 +177,8 @@ internal object TranslationRecoveryPolicy {
             return false
         }
         if (noiseSymbolCount >= 3 && noiseRatio >= 0.12f) return true
+        // Reject corrupted tilde runs (e.g. "~~~*+034") while keeping expressive dialogue tildes ("CHAIRMAN~!!").
+        if (compact.contains("~~~") || (compact.count { it == '~' } >= 2 && compact.any(Char::isDigit))) return true
         // Reject asterisk-run / corrupted spreadsheet rune leaks (e.g. "034+*+?@**", "**P2")
         if (compact.contains("**") || (noiseSymbolCount >= 2 && compact.any(Char::isDigit) && compact.count(Char::isLetter) <= 3)) {
             return true
@@ -215,7 +217,7 @@ internal object TranslationRecoveryPolicy {
         var erraticCaseTokens = 0
 
         for (raw in rawTokens) {
-            val tok = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            val tok = raw.trim(',', '.', ';', ':', '!', '?', '~', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
             if (tok.isEmpty()) continue
             if (cleanRpgStatRegex.matches(tok) || validShortAlphaNumTokens.matches(tok)) continue
 
@@ -309,7 +311,7 @@ internal object TranslationRecoveryPolicy {
         if (erraticCaseTokens >= 2) return true
         // Short 1–2 token line with erratic mixed case or implausible digit-letter code (e.g. "wean 2StN", "IELA B")
         val cleanNonWords = rawTokens.count { raw ->
-            val t = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            val t = raw.trim(',', '.', ';', ':', '!', '?', '~', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
             t.length in 1..2 && t.all { it.isLetter() } && t.lowercase() !in validTwoLetterRuneSafeWords
         }
         val evaluatedCount = rawTokens.count { it.any(Char::isLetterOrDigit) || it.any { c -> c in noiseSymbolSet } }
@@ -341,6 +343,22 @@ internal object TranslationRecoveryPolicy {
         if (!balloonDetected && evaluatedCount >= 2 && implausibleTokens == evaluatedCount && rawTokens.any { it.length >= 5 }) {
             return true
         }
+        // Single-token non-balloon stylized SFX misread (e.g. Hangul strokes OCR'd as "tlot.", "btok", "yloh", "oldor").
+        if (!balloonDetected && rawTokens.size == 1) {
+            val single = rawTokens.single().trim(',', '.', ';', ':', '!', '?', '~', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            val lower = single.lowercase()
+            val excludedRealOnsets = listOf("gnaw", "gnome", "gnar", "khaki", "khan", "pneum", "psych", "pseudo")
+            val hasImpossibleOnset = lower.length in 3..8 &&
+                lower.all { it in 'a'..'z' } &&
+                excludedRealOnsets.none { lower.startsWith(it) } &&
+                Regex("""^(?:tl|bt|dl|vl|zm|yl|bh|jh|kh|gd|bd|bm|dn|fn|gn|mn|pn|tn|vn|wn|xn|zn)[a-z]""").containsMatchIn(lower)
+            val hasImpossibleSfxBigram = lower.length in 3..6 &&
+                lower.all { it in 'a'..'z' } &&
+                Regex("""(?:tl|bt|yl|dl|vl|ldo|tok$|loh$)""").containsMatchIn(lower)
+            if (hasImpossibleOnset || hasImpossibleSfxBigram) {
+                return true
+            }
+        }
         // Single-token rune dump inside/outside detected box (e.g. "PIYY9RBLSPBSLPB9", "ASSEPTHIYITY")
         if (evaluatedCount == 1 && implausibleTokens == 1 && compact.length >= 5) {
             return true
@@ -354,7 +372,7 @@ internal object TranslationRecoveryPolicy {
         // Any grouped block containing extreme arcane/serial-number OCR garbage tokens
         // (e.g. "HAMUETNOEESPDIT ... PIYY9RBLSPBSLPB9AY40S ...", "YOT TASEDR 6P423282ST02", "veah ests4 T6701887")
         val hasExtremeAlnumGarbage = rawTokens.any { raw ->
-            val t = raw.trim(',', '.', ';', ':', '!', '?', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
+            val t = raw.trim(',', '.', ';', ':', '!', '?', '~', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']')
             if (cleanRpgStatRegex.matches(t) || validShortAlphaNumTokens.matches(t)) return@any false
             val l = t.count { it in 'a'..'z' || it in 'A'..'Z' }
             val d = t.count(Char::isDigit)

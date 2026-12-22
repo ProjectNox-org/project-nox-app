@@ -146,6 +146,19 @@ fun TranslationRegion.expanded(
     )
 }
 
+fun TranslationRegion.isSeamSpanning(pageHeight: Float): Boolean =
+    y < -4f || (y + height) > (pageHeight + 4f)
+
+fun TranslationRegion.clampedHorizontal(pageWidth: Float): TranslationRegion {
+    val safePageWidth = pageWidth.takeIf { it.isFinite() && it >= 1f } ?: 1f
+    val safeX = x.takeIf(Float::isFinite) ?: 0f
+    val safeWidth = width.takeIf(Float::isFinite)?.coerceAtLeast(1f) ?: 1f
+    val left = safeX.coerceIn(0f, safePageWidth - 1f)
+    val rawRight = (safeX + safeWidth).takeIf(Float::isFinite) ?: safePageWidth
+    val right = rawRight.coerceIn(left + 1f, safePageWidth)
+    return copy(x = left, width = right - left)
+}
+
 fun TranslationRegion.clamped(pageWidth: Float, pageHeight: Float): TranslationRegion {
     val safePageWidth = pageWidth.takeIf { it.isFinite() && it >= 1f } ?: 1f
     val safePageHeight = pageHeight.takeIf { it.isFinite() && it >= 1f } ?: 1f
