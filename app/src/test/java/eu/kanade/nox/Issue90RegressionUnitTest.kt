@@ -36,7 +36,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.telegram.TelegramPreferences
 import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.addSingletonFactory
 import java.io.File
 
 class Issue90RegressionUnitTest {
@@ -101,10 +101,14 @@ class Issue90RegressionUnitTest {
         val extManager = mockk<TelegramExtensionManager>(relaxed = true) {
             every { works } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList())
         }
-        Injekt.addSingleton(networkHelper)
-        Injekt.addSingleton(extManager)
+        Injekt.addSingletonFactory<NetworkHelper> { networkHelper }
 
         val source = TelegramSource(ctx)
+        // Avoid polluting process-wide Injekt singleton cache with a relaxed TelegramExtensionManager mock.
+        TelegramSource::class.java.getDeclaredField("telegramExtensionManager\$delegate").apply {
+            isAccessible = true
+            set(source, lazyOf(extManager))
+        }
         val missingUrl = "http://telegram-cache/0123456789abcdef0123456789abcdef/0000_missing.png"
         val resp = source.client.newCall(Request.Builder().url(missingUrl).build()).execute()
         resp.use {
