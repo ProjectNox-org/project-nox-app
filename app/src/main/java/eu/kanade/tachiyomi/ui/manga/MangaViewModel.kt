@@ -17,6 +17,7 @@ import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
+import eu.kanade.domain.manga.fetchSourceRelatedAnime
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.SetExcludedScanlators
 import eu.kanade.domain.manga.interactor.UpdateManga
@@ -33,6 +34,8 @@ import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterTranslationAction
 import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
+import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.data.animedownload.AnimeDownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -491,13 +494,15 @@ class MangaViewModel(
     }
 
     /**
-     * Komikku-style suggestions panel. Uses data already available locally: the other members of
-     * the merge group are always related, and library entries sharing genres/author are ranked by
-     * relevance. This keeps the screen instant and offline-friendly.
+     * Komikku-style suggestions panel. The other members of the merge group and the titles an anime
+     * extension reports as related come first, followed by library entries sharing genres/author,
+     * ranked by relevance. Without a connection only the local suggestions are shown.
      */
     private fun loadRecommendations(manga: Manga) {
         viewModelScope.launchIO {
             updateSuccessState { it.copy(isLoadingRecommendations = true) }
+
+            val sourceRelated = async { fetchRelatedFromSource(manga) }
 
             val relatedIds = runCatching { mergeManager.computeRelatedIds(manga.id).toSet() }
                 .getOrDefault(emptySet())
@@ -544,14 +549,39 @@ class MangaViewModel(
                 fetchSourceSuggestions(manga, relatedIds + librarySuggestions.map { it.id }.toSet())
             }.getOrDefault(emptyList())
 
-            val recommendations = (groupSuggestions + librarySuggestions + networkSuggestions)
+            // Seasons and movies reported by the source come first and are never cut by the limit.
+            val relatedFromSource = sourceRelated.await()
+            val related = (groupSuggestions + relatedFromSource).distinctBy { it.id }
+            val recommendations = (related + librarySuggestions + networkSuggestions)
                 .distinctBy { it.id }
-                .take(RECOMMENDATIONS_LIMIT)
+                .take(maxOf(RECOMMENDATIONS_LIMIT, related.size))
 
             updateSuccessState {
-                it.copy(recommendations = recommendations, isLoadingRecommendations = false)
+                it.copy(
+                    recommendations = recommendations,
+                    hasRelatedFromSource = relatedFromSource.isNotEmpty(),
+                    isLoadingRecommendations = false,
+                )
             }
         }
+    }
+
+    /**
+     * Other seasons, movies and spin-offs reported by the anime's own extension.
+     */
+    private suspend fun fetchRelatedFromSource(manga: Manga): List<Manga> {
+        val source = sourceManager.get(manga.source) as? AnimeCatalogueSource ?: return emptyList()
+        val anime = SAnime(
+            url = manga.url,
+            title = manga.title,
+            thumbnail_url = manga.thumbnailUrl,
+            initialized = manga.initialized,
+        )
+        val related = source.fetchSourceRelatedAnime(anime, SOURCE_TIMEOUT_MS)
+        if (related.isEmpty()) return emptyList()
+        return runCatching { networkToLocalManga(related.map { it.toDomainManga(manga.source) }) }
+            .getOrDefault(emptyList())
+            .filterNot { it.id == manga.id }
     }
 
     /**
@@ -2041,6 +2071,7 @@ class MangaViewModel(
             val isMergeRankingOverridden: Boolean = false,
             val recommendations: List<Manga> = emptyList(),
             val isLoadingRecommendations: Boolean = false,
+            val hasRelatedFromSource: Boolean = false,
         ) : State {
             val isMerged: Boolean get() = mergeSources.size > 1
 

@@ -31,9 +31,8 @@ import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 
 /**
- * Horizontal "related titles" shelf shown on the details screen. Suggestions are computed locally
- * from merge-group siblings and library metadata, so the panel renders instantly and still works
- * offline.
+ * Horizontal "related titles" shelf shown on the details screen: merge-group siblings, titles the
+ * anime extension reports as related and library entries with similar metadata.
  */
 @Composable
 fun MangaRecommendations(

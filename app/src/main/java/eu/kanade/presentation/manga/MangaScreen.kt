@@ -640,7 +640,7 @@ private fun MangaScreenSmallImpl(
                         }
                     }
 
-                    if (state.manga.favorite || state.isMerged) {
+                    if (state.manga.favorite || state.isMerged || state.hasRelatedFromSource) {
                         item(
                             key = "recommendations",
                             contentType = "recommendations",
@@ -949,7 +949,7 @@ fun MangaScreenLargeImpl(
                                 }
                             }
 
-                            if (state.manga.favorite || state.isMerged) {
+                            if (state.manga.favorite || state.isMerged || state.hasRelatedFromSource) {
                                 item(
                                     key = "recommendations",
                                     contentType = "recommendations",
