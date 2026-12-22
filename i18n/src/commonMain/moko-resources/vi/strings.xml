@@ -2282,13 +2282,13 @@
     <string name="tg_cloud_notif_restore_error">Khôi phục thất bại: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Định dạng token không hợp lệ. Hãy dán token được tạo bởi @BotFather.</string>
     <string name="showcase_import_from_site">Nhập tên &amp; tiểu sử từ tài khoản trên web</string>
-    <string name="showcase_imported_from_site">Đã nhập từ tài khoản Project Nox. Nhấn Lưu để áp dụng.</string>
-    <string name="nox_cloud_account_title">Tài khoản Project Nox chính thức</string>
+    <string name="showcase_imported_from_site">Đã nhập từ tài khoản Project Schicksal. Nhấn Lưu để áp dụng.</string>
+    <string name="nox_cloud_account_title">Tài khoản Project Schicksal chính thức</string>
     <string name="nox_cloud_account_desc">Kết nối để đồng bộ lịch sử, danh mục +18 và nhận XP đám mây</string>
-    <string name="nox_cloud_sign_in_cta">Đăng nhập vào Project Nox</string>
-    <string name="nox_cloud_progress_title">Tiến độ tài khoản Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">Đăng nhập vào Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Tiến độ tài khoản Project Schicksal</string>
     <string name="nox_cloud_rank_number">Hạng #%1$d</string>
-    <string name="nox_cloud_synced_toast">Đã đồng bộ tài khoản Project Nox!</string>
+    <string name="nox_cloud_synced_toast">Đã đồng bộ tài khoản Project Schicksal!</string>
     <string name="nox_cloud_sync_cd">Đồng bộ</string>
     <string name="nox_cloud_antifraud_quota">Hạn mức chống gian lận: %1$d/%2$d ch/giờ · %3$d/%4$d ch/ngày</string>
     <string name="nox_cloud_xp_paused">XP tạm dừng: %1$s</string>
@@ -2298,7 +2298,7 @@
     <string name="nox_cloud_sessions_btn">Phiên đăng nhập</string>
     <string name="nox_cloud_view_site_profile">Xem hồ sơ trên web</string>
     <string name="nox_cloud_disconnect">Ngắt kết nối</string>
-    <string name="nox_cloud_disconnected_toast">Đã ngắt kết nối khỏi Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">Đã ngắt kết nối khỏi Project Schicksal.</string>
     <string name="nox_cloud_devices_title">Thiết bị đã kết nối (%1$d)</string>
     <string name="nox_cloud_devices_empty">Không tìm thấy phiên hoạt động hoặc đang tải…</string>
     <string name="nox_cloud_device_current">%1$s · Thiết bị này</string>
@@ -2316,8 +2316,8 @@
     <string name="nox_auth_sign_in">Đăng nhập</string>
     <string name="novel_generating_epub">Đang tạo EPUB…</string>
     <string name="nox_adult_blocked_minor">Nội dung +18 bị chặn đối với tài khoản dưới 18 tuổi.</string>
-    <string name="nox_adult_sign_in_manage">Đăng nhập vào tài khoản Project Nox để quản lý danh mục +18.</string>
-    <string name="nox_adult_sign_in_enable">Đăng nhập vào tài khoản Project Nox để bật nội dung +18.</string>
+    <string name="nox_adult_sign_in_manage">Đăng nhập vào tài khoản Project Schicksal để quản lý danh mục +18.</string>
+    <string name="nox_adult_sign_in_enable">Đăng nhập vào tài khoản Project Schicksal để bật nội dung +18.</string>
     <string name="nox_adult_only_chip">Chỉ +18</string>
     <string name="nox_adult_on_chip">Bật +18</string>
     <string name="track_oauth_cancelled">Đã hủy hoặc từ chối đăng nhập: %1$s</string>
@@ -2539,4 +2539,6 @@
     <string name="novel_dl_pause">Tạm dừng</string>
     <string name="novel_dl_resume">Tiếp tục</string>
     <string name="novel_dl_close">Đóng</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Tự động đánh dấu chương trùng là đã đọc</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Khi đọc, đánh dấu thủ công hoặc cập nhật, các chương cùng số từ nhóm khác sẽ tự động được đánh dấu đã đọc.</string>
 </resources>

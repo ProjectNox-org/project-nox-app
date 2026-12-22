@@ -463,4 +463,5 @@ Auto : %2$s</string>
     <string name="language_picker_popular">Langues populaires</string>
     <string name="language_picker_all">Toutes les langues</string>
     <string name="language_picker_close">Fermer</string>
+    <string name="translation_status_not_validated">Non validé</string>
 </resources>

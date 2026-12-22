@@ -58,6 +58,7 @@ class PaddleOCR private constructor(
             detModelAssetPath: String,
             recModelAssetPath: String,
             recConfigAssetPath: String,
+            reverseRtlOverride: Boolean? = null,
         ): PaddleOCR {
             val appContext = context.applicationContext
             return withContext(Dispatchers.IO) {
@@ -66,6 +67,7 @@ class PaddleOCR private constructor(
                     detModelAsset = detModelAssetPath,
                     recModelAsset = recModelAssetPath,
                     recConfigAsset = recConfigAssetPath,
+                    reverseRtlOverride = reverseRtlOverride,
                 )
                 PaddleOCR(engine)
             }

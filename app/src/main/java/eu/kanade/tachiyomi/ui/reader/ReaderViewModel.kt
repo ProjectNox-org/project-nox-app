@@ -756,12 +756,15 @@ class ReaderViewModel @JvmOverloads constructor(
             .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING)
         if (!markDuplicateAsRead) return
 
+        val currentChapterNumber = readerChapter.chapter.chapter_number.toDouble()
+        if (currentChapterNumber < 0.0) return
         val duplicateUnreadChapters = unfilteredChapterList
             .mapNotNull { chapter ->
                 if (
                     !chapter.read &&
                     chapter.isRecognizedNumber &&
-                    chapter.chapterNumber.toFloat() == readerChapter.chapter.chapter_number
+                    chapter.chapterNumber >= 0.0 &&
+                    chapter.chapterNumber == currentChapterNumber
                 ) {
                     ChapterUpdate(id = chapter.id, read = true)
                 } else {

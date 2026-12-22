@@ -128,20 +128,26 @@ class NetworkHelper(
             val url = req.url
             val path = url.encodedPath
             val isNoxHost = url.scheme.equals("https", ignoreCase = true) &&
-                url.host.equals("projectnox.org", ignoreCase = true)
+                url.host.equals("projectschicksal.org", ignoreCase = true)
+            val cleanedReq = if (isNoxHost && path.startsWith("/api/mihon/")) {
+                req.newBuilder()
+                    .removeHeader("Cookie")
+                    .removeHeader("Origin")
+                    .build()
+            } else {
+                req
+            }
             val isProtectedNoxEndpoint = (path.startsWith("/api/mihon/") && !path.startsWith("/api/mihon/v1/auth/")) ||
                 path.startsWith("/api/media/") ||
-                (
-                    (path.startsWith("/media/") || path.startsWith("/midia/")) &&
-                        projectNoxIncludeMediaAuth?.invoke() == true
-                    )
+                path.startsWith("/media/") ||
+                path.startsWith("/midia/")
             val isSafeNoxApi = isNoxHost && isProtectedNoxEndpoint
-            if (!isSafeNoxApi || req.header("Authorization") != null) {
-                return@addInterceptor chain.proceed(req)
+            if (!isSafeNoxApi || cleanedReq.header("Authorization") != null) {
+                return@addInterceptor chain.proceed(cleanedReq)
             }
             val bearer = projectNoxAuthTokenProvider?.invoke()?.takeIf { it.isNotBlank() }
-                ?: return@addInterceptor chain.proceed(req)
-            val authedReq = req.newBuilder()
+                ?: return@addInterceptor chain.proceed(cleanedReq)
+            val authedReq = cleanedReq.newBuilder()
                 .header("Authorization", "Bearer $bearer")
                 .build()
             val resp = chain.proceed(authedReq)
@@ -150,7 +156,7 @@ class NetworkHelper(
                 if (refreshed != null) {
                     resp.close()
                     return@addInterceptor chain.proceed(
-                        req.newBuilder()
+                        cleanedReq.newBuilder()
                             .header("Authorization", "Bearer $refreshed")
                             .build(),
                     )

@@ -33,6 +33,7 @@ class OCREngine(
     detModelAsset: String = "models/det/inference.onnx",
     recModelAsset: String = "models/rec/inference.onnx",
     recConfigAsset: String = "models/rec/inference.yml",
+    reverseRtlOverride: Boolean? = null,
 ) {
     private val ortManager = ORTSessionManager(context, engineConfig)
     private val detectionEngine: DetectionEngine
@@ -49,7 +50,11 @@ class OCREngine(
             throw t
         }
         detectionEngine = DetectionEngine(ortManager, config)
-        recognitionEngine = RecognitionEngine(ortManager, configured.characterList)
+        recognitionEngine = RecognitionEngine(
+            ortManager,
+            configured.characterList,
+            reverseRtl = reverseRtlOverride ?: configured.reverseRtl,
+        )
     }
 
     fun run(bitmap: Bitmap): OCREngineResult {

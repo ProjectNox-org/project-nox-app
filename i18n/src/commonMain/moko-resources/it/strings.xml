@@ -2285,13 +2285,13 @@
     <string name="tg_cloud_notif_restore_error">Ripristino non riuscito: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Formato token non valido. Incolla il token generato da @BotFather.</string>
     <string name="showcase_import_from_site">Importa nome e bio dall\'account del sito</string>
-    <string name="showcase_imported_from_site">Importato dall\'account Project Nox. Tocca Salva per applicare.</string>
-    <string name="nox_cloud_account_title">Account ufficiale Project Nox</string>
+    <string name="showcase_imported_from_site">Importato dall\'account Project Schicksal. Tocca Salva per applicare.</string>
+    <string name="nox_cloud_account_title">Account ufficiale Project Schicksal</string>
     <string name="nox_cloud_account_desc">Connettiti per sincronizzare cronologia, catalogo +18 e guadagnare XP cloud</string>
-    <string name="nox_cloud_sign_in_cta">Accedi a Project Nox</string>
-    <string name="nox_cloud_progress_title">Progressi account Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">Accedi a Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Progressi account Project Schicksal</string>
     <string name="nox_cloud_rank_number">Classifica #%1$d</string>
-    <string name="nox_cloud_synced_toast">Account Project Nox sincronizzato!</string>
+    <string name="nox_cloud_synced_toast">Account Project Schicksal sincronizzato!</string>
     <string name="nox_cloud_sync_cd">Sincronizza</string>
     <string name="nox_cloud_antifraud_quota">Quota antifrode: %1$d/%2$d cap/h · %3$d/%4$d cap/giorno</string>
     <string name="nox_cloud_xp_paused">XP in pausa: %1$s</string>
@@ -2301,7 +2301,7 @@
     <string name="nox_cloud_sessions_btn">Sessioni</string>
     <string name="nox_cloud_view_site_profile">Visualizza profilo sul sito</string>
     <string name="nox_cloud_disconnect">Disconnetti</string>
-    <string name="nox_cloud_disconnected_toast">Disconnesso da Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">Disconnesso da Project Schicksal.</string>
     <string name="nox_cloud_devices_title">Dispositivi connessi (%1$d)</string>
     <string name="nox_cloud_devices_empty">Nessuna sessione attiva trovata o caricamento…</string>
     <string name="nox_cloud_device_current">%1$s · Questo dispositivo</string>
@@ -2319,8 +2319,8 @@
     <string name="nox_auth_sign_in">Accedi</string>
     <string name="novel_generating_epub">Generazione EPUB…</string>
     <string name="nox_adult_blocked_minor">I contenuti +18 sono bloccati per gli account sotto i 18 anni.</string>
-    <string name="nox_adult_sign_in_manage">Accedi al tuo account Project Nox per gestire il catalogo +18.</string>
-    <string name="nox_adult_sign_in_enable">Accedi al tuo account Project Nox per abilitare i contenuti +18.</string>
+    <string name="nox_adult_sign_in_manage">Accedi al tuo account Project Schicksal per gestire il catalogo +18.</string>
+    <string name="nox_adult_sign_in_enable">Accedi al tuo account Project Schicksal per abilitare i contenuti +18.</string>
     <string name="nox_adult_only_chip">Solo +18</string>
     <string name="nox_adult_on_chip">+18 Attivo</string>
     <string name="track_oauth_cancelled">Accesso annullato o rifiutato: %1$s</string>
@@ -2542,4 +2542,6 @@
     <string name="novel_dl_pause">Pausa</string>
     <string name="novel_dl_resume">Riprendi</string>
     <string name="novel_dl_close">Chiudi</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Segna automaticamente i capitoli duplicati come letti</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Durante la lettura, la selezione manuale o l'aggiornamento, i capitoli con lo stesso numero di altre scan vengono segnati automaticamente come letti.</string>
 </resources>

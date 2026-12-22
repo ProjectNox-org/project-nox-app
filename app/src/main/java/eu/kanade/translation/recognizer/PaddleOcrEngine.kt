@@ -51,6 +51,7 @@ class PaddleOcrEngine(
                         detModelAssetPath = "models/det/inference.onnx",
                         recModelAssetPath = customRecModel.absolutePath,
                         recConfigAssetPath = customRecConfig.absolutePath,
+                        reverseRtlOverride = language.isArabicScript,
                     )
                 } else {
                     PaddleOCR.create(appContext, ocrConfig)
@@ -328,6 +329,7 @@ class PaddleOcrEngine(
                     detModelAssetPath = "models/det/inference.onnx",
                     recModelAssetPath = customRecModel.absolutePath,
                     recConfigAssetPath = customRecConfig.absolutePath,
+                    reverseRtlOverride = language.isArabicScript,
                 )
             } else {
                 PaddleOCR.create(appContext, ocrConfig)

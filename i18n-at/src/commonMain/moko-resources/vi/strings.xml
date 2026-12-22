@@ -463,4 +463,5 @@ Tự động: %2$s</string>
     <string name="language_picker_popular">Ngôn ngữ phổ biến</string>
     <string name="language_picker_all">Tất cả ngôn ngữ</string>
     <string name="language_picker_close">Đóng</string>
+    <string name="translation_status_not_validated">Chưa xác thực</string>
 </resources>

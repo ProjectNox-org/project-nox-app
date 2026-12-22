@@ -463,4 +463,5 @@ Otomatis: %2$s</string>
     <string name="language_picker_popular">Bahasa populer</string>
     <string name="language_picker_all">Semua bahasa</string>
     <string name="language_picker_close">Tutup</string>
+    <string name="translation_status_not_validated">Belum divalidasi</string>
 </resources>

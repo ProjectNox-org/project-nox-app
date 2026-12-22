@@ -51,12 +51,12 @@ fun NoxReaderXpToastOverlay(
             .padding(top = 12.dp, start = 16.dp, end = 16.dp),
     ) {
         if (reward != null) {
-            val purple = Color(0xFF9333EA)
+            val purple = Color(0xFF2563EB)
             val gold = Color(0xFFFBBF24)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 shadowElevation = 8.dp,
-                color = Color(0xFF100A1E).copy(alpha = 0.94f),
+                color = Color(0xFF09111F).copy(alpha = 0.94f),
                 modifier = Modifier
                     .widthIn(max = 380.dp)
                     .border(
@@ -71,7 +71,7 @@ fun NoxReaderXpToastOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_nox_large),
+                        painter = painterResource(id = R.drawable.ic_project_schicksal),
                         contentDescription = null,
                         modifier = Modifier
                             .size(34.dp)
@@ -122,7 +122,7 @@ fun NoxReaderXpToastOverlay(
                         }
                         Text(
                             text = lvlLine,
-                            color = if (reward.leveledUp) gold else Color(0xFFE9D5FF),
+                            color = if (reward.leveledUp) gold else Color(0xFFBFDBFE),
                             fontSize = 11.sp,
                             fontWeight = if (reward.leveledUp) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,

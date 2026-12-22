@@ -2284,13 +2284,13 @@
     <string name="rec_source_related_title">來自 %1$s 的更多作品</string>
     <string name="rec_source_related_category">來自此圖源的相關作品</string>
     <string name="showcase_import_from_site">從網站帳號匯入名稱與簡介</string>
-    <string name="showcase_imported_from_site">已從 Project Nox 帳號匯入。點擊儲存即可套用。</string>
-    <string name="nox_cloud_account_title">官方 Project Nox 帳號</string>
+    <string name="showcase_imported_from_site">已從 Project Schicksal 帳號匯入。點擊儲存即可套用。</string>
+    <string name="nox_cloud_account_title">官方 Project Schicksal 帳號</string>
     <string name="nox_cloud_account_desc">連線以同步紀錄、+18 目錄並獲得雲端 XP</string>
-    <string name="nox_cloud_sign_in_cta">登入 Project Nox</string>
-    <string name="nox_cloud_progress_title">Project Nox 帳號進度</string>
+    <string name="nox_cloud_sign_in_cta">登入 Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Project Schicksal 帳號進度</string>
     <string name="nox_cloud_rank_number">排名 #%1$d</string>
-    <string name="nox_cloud_synced_toast">Project Nox 帳號同步成功！</string>
+    <string name="nox_cloud_synced_toast">Project Schicksal 帳號同步成功！</string>
     <string name="nox_cloud_sync_cd">同步</string>
     <string name="nox_cloud_antifraud_quota">防作弊配額：%1$d/%2$d 話/小時 · %3$d/%4$d 話/天</string>
     <string name="nox_cloud_xp_paused">XP 已暫停：%1$s</string>
@@ -2300,7 +2300,7 @@
     <string name="nox_cloud_sessions_btn">工作階段</string>
     <string name="nox_cloud_view_site_profile">在網站檢視個人檔案</string>
     <string name="nox_cloud_disconnect">中斷連線</string>
-    <string name="nox_cloud_disconnected_toast">已中斷與 Project Nox 的連線。</string>
+    <string name="nox_cloud_disconnected_toast">已中斷與 Project Schicksal 的連線。</string>
     <string name="nox_cloud_devices_title">已連線裝置 (%1$d)</string>
     <string name="nox_cloud_devices_empty">找不到使用中的工作階段或正在載入…</string>
     <string name="nox_cloud_device_current">%1$s · 目前裝置</string>
@@ -2318,8 +2318,8 @@
     <string name="nox_auth_sign_in">登入</string>
     <string name="novel_generating_epub">正在產生 EPUB…</string>
     <string name="nox_adult_blocked_minor">未滿 18 歲的帳號已封鎖 +18 內容。</string>
-    <string name="nox_adult_sign_in_manage">登入您的 Project Nox 帳號以管理 +18 目錄。</string>
-    <string name="nox_adult_sign_in_enable">登入您的 Project Nox 帳號以啟用 +18 內容。</string>
+    <string name="nox_adult_sign_in_manage">登入您的 Project Schicksal 帳號以管理 +18 目錄。</string>
+    <string name="nox_adult_sign_in_enable">登入您的 Project Schicksal 帳號以啟用 +18 內容。</string>
     <string name="nox_adult_only_chip">僅 +18</string>
     <string name="nox_adult_on_chip">+18 開啟</string>
     <string name="track_oauth_cancelled">登入已取消或遭拒絕：%1$s</string>
@@ -2541,4 +2541,6 @@
     <string name="novel_dl_pause">暫停</string>
     <string name="novel_dl_resume">繼續</string>
     <string name="novel_dl_close">關閉</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">自動將重複章節標記為已讀</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">閱讀、手動標記或更新時，自動將其他漢化組相同話數的章節標記為已讀。</string>
 </resources>

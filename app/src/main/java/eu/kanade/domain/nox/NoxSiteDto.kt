@@ -4,8 +4,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 object ProjectNoxConstants {
-    const val OFFICIAL_SITE_URL = "https://projectnox.org"
-    const val OFFICIAL_DISCORD_URL = "https://discord.com/invite/qNAMYUEmGj"
+    const val OFFICIAL_SITE_URL = "https://projectschicksal.org"
+    const val OFFICIAL_DISCORD_URL = "https://projectschicksal.org"
     const val OFFICIAL_SOURCE_ID = 4_679_942_111_973_328_872L
     const val OFFICIAL_EXTENSION_PACKAGE = "eu.kanade.tachiyomi.extension.pt.projectnox"
     const val CLIENT_KIND_NOX_APP = "nox_app"

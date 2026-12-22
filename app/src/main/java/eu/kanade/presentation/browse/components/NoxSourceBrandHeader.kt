@@ -1,8 +1,6 @@
 package eu.kanade.presentation.browse.components
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -73,7 +71,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -105,9 +102,9 @@ import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 
-private val NoxPurplePrimary = Color(0xFF8B5CF6)
-private val NoxPurpleStrong = Color(0xFF7C3AED)
-private val NoxPurpleSoft = Color(0xFFD8B4FE)
+private val NoxPurplePrimary = Color(0xFF60A5FA)
+private val NoxPurpleStrong = Color(0xFF2563EB)
+private val NoxPurpleSoft = Color(0xFF93C5FD)
 private val NoxGoldDark = Color(0xFFFBBF24)
 private val NoxGoldLight = Color(0xFFB45309)
 
@@ -143,15 +140,15 @@ fun NoxSourceBrandHeader(
         label = "nox_header_xp_progress",
     )
 
-    val cardBase = MaterialTheme.colorScheme.surfaceContainerLow
-    val overlayStart = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (isDark) 0.86f else 0.90f)
-    val overlayMid = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.74f else 0.82f)
-    val overlayEnd = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (isDark) 0.88f else 0.92f)
-    val titleColor = MaterialTheme.colorScheme.onSurface
-    val subColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val cardBase = if (isDark) Color(0xFF09111F) else Color(0xFFEFF6FF)
+    val overlayStart = if (isDark) Color(0xFF09111F).copy(alpha = 0.86f) else Color(0xFFF8FAFC).copy(alpha = 0.90f)
+    val overlayMid = if (isDark) Color(0xFF0F1E36).copy(alpha = 0.74f) else Color(0xFFDBEAFE).copy(alpha = 0.82f)
+    val overlayEnd = if (isDark) Color(0xFF09111F).copy(alpha = 0.88f) else Color(0xFFEFF6FF).copy(alpha = 0.92f)
+    val titleColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val subColor = if (isDark) Color(0xFFBFDBFE) else Color(0xFF1E3A8A)
     val goldColor = if (isDark) NoxGoldDark else NoxGoldLight
-    val pillBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.85f)
-    val pillBorder = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.34f else 0.28f)
+    val pillBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF2563EB).copy(alpha = 0.10f)
+    val pillBorder = if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFF2563EB).copy(alpha = 0.28f)
 
     val bannerRequest = remember(session?.bannerUrl, context) {
         session?.bannerUrl?.takeIf { it.isNotBlank() }?.let { rawUrl ->
@@ -185,6 +182,8 @@ fun NoxSourceBrandHeader(
         shadowElevation = if (isExpanded) 2.dp else 0.dp,
         color = if (isExpanded) {
             cardBase
+        } else if (isDark) {
+            Color(0xFF0D1729).copy(alpha = 0.78f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.80f else 0.96f)
         },
@@ -241,7 +240,7 @@ fun NoxSourceBrandHeader(
                     if (bannerRequest != null) {
                         AsyncImage(
                             model = bannerRequest,
-                            contentDescription = session.bannerName.ifBlank { "Banner Project Nox" },
+                            contentDescription = session.bannerName.ifBlank { "Banner Project Schicksal" },
                             contentScale = ContentScale.Crop,
                             alignment = bannerAlign,
                             filterQuality = FilterQuality.High,
@@ -292,7 +291,7 @@ fun NoxSourceBrandHeader(
                             modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
                         ) {
                             Text(
-                                text = "PROJECT NOX",
+                                text = "PROJECT SCHICKSAL",
                                 color = Color.White,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -300,7 +299,7 @@ fun NoxSourceBrandHeader(
                             )
                             Icon(
                                 imageVector = Icons.Outlined.KeyboardArrowUp,
-                                contentDescription = "Recolher painel Project Nox",
+                                contentDescription = "Recolher painel Project Schicksal",
                                 tint = Color.White,
                                 modifier = Modifier.size(13.dp),
                             )
@@ -332,14 +331,14 @@ fun NoxSourceBrandHeader(
                     ) {
                         if (session == null) {
                             Image(
-                                painter = painterResource(id = R.drawable.ic_nox_large),
-                                contentDescription = "Project Nox",
+                                painter = painterResource(id = R.drawable.ic_project_schicksal),
+                                contentDescription = "Project Schicksal",
                                 modifier = Modifier
                                     .size(16.dp)
                                     .clip(RoundedCornerShape(4.dp)),
                             )
                             Text(
-                                text = "Project Nox",
+                                text = "Project Schicksal",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -465,7 +464,7 @@ fun NoxSourceBrandHeader(
 
                         Icon(
                             imageVector = Icons.Outlined.KeyboardArrowDown,
-                            contentDescription = "Expandir painel Project Nox",
+                            contentDescription = "Expandir painel Project Schicksal",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             modifier = Modifier.size(15.dp),
                         )
@@ -501,8 +500,8 @@ fun NoxSourceBrandHeader(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Image(
-                                painter = painterResource(id = R.drawable.ic_nox_large),
-                                contentDescription = "Project Nox",
+                                painter = painterResource(id = R.drawable.ic_project_schicksal),
+                                contentDescription = "Project Schicksal",
                                 modifier = Modifier
                                     .size(42.dp)
                                     .clip(RoundedCornerShape(10.dp))
@@ -510,7 +509,7 @@ fun NoxSourceBrandHeader(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "PROJECT NOX OFICIAL",
+                                    text = "PROJECT SCHICKSAL OFICIAL",
                                     color = goldColor,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -549,7 +548,7 @@ fun NoxSourceBrandHeader(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.KeyboardArrowUp,
-                                    contentDescription = "Recolher painel Project Nox",
+                                    contentDescription = "Recolher painel Project Schicksal",
                                     tint = titleColor,
                                     modifier = Modifier
                                         .padding(5.dp)
@@ -921,24 +920,10 @@ fun NoxDeviceAuthDialog(
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var showWebRecoverLink by remember { mutableStateOf(false) }
 
-    val logoBitmap = remember {
-        runCatching {
-            val drawable = context.packageManager.getApplicationIcon(context.packageName)
-            val width = drawable.intrinsicWidth.coerceIn(64, 192)
-            val height = drawable.intrinsicHeight.coerceIn(64, 192)
-            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            drawable.setBounds(0, 0, canvas.width, canvas.height)
-            drawable.draw(canvas)
-            bmp.asImageBitmap()
-        }.getOrNull()
-    }
-
     val enterIdError = stringResource(MR.strings.nox_auth_enter_identifier)
     val enterPassError = stringResource(MR.strings.nox_auth_enter_password)
     val enter2faError = stringResource(MR.strings.nox_auth_enter_2fa)
     val recoverEnterIdError = stringResource(MR.strings.nox_auth_recover_enter_id)
-
     fun submitLogin() {
         if (isLoading) return
         val cleanId = identifier.trim()
@@ -987,18 +972,16 @@ fun NoxDeviceAuthDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (logoBitmap != null) {
-                    Image(
-                        bitmap = logoBitmap,
-                        contentDescription = "Project Nox",
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp)),
-                    )
-                }
+                Image(
+                    painter = painterResource(id = R.drawable.ic_project_schicksal),
+                    contentDescription = "Project Schicksal",
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Project Nox",
+                        text = "Project Schicksal",
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
                         maxLines = 1,
@@ -1198,7 +1181,7 @@ fun NoxSeasonRankingDialog(
             ) {
                 Icon(Icons.Outlined.EmojiEvents, contentDescription = null, tint = goldColor)
                 Text(
-                    text = ranking?.season?.name?.takeIf { it.isNotBlank() } ?: "Ranking Project Nox",
+                    text = ranking?.season?.name?.takeIf { it.isNotBlank() } ?: "Ranking Project Schicksal",
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     lineHeight = 20.sp,

@@ -19,8 +19,19 @@ import com.paddle.ocr.util.YamlUtils
 
 data class ModelConfig(
     val characterList: List<String>,
+    val reverseRtl: Boolean = false,
 ) {
     companion object {
+        fun isArabicRtlConfig(assetPath: String, content: String): Boolean {
+            val lowerPath = assetPath.lowercase()
+            if ("arabic" in lowerPath || "persian" in lowerPath || "farsi" in lowerPath || "urdu" in lowerPath) {
+                return true
+            }
+            return content.contains("model_name: arabic_", ignoreCase = true) ||
+                content.contains("model_name: persian_", ignoreCase = true) ||
+                content.contains("model_name: urdu_", ignoreCase = true)
+        }
+
         fun parse(context: Context, assetPath: String): ModelConfig {
             val file = java.io.File(assetPath)
             val content = try {
@@ -52,7 +63,10 @@ data class ModelConfig(
                 if (lastOrNull() != " ") add(" ")
             }
 
-            return ModelConfig(characterList = charListWithSpace)
+            return ModelConfig(
+                characterList = charListWithSpace,
+                reverseRtl = isArabicRtlConfig(assetPath, content),
+            )
         }
 
         private fun extractCharacterDict(content: String, assetPath: String): List<String> {

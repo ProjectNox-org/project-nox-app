@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -80,6 +81,7 @@ internal class ThemeStep : OnboardingStep {
                 Text(
                     text = stringResource(MR.strings.onboarding_performance_title),
                     style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
                 val options = listOf(
                     PerformanceProfile.AUTO to MR.strings.pref_performance_auto,
@@ -95,6 +97,16 @@ internal class ThemeStep : OnboardingStep {
                     options.forEach { (option, labelRes) ->
                         FilterChip(
                             selected = profile == option,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = profile == option,
+                                selectedBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f),
+                                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            ),
                             onClick = {
                                 uiPreferences.performanceProfile.set(option)
                                 val mode = when (option) {

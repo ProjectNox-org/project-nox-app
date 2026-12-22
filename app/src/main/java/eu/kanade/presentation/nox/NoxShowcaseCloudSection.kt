@@ -68,7 +68,7 @@ import uy.kohesive.injekt.api.get
 import java.text.NumberFormat
 import java.util.Locale
 
-private val CloudPurple = Color(0xFF7C3AED)
+private val CloudPurple = Color(0xFF2563EB)
 private val CloudGoldDark = Color(0xFFFBBF24)
 private val CloudGoldLight = Color(0xFFB45309)
 
@@ -91,9 +91,9 @@ fun NoxShowcaseCloudSection(
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val goldColor = if (isDark) CloudGoldDark else CloudGoldLight
-    val cardColor = if (isDark) Color(0xFF140D26) else Color(0xFFF5F0FF)
-    val inkPrimary = if (isDark) Color.White else Color(0xFF1E1038)
-    val inkSecondary = if (isDark) Color(0xFFD8B4FE) else Color(0xFF5B21B6)
+    val cardColor = if (isDark) Color(0xFF0B1528) else Color(0xFFEFF6FF)
+    val inkPrimary = if (isDark) Color.White else Color(0xFF0F172A)
+    val inkSecondary = if (isDark) Color(0xFFBFDBFE) else Color(0xFF1D4ED8)
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
     LaunchedEffect(Unit) {
@@ -134,7 +134,7 @@ fun NoxShowcaseCloudSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_nox_large),
+                        painter = painterResource(id = R.drawable.ic_project_schicksal),
                         contentDescription = stringResource(MR.strings.nox_cloud_account_title),
                         modifier = Modifier
                             .size(40.dp)
@@ -185,7 +185,7 @@ fun NoxShowcaseCloudSection(
                             )
                         } else {
                             Image(
-                                painter = painterResource(id = R.drawable.ic_nox_large),
+                                painter = painterResource(id = R.drawable.ic_project_schicksal),
                                 contentDescription = s.displayName.ifBlank { s.username },
                                 modifier = Modifier.clip(CircleShape),
                             )

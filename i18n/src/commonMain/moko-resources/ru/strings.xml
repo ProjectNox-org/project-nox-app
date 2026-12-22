@@ -2285,13 +2285,13 @@
     <string name="rec_source_related_title">Ещё из %1$s</string>
     <string name="rec_source_related_category">Похожие тайтлы из этого источника</string>
     <string name="showcase_import_from_site">Импортировать имя и описание с сайта</string>
-    <string name="showcase_imported_from_site">Импортировано из аккаунта Project Nox. Нажмите «Сохранить», чтобы применить.</string>
-    <string name="nox_cloud_account_title">Официальный аккаунт Project Nox</string>
+    <string name="showcase_imported_from_site">Импортировано из аккаунта Project Schicksal. Нажмите «Сохранить», чтобы применить.</string>
+    <string name="nox_cloud_account_title">Официальный аккаунт Project Schicksal</string>
     <string name="nox_cloud_account_desc">Подключитесь для синхронизации истории, каталога 18+ и получения облачного XP</string>
-    <string name="nox_cloud_sign_in_cta">Войти в Project Nox</string>
-    <string name="nox_cloud_progress_title">Прогресс аккаунта Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">Войти в Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Прогресс аккаунта Project Schicksal</string>
     <string name="nox_cloud_rank_number">Место #%1$d</string>
-    <string name="nox_cloud_synced_toast">Аккаунт Project Nox синхронизирован!</string>
+    <string name="nox_cloud_synced_toast">Аккаунт Project Schicksal синхронизирован!</string>
     <string name="nox_cloud_sync_cd">Синхронизация</string>
     <string name="nox_cloud_antifraud_quota">Антифрод-лимит: %1$d/%2$d гл./ч · %3$d/%4$d гл./день</string>
     <string name="nox_cloud_xp_paused">XP на паузе: %1$s</string>
@@ -2301,7 +2301,7 @@
     <string name="nox_cloud_sessions_btn">Сессии</string>
     <string name="nox_cloud_view_site_profile">Открыть профиль на сайте</string>
     <string name="nox_cloud_disconnect">Отключить</string>
-    <string name="nox_cloud_disconnected_toast">Отключено от Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">Отключено от Project Schicksal.</string>
     <string name="nox_cloud_devices_title">Подключённые устройства (%1$d)</string>
     <string name="nox_cloud_devices_empty">Активные сессии не найдены или загрузка…</string>
     <string name="nox_cloud_device_current">%1$s · Это устройство</string>
@@ -2319,8 +2319,8 @@
     <string name="nox_auth_sign_in">Войти</string>
     <string name="novel_generating_epub">Создание EPUB…</string>
     <string name="nox_adult_blocked_minor">Контент 18+ заблокирован для аккаунтов младше 18 лет.</string>
-    <string name="nox_adult_sign_in_manage">Войдите в аккаунт Project Nox для управления каталогом 18+.</string>
-    <string name="nox_adult_sign_in_enable">Войдите в аккаунт Project Nox, чтобы включить контент 18+.</string>
+    <string name="nox_adult_sign_in_manage">Войдите в аккаунт Project Schicksal для управления каталогом 18+.</string>
+    <string name="nox_adult_sign_in_enable">Войдите в аккаунт Project Schicksal, чтобы включить контент 18+.</string>
     <string name="nox_adult_only_chip">Только 18+</string>
     <string name="nox_adult_on_chip">18+ вкл.</string>
     <string name="track_oauth_cancelled">Вход отменён или отклонён: %1$s</string>
@@ -2542,4 +2542,6 @@
     <string name="novel_dl_pause">Пауза</string>
     <string name="novel_dl_resume">Возобновить</string>
     <string name="novel_dl_close">Закрыть</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Автоматически отмечать дубликаты глав прочитанными</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">При чтении, ручной отметке или обновлении главы с тем же номером от других переводчиков автоматически отмечаются прочитанными.</string>
 </resources>

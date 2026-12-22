@@ -463,4 +463,5 @@
     <string name="language_picker_popular">Популярні мови</string>
     <string name="language_picker_all">Усі мови</string>
     <string name="language_picker_close">Закрити</string>
+    <string name="translation_status_not_validated">Не перевірено</string>
 </resources>

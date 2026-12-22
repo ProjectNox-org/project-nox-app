@@ -2285,13 +2285,13 @@
     <string name="tg_cloud_notif_restore_error">Geri yüklenemedi: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Geçersiz belirteç biçimi. @BotFather tarafından oluşturulan belirteci yapıştırın.</string>
     <string name="showcase_import_from_site">Site hesabından ad ve biyografi içe aktar</string>
-    <string name="showcase_imported_from_site">Project Nox hesabından içe aktarıldı. Uygulamak için Kaydet\'e dokunun.</string>
-    <string name="nox_cloud_account_title">Resmi Project Nox Hesabı</string>
+    <string name="showcase_imported_from_site">Project Schicksal hesabından içe aktarıldı. Uygulamak için Kaydet\'e dokunun.</string>
+    <string name="nox_cloud_account_title">Resmi Project Schicksal Hesabı</string>
     <string name="nox_cloud_account_desc">Geçmişi, +18 kataloğunu eşitlemek ve bulut XP\'si kazanmak için bağlanın</string>
-    <string name="nox_cloud_sign_in_cta">Project Nox\'a Giriş Yap</string>
-    <string name="nox_cloud_progress_title">Project Nox Hesap İlerlemesi</string>
+    <string name="nox_cloud_sign_in_cta">Project Schicksal\'a Giriş Yap</string>
+    <string name="nox_cloud_progress_title">Project Schicksal Hesap İlerlemesi</string>
     <string name="nox_cloud_rank_number">Sıralama #%1$d</string>
-    <string name="nox_cloud_synced_toast">Project Nox hesabı eşitlendi!</string>
+    <string name="nox_cloud_synced_toast">Project Schicksal hesabı eşitlendi!</string>
     <string name="nox_cloud_sync_cd">Eşitle</string>
     <string name="nox_cloud_antifraud_quota">Hile önleme kotası: %1$d/%2$d bl./saat · %3$d/%4$d bl./gün</string>
     <string name="nox_cloud_xp_paused">XP duraklatıldı: %1$s</string>
@@ -2301,7 +2301,7 @@
     <string name="nox_cloud_sessions_btn">Oturumlar</string>
     <string name="nox_cloud_view_site_profile">Sitede profili görüntüle</string>
     <string name="nox_cloud_disconnect">Bağlantıyı kes</string>
-    <string name="nox_cloud_disconnected_toast">Project Nox ile bağlantı kesildi.</string>
+    <string name="nox_cloud_disconnected_toast">Project Schicksal ile bağlantı kesildi.</string>
     <string name="nox_cloud_devices_title">Bağlı cihazlar (%1$d)</string>
     <string name="nox_cloud_devices_empty">Etkin oturum bulunamadı veya yükleniyor…</string>
     <string name="nox_cloud_device_current">%1$s · Bu cihaz</string>
@@ -2319,8 +2319,8 @@
     <string name="nox_auth_sign_in">Giriş yap</string>
     <string name="novel_generating_epub">EPUB oluşturuluyor…</string>
     <string name="nox_adult_blocked_minor">18 yaşından küçük hesaplar için +18 içerik engellenmiştir.</string>
-    <string name="nox_adult_sign_in_manage">+18 kataloğunu yönetmek için Project Nox hesabınıza giriş yapın.</string>
-    <string name="nox_adult_sign_in_enable">+18 içeriği etkinleştirmek için Project Nox hesabınıza giriş yapın.</string>
+    <string name="nox_adult_sign_in_manage">+18 kataloğunu yönetmek için Project Schicksal hesabınıza giriş yapın.</string>
+    <string name="nox_adult_sign_in_enable">+18 içeriği etkinleştirmek için Project Schicksal hesabınıza giriş yapın.</string>
     <string name="nox_adult_only_chip">Yalnızca +18</string>
     <string name="nox_adult_on_chip">+18 Açık</string>
     <string name="track_oauth_cancelled">Giriş iptal edildi veya reddedildi: %1$s</string>
@@ -2542,4 +2542,6 @@
     <string name="novel_dl_pause">Duraklat</string>
     <string name="novel_dl_resume">Devam et</string>
     <string name="novel_dl_close">Kapat</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Yinelenen bölümleri otomatik olarak okundu işaretle</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Okurken, elle işaretlerken veya güncellerken diğer çeviri gruplarındaki aynı numaralı bölümler otomatik olarak okundu işaretlenir.</string>
 </resources>

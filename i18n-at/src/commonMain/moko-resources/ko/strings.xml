@@ -463,4 +463,5 @@
     <string name="language_picker_popular">인기 언어</string>
     <string name="language_picker_all">모든 언어</string>
     <string name="language_picker_close">닫기</string>
+    <string name="translation_status_not_validated">검증되지 않음</string>
 </resources>

@@ -17,7 +17,12 @@ package com.paddle.ocr.postprocess
 object CTCDecoder {
     private const val BLANK_IDX = 0
 
-    fun decode(output: FloatArray, shape: LongArray, characterList: List<String>): List<Pair<String, Float>> {
+    fun decode(
+        output: FloatArray,
+        shape: LongArray,
+        characterList: List<String>,
+        reverseRtl: Boolean = false,
+    ): List<Pair<String, Float>> {
         val batchSize = shape[0].toInt()
         val timeSteps = shape[1].toInt()
         val numClasses = shape[2].toInt()
@@ -58,9 +63,66 @@ object CTCDecoder {
                 prevIdx = idx
             }
 
+            val rawText = sb.toString()
+            val finalText = if (reverseRtl) predReverse(rawText) else rawText
             val confidence = if (keptProbs.isNotEmpty()) keptProbs.average().toFloat() else 0f
-            results.add(Pair(sb.toString(), confidence))
+            results.add(Pair(finalText, confidence))
         }
         return results
+    }
+
+    /**
+     * Official PaddleOCR `BaseRecLabelDecode.pred_reverse` for RTL recognition models (e.g.
+     * `arabic_PP-OCRv5_mobile_rec`), reversing RTL glyph order from visual LTR output to logical
+     * Unicode order while preserving LTR runs (ASCII Latin, digits, Arabic-Indic/Persian digits,
+     * and inline math/URL punctuation). Spaces adjacent to RTL characters stay standalone tokens
+     * so word boundaries are never shifted across LTR/RTL transitions.
+     */
+    fun predReverse(pred: String): String {
+        if (pred.length <= 1) return pred
+        val tokens = ArrayList<String>(pred.length)
+        var i = 0
+        while (i < pred.length) {
+            val c = pred[i]
+            if (isLtrCoreChar(c)) {
+                val start = i
+                var end = i + 1
+                while (end < pred.length) {
+                    val nc = pred[end]
+                    if (isLtrCoreChar(nc)) {
+                        end++
+                    } else if (nc == ' ') {
+                        var look = end + 1
+                        while (look < pred.length && pred[look] == ' ') look++
+                        if (look < pred.length && isLtrCoreChar(pred[look])) {
+                            end = look + 1
+                        } else {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+                tokens.add(pred.substring(start, end))
+                i = end
+            } else {
+                tokens.add(c.toString())
+                i++
+            }
+        }
+        val out = StringBuilder(pred.length)
+        for (idx in tokens.lastIndex downTo 0) {
+            out.append(tokens[idx])
+        }
+        return out.toString()
+    }
+
+    private fun isLtrCoreChar(c: Char): Boolean {
+        return c in 'a'..'z' ||
+            c in 'A'..'Z' ||
+            c in '0'..'9' ||
+            c in '\u0660'..'\u0669' ||
+            c in '\u06F0'..'\u06F9' ||
+            c == ':' || c == '*' || c == '.' || c == '/' || c == '%' || c == '+' || c == '-'
     }
 }

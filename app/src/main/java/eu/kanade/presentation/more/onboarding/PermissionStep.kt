@@ -123,7 +123,7 @@ internal class PermissionStep : OnboardingStep {
 
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f),
             )
 
             val crashlyticsPref = privacyPreferences.crashlytics
@@ -174,12 +174,20 @@ internal class PermissionStep : OnboardingStep {
                 OutlinedButton(
                     enabled = !granted,
                     onClick = onButtonClick,
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = 1.dp,
+                        color = if (granted) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                    ),
                 ) {
                     if (granted) {
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.tertiary,
                         )
                     } else {
                         Text(stringResource(MR.strings.onboarding_permission_action_grant))

@@ -2285,13 +2285,13 @@
     <string name="tg_cloud_notif_restore_error">Wiederherstellung fehlgeschlagen: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Ungültiges Token-Format. Füge das von @BotFather erzeugte Token ein.</string>
     <string name="showcase_import_from_site">Name &amp; Bio vom Website-Konto importieren</string>
-    <string name="showcase_imported_from_site">Vom Project-Nox-Konto importiert. Zum Übernehmen auf Speichern tippen.</string>
-    <string name="nox_cloud_account_title">Offizielles Project-Nox-Konto</string>
+    <string name="showcase_imported_from_site">Vom Project-Schicksal-Konto importiert. Zum Übernehmen auf Speichern tippen.</string>
+    <string name="nox_cloud_account_title">Offizielles Project-Schicksal-Konto</string>
     <string name="nox_cloud_account_desc">Verbinden, um Verlauf und +18-Katalog zu synchronisieren sowie Cloud-XP zu sammeln</string>
-    <string name="nox_cloud_sign_in_cta">Bei Project Nox anmelden</string>
-    <string name="nox_cloud_progress_title">Project-Nox-Kontofortschritt</string>
+    <string name="nox_cloud_sign_in_cta">Bei Project Schicksal anmelden</string>
+    <string name="nox_cloud_progress_title">Project-Schicksal-Kontofortschritt</string>
     <string name="nox_cloud_rank_number">Rang #%1$d</string>
-    <string name="nox_cloud_synced_toast">Project-Nox-Konto synchronisiert!</string>
+    <string name="nox_cloud_synced_toast">Project-Schicksal-Konto synchronisiert!</string>
     <string name="nox_cloud_sync_cd">Synchronisieren</string>
     <string name="nox_cloud_antifraud_quota">Anti-Missbrauch-Limit: %1$d/%2$d Kap./h · %3$d/%4$d Kap./Tag</string>
     <string name="nox_cloud_xp_paused">XP pausiert: %1$s</string>
@@ -2301,7 +2301,7 @@
     <string name="nox_cloud_sessions_btn">Sitzungen</string>
     <string name="nox_cloud_view_site_profile">Profil auf Website ansehen</string>
     <string name="nox_cloud_disconnect">Trennen</string>
-    <string name="nox_cloud_disconnected_toast">Von Project Nox getrennt.</string>
+    <string name="nox_cloud_disconnected_toast">Von Project Schicksal getrennt.</string>
     <string name="nox_cloud_devices_title">Verbundene Geräte (%1$d)</string>
     <string name="nox_cloud_devices_empty">Keine aktiven Sitzungen gefunden oder wird geladen…</string>
     <string name="nox_cloud_device_current">%1$s · Dieses Gerät</string>
@@ -2319,8 +2319,8 @@
     <string name="nox_auth_sign_in">Anmelden</string>
     <string name="novel_generating_epub">EPUB wird erstellt…</string>
     <string name="nox_adult_blocked_minor">+18-Inhalte sind für Konten unter 18 Jahren gesperrt.</string>
-    <string name="nox_adult_sign_in_manage">Melde dich bei deinem Project-Nox-Konto an, um den +18-Katalog zu verwalten.</string>
-    <string name="nox_adult_sign_in_enable">Melde dich bei deinem Project-Nox-Konto an, um +18-Inhalte zu aktivieren.</string>
+    <string name="nox_adult_sign_in_manage">Melde dich bei deinem Project-Schicksal-Konto an, um den +18-Katalog zu verwalten.</string>
+    <string name="nox_adult_sign_in_enable">Melde dich bei deinem Project-Schicksal-Konto an, um +18-Inhalte zu aktivieren.</string>
     <string name="nox_adult_only_chip">Nur +18</string>
     <string name="nox_adult_on_chip">+18 Ein</string>
     <string name="track_oauth_cancelled">Anmeldung abgebrochen oder abgelehnt: %1$s</string>
@@ -2542,4 +2542,6 @@
     <string name="novel_dl_pause">Pause</string>
     <string name="novel_dl_resume">Fortsetzen</string>
     <string name="novel_dl_close">Schließen</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Doppelte Kapitel automatisch als gelesen markieren</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Beim Lesen, manuellen Markieren oder Aktualisieren werden Kapitel derselben Nummer anderer Scans automatisch als gelesen markiert.</string>
 </resources>

@@ -322,9 +322,10 @@ class Rodada057FlingAndZoomStressAndroidTest {
                     p.preparedLiveOverlay = null
                 }
                 val openMs = SystemClock.elapsedRealtime() - openStart
-                inst.runOnMainSync { viewer!!.refreshTranslations(pages[0], forceOverlay = true) }
+                inst.runOnMainSync { viewer!!.refreshTranslations(pages[0], forceOverlay = false) }
                 delay(500)
 
+                PreparedOverlayCache.resetTelemetry()
                 runShell("dumpsys gfxinfo org.projectnox.nox.dev reset")
                 val t0 = SystemClock.elapsedRealtime()
                 // A) Rapid high-velocity fling from page 1 toward page 20+
@@ -349,10 +350,12 @@ class Rodada057FlingAndZoomStressAndroidTest {
                 val wallMs = SystemClock.elapsedRealtime() - t0
                 val gfxRaw = runShell("dumpsys gfxinfo org.projectnox.nox.dev")
                 val gfx = parseGfxMetrics(gfxRaw)
+                val liveCalls = eu.kanade.translation.live.LiveReaderTranslator.liveTranslateCallsForDownloadedChapters.get()
+                val overlayComps = PreparedOverlayCache.overlayCompositionsDuringScroll.get()
                 gfx.put("wallMs", wallMs)
                     .put("openMs", openMs)
-                    .put("liveCallsOnDownloaded", eu.kanade.translation.live.LiveReaderTranslator.liveTranslateCallsForDownloadedChapters.get())
-                    .put("overlayCompositionsDuringScroll", PreparedOverlayCache.overlayCompositionsDuringScroll.get())
+                    .put("liveCallsOnDownloaded", liveCalls)
+                    .put("overlayCompositionsDuringScroll", overlayComps)
                     .put("cacheHits", PreparedOverlayCache.hits.get())
                     .put("cacheMisses", PreparedOverlayCache.misses.get())
                     .put("deferredDuringFling", PreparedOverlayCache.deferredDuringFling.get())
@@ -361,6 +364,8 @@ class Rodada057FlingAndZoomStressAndroidTest {
                     .put("cacheUsedBytes", PreparedOverlayCache.currentSizeBytes())
                 preRenderedFile.delete()
                 report.put("offline_22p_fling_scroll_zoom", gfx)
+                org.junit.Assert.assertEquals("Downloaded chapter must make 0 live translate calls", 0, liveCalls)
+                org.junit.Assert.assertEquals("Pre-rendered chapter must perform 0 overlay compositions during scroll", 0L, overlayComps)
             } finally {
                 inst.runOnMainSync { act1.finish() }
                 delay(400)

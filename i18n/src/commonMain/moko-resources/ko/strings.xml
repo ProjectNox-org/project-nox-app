@@ -2285,13 +2285,13 @@
     <string name="rec_source_related_title">%1$s의 다른 작품</string>
     <string name="rec_source_related_category">이 소스의 관련 작품</string>
     <string name="showcase_import_from_site">사이트 계정에서 이름 및 소개 가져오기</string>
-    <string name="showcase_imported_from_site">Project Nox 계정에서 가져왔습니다. 적용하려면 저장을 누르세요.</string>
-    <string name="nox_cloud_account_title">공식 Project Nox 계정</string>
+    <string name="showcase_imported_from_site">Project Schicksal 계정에서 가져왔습니다. 적용하려면 저장을 누르세요.</string>
+    <string name="nox_cloud_account_title">공식 Project Schicksal 계정</string>
     <string name="nox_cloud_account_desc">연결하여 기록, +18 카탈로그를 동기화하고 클라우드 XP를 획득하세요</string>
-    <string name="nox_cloud_sign_in_cta">Project Nox에 로그인</string>
-    <string name="nox_cloud_progress_title">Project Nox 계정 진행 상황</string>
+    <string name="nox_cloud_sign_in_cta">Project Schicksal에 로그인</string>
+    <string name="nox_cloud_progress_title">Project Schicksal 계정 진행 상황</string>
     <string name="nox_cloud_rank_number">순위 #%1$d</string>
-    <string name="nox_cloud_synced_toast">Project Nox 계정이 동기화되었습니다!</string>
+    <string name="nox_cloud_synced_toast">Project Schicksal 계정이 동기화되었습니다!</string>
     <string name="nox_cloud_sync_cd">동기화</string>
     <string name="nox_cloud_antifraud_quota">부정 방지 할당량: %1$d/%2$d화/시간 · %3$d/%4$d화/일</string>
     <string name="nox_cloud_xp_paused">XP 일시 중지됨: %1$s</string>
@@ -2301,7 +2301,7 @@
     <string name="nox_cloud_sessions_btn">세션</string>
     <string name="nox_cloud_view_site_profile">사이트에서 프로필 보기</string>
     <string name="nox_cloud_disconnect">연결 해제</string>
-    <string name="nox_cloud_disconnected_toast">Project Nox에서 연결이 해제되었습니다.</string>
+    <string name="nox_cloud_disconnected_toast">Project Schicksal에서 연결이 해제되었습니다.</string>
     <string name="nox_cloud_devices_title">연결된 기기 (%1$d)</string>
     <string name="nox_cloud_devices_empty">활성 세션이 없거나 불러오는 중입니다…</string>
     <string name="nox_cloud_device_current">%1$s · 이 기기</string>
@@ -2319,8 +2319,8 @@
     <string name="nox_auth_sign_in">로그인</string>
     <string name="novel_generating_epub">EPUB 생성 중…</string>
     <string name="nox_adult_blocked_minor">만 18세 미만 계정에는 +18 콘텐츠가 차단됩니다.</string>
-    <string name="nox_adult_sign_in_manage">+18 카탈로그를 관리하려면 Project Nox 계정에 로그인하세요.</string>
-    <string name="nox_adult_sign_in_enable">+18 콘텐츠를 활성화하려면 Project Nox 계정에 로그인하세요.</string>
+    <string name="nox_adult_sign_in_manage">+18 카탈로그를 관리하려면 Project Schicksal 계정에 로그인하세요.</string>
+    <string name="nox_adult_sign_in_enable">+18 콘텐츠를 활성화하려면 Project Schicksal 계정에 로그인하세요.</string>
     <string name="nox_adult_only_chip">+18 전용</string>
     <string name="nox_adult_on_chip">+18 켜짐</string>
     <string name="track_oauth_cancelled">로그인이 취소되거나 거부되었습니다: %1$s</string>
@@ -2542,4 +2542,6 @@
     <string name="novel_dl_pause">일시정지</string>
     <string name="novel_dl_resume">재개</string>
     <string name="novel_dl_close">닫기</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">중복 회차 자동으로 읽음 표시</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">읽기, 수동 표시 또는 업데이트 시 다른 스캔본의 동일한 번호 회차를 자동으로 읽음 처리합니다.</string>
 </resources>

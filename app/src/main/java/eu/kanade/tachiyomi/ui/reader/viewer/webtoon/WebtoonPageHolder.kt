@@ -527,6 +527,15 @@ class WebtoonPageHolder(
         renderOverlay: Boolean = !(expectedPage.renderedTranslationReady && expectedPage.translatedStream != null),
     ) {
         if (page !== expectedPage) return
+        val hasPreRenderedPage = showTranslations &&
+            expectedPage.renderedTranslationReady &&
+            expectedPage.translatedStream != null
+        if (hasPreRenderedPage) {
+            // Downloaded/pre-rendered pages display their baked WebP directly with ZERO overlay
+            // compositions during scroll or fling.
+            clearTranslationsView()
+            return
+        }
         if (!force && showTranslations && expectedPage.translatedStream != null) {
             clearTranslationsView()
             return

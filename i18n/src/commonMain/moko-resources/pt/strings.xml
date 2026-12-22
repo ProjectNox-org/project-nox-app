@@ -2301,13 +2301,13 @@
     <string name="tg_cloud_notif_restore_error">Erro ao restaurar: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Formato de token inválido. Cole o token fornecido pelo @BotFather.</string>
     <string name="showcase_import_from_site">Importar nome e bio da conta do site</string>
-    <string name="showcase_imported_from_site">Importado da conta Project Nox. Toque em Guardar para aplicar.</string>
-    <string name="nox_cloud_account_title">Conta Oficial Project Nox</string>
+    <string name="showcase_imported_from_site">Importado da conta Project Schicksal. Toque em Guardar para aplicar.</string>
+    <string name="nox_cloud_account_title">Conta Oficial Project Schicksal</string>
     <string name="nox_cloud_account_desc">Ligue para sincronizar histórico, catálogo +18 e ganhar XP real</string>
-    <string name="nox_cloud_sign_in_cta">Entrar na minha conta Project Nox</string>
-    <string name="nox_cloud_progress_title">Progresso na Conta Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">Entrar na minha conta Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Progresso na Conta Project Schicksal</string>
     <string name="nox_cloud_rank_number">Ranking #%1$d</string>
-    <string name="nox_cloud_synced_toast">Conta Project Nox sincronizada!</string>
+    <string name="nox_cloud_synced_toast">Conta Project Schicksal sincronizada!</string>
     <string name="nox_cloud_sync_cd">Sincronizar</string>
     <string name="nox_cloud_antifraud_quota">Quota antifraude: %1$d/%2$d cap/h · %3$d/%4$d cap/dia</string>
     <string name="nox_cloud_xp_paused">XP em pausa: %1$s</string>
@@ -2317,7 +2317,7 @@
     <string name="nox_cloud_sessions_btn">Sessões</string>
     <string name="nox_cloud_view_site_profile">Ver perfil no site</string>
     <string name="nox_cloud_disconnect">Desligar</string>
-    <string name="nox_cloud_disconnected_toast">Desligado do Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">Desligado do Project Schicksal.</string>
     <string name="nox_cloud_devices_title">Dispositivos ligados (%1$d)</string>
     <string name="nox_cloud_devices_empty">Nenhuma sessão ativa encontrada ou a carregar…</string>
     <string name="nox_cloud_device_current">%1$s · Este dispositivo</string>
@@ -2338,8 +2338,8 @@
     <string name="rec_source_related_category">Títulos relacionados desta fonte</string>
     <string name="novel_generating_epub">A gerar EPUB…</string>
     <string name="nox_adult_blocked_minor">Conteúdo +18 bloqueado para contas de menores de 18 anos.</string>
-    <string name="nox_adult_sign_in_manage">Inicie sessão na sua conta Project Nox para gerir o catálogo +18.</string>
-    <string name="nox_adult_sign_in_enable">Inicie sessão na sua conta Project Nox para ativar o conteúdo +18.</string>
+    <string name="nox_adult_sign_in_manage">Inicie sessão na sua conta Project Schicksal para gerir o catálogo +18.</string>
+    <string name="nox_adult_sign_in_enable">Inicie sessão na sua conta Project Schicksal para ativar o conteúdo +18.</string>
     <string name="nox_adult_only_chip">Só +18</string>
     <string name="nox_adult_on_chip">+18 Ativo</string>
     <string name="track_oauth_cancelled">Início de sessão cancelado ou recusado: %1$s</string>
@@ -2548,4 +2548,6 @@
     <string name="novel_dl_pause">Pausar</string>
     <string name="novel_dl_resume">Retomar</string>
     <string name="novel_dl_close">Fechar</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Marcar capítulos duplicados como lidos</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Ao ler, marcar manualmente ou atualizar a obra, capítulos com o mesmo número de outras scans são marcados automaticamente como lidos.</string>
 </resources>

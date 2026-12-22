@@ -2292,13 +2292,13 @@
     <string name="rec_source_related_title">来自 %1$s 的更多作品</string>
     <string name="rec_source_related_category">来自此图源的相关作品</string>
     <string name="showcase_import_from_site">从网站账号导入名称和简介</string>
-    <string name="showcase_imported_from_site">已从 Project Nox 账号导入。点击保存以应用。</string>
-    <string name="nox_cloud_account_title">官方 Project Nox 账号</string>
+    <string name="showcase_imported_from_site">已从 Project Schicksal 账号导入。点击保存以应用。</string>
+    <string name="nox_cloud_account_title">官方 Project Schicksal 账号</string>
     <string name="nox_cloud_account_desc">连接以同步历史记录、+18 目录并赚取云端 XP</string>
-    <string name="nox_cloud_sign_in_cta">登录 Project Nox</string>
-    <string name="nox_cloud_progress_title">Project Nox 账号进度</string>
+    <string name="nox_cloud_sign_in_cta">登录 Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Project Schicksal 账号进度</string>
     <string name="nox_cloud_rank_number">排名 #%1$d</string>
-    <string name="nox_cloud_synced_toast">Project Nox 账号同步成功！</string>
+    <string name="nox_cloud_synced_toast">Project Schicksal 账号同步成功！</string>
     <string name="nox_cloud_sync_cd">同步</string>
     <string name="nox_cloud_antifraud_quota">防作弊配额：%1$d/%2$d 话/小时 · %3$d/%4$d 话/天</string>
     <string name="nox_cloud_xp_paused">XP 已暂停：%1$s</string>
@@ -2308,7 +2308,7 @@
     <string name="nox_cloud_sessions_btn">会话</string>
     <string name="nox_cloud_view_site_profile">在网站查看个人主页</string>
     <string name="nox_cloud_disconnect">断开连接</string>
-    <string name="nox_cloud_disconnected_toast">已断开与 Project Nox 的连接。</string>
+    <string name="nox_cloud_disconnected_toast">已断开与 Project Schicksal 的连接。</string>
     <string name="nox_cloud_devices_title">已连接设备 (%1$d)</string>
     <string name="nox_cloud_devices_empty">未找到活跃会话或正在加载…</string>
     <string name="nox_cloud_device_current">%1$s · 当前设备</string>
@@ -2326,8 +2326,8 @@
     <string name="nox_auth_sign_in">登录</string>
     <string name="novel_generating_epub">正在生成 EPUB…</string>
     <string name="nox_adult_blocked_minor">未满 18 岁的账号已屏蔽 +18 内容。</string>
-    <string name="nox_adult_sign_in_manage">登录您的 Project Nox 账号以管理 +18 目录。</string>
-    <string name="nox_adult_sign_in_enable">登录您的 Project Nox 账号以启用 +18 内容。</string>
+    <string name="nox_adult_sign_in_manage">登录您的 Project Schicksal 账号以管理 +18 目录。</string>
+    <string name="nox_adult_sign_in_enable">登录您的 Project Schicksal 账号以启用 +18 内容。</string>
     <string name="nox_adult_only_chip">仅 +18</string>
     <string name="nox_adult_on_chip">+18 已开启</string>
     <string name="track_oauth_cancelled">登录已取消或被拒绝：%1$s</string>
@@ -2549,4 +2549,6 @@
     <string name="novel_dl_pause">暂停</string>
     <string name="novel_dl_resume">继续</string>
     <string name="novel_dl_close">关闭</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">自动将重复章节标记为已读</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">阅读、手动标记或更新时，自动将其他汉化组相同话数的章节标记为已读。</string>
 </resources>

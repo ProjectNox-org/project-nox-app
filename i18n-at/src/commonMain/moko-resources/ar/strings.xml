@@ -465,4 +465,5 @@
     <string name="language_picker_popular">اللغات الشائعة</string>
     <string name="language_picker_all">جميع اللغات</string>
     <string name="language_picker_close">إغلاق</string>
+    <string name="translation_status_not_validated">غير متحقق منه</string>
 </resources>

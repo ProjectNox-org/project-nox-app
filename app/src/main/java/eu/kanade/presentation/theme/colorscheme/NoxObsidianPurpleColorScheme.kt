@@ -36,33 +36,33 @@ internal object NoxObsidianPurpleColorScheme : BaseColorScheme() {
         tertiaryContainer = Color(0xFF3D2B0A),
         onTertiaryContainer = Color(0xFFFDE68A),
 
-        background = Color(0xFF130B24),
+        background = Color(0xFF090610),
         onBackground = Color(0xFFF5F2FF),
-        surface = Color(0xFF150C28),
+        surface = Color(0xFF090610),
         onSurface = Color(0xFFF5F2FF),
-        surfaceVariant = Color(0xFF2B1C49),
-        onSurfaceVariant = Color(0xFFD8C8FA),
+        surfaceVariant = Color(0xFF24183B),
+        onSurfaceVariant = Color(0xFFD4C6F7),
         surfaceTint = Color(0xFF9333EA),
         inverseSurface = Color(0xFFF5F2FF),
-        inverseOnSurface = Color(0xFF150C28),
+        inverseOnSurface = Color(0xFF120A1F),
 
-        outline = Color(0xFF9278C4),
-        outlineVariant = Color(0xFF422C69),
+        outline = Color(0xFF8B74B8),
+        outlineVariant = Color(0xFF3B285C),
 
         error = Color(0xFFFB7185),
         onError = Color(0xFF2B0610),
         errorContainer = Color(0xFF5E1125),
         onErrorContainer = Color(0xFFFFE4E6),
 
-        scrim = Color(0xFF06030D),
+        scrim = Color(0xFF040208),
 
-        surfaceDim = Color(0xFF0F081D),
-        surfaceBright = Color(0xFF362459),
-        surfaceContainerLowest = Color(0xFF0E081B),
-        surfaceContainerLow = Color(0xFF190F2E),
-        surfaceContainer = Color(0xFF21143B),
-        surfaceContainerHigh = Color(0xFF2B1B4C),
-        surfaceContainerHighest = Color(0xFF36235E),
+        surfaceDim = Color(0xFF08050E),
+        surfaceBright = Color(0xFF2E204A),
+        surfaceContainerLowest = Color(0xFF06040B),
+        surfaceContainerLow = Color(0xFF0F091A),
+        surfaceContainer = Color(0xFF120A1F),
+        surfaceContainerHigh = Color(0xFF1B122C),
+        surfaceContainerHighest = Color(0xFF25183C),
     )
 
     override val lightScheme = lightColorScheme(

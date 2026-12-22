@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalView
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
@@ -174,6 +175,30 @@ object SettingsReaderScreen : SearchableSettings {
 
     @Composable
     private fun getReadingGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
+        val libraryPreferences = remember { Injekt.get<tachiyomi.domain.library.service.LibraryPreferences>() }
+        val autoMarkDupesPref = remember(libraryPreferences) {
+            val backing = libraryPreferences.markDuplicateReadChapterAsRead
+            val allFlags = setOf(
+                tachiyomi.domain.library.service.LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING,
+                tachiyomi.domain.library.service.LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_NEW,
+            )
+            object : tachiyomi.core.common.preference.Preference<Boolean> {
+                override fun key(): String = backing.key()
+                override fun get(): Boolean = backing.get().containsAll(allFlags)
+                override fun set(value: Boolean) = backing.set(if (value) allFlags else emptySet())
+                override fun isSet(): Boolean = backing.isSet()
+                override fun delete() = backing.delete()
+                override fun defaultValue(): Boolean = true
+                override fun changes(): kotlinx.coroutines.flow.Flow<Boolean> =
+                    kotlinx.coroutines.flow.flow {
+                        backing.changes().collect { emit(it.containsAll(allFlags)) }
+                    }
+                override fun stateIn(scope: kotlinx.coroutines.CoroutineScope): kotlinx.coroutines.flow.StateFlow<Boolean> =
+                    kotlinx.coroutines.flow.MutableStateFlow(get()).also { mf ->
+                        scope.launch { changes().collect { mf.value = it } }
+                    }
+            }
+        }
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_reading),
             preferenceItems = listOf(
@@ -188,6 +213,11 @@ object SettingsReaderScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.skipDupe,
                     title = stringResource(MR.strings.pref_skip_dupe_chapters),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = autoMarkDupesPref,
+                    title = stringResource(MR.strings.pref_auto_mark_duplicate_chapters_read),
+                    subtitle = stringResource(MR.strings.pref_auto_mark_duplicate_chapters_read_summary),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.alwaysShowChapterTransition,

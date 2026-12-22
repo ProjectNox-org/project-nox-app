@@ -104,7 +104,11 @@ fun OcrEngineSelectorDialog(
                     }
                     CompactEngineChoiceRow(
                         title = info.title,
-                        subtitle = info.formattedScore,
+                        subtitle = if (info.overallScore != null) {
+                            info.formattedScore
+                        } else {
+                            stringResource(ATMR.strings.translation_status_not_validated)
+                        },
                         badge = badge,
                         selected = info.type == selectedType,
                         onSelect = {
@@ -133,7 +137,11 @@ fun OcrEngineSelectorDialog(
                     val guide = ocrTypeToProviderId(info.type)?.let(ApiProviderMetadata::get)
                     CompactEngineChoiceRow(
                         title = info.title,
-                        subtitle = info.formattedScore,
+                        subtitle = if (info.overallScore != null) {
+                            info.formattedScore
+                        } else {
+                            stringResource(ATMR.strings.translation_status_not_validated)
+                        },
                         badge = stringResource(ATMR.strings.dialog_badge_api_key),
                         selected = info.type == selectedType,
                         onSelect = {
@@ -241,7 +249,11 @@ fun TranslatorEngineSelectorDialog(
                         val engineEnum = TextTranslators.entries.getOrNull(info.ordinalId) ?: TextTranslators.MLKIT
                         CompactEngineChoiceRow(
                             title = localizedTranslatorLabel(engineEnum),
-                            subtitle = info.formattedScore,
+                            subtitle = if (info.overallScore != null) {
+                                info.formattedScore
+                            } else {
+                                stringResource(ATMR.strings.translation_status_not_validated)
+                            },
                             badge = "${stringResource(ATMR.strings.dialog_badge_offline)} · ${stringResource(ATMR.strings.dialog_badge_free)}",
                             selected = engineEnum == selectedEngine,
                             onSelect = {
@@ -283,7 +295,11 @@ fun TranslatorEngineSelectorDialog(
                     }
                     CompactEngineChoiceRow(
                         title = localizedTranslatorLabel(engineEnum),
-                        subtitle = info.formattedScore,
+                        subtitle = if (info.overallScore != null) {
+                            info.formattedScore
+                        } else {
+                            stringResource(ATMR.strings.translation_status_not_validated)
+                        },
                         badge = badge,
                         selected = engineEnum == selectedEngine,
                         onSelect = {
@@ -542,7 +558,15 @@ fun EngineComparisonCatalogDialog(
                                 Text(ocr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 Text(ocr.categoryLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(ocr.formattedScore, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (ocr.overallScore != null) {
+                                    ocr.formattedScore
+                                } else {
+                                    stringResource(ATMR.strings.translation_status_not_validated)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
@@ -572,7 +596,15 @@ fun EngineComparisonCatalogDialog(
                                 Text(tr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 Text(tr.pricingSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(tr.formattedScore, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (tr.overallScore != null) {
+                                    tr.formattedScore
+                                } else {
+                                    stringResource(ATMR.strings.translation_status_not_validated)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }

@@ -637,6 +637,8 @@ class MegaOcrEngine(
     }
 
     private fun isMemoryTightNow(): Boolean {
+        val nativeHeapMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+        if (nativeHeapMb >= 340L) return true
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
@@ -894,7 +896,8 @@ class MegaOcrEngine(
         if (canUseComicDetector) {
             pagesSinceDetectorUse = 0
             workingPage = rescueWithComicTextDetector(image, workingPage, desiredEngine)
-            if (isMemoryTightNow()) {
+            val postNativeHeapMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+            if (isMemoryTightNow() || postNativeHeapMb >= 280L) {
                 comicTextDetector?.close()
                 comicTextDetector = null
             }

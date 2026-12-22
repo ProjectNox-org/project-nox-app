@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.invisibleToUser
@@ -81,7 +83,7 @@ internal const val BACKGROUND_REDUCED_FRAME_INTERVAL_MS = 66L
 @Composable
 fun rememberBackgroundClockState(
     animate: Boolean,
-    intervalMs: Long = BACKGROUND_FRAME_INTERVAL_MS,
+    intervalMs: Long = 0L,
 ): LongState {
     val timeMillisState = remember { mutableLongStateOf(0L) }
     LaunchedEffect(animate, intervalMs) {
@@ -89,11 +91,10 @@ fun rememberBackgroundClockState(
         val baseTimeMs = timeMillisState.longValue
         val startNanos = withFrameNanos { it }
         var lastDispatchedNanos = startNanos
-        val minIntervalNanos = intervalMs.coerceAtLeast(16L) * 1_000_000L
+        val minIntervalNanos = intervalMs.coerceAtLeast(0L) * 1_000_000L
         while (true) {
             withFrameNanos { frameNanos ->
-                val deltaNanos = frameNanos - lastDispatchedNanos
-                if (deltaNanos >= minIntervalNanos) {
+                if (minIntervalNanos <= 0L || (frameNanos - lastDispatchedNanos) >= minIntervalNanos) {
                     timeMillisState.longValue = baseTimeMs + ((frameNanos - startNanos) / 1_000_000L)
                     lastDispatchedNanos = frameNanos
                 }
@@ -321,55 +322,13 @@ private fun NoxCosmicBackground(
     animate: Boolean,
     reduced: Boolean,
 ) {
-    val intervalMs = if (reduced) BACKGROUND_REDUCED_FRAME_INTERVAL_MS else BACKGROUND_FRAME_INTERVAL_MS
-    val timeMillisState = rememberBackgroundClockState(animate, intervalMs)
+    // Drive flake motion at native display VSync (0ms artificial throttle) inside an isolated
+    // leaf Canvas with zero per-frame allocations so Balanced mode stays butter-smooth at 60/90/120 Hz.
+    val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 0L)
 
-    val particleCount = if (reduced) 14 else 38
-    val particles = remember(isDark, particleCount) {
-        List(particleCount) { idx ->
-            val h1 = halton(idx + 5, 2)
-            val h2 = halton(idx + 5, 3)
-            val h3 = halton(idx + 5, 5)
-            val layer = when {
-                h3 < 0.42f -> 0
-                h3 < 0.82f -> 1
-                else -> 2
-            }
-            val hueRoll = halton(idx + 17, 7)
-            val (tone, halo) = if (isDark) {
-                when {
-                    hueRoll < 0.50f -> Color(0xFFF1F5F9) to Color(0xFFE2D9F5)
-                    hueRoll < 0.82f -> Color(0xFFD8C6FF) to Color(0xFFB59AF5)
-                    hueRoll < 0.94f -> Color(0xFFC7D2FE) to Color(0xFF818CF8)
-                    else -> Color(0xFFFEF08A) to Color(0xFFFBBF24)
-                }
-            } else {
-                when {
-                    hueRoll < 0.65f -> Color(0xFF7C3AED) to Color(0xFFC4B5FD)
-                    hueRoll < 0.88f -> Color(0xFF6B21A8) to Color(0xFFDDD6FE)
-                    else -> Color(0xFFD97706) to Color(0xFFFDE68A)
-                }
-            }
-            val (radius, alpha, speed) = when (layer) {
-                0 -> Triple(0.55f + h1 * 0.35f, if (isDark) 0.20f + h2 * 0.22f else 0.08f + h2 * 0.08f, 0.008f + h3 * 0.008f)
-                1 -> Triple(0.90f + h1 * 0.50f, if (isDark) 0.38f + h2 * 0.28f else 0.12f + h2 * 0.10f, 0.015f + h3 * 0.014f)
-                else -> Triple(1.25f + h1 * 0.55f, if (isDark) 0.58f + h2 * 0.30f else 0.16f + h2 * 0.12f, 0.024f + h3 * 0.018f)
-            }
-            CosmicParticle(
-                startXFraction = h1,
-                startYFraction = h2,
-                radiusDp = radius,
-                baseAlpha = alpha,
-                speedYFractionPerSec = speed,
-                driftXFractionPerSec = (h3 - 0.5f) * 0.005f,
-                swayAmplitudeDp = (layer + 1) * 4.5f,
-                phase = h1 * (2f * PI.toFloat()),
-                angularSpeed = 0.45f + h2 * 0.65f,
-                depthLayer = layer,
-                tone = tone,
-                haloTone = halo,
-            )
-        }
+    val particleCount = if (reduced) 30 else 44
+    val field = remember(isDark, particleCount) {
+        CosmicParticleField.create(particleCount, isDark)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -379,11 +338,12 @@ private fun NoxCosmicBackground(
                 .fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithCache {
+                    // Restored from stable v0.3.7: deep AMOLED black with subtle cosmic purple atmosphere.
                     val baseColors = if (isDark) {
                         if (isAmoled) {
-                            listOf(Color.Black, Color.Black, Color.Black)
+                            listOf(Color.Black, Color(0xFF040208), Color.Black)
                         } else {
-                            listOf(Color(0xFF140C26), Color(0xFF110A20), Color(0xFF1D1134))
+                            listOf(Color(0xFF090611), Color(0xFF07050D), Color(0xFF0D0916))
                         }
                     } else {
                         listOf(Color(0xFFFAF8FF), Color(0xFFF3ECFF), Color(0xFFFAF8FF))
@@ -397,7 +357,7 @@ private fun NoxCosmicBackground(
                     val topGlowRadius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
                     val topGlowBrush = Brush.radialGradient(
                         colors = if (isDark) {
-                            listOf(Color(0x228B5CF6), Color(0x0D6366F1), Color.Transparent)
+                            listOf(Color(0x2A8B5CF6), Color(0x106366F1), Color.Transparent)
                         } else {
                             listOf(Color(0x149333EA), Color(0x06C4B5FD), Color.Transparent)
                         },
@@ -408,7 +368,7 @@ private fun NoxCosmicBackground(
                     val sideGlowRadius = (size.minDimension * 0.72f).coerceAtLeast(1f)
                     val sideGlowBrush = Brush.radialGradient(
                         colors = if (isDark) {
-                            listOf(Color(0x1C9333EA), Color(0x0A4F46E5), Color.Transparent)
+                            listOf(Color(0x249333EA), Color(0x0C4F46E5), Color.Transparent)
                         } else {
                             listOf(Color(0x0E7C3AED), Color.Transparent)
                         },
@@ -419,7 +379,7 @@ private fun NoxCosmicBackground(
                     val bottomGlowRadius = (size.minDimension * 0.72f).coerceAtLeast(1f)
                     val bottomGlowBrush = Brush.radialGradient(
                         colors = if (isDark) {
-                            listOf(Color(0x1A7C3AED), Color(0x0A30174B), Color.Transparent)
+                            listOf(Color(0x227C3AED), Color(0x0D30174B), Color.Transparent)
                         } else {
                             listOf(Color(0x0CFBBF24), Color.Transparent)
                         },
@@ -438,46 +398,139 @@ private fun NoxCosmicBackground(
 
                     onDrawBehind {
                         drawRect(brush = bgBrush)
-                        if (!isAmoled) {
-                            drawCircle(brush = topGlowBrush, radius = topGlowRadius, center = topGlowCenter)
-                            drawCircle(brush = sideGlowBrush, radius = sideGlowRadius, center = sideGlowCenter)
-                            drawCircle(brush = bottomGlowBrush, radius = bottomGlowRadius, center = bottomGlowCenter)
-                            if (vignetteBrush != null) {
-                                drawRect(brush = vignetteBrush)
-                            }
+                        drawCircle(brush = topGlowBrush, radius = topGlowRadius, center = topGlowCenter)
+                        drawCircle(brush = sideGlowBrush, radius = sideGlowRadius, center = sideGlowCenter)
+                        drawCircle(brush = bottomGlowBrush, radius = bottomGlowRadius, center = bottomGlowCenter)
+                        if (vignetteBrush != null) {
+                            drawRect(brush = vignetteBrush)
                         }
                     }
                 },
         )
 
+        // Zero-allocation primitive-array Canvas: never allocates Color/Offset/List objects per frame.
+        val fillPaint = remember {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+            }
+        }
+        val haloPaint = remember {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+            }
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val tSec = if (animate) timeMillisState.longValue / 1000f else 8.5f
+            val tSec = if (animate) timeMillisState.longValue * 0.001f else 8.5f
             val w = size.width
             val h = size.height
             val densityPx = density
-            for (p in particles) {
-                val rawY = (p.startYFraction + tSec * p.speedYFractionPerSec) % 1.04f
-                val y = (rawY - 0.02f) * h
-                val swayPx = sin(tSec * p.angularSpeed + p.phase) * (p.swayAmplitudeDp * densityPx)
-                val rawX = ((p.startXFraction + tSec * p.driftXFractionPerSec) % 1f + 1f) % 1f
+            val canvas = drawContext.canvas.nativeCanvas
+            val n = field.count
+            for (i in 0 until n) {
+                val rawY = (field.startY[i] + tSec * field.speedY[i]) % 1.06f
+                val y = (rawY - 0.03f) * h
+                val swayPx = sin(tSec * field.angularSpeed[i] + field.phase[i]) * (field.swayAmplitudeDp[i] * densityPx)
+                var rawX = (field.startX[i] + tSec * field.driftX[i]) % 1f
+                if (rawX < 0f) rawX += 1f
                 val x = rawX * w + swayPx
-                val twinkle = 0.84f + 0.16f * sin(tSec * p.angularSpeed * 1.8f + p.phase)
-                val alpha = (p.baseAlpha * twinkle).coerceIn(0f, 1f)
-                val rPx = p.radiusDp * densityPx
+                val twinkle = 0.82f + 0.18f * sin(tSec * field.angularSpeed[i] * 1.6f + field.phase[i])
+                val alphaByte = ((field.baseAlpha[i] * twinkle) * 255f).toInt().coerceIn(0, 255)
+                val rPx = field.radiusDp[i] * densityPx
 
-                if (!reduced && p.depthLayer == 2) {
-                    drawCircle(
-                        color = p.haloTone.copy(alpha = (alpha * 0.24f).coerceIn(0f, 1f)),
-                        radius = rPx * 2.2f,
-                        center = Offset(x, y),
-                    )
+                if (field.depthLayer[i] >= 1) {
+                    val haloAlpha = ((alphaByte * if (field.depthLayer[i] == 2) 0.30f else 0.16f)).toInt().coerceIn(0, 255)
+                    haloPaint.color = (field.haloRgb[i] and 0x00FFFFFF) or (haloAlpha shl 24)
+                    canvas.drawCircle(x, y, rPx * 2.4f, haloPaint)
                 }
-                drawCircle(
-                    color = p.tone.copy(alpha = alpha),
-                    radius = rPx,
-                    center = Offset(x, y),
-                )
+                fillPaint.color = (field.toneRgb[i] and 0x00FFFFFF) or (alphaByte shl 24)
+                canvas.drawCircle(x, y, rPx, fillPaint)
             }
+        }
+    }
+}
+
+private class CosmicParticleField(
+    val count: Int,
+    val startX: FloatArray,
+    val startY: FloatArray,
+    val radiusDp: FloatArray,
+    val baseAlpha: FloatArray,
+    val speedY: FloatArray,
+    val driftX: FloatArray,
+    val swayAmplitudeDp: FloatArray,
+    val phase: FloatArray,
+    val angularSpeed: FloatArray,
+    val depthLayer: IntArray,
+    val toneRgb: IntArray,
+    val haloRgb: IntArray,
+) {
+    companion object {
+        fun create(count: Int, isDark: Boolean): CosmicParticleField {
+            val sx = FloatArray(count)
+            val sy = FloatArray(count)
+            val rad = FloatArray(count)
+            val alpha = FloatArray(count)
+            val spY = FloatArray(count)
+            val drX = FloatArray(count)
+            val sway = FloatArray(count)
+            val ph = FloatArray(count)
+            val ang = FloatArray(count)
+            val layer = IntArray(count)
+            val tone = IntArray(count)
+            val halo = IntArray(count)
+
+            for (idx in 0 until count) {
+                val h1 = halton(idx + 5, 2)
+                val h2 = halton(idx + 5, 3)
+                val h3 = halton(idx + 5, 5)
+                val l = when {
+                    h3 < 0.38f -> 0
+                    h3 < 0.78f -> 1
+                    else -> 2
+                }
+                val hueRoll = halton(idx + 17, 7)
+                val (tColor, hColor) = if (isDark) {
+                    when {
+                        hueRoll < 0.44f -> 0xF8FAFC to 0xE2D9F5
+                        hueRoll < 0.76f -> 0xDEC8FF to 0xA855F7
+                        hueRoll < 0.89f -> 0xC7D2FE to 0x818CF8
+                        else -> 0xFEF08A to 0xFBBF24
+                    }
+                } else {
+                    when {
+                        hueRoll < 0.65f -> 0x7C3AED to 0xC4B5FD
+                        hueRoll < 0.88f -> 0x6B21A8 to 0xDDD6FE
+                        else -> 0xD97706 to 0xFDE68A
+                    }
+                }
+                sx[idx] = h1
+                sy[idx] = h2
+                layer[idx] = l
+                tone[idx] = tColor
+                halo[idx] = hColor
+                when (l) {
+                    0 -> {
+                        rad[idx] = 0.95f + h1 * 0.45f
+                        alpha[idx] = if (isDark) 0.36f + h2 * 0.24f else 0.10f + h2 * 0.08f
+                        spY[idx] = 0.011f + h3 * 0.009f
+                    }
+                    1 -> {
+                        rad[idx] = 1.35f + h1 * 0.55f
+                        alpha[idx] = if (isDark) 0.58f + h2 * 0.26f else 0.14f + h2 * 0.10f
+                        spY[idx] = 0.020f + h3 * 0.015f
+                    }
+                    else -> {
+                        rad[idx] = 1.85f + h1 * 0.65f
+                        alpha[idx] = if (isDark) 0.76f + h2 * 0.22f else 0.20f + h2 * 0.12f
+                        spY[idx] = 0.030f + h3 * 0.020f
+                    }
+                }
+                drX[idx] = (h3 - 0.5f) * 0.006f
+                sway[idx] = (l + 1) * 5.0f
+                ph[idx] = h1 * (2f * PI.toFloat())
+                ang[idx] = 0.45f + h2 * 0.65f
+            }
+            return CosmicParticleField(count, sx, sy, rad, alpha, spY, drX, sway, ph, ang, layer, tone, halo)
         }
     }
 }
@@ -488,32 +541,33 @@ private fun AmoledStarsBackground(
     animate: Boolean,
     reduced: Boolean,
 ) {
-    val intervalMs = if (reduced) BACKGROUND_REDUCED_FRAME_INTERVAL_MS else BACKGROUND_FRAME_INTERVAL_MS
-    val timeMillisState = rememberBackgroundClockState(animate, intervalMs)
-    val starCount = if (reduced) 14 else 32
-    val stars = remember(starCount) {
-        List(starCount) { idx ->
-            val x = halton(idx + 3, 2)
-            val y = halton(idx + 3, 3)
-            val phase = halton(idx + 3, 5) * 6.28f
-            val r = 0.65f + halton(idx + 3, 7) * 1.15f
-            Triple(Offset(x, y), r, phase)
+    val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 0L)
+    val starCount = if (reduced) 26 else 38
+    val starXs = remember(starCount) { FloatArray(starCount) { halton(it + 3, 2) } }
+    val starYs = remember(starCount) { FloatArray(starCount) { halton(it + 3, 3) } }
+    val starPhases = remember(starCount) { FloatArray(starCount) { halton(it + 3, 5) * 6.283185f } }
+    val starRadiiDp = remember(starCount) { FloatArray(starCount) { 0.95f + halton(it + 3, 7) * 1.45f } }
+    val baseColor = if (isDark) Color.Black else MaterialTheme.colorScheme.background
+    val starRgb = if (isDark) 0xE9D5FF else MaterialTheme.colorScheme.primary.toArgb() and 0x00FFFFFF
+    val paint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
         }
     }
-    val baseColor = if (isDark) Color.Black else MaterialTheme.colorScheme.background
-    val starColor = if (isDark) Color(0xFFE9D5FF) else MaterialTheme.colorScheme.primary
 
     Box(modifier = Modifier.fillMaxSize().background(baseColor)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val tSec = if (animate) timeMillisState.longValue / 1000f else 8.5f
-            for ((pos, radiusDp, phase) in stars) {
-                val twinkle = 0.35f + 0.55f * (0.5f + 0.5f * sin(tSec * 1.4f + phase))
-                val alpha = if (isDark) twinkle else twinkle * 0.22f
-                drawCircle(
-                    color = starColor.copy(alpha = alpha),
-                    radius = radiusDp.dp.toPx(),
-                    center = Offset(pos.x * size.width, pos.y * size.height),
-                )
+            val tSec = if (animate) timeMillisState.longValue * 0.001f else 8.5f
+            val w = size.width
+            val h = size.height
+            val densityPx = density
+            val canvas = drawContext.canvas.nativeCanvas
+            for (i in 0 until starCount) {
+                val twinkle = 0.42f + 0.54f * (0.5f + 0.5f * sin(tSec * 1.4f + starPhases[i]))
+                val alpha = if (isDark) twinkle else twinkle * 0.24f
+                val alphaByte = (alpha * 255f).toInt().coerceIn(0, 255)
+                paint.color = starRgb or (alphaByte shl 24)
+                canvas.drawCircle(starXs[i] * w, starYs[i] * h, starRadiiDp[i] * densityPx, paint)
             }
         }
     }

@@ -32,6 +32,7 @@ data class OcrEngineRatingInfo(
         get() = overallScore?.let { String.format(Locale.US, "%.1f / 10", it) } ?: when (Locale.getDefault().language) {
             "pt" -> "Não validado"
             "es" -> "No validado"
+            "ar" -> "غير متحقق منه"
             else -> "Not validated"
         }
 }

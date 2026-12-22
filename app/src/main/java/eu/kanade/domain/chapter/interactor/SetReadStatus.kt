@@ -9,6 +9,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.merge.MergeGroupRepository
@@ -25,6 +26,7 @@ class SetReadStatus(
     private val syncScheduler: SyncScheduler = Injekt.get(),
     private val mergeGroupRepository: MergeGroupRepository = Injekt.get(),
     private val mergedChapterUnitRepository: MergedChapterUnitRepository = Injekt.get(),
+    private val libraryPreferences: LibraryPreferences = Injekt.get(),
 ) {
 
     private val mapper = { chapter: Chapter, read: Boolean ->
@@ -56,6 +58,14 @@ class SetReadStatus(
         }
 
         if (read) {
+            // Auto-mark duplicate scanlator chapters of the same recognized chapterNumber as read.
+            runCatching {
+                val markDupes = libraryPreferences.markDuplicateReadChapterAsRead.get()
+                    .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING)
+                if (markDupes) {
+                    propagateReadToDuplicateChapters(chaptersToUpdate)
+                }
+            }.onFailure { logcat(LogPriority.WARN, it) { "Duplicate read propagation failed" } }
             // Every read path funnels through here; the scheduler debounces and only syncs when the
             // user enabled it.
             syncScheduler.onChapterRead()
@@ -68,7 +78,7 @@ class SetReadStatus(
             }
         }
 
-        // Manual read/unread state syncs reading progress with projectnox.org ONLY — NEVER grants XP.
+        // Manual read/unread state syncs reading progress with projectschicksal.org ONLY — NEVER grants XP.
         runCatching {
             val officialIds = chaptersToUpdate
                 .map { it.mangaId }
@@ -127,6 +137,32 @@ class SetReadStatus(
             chapterRepository.updateAll(
                 siblings.map { ChapterUpdate(read = true, lastPageRead = null, id = it.chapterId) },
             )
+        }
+    }
+
+    private suspend fun propagateReadToDuplicateChapters(chapters: List<Chapter>) {
+        if (chapters.isEmpty()) return
+        chapters.groupBy { it.mangaId }.forEach { (mangaId, marked) ->
+            val recognizedNumbers = marked
+                .asSequence()
+                .filter { it.isRecognizedNumber && it.chapterNumber >= 0.0 }
+                .map { it.chapterNumber }
+                .toSet()
+            if (recognizedNumbers.isEmpty()) return@forEach
+            val markedIds = marked.mapTo(HashSet()) { it.id }
+            val duplicates = chapterRepository.getChapterByMangaId(mangaId)
+                .filter { ch ->
+                    !ch.read &&
+                        ch.id !in markedIds &&
+                        ch.isRecognizedNumber &&
+                        ch.chapterNumber >= 0.0 &&
+                        ch.chapterNumber in recognizedNumbers
+                }
+            if (duplicates.isNotEmpty()) {
+                chapterRepository.updateAll(
+                    duplicates.map { ChapterUpdate(id = it.id, read = true, lastPageRead = null) },
+                )
+            }
         }
     }
 

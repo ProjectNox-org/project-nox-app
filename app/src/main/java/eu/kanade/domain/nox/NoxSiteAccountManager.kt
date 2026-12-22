@@ -171,7 +171,7 @@ class NoxSiteAccountManager(
     private var activeSessionToken: String? = null
 
     @Volatile
-    private var activeMinDwellSec: Int = 12
+    private var activeMinDwellSec: Int = 30
 
     @Volatile
     private var activeSessionStartedMs: Long = 0L
@@ -240,7 +240,7 @@ class NoxSiteAccountManager(
             val rawModel = Build.MODEL.trim()
             val deviceName = listOfNotNull(rawManufacturer, rawModel.takeIf { it.isNotBlank() })
                 .joinToString(" ")
-                .ifBlank { "Dispositivo Nox" }
+                .ifBlank { "Dispositivo Project Schicksal" }
                 .take(60)
             val initBody = json.encodeToString(
                 NoxDeviceInitRequest(
@@ -257,7 +257,8 @@ class NoxSiteAccountManager(
                     authenticated = false,
                 )
             }.getOrElse { err ->
-                _deviceAuthState.value = NoxDeviceAuthState.Error(err.message ?: "Falha de conexão com o Project Nox.")
+                _deviceAuthState.value =
+                    NoxDeviceAuthState.Error(err.message ?: "Falha de conexão com o Project Schicksal.")
                 return@launch
             }
 
@@ -316,7 +317,7 @@ class NoxSiteAccountManager(
                     syncHostSessionFlags(initial)
                     val refreshed = refreshProfile().getOrElse { initial }
                     _deviceAuthState.value = NoxDeviceAuthState.Authorized(
-                        refreshed.displayName.ifBlank { refreshed.username.ifBlank { "Leitor Nox" } },
+                        refreshed.displayName.ifBlank { refreshed.username.ifBlank { "Leitor Project Schicksal" } },
                     )
                     flushOfflineQueue()
                     refreshHistory()
@@ -377,7 +378,7 @@ class NoxSiteAccountManager(
         val rawModel = Build.MODEL.trim()
         val deviceName = listOfNotNull(rawManufacturer, rawModel.takeIf { it.isNotBlank() })
             .joinToString(" ")
-            .ifBlank { "Dispositivo Nox" }
+            .ifBlank { "Dispositivo Project Schicksal" }
             .take(60)
 
         val payload = json.encodeToString(
@@ -398,7 +399,7 @@ class NoxSiteAccountManager(
                 authenticated = false,
             )
         }.getOrElse { err ->
-            return NoxDirectLoginResult.Error(err.message ?: "Falha de conexão com o Project Nox.")
+            return NoxDirectLoginResult.Error(err.message ?: "Falha de conexão com o Project Schicksal.")
         }
 
         return resp.use { r ->
@@ -421,7 +422,9 @@ class NoxSiteAccountManager(
                     _session.value = initial
                     syncHostSessionFlags(initial)
                     val refreshed = refreshProfile().getOrElse { initial }
-                    val display = refreshed.displayName.ifBlank { refreshed.username.ifBlank { "Leitor Nox" } }
+                    val display = refreshed.displayName.ifBlank {
+                        refreshed.username.ifBlank { "Leitor Project Schicksal" }
+                    }
                     _deviceAuthState.value = NoxDeviceAuthState.Authorized(display)
                     flushOfflineQueue()
                     refreshHistory()
@@ -561,11 +564,11 @@ class NoxSiteAccountManager(
                 },
                 xpEligible = dto.capabilities?.xpEligible == true,
                 xpReason = dto.capabilities?.xpReason.orEmpty(),
-                hourlyLimit = dto.xpLimits?.hourlyLimit ?: 20,
+                hourlyLimit = dto.xpLimits?.hourlyLimit ?: 15,
                 hourlyUsed = dto.xpLimits?.hourlyUsed ?: 0,
-                dailyLimit = dto.xpLimits?.dailyLimit ?: 50,
+                dailyLimit = dto.xpLimits?.dailyLimit ?: 40,
                 dailyUsed = dto.xpLimits?.dailyUsed ?: 0,
-                cooldownSeconds = dto.xpLimits?.cooldownSeconds ?: 45,
+                cooldownSeconds = dto.xpLimits?.cooldownSeconds ?: 90,
                 lastSyncedEpochMs = System.currentTimeMillis(),
             )
             vault.saveSession(updated)
@@ -784,10 +787,33 @@ class NoxSiteAccountManager(
 
     private fun syncHostSessionFlags(session: NoxVaultSession?) {
         runCatching {
-            noxExtensionPrefs.edit()
-                .putBoolean(PREF_NOX_HOST_SESSION_ACTIVE, session != null)
-                .putString(PREF_NOX_HOST_AGE_STATUS, session?.ageStatus ?: "UNKNOWN")
-                .apply()
+            val editor = noxExtensionPrefs.edit()
+            if (session != null) {
+                editor
+                    .putBoolean(PREF_NOX_HOST_SESSION_ACTIVE, true)
+                    .putString(PREF_NOX_HOST_AGE_STATUS, session.ageStatus)
+                    .putBoolean(PREF_NOX_HOST_XP_ELIGIBLE, session.xpEligible)
+                    .putString(PREF_NOX_HOST_XP_REASON, session.xpReason)
+                    .putString(PREF_NOX_HOST_DISPLAY_NAME, session.displayName.ifBlank { session.username })
+                    .putString(PREF_NOX_HOST_USERNAME, session.username)
+                    .putInt(PREF_NOX_HOST_LEVEL, session.level)
+                    .putLong(PREF_NOX_HOST_SEASON_XP, session.seasonXp.coerceAtLeast(session.xp))
+                    .putInt(PREF_NOX_HOST_RANK, session.rankPosition)
+            } else {
+                editor
+                    .putBoolean(PREF_NOX_HOST_SESSION_ACTIVE, false)
+                    .remove(PREF_NOX_HOST_AGE_STATUS)
+                    .remove(PREF_NOX_HOST_XP_ELIGIBLE)
+                    .remove(PREF_NOX_HOST_XP_REASON)
+                    .remove(PREF_NOX_HOST_DISPLAY_NAME)
+                    .remove(PREF_NOX_HOST_USERNAME)
+                    .remove(PREF_NOX_HOST_LEVEL)
+                    .remove(PREF_NOX_HOST_SEASON_XP)
+                    .remove(PREF_NOX_HOST_RANK)
+                    .remove(EXT_KEY_ENCRYPTED_SESSION)
+                    .remove(EXT_LEGACY_KEY_ENCRYPTED_SESSION)
+            }
+            editor.apply()
         }
     }
 
@@ -1115,7 +1141,7 @@ class NoxSiteAccountManager(
                     }.getOrNull()
                     if (dto?.ok == true && dto.sessionToken.isNotBlank() && activeChapterUuid == uuid) {
                         activeSessionToken = dto.sessionToken
-                        activeMinDwellSec = dto.minDwellSeconds.coerceAtLeast(12)
+                        activeMinDwellSec = dto.minDwellSeconds.coerceAtLeast(30)
                         activeSessionStartedMs = System.currentTimeMillis()
                         val seenPage = activeMaxPageSeen.coerceAtLeast(initialPageIndex + 1)
                         val reachedEndNow = activeReachedLastPage ||
@@ -1540,7 +1566,7 @@ class NoxSiteAccountManager(
         jsonBody: String? = null,
         authenticated: Boolean,
     ): Response {
-        require(url.startsWith("https://projectnox.org/")) { "Domínio não autorizado." }
+        require(url.startsWith("https://projectschicksal.org/")) { "Domínio não autorizado." }
 
         val tokenToUse = if (authenticated) {
             if (isExpiringSoon()) refreshAccessToken() else vault.loadSession()?.accessToken
@@ -1669,6 +1695,15 @@ class NoxSiteAccountManager(
         internal const val PREF_CATALOG_MODE = "pref_catalog_mode"
         internal const val PREF_NOX_HOST_SESSION_ACTIVE = "pref_nox_host_session_active"
         internal const val PREF_NOX_HOST_AGE_STATUS = "pref_nox_host_age_status"
+        internal const val PREF_NOX_HOST_XP_ELIGIBLE = "pref_nox_host_xp_eligible"
+        internal const val PREF_NOX_HOST_XP_REASON = "pref_nox_host_xp_reason"
+        internal const val PREF_NOX_HOST_DISPLAY_NAME = "pref_nox_host_display_name"
+        internal const val PREF_NOX_HOST_USERNAME = "pref_nox_host_username"
+        internal const val PREF_NOX_HOST_LEVEL = "pref_nox_host_level"
+        internal const val PREF_NOX_HOST_SEASON_XP = "pref_nox_host_season_xp"
+        internal const val PREF_NOX_HOST_RANK = "pref_nox_host_rank"
+        private const val EXT_KEY_ENCRYPTED_SESSION = "__APP_STATE_nox_enc_session_v1"
+        private const val EXT_LEGACY_KEY_ENCRYPTED_SESSION = "__PRIVATE_nox_enc_session_v1"
         private val VALID_CATALOG_MODES = setOf("normal", "adult", "all")
         private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private val UUID_FIND_REGEX =

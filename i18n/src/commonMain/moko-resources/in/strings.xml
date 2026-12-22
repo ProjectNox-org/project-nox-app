@@ -2285,13 +2285,13 @@
     <string name="tg_cloud_notif_restore_error">Gagal memulihkan: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Format token tidak valid. Tempel token yang dibuat oleh @BotFather.</string>
     <string name="showcase_import_from_site">Impor nama &amp; bio dari akun situs</string>
-    <string name="showcase_imported_from_site">Diimpor dari akun Project Nox. Ketuk Simpan untuk menerapkan.</string>
-    <string name="nox_cloud_account_title">Akun Resmi Project Nox</string>
+    <string name="showcase_imported_from_site">Diimpor dari akun Project Schicksal. Ketuk Simpan untuk menerapkan.</string>
+    <string name="nox_cloud_account_title">Akun Resmi Project Schicksal</string>
     <string name="nox_cloud_account_desc">Hubungkan untuk menyinkronkan riwayat, katalog +18, dan dapatkan XP cloud</string>
-    <string name="nox_cloud_sign_in_cta">Masuk ke Project Nox</string>
-    <string name="nox_cloud_progress_title">Progres Akun Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">Masuk ke Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Progres Akun Project Schicksal</string>
     <string name="nox_cloud_rank_number">Peringkat #%1$d</string>
-    <string name="nox_cloud_synced_toast">Akun Project Nox disinkronkan!</string>
+    <string name="nox_cloud_synced_toast">Akun Project Schicksal disinkronkan!</string>
     <string name="nox_cloud_sync_cd">Sinkronkan</string>
     <string name="nox_cloud_antifraud_quota">Kuota anti-kecurangan: %1$d/%2$d bab/jam · %3$d/%4$d bab/hari</string>
     <string name="nox_cloud_xp_paused">XP dijeda: %1$s</string>
@@ -2301,7 +2301,7 @@
     <string name="nox_cloud_sessions_btn">Sesi</string>
     <string name="nox_cloud_view_site_profile">Lihat profil di situs</string>
     <string name="nox_cloud_disconnect">Putuskan</string>
-    <string name="nox_cloud_disconnected_toast">Terputus dari Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">Terputus dari Project Schicksal.</string>
     <string name="nox_cloud_devices_title">Perangkat terhubung (%1$d)</string>
     <string name="nox_cloud_devices_empty">Tidak ada sesi aktif ditemukan atau sedang memuat…</string>
     <string name="nox_cloud_device_current">%1$s · Perangkat ini</string>
@@ -2319,8 +2319,8 @@
     <string name="nox_auth_sign_in">Masuk</string>
     <string name="novel_generating_epub">Membuat EPUB…</string>
     <string name="nox_adult_blocked_minor">Konten +18 diblokir untuk akun di bawah 18 tahun.</string>
-    <string name="nox_adult_sign_in_manage">Masuk ke akun Project Nox Anda untuk mengelola katalog +18.</string>
-    <string name="nox_adult_sign_in_enable">Masuk ke akun Project Nox Anda untuk mengaktifkan konten +18.</string>
+    <string name="nox_adult_sign_in_manage">Masuk ke akun Project Schicksal Anda untuk mengelola katalog +18.</string>
+    <string name="nox_adult_sign_in_enable">Masuk ke akun Project Schicksal Anda untuk mengaktifkan konten +18.</string>
     <string name="nox_adult_only_chip">Hanya +18</string>
     <string name="nox_adult_on_chip">+18 Aktif</string>
     <string name="track_oauth_cancelled">Masuk dibatalkan atau ditolak: %1$s</string>
@@ -2542,4 +2542,6 @@
     <string name="novel_dl_pause">Jeda</string>
     <string name="novel_dl_resume">Lanjutkan</string>
     <string name="novel_dl_close">Tutup</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Tandai otomatis bab duplikat sebagai sudah dibaca</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Saat membaca, menandai manual, atau memperbarui, bab dengan nomor sama dari scanlator lain otomatis ditandai sudah dibaca.</string>
 </resources>

@@ -223,16 +223,22 @@ internal class ComicTextBubbleDetector(context: Context) : Closeable {
             setIntraOpNumThreads(min(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))
             setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
             setInterOpNumThreads(1)
+            runCatching { setCPUArenaAllocator(false) }
+            runCatching { setMemoryPatternOptimization(false) }
         }
-        return runCatching {
-            val created = environment.createSession(modelFile.absolutePath, options)
-            val names = created.inputNames
-            imageInputName = names.firstOrNull { it.contains("image", ignoreCase = true) || it.contains("pixel", ignoreCase = true) }
-                ?: names.firstOrNull()
-            origSizesInputName = names.firstOrNull { it.contains("size", ignoreCase = true) }
-            session = created
-            created
-        }.getOrNull()
+        return try {
+            runCatching {
+                val created = environment.createSession(modelFile.absolutePath, options)
+                val names = created.inputNames
+                imageInputName = names.firstOrNull { it.contains("image", ignoreCase = true) || it.contains("pixel", ignoreCase = true) }
+                    ?: names.firstOrNull()
+                origSizesInputName = names.firstOrNull { it.contains("size", ignoreCase = true) }
+                session = created
+                created
+            }.getOrNull()
+        } finally {
+            runCatching { options.close() }
+        }
     }
 
     override fun close() {

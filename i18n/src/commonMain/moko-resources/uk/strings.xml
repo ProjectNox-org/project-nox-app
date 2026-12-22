@@ -2281,13 +2281,13 @@
     <string name="tg_cloud_notif_restore_error">Не вдалося відновити: %1$s</string>
     <string name="tg_cloud_invalid_token_format">Невірний формат токена. Вставте токен, згенерований @BotFather.</string>
     <string name="showcase_import_from_site">Імпортувати ім’я та біо з акаунта на сайті</string>
-    <string name="showcase_imported_from_site">Імпортовано з облікового запису Project Nox. Натисніть «Зберегти», щоб застосувати.</string>
-    <string name="nox_cloud_account_title">Офіційний акаунт Project Nox</string>
+    <string name="showcase_imported_from_site">Імпортовано з облікового запису Project Schicksal. Натисніть «Зберегти», щоб застосувати.</string>
+    <string name="nox_cloud_account_title">Офіційний акаунт Project Schicksal</string>
     <string name="nox_cloud_account_desc">Підключіться, щоб синхронізувати історію, каталог +18 та отримувати хмарний XP</string>
-    <string name="nox_cloud_sign_in_cta">Увійти в Project Nox</string>
-    <string name="nox_cloud_progress_title">Прогрес акаунта Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">Увійти в Project Schicksal</string>
+    <string name="nox_cloud_progress_title">Прогрес акаунта Project Schicksal</string>
     <string name="nox_cloud_rank_number">Рейтинг #%1$d</string>
-    <string name="nox_cloud_synced_toast">Акаунт Project Nox синхронізовано!</string>
+    <string name="nox_cloud_synced_toast">Акаунт Project Schicksal синхронізовано!</string>
     <string name="nox_cloud_sync_cd">Синхронізувати</string>
     <string name="nox_cloud_antifraud_quota">Антифрод-квота: %1$d/%2$d розд./год · %3$d/%4$d розд./день</string>
     <string name="nox_cloud_xp_paused">XP призупинено: %1$s</string>
@@ -2297,7 +2297,7 @@
     <string name="nox_cloud_sessions_btn">Сесії</string>
     <string name="nox_cloud_view_site_profile">Переглянути профіль на сайті</string>
     <string name="nox_cloud_disconnect">Відключити</string>
-    <string name="nox_cloud_disconnected_toast">Відключено від Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">Відключено від Project Schicksal.</string>
     <string name="nox_cloud_devices_title">Підключені пристрої (%1$d)</string>
     <string name="nox_cloud_devices_empty">Активних сесій не знайдено або триває завантаження…</string>
     <string name="nox_cloud_device_current">%1$s · Цей пристрій</string>
@@ -2315,8 +2315,8 @@
     <string name="nox_auth_sign_in">Увійти</string>
     <string name="novel_generating_epub">Створення EPUB…</string>
     <string name="nox_adult_blocked_minor">Контент +18 заблоковано для акаунтів до 18 років.</string>
-    <string name="nox_adult_sign_in_manage">Увійдіть до акаунта Project Nox, щоб керувати каталогом +18.</string>
-    <string name="nox_adult_sign_in_enable">Увійдіть до акаунта Project Nox, щоб увімкнути контент +18.</string>
+    <string name="nox_adult_sign_in_manage">Увійдіть до акаунта Project Schicksal, щоб керувати каталогом +18.</string>
+    <string name="nox_adult_sign_in_enable">Увійдіть до акаунта Project Schicksal, щоб увімкнути контент +18.</string>
     <string name="nox_adult_only_chip">Лише +18</string>
     <string name="nox_adult_on_chip">+18 увімкн.</string>
     <string name="track_oauth_cancelled">Вхід скасовано або відхилено: %1$s</string>
@@ -2538,4 +2538,6 @@
     <string name="novel_dl_pause">Пауза</string>
     <string name="novel_dl_resume">Відновити</string>
     <string name="novel_dl_close">Закрити</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">Автоматично позначати дублікати розділів прочитаними</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">Під час читання, ручного позначення або оновлення розділи з таким самим номером від інших сканлейтерів автоматично позначаються прочитаними.</string>
 </resources>

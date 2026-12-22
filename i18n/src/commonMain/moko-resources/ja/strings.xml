@@ -2278,13 +2278,13 @@
     <string name="rec_source_related_title">%1$s の関連作品</string>
     <string name="rec_source_related_category">このソースの関連タイトル</string>
     <string name="showcase_import_from_site">サイトアカウントから名前と自己紹介をインポート</string>
-    <string name="showcase_imported_from_site">Project Nox アカウントからインポートしました。適用するには「保存」をタップしてください。</string>
-    <string name="nox_cloud_account_title">公式 Project Nox アカウント</string>
+    <string name="showcase_imported_from_site">Project Schicksal アカウントからインポートしました。適用するには「保存」をタップしてください。</string>
+    <string name="nox_cloud_account_title">公式 Project Schicksal アカウント</string>
     <string name="nox_cloud_account_desc">接続して履歴、+18 カタログを同期し、クラウド XP を獲得します</string>
-    <string name="nox_cloud_sign_in_cta">Project Nox にサインイン</string>
-    <string name="nox_cloud_progress_title">Project Nox アカウントの進行状況</string>
+    <string name="nox_cloud_sign_in_cta">Project Schicksal にサインイン</string>
+    <string name="nox_cloud_progress_title">Project Schicksal アカウントの進行状況</string>
     <string name="nox_cloud_rank_number">ランキング #%1$d</string>
-    <string name="nox_cloud_synced_toast">Project Nox アカウントを同期しました！</string>
+    <string name="nox_cloud_synced_toast">Project Schicksal アカウントを同期しました！</string>
     <string name="nox_cloud_sync_cd">同期</string>
     <string name="nox_cloud_antifraud_quota">不正防止枠: %1$d/%2$d 話/時 · %3$d/%4$d 話/日</string>
     <string name="nox_cloud_xp_paused">XP 一時停止中: %1$s</string>
@@ -2294,7 +2294,7 @@
     <string name="nox_cloud_sessions_btn">セッション</string>
     <string name="nox_cloud_view_site_profile">サイトでプロフィールを表示</string>
     <string name="nox_cloud_disconnect">接続解除</string>
-    <string name="nox_cloud_disconnected_toast">Project Nox から切断しました。</string>
+    <string name="nox_cloud_disconnected_toast">Project Schicksal から切断しました。</string>
     <string name="nox_cloud_devices_title">接続済みデバイス (%1$d)</string>
     <string name="nox_cloud_devices_empty">有効なセッションが見つからないか読み込み中です…</string>
     <string name="nox_cloud_device_current">%1$s · この端末</string>
@@ -2312,8 +2312,8 @@
     <string name="nox_auth_sign_in">サインイン</string>
     <string name="novel_generating_epub">EPUB を生成中…</string>
     <string name="nox_adult_blocked_minor">18 歳未満のアカウントでは +18 コンテンツがブロックされます。</string>
-    <string name="nox_adult_sign_in_manage">+18 カタログを管理するには Project Nox アカウントにサインインしてください。</string>
-    <string name="nox_adult_sign_in_enable">+18 コンテンツを有効にするには Project Nox アカウントにサインインしてください。</string>
+    <string name="nox_adult_sign_in_manage">+18 カタログを管理するには Project Schicksal アカウントにサインインしてください。</string>
+    <string name="nox_adult_sign_in_enable">+18 コンテンツを有効にするには Project Schicksal アカウントにサインインしてください。</string>
     <string name="nox_adult_only_chip">+18 のみ</string>
     <string name="nox_adult_on_chip">+18 オン</string>
     <string name="track_oauth_cancelled">サインインがキャンセルまたは拒否されました: %1$s</string>
@@ -2535,4 +2535,6 @@
     <string name="novel_dl_pause">一時停止</string>
     <string name="novel_dl_resume">再開</string>
     <string name="novel_dl_close">閉じる</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">重複チャプターを自動的に既読にする</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">閲覧・手動チェック・更新時に、別スキャンによる同じ話数のチャプターを自動で既読にします。</string>
 </resources>

@@ -79,7 +79,7 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
                     .fillMaxSize()
                     .padding(contentPadding),
             ) {
-                add(it, SourcePreferencesFragment.getInstance(sourceId), null)
+                replace(it, SourcePreferencesFragment.getInstance(sourceId), "source_prefs_$sourceId")
             }
         }
     }
@@ -136,6 +136,12 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = populateScreen()
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        // Avoid SwitchPreferenceCompat ghosting/overlap while scrolling inside Material3 Scaffold.
+        listView?.itemAnimator = null
     }
 
     private fun populateScreen(): PreferenceScreen {

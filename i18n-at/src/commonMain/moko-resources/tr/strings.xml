@@ -463,4 +463,5 @@ Otomatik: %2$s</string>
     <string name="language_picker_popular">Popüler diller</string>
     <string name="language_picker_all">Tüm diller</string>
     <string name="language_picker_close">Kapat</string>
+    <string name="translation_status_not_validated">Doğrulanmadı</string>
 </resources>

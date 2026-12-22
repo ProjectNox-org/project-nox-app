@@ -2233,15 +2233,19 @@ class ChapterTranslator(
             }
             // Cache BubblePopMask & YoloBubbleMap per page so BalloonInteriorInkRescuer refreshes
             // reuse them directly with ZERO duplicate ONNX detector inferences!
+            // Release optional detector sessions immediately under elevated native heap pressure
+            // so offline/pre-render chapters stay lean (< 450 MB) even across long webtoons.
+            val heapNowMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+            val allowExtraDetectors = !fastLive && heapNowMb < OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB
             val cachedBubbleMask = analysisBitmap?.let { bmp ->
-                if (!fastLive && effectiveRawRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
+                if (allowExtraDetectors && effectiveRawRegions.isNotEmpty() && OcrModelManager.isBubblePopInstalled(context)) {
                     bubblePopDetector.detect(bmp)
                 } else {
                     null
                 }
             }
             val cachedYoloMap = analysisBitmap?.let { bmp ->
-                val needsYolo = !fastLive &&
+                val needsYolo = allowExtraDetectors &&
                     effectiveRawRegions.size >= 4 &&
                     OcrModelManager.isYoloBubbleInstalled(context)
                 if (needsYolo) yoloBubbleDetector.detect(bmp, width, height) else null
@@ -2891,7 +2895,12 @@ class ChapterTranslator(
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 imageFile.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
                 var sample = 1
-                val maxPx = if (fastLive) 12_000_000L else 18_000_000L
+                val curHeapMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+                val maxPx = when {
+                    fastLive -> 12_000_000L
+                    curHeapMb >= OFFLINE_TIGHT_HEAP_MB -> 8_000_000L
+                    else -> 12_000_000L
+                }
                 while (bounds.outWidth > 0 && bounds.outHeight > 0 &&
                     (bounds.outWidth / sample).toLong() * (bounds.outHeight / sample).toLong() > maxPx &&
                     bounds.outWidth / (sample * 2) >= 480
@@ -2911,6 +2920,13 @@ class ChapterTranslator(
                     bitmap.recycle()
                 }
             }
+        }
+        // Release optional BubblePop/YOLO ONNX sessions proactively after offline page analysis
+        // whenever native heap exceeds threshold so consecutive pages never stack extra models.
+        if (!fastLive && android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L) >= OFFLINE_TRIM_HEAP_MB) {
+            runCatching { bubblePopDetector.close() }
+            runCatching { yoloBubbleDetector.close() }
+            runCatching { eu.kanade.translation.presentation.PreparedOverlayCache.clear() }
         }
         val maskMs = android.os.SystemClock.elapsedRealtime() - maskStartMs
         TranslationCache.flush()
@@ -3751,8 +3767,11 @@ class ChapterTranslator(
 
     internal companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
-        const val MAX_ANALYSIS_PIXELS = 6_000_000L
+        const val MAX_ANALYSIS_PIXELS = 4_000_000L
         const val LIVE_MAX_ANALYSIS_PIXELS = 1_600_000L
+        private const val OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB = 300L
+        private const val OFFLINE_TIGHT_HEAP_MB = 280L
+        private const val OFFLINE_TRIM_HEAP_MB = 320L
         const val MIN_ANALYSIS_WIDTH = 128
         const val WARM_OCR_MIN_AVAIL_BYTES = 600L * 1024L * 1024L
         const val PC_SERVER_PAGES_IN_FLIGHT = 3

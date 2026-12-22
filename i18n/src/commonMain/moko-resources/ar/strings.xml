@@ -2279,13 +2279,13 @@
     <string name="rec_source_related_title">المزيد من %1$s</string>
     <string name="rec_source_related_category">عناوين ذات صلة من هذا المصدر</string>
     <string name="showcase_import_from_site">استيراد الاسم والنبذة من حساب الموقع</string>
-    <string name="showcase_imported_from_site">تم الاستيراد من حساب Project Nox. اضغط على حفظ للتطبيق.</string>
-    <string name="nox_cloud_account_title">حساب Project Nox الرسمي</string>
+    <string name="showcase_imported_from_site">تم الاستيراد من حساب Project Schicksal. اضغط على حفظ للتطبيق.</string>
+    <string name="nox_cloud_account_title">حساب Project Schicksal الرسمي</string>
     <string name="nox_cloud_account_desc">اربط حسابك لمزامنة السجل وكتالوج +18 وكسب نقاط XP سحابية</string>
-    <string name="nox_cloud_sign_in_cta">تسجيل الدخول إلى Project Nox</string>
-    <string name="nox_cloud_progress_title">تقدم حساب Project Nox</string>
+    <string name="nox_cloud_sign_in_cta">تسجيل الدخول إلى Project Schicksal</string>
+    <string name="nox_cloud_progress_title">تقدم حساب Project Schicksal</string>
     <string name="nox_cloud_rank_number">الترتيب #%1$d</string>
-    <string name="nox_cloud_synced_toast">تمت مزامنة حساب Project Nox!</string>
+    <string name="nox_cloud_synced_toast">تمت مزامنة حساب Project Schicksal!</string>
     <string name="nox_cloud_sync_cd">مزامنة</string>
     <string name="nox_cloud_antifraud_quota">حصة مكافحة الاحتيال: %1$d/%2$d فصل/س · %3$d/%4$d فصل/يوم</string>
     <string name="nox_cloud_xp_paused">نقاط XP متوقفة مؤقتاً: %1$s</string>
@@ -2295,7 +2295,7 @@
     <string name="nox_cloud_sessions_btn">الجلسات</string>
     <string name="nox_cloud_view_site_profile">عرض الملف الشخصي على الموقع</string>
     <string name="nox_cloud_disconnect">فصل الحساب</string>
-    <string name="nox_cloud_disconnected_toast">تم فصل الحساب عن Project Nox.</string>
+    <string name="nox_cloud_disconnected_toast">تم فصل الحساب عن Project Schicksal.</string>
     <string name="nox_cloud_devices_title">الأجهزة المتصلة (%1$d)</string>
     <string name="nox_cloud_devices_empty">لا توجد جلسات نشطة أو جارٍ التحميل…</string>
     <string name="nox_cloud_device_current">%1$s · هذا الجهاز</string>
@@ -2313,8 +2313,8 @@
     <string name="nox_auth_sign_in">تسجيل الدخول</string>
     <string name="novel_generating_epub">جارٍ إنشاء ملف EPUB…</string>
     <string name="nox_adult_blocked_minor">محتوى +18 محظور للحسابات دون سن 18 عاماً.</string>
-    <string name="nox_adult_sign_in_manage">سجّل الدخول إلى حساب Project Nox لإدارة كتالوج +18.</string>
-    <string name="nox_adult_sign_in_enable">سجّل الدخول إلى حساب Project Nox لتفعيل محتوى +18.</string>
+    <string name="nox_adult_sign_in_manage">سجّل الدخول إلى حساب Project Schicksal لإدارة كتالوج +18.</string>
+    <string name="nox_adult_sign_in_enable">سجّل الدخول إلى حساب Project Schicksal لتفعيل محتوى +18.</string>
     <string name="nox_adult_only_chip">+18 فقط</string>
     <string name="nox_adult_on_chip">+18 مفعّل</string>
     <string name="track_oauth_cancelled">تم إلغاء تسجيل الدخول أو رفضه: %1$s</string>
@@ -2536,4 +2536,6 @@
     <string name="novel_dl_pause">إيقاف مؤقت</string>
     <string name="novel_dl_resume">استئناف</string>
     <string name="novel_dl_close">إغلاق</string>
+    <string name="pref_auto_mark_duplicate_chapters_read">تحديد الفصول المكررة كمقروءة تلقائيًا</string>
+    <string name="pref_auto_mark_duplicate_chapters_read_summary">عند القراءة أو التحديد اليدوي أو التحديث، يتم تحديد الفصول التي تحمل نفس الرقم من فرق أخرى كمقروءة تلقائيًا.</string>
 </resources>

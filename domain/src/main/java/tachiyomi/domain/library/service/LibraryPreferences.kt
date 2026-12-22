@@ -64,7 +64,7 @@ class LibraryPreferences(
 
     val markDuplicateReadChapterAsRead: Preference<Set<String>> = preferenceStore.getStringSet(
         "mark_duplicate_read_chapter_read",
-        emptySet(),
+        setOf(MARK_DUPLICATE_CHAPTER_READ_EXISTING, MARK_DUPLICATE_CHAPTER_READ_NEW),
     )
 
     val seriesMergingEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_series_merging_enabled", true)

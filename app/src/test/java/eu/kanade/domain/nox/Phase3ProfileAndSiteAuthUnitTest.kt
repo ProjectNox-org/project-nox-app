@@ -91,7 +91,7 @@ class Phase3ProfileAndSiteAuthUnitTest {
                 Request.Builder()
                     .url("http://$host:$port/api/mihon/v1/auth/login")
                     .header("Origin", "https://evil.example")
-                    .header("Referer", "https://projectnox.org/")
+                    .header("Referer", "https://projectschicksal.org/")
                     .post("{}".toRequestBody("application/json".toMediaType()))
                     .build(),
             ).execute().close()
@@ -126,7 +126,7 @@ class Phase3ProfileAndSiteAuthUnitTest {
         val rawJar = InMemoryCookieJar(
             listOf(
                 Cookie.Builder()
-                    .domain("projectnox.org")
+                    .domain("projectschicksal.org")
                     .path("/")
                     .name("nox-auth-token")
                     .value("stale.webview.token")
@@ -137,10 +137,10 @@ class Phase3ProfileAndSiteAuthUnitTest {
         val apiClient = NoxSiteAccountManager.buildNoxApiClient(rawClient)
         val media = "application/json; charset=utf-8".toMediaType()
 
-        // Raw client with cookie reproduces 403 Origem inválida on live projectnox.org
+        // Raw client with cookie reproduces 403 Origem inválida on live projectschicksal.org
         rawClient.newCall(
             Request.Builder()
-                .url("https://projectnox.org/api/mihon/v1/auth/login")
+                .url("https://projectschicksal.org/api/mihon/v1/auth/login")
                 .header("Accept", "application/json")
                 .post("{}".toRequestBody(media))
                 .build(),
@@ -151,7 +151,7 @@ class Phase3ProfileAndSiteAuthUnitTest {
         // Hardened apiClient bypasses cookie-CSRF conflict legitimately (returns 400 invalid_request, NOT 403)
         apiClient.newCall(
             Request.Builder()
-                .url("https://projectnox.org/api/mihon/v1/auth/login")
+                .url("https://projectschicksal.org/api/mihon/v1/auth/login")
                 .header("Accept", "application/json")
                 .post("{}".toRequestBody(media))
                 .build(),

@@ -465,4 +465,5 @@
     <string name="language_picker_popular">人気の言語</string>
     <string name="language_picker_all">すべての言語</string>
     <string name="language_picker_close">閉じる</string>
+    <string name="translation_status_not_validated">未検証</string>
 </resources>
