@@ -1567,7 +1567,13 @@ object TranslatedPageRenderer {
                 }
                 // For confirmed solid-white contoured balloons, always clear the safe inner contour
                 // so partial OCR misses (e.g. thin italic serif fonts) never leave original fragments behind.
-                if (hasContours && (!interiorErased || shouldUseSolidWhiteBubbleErasure(block.balloonDetected, block.layoutCustomized, effectiveBg))) {
+                if (hasContours &&
+                    (
+                        !interiorErased ||
+                            shouldUseSolidWhiteBubbleErasure(block.balloonDetected, block.layoutCustomized, effectiveBg) ||
+                            shouldUseSolidDarkBubbleErasure(block.balloonDetected, block.layoutCustomized, effectiveBg)
+                        )
+                ) {
                     val insetX = min(region.width * scaleX * 0.045f, 5f)
                     val insetY = min(region.height * scaleY * 0.045f, 5f)
                     val rx = region.x * scaleX + insetX

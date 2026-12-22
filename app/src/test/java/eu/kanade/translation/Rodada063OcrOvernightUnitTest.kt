@@ -9,6 +9,7 @@ import eu.kanade.translation.model.TranslationLayoutCollisionResolver
 import eu.kanade.translation.model.TranslationRecoveryPolicy
 import eu.kanade.translation.model.TranslationRegion
 import eu.kanade.translation.model.isSeamSpanning
+import eu.kanade.translation.presentation.TranslatedPageRenderer
 import eu.kanade.translation.recognizer.BalloonInteriorInkRescuer
 import eu.kanade.translation.recognizer.BalloonPinchFragmentSplitter
 import eu.kanade.translation.recognizer.OcrTextBlock
@@ -548,6 +549,48 @@ class Rodada063OcrOvernightUnitTest {
         )
         val bands = BalloonInteriorInkRescuer.findUncoveredInteriorBands(bmp, w, h, listOf(known))
         assertTrue(bands.isNotEmpty(), "Expected open page-edge balloon with real left wall to detect uncovered ink band")
+    }
+
+    @Test
+    fun solidDarkBubbleErasureEnabledForBlackContouredBalloonsOnly() {
+        assertTrue(TranslatedPageRenderer.shouldUseSolidDarkBubbleErasure(true, false, 0xFF000000.toInt()))
+        assertTrue(TranslatedPageRenderer.shouldUseSolidDarkBubbleErasure(true, false, 0xFF1A1A1A.toInt()))
+        assertFalse(TranslatedPageRenderer.shouldUseSolidDarkBubbleErasure(true, false, 0xFFDEDFDE.toInt()))
+        assertFalse(TranslatedPageRenderer.shouldUseSolidDarkBubbleErasure(true, false, 0xFFFFFFFF.toInt()))
+        assertFalse(TranslatedPageRenderer.shouldUseSolidDarkBubbleErasure(false, false, 0xFF000000.toInt()))
+        assertFalse(TranslatedPageRenderer.shouldUseSolidDarkBubbleErasure(true, true, 0xFF000000.toInt()))
+    }
+
+    @Test
+    fun panelBarrierDetectorReusesSharedPixelsWithoutReallocating() {
+        val w = 300
+        val h = 300
+        val darkOuter = 0xFF202020.toInt()
+        val whiteFill = 0xFFFFFFFF.toInt()
+        val bmp = mockBitmap(w, h) { x, y ->
+            if (x in 30..270 && y in 30..270 && y !in 145..155) whiteFill else darkOuter
+        }
+        val a = TranslationBlock(
+            text = "TOP.",
+            x = 80f, y = 70f, width = 140f, height = 40f, symHeight = 20f, symWidth = 12f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val b = TranslationBlock(
+            text = "BOT.",
+            x = 80f, y = 190f, width = 140f, height = 40f, symHeight = 20f, symWidth = 12f, angle = 0f,
+            backgroundColor = whiteFill, balloonDetected = true,
+        )
+        val analyzer = SpeechBubbleAnalyzer(bmp, w, h, listOf(TranslationRegion(a.x, a.y, a.width, a.height), TranslationRegion(b.x, b.y, b.width, b.height)))
+        val standalone = PanelBarrierDetector(bmp, w, h)
+        val shared = PanelBarrierDetector(bmp, w, h, sharedPixels = analyzer.sharedPixels)
+        assertEquals(standalone.hasBarrierBetween(a, b), shared.hasBarrierBetween(a, b))
+        assertTrue(shared.hasBarrierBetween(a, b))
+    }
+
+    @Test
+    fun tatImpactSfxClassifiedAsSfx() {
+        assertTrue(SpeechBubbleAnalyzer.isTrueLexicalSfx("TAT"))
+        assertTrue(SpeechBubbleAnalyzer.isTrueLexicalSfx("tat"))
     }
 
     private fun mockBitmap(w: Int, h: Int, pixel: (Int, Int) -> Int): Bitmap = mockk<Bitmap> {

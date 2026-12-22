@@ -23,12 +23,14 @@ class PanelBarrierDetector(
     private val pageWidth: Int,
     private val pageHeight: Int,
     private val allTextRegions: List<TranslationRegion> = emptyList(),
+    sharedPixels: IntArray? = null,
 ) {
     private val scaleX = bitmap.width / pageWidth.coerceAtLeast(1).toFloat()
     private val scaleY = bitmap.height / pageHeight.coerceAtLeast(1).toFloat()
-    private val pixels = IntArray(bitmap.width * bitmap.height).apply {
-        bitmap.getPixels(this, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-    }
+    private val pixels = sharedPixels?.takeIf { it.size == bitmap.width * bitmap.height }
+        ?: IntArray(bitmap.width * bitmap.height).apply {
+            bitmap.getPixels(this, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        }
 
     private fun pixelAt(x: Int, y: Int): Int =
         pixels[y.coerceIn(0, bitmap.height - 1) * bitmap.width + x.coerceIn(0, bitmap.width - 1)]

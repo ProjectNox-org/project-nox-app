@@ -49,6 +49,7 @@ class SpeechBubbleAnalyzer(
     private val scaleX = bitmap.width / pageWidth.coerceAtLeast(1).toFloat()
     private val scaleY = bitmap.height / pageHeight.coerceAtLeast(1).toFloat()
     private val pixels = IntArray(bitmap.width * bitmap.height).apply { bitmap.getPixels(this, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+    internal val sharedPixels: IntArray get() = pixels
     // Original OCR footprints, before grouping. A neighboring line of lettering
     // is not a balloon outline, but the space between the footprints still is
     // inspected normally so separate balloons cannot join through this mask.
@@ -2257,7 +2258,7 @@ class SpeechBubbleAnalyzer(
             "hiss", "huff", "ka-boom", "kaboom", "klang", "knock", "pant", "poof", "pop",
             "pow", "roar", "rumble", "rustle", "shing", "shhh", "sigh", "slam", "slash",
             "slurp", "smack", "smash", "snap", "sniff", "snort", "splash", "splat", "squeak",
-            "stab", "stomp", "swish", "swoosh", "tap", "thud", "thump", "tick", "tock",
+            "stab", "stomp", "swish", "swoosh", "tap", "tat", "thud", "thump", "tick", "tock",
             "twang", "wham", "whirr", "whoosh", "zap", "zip", "zoom",
         )
 

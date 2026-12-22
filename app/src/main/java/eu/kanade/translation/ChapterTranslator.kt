@@ -2191,6 +2191,8 @@ class ChapterTranslator(
                 strictOcrGrouping = strictOcrGrouping,
                 balloons = balloons,
                 recordedBarriers = recordedBarriers,
+                fromLang = fromLang,
+                fastLive = fastLive,
             )
             if (tiledTranslation != null) return tiledTranslation
         }
@@ -2199,7 +2201,17 @@ class ChapterTranslator(
         if (balloons.isNotEmpty()) {
             val bitmap = lazy { decodeAnalysisBitmap(tmpFile, width, height, maxAnalysisPixels) }
             val analyzer = lazy { bitmap.value?.let { createSpeechBubbleAnalyzer(it, width, height, rawRegions) } }
-            val barrier = lazy { bitmap.value?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, rawRegions) } }
+            val barrier = lazy {
+                bitmap.value?.let {
+                    eu.kanade.translation.recognizer.PanelBarrierDetector(
+                        it,
+                        width,
+                        height,
+                        rawRegions,
+                        sharedPixels = analyzer.value?.sharedPixels,
+                    )
+                }
+            }
             return try {
                 convertToPageTranslation(
                     blocks = blocks,
@@ -2248,7 +2260,7 @@ class ChapterTranslator(
             // so offline/pre-render chapters stay lean (< 450 MB) even across long webtoons.
             val heapNowMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
             val allowExtraDetectors = !fastLive && heapNowMb < OFFLINE_EXTRA_DETECTOR_HEAP_CAP_MB
-            val allowBubblePop = (allowExtraDetectors || (fastLive && heapNowMb < 240L)) &&
+            val allowBubblePop = (allowExtraDetectors || (fastLive && heapNowMb < 210L)) &&
                 effectiveRawRegions.isNotEmpty() &&
                 OcrModelManager.isBubblePopInstalled(context)
             val cachedBubbleMask = analysisBitmap?.let { bmp ->
@@ -2274,7 +2286,15 @@ class ChapterTranslator(
                     precomputedYoloMap = cachedYoloMap,
                 )
             }
-            val barrierDetector = analysisBitmap?.let { eu.kanade.translation.recognizer.PanelBarrierDetector(it, width, height, effectiveRawRegions) }
+            val barrierDetector = analysisBitmap?.let {
+                eu.kanade.translation.recognizer.PanelBarrierDetector(
+                    it,
+                    width,
+                    height,
+                    effectiveRawRegions,
+                    sharedPixels = analyzer?.sharedPixels,
+                )
+            }
             convertToPageTranslation(
                 blocks = effectiveBlocks,
                 width = width,
@@ -2326,6 +2346,7 @@ class ChapterTranslator(
         balloons: List<OcrBalloon> = emptyList(),
         recordedBarriers: MutableSet<Pair<String, String>>? = null,
         fromLang: TextRecognizerLanguage = TextRecognizerLanguage.JAPANESE,
+        fastLive: Boolean = false,
     ): PageTranslation? {
         val blankRows = BlankRowSampler.measure({ tmpFile.openInputStream() }, width, height)
         val slices = WebtoonBubbleAnalysisPlanner.planSlices(width, height, blankRows = blankRows)
@@ -2343,6 +2364,7 @@ class ChapterTranslator(
 
         val decodeOpts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
         val tiledBarrierPairs = HashSet<Pair<TranslationBlock, TranslationBlock>>()
+        var barrierScanDone = false
         fun pairKey(a: TranslationBlock, b: TranslationBlock): Pair<TranslationBlock, TranslationBlock> =
             if (System.identityHashCode(a) <= System.identityHashCode(b)) a to b else b to a
         try {
@@ -2361,10 +2383,19 @@ class ChapterTranslator(
                 analyzeBlocks = { targetBlocks ->
                     val blockRegions = targetBlocks.map { TranslationRegion(it.x, it.y, it.width, it.height) }
                     val assignments = WebtoonBubbleAnalysisPlanner.assignIndicesToSlices(slices, blockRegions)
+                    val shouldScanBarriers = !barrierScanDone
                     for ((sliceIndex, indices) in assignments) {
                         val slice = slices[sliceIndex]
+                        val sliceDecodeOpts = if (fastLive && width.toLong() * slice.height > 1_200_000L) {
+                            BitmapFactory.Options().apply {
+                                inPreferredConfig = Bitmap.Config.RGB_565
+                                inSampleSize = 2
+                            }
+                        } else {
+                            decodeOpts
+                        }
                         val sliceBitmap = runCatching {
-                            decoder.decodeRegion(Rect(0, slice.top, width, slice.bottom), decodeOpts)
+                            decoder.decodeRegion(Rect(0, slice.top, width, slice.bottom), sliceDecodeOpts)
                         }.getOrNull() ?: continue
                         try {
                             val localRawRegions = WebtoonBubbleAnalysisPlanner.toSliceLocalRegions(rawRegions, slice)
@@ -2374,9 +2405,6 @@ class ChapterTranslator(
                                 pageHeight = slice.height,
                                 sourceRegions = localRawRegions,
                                 instanceScope = "slice_${sliceIndex}_${slice.top}",
-                            )
-                            val sliceBarrier = eu.kanade.translation.recognizer.PanelBarrierDetector(
-                                sliceBitmap, width, slice.height, localRawRegions,
                             )
                             val localBlocksByIdx = HashMap<Int, TranslationBlock>(indices.size)
                             for (blockIdx in indices) {
@@ -2398,14 +2426,28 @@ class ChapterTranslator(
                                 )
                                 localBlocksByIdx[blockIdx] = localShifted
                             }
-                            for (posA in indices.indices) {
-                                val idxA = indices[posA]
-                                val locA = localBlocksByIdx[idxA] ?: continue
-                                for (posB in posA + 1 until indices.size) {
-                                    val idxB = indices[posB]
-                                    val locB = localBlocksByIdx[idxB] ?: continue
-                                    if (sliceBarrier.hasBarrierBetween(locA, locB)) {
-                                        tiledBarrierPairs += pairKey(targetBlocks[idxA], targetBlocks[idxB])
+                            if (shouldScanBarriers) {
+                                val sliceBarrier = eu.kanade.translation.recognizer.PanelBarrierDetector(
+                                    sliceBitmap,
+                                    width,
+                                    slice.height,
+                                    localRawRegions,
+                                    sharedPixels = analyzer.sharedPixels,
+                                )
+                                for (posA in indices.indices) {
+                                    val idxA = indices[posA]
+                                    val locA = localBlocksByIdx[idxA] ?: continue
+                                    for (posB in posA + 1 until indices.size) {
+                                        val idxB = indices[posB]
+                                        val locB = localBlocksByIdx[idxB] ?: continue
+                                        val vGap = maxOf(locA.y - (locB.y + locB.height), locB.y - (locA.y + locA.height), 0f)
+                                        val hGap = maxOf(locA.x - (locB.x + locB.width), locB.x - (locA.x + locA.width), 0f)
+                                        val lineH = maxOf(locA.symHeight, locB.symHeight, 12f)
+                                        val maxW = maxOf(locA.width, locB.width, 12f)
+                                        if (vGap > lineH * 6.5f || hGap > maxW * 1.8f) continue
+                                        if (sliceBarrier.hasBarrierBetween(locA, locB)) {
+                                            tiledBarrierPairs += pairKey(targetBlocks[idxA], targetBlocks[idxB])
+                                        }
                                     }
                                 }
                             }
@@ -2413,6 +2455,7 @@ class ChapterTranslator(
                             sliceBitmap.recycle()
                         }
                     }
+                    if (shouldScanBarriers) barrierScanDone = true
                 },
                 panelBarrier = { a, b ->
                     val crossSliceDisjoint = (a.balloonDetected && b.balloonDetected) &&
@@ -2947,13 +2990,13 @@ class ChapterTranslator(
         }
         // Release optional BubblePop/YOLO/AOT ONNX sessions proactively after page analysis
         // whenever native heap exceeds threshold (both Live and Offline) so consecutive pages never stack models.
-        val trimThresholdMb = if (fastLive) 260L else OFFLINE_TRIM_HEAP_MB
+        val trimThresholdMb = if (fastLive) 220L else OFFLINE_TRIM_HEAP_MB
         val postHeapMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
         if (postHeapMb >= trimThresholdMb) {
             runCatching { bubblePopDetector.close() }
             runCatching { yoloBubbleDetector.close() }
             runCatching { aotInpaintClient.close() }
-            if (!fastLive || postHeapMb >= 300L) {
+            if (!fastLive || postHeapMb >= 250L) {
                 runCatching { eu.kanade.translation.presentation.PreparedOverlayCache.clear() }
             }
         }
