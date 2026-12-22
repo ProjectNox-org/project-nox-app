@@ -128,6 +128,17 @@ import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.dialog_online_consent_accept
+import tachiyomi.i18n.at.dialog_online_consent_body
+import tachiyomi.i18n.at.dialog_online_consent_title
+import tachiyomi.i18n.at.dialog_online_consent_use_offline
+import tachiyomi.i18n.donationCampaign_contactPlatform
+import tachiyomi.i18n.donationCampaign_dismiss
+import tachiyomi.i18n.donationCampaign_paragraph1
+import tachiyomi.i18n.donationCampaign_paragraph2
+import tachiyomi.i18n.donationCampaign_paragraph3
+import tachiyomi.i18n.donationCampaign_title
+import tachiyomi.i18n.label_support_us
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -139,6 +150,10 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 import kotlin.time.times
+import tachiyomi.i18n.at.dialog_local_models_body
+import tachiyomi.i18n.at.dialog_local_models_install
+import tachiyomi.i18n.at.dialog_local_models_later
+import tachiyomi.i18n.at.dialog_local_models_title
 
 class MainActivity : BaseActivity() {
 

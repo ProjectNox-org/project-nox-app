@@ -11,9 +11,17 @@ import eu.kanade.tachiyomi.ui.player.settings.DecoderPreferences
 import kotlinx.collections.immutable.toImmutableMap
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.aniyomi.pref_debanding_title
+import tachiyomi.i18n.aniyomi.pref_gpu_next_subtitle
+import tachiyomi.i18n.aniyomi.pref_gpu_next_title
+import tachiyomi.i18n.aniyomi.pref_player_decoder
+import tachiyomi.i18n.aniyomi.pref_try_hw
+import tachiyomi.i18n.aniyomi.pref_use_yuv420p_subtitle
+import tachiyomi.i18n.aniyomi.pref_use_yuv420p_title
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.pref_anime4k_subtitle
 
 object PlayerSettingsDecoderScreen : SearchableSettings {
     @Suppress("unused")

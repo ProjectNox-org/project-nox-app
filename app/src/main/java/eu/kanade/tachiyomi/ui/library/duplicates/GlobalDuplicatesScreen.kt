@@ -65,6 +65,32 @@ import tachiyomi.domain.manga.interactor.DuplicateMatchReason
 import tachiyomi.domain.merge.model.ContentType
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_remove
+import tachiyomi.i18n.duplicates_action_merge
+import tachiyomi.i18n.duplicates_action_open
+import tachiyomi.i18n.duplicates_anime_count
+import tachiyomi.i18n.duplicates_card_meta
+import tachiyomi.i18n.duplicates_chapter_count
+import tachiyomi.i18n.duplicates_empty_subtitle
+import tachiyomi.i18n.duplicates_empty_title
+import tachiyomi.i18n.duplicates_filter_count
+import tachiyomi.i18n.duplicates_groups_summary
+import tachiyomi.i18n.duplicates_media_all
+import tachiyomi.i18n.duplicates_media_anime
+import tachiyomi.i18n.duplicates_media_manga
+import tachiyomi.i18n.duplicates_media_novel
+import tachiyomi.i18n.duplicates_merged_failed
+import tachiyomi.i18n.duplicates_merged_success
+import tachiyomi.i18n.duplicates_reason_both
+import tachiyomi.i18n.duplicates_reason_title
+import tachiyomi.i18n.duplicates_reason_tracker
+import tachiyomi.i18n.duplicates_remove_body
+import tachiyomi.i18n.duplicates_remove_title
+import tachiyomi.i18n.duplicates_removed_success
+import tachiyomi.i18n.duplicates_screen_title
+import tachiyomi.i18n.duplicates_source_fallback
+import tachiyomi.i18n.rec_refresh
 
 class GlobalDuplicatesScreen : Screen() {
 

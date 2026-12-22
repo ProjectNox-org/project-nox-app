@@ -54,7 +54,12 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.discord.DiscordPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_webview_refresh
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.pref_discord_connect_btn
+import tachiyomi.i18n.at.pref_discord_login_failed
+import tachiyomi.i18n.login_success
+import tachiyomi.i18n.pref_clear_cookies
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt

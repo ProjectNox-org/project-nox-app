@@ -75,7 +75,7 @@ class NetworkHelper(
                 } else {
                     message
                 }
-                okhttp3.internal.platform.Platform.get().log(safe)
+                HttpLoggingInterceptor.Logger.DEFAULT.log(safe)
             }
             val httpLoggingInterceptor = HttpLoggingInterceptor(logger).apply {
                 level = HttpLoggingInterceptor.Level.HEADERS

@@ -36,6 +36,12 @@ import eu.kanade.domain.nox.NoxRewardFeedback
 import eu.kanade.tachiyomi.R
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.xp_achievement_prefix
+import tachiyomi.i18n.xp_achievement_unlocked
+import tachiyomi.i18n.xp_chapter_completed
+import tachiyomi.i18n.xp_level_progress
+import tachiyomi.i18n.xp_leveled_up
+import tachiyomi.i18n.xp_rank_suffix
 
 @Composable
 fun NoxReaderXpToastOverlay(

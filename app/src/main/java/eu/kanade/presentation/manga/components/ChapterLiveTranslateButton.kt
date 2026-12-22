@@ -34,6 +34,13 @@ import eu.kanade.translation.live.LiveProgress
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.components.material.IconButtonTokens
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.at.live_translate_chapter_progress
+import tachiyomi.i18n.at.live_translate_more_options
+import tachiyomi.i18n.at.live_translate_open_now
+import tachiyomi.i18n.at.live_translate_read_online
+import tachiyomi.i18n.at.live_translate_stop
+import tachiyomi.i18n.at.live_translate_while_reading
+import tachiyomi.i18n.at.live_translate_whole_chapter
 
 /**
  * Ported from Cronos (Copyright (C) 2026 Thierry, AGPL-3.0-only).

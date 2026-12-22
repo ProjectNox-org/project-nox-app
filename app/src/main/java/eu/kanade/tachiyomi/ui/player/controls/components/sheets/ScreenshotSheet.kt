@@ -22,7 +22,14 @@ import eu.kanade.presentation.player.components.SwitchPreference
 import eu.kanade.tachiyomi.ui.player.ArtType
 import eu.kanade.tachiyomi.ui.player.controls.components.dialogs.PlayerDialog
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_save
+import tachiyomi.i18n.action_share
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.screenshot_show_subs
+import tachiyomi.i18n.aniyomi.set_as_background
+import tachiyomi.i18n.aniyomi.set_as_thumbnail
+import tachiyomi.i18n.confirm_set_image_as_cover
+import tachiyomi.i18n.set_as_cover
 import tachiyomi.presentation.core.components.ActionButton
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource

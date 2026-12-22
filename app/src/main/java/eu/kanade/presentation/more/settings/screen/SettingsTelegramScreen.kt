@@ -25,6 +25,11 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.pref_telegram
+import tachiyomi.i18n.pref_telegram_cloud
+import tachiyomi.i18n.pref_telegram_cloud_summary
+import tachiyomi.i18n.tg_ext_summary
+import tachiyomi.i18n.tg_ext_title
 import tachiyomi.presentation.core.i18n.stringResource
 
 object SettingsTelegramScreen : SearchableSettings {

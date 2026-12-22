@@ -16,10 +16,28 @@ import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.pref_category_translations
+import tachiyomi.i18n.at.pref_translation_api_manager_summary
+import tachiyomi.i18n.at.pref_translation_api_manager_title
+import tachiyomi.i18n.at.pref_translation_engine_catalog_summary
+import tachiyomi.i18n.at.pref_translation_engine_catalog_title
+import tachiyomi.i18n.at.pref_translation_glossary_hint_summary
+import tachiyomi.i18n.at.pref_translation_hub_manga_summary
+import tachiyomi.i18n.at.pref_translation_hub_manga_title
+import tachiyomi.i18n.at.pref_translation_hub_novel_summary
+import tachiyomi.i18n.at.pref_translation_hub_novel_title
+import tachiyomi.i18n.at.pref_translation_hub_shared_group
+import tachiyomi.i18n.at.pref_translation_offline_models_summary
+import tachiyomi.i18n.at.pref_translation_offline_models_title
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.at.ocr_mega_local
+import tachiyomi.i18n.at.translator_mega
+import tachiyomi.i18n.pref_translation_active_status
+import tachiyomi.i18n.pref_translation_tutorial_summary
+import tachiyomi.i18n.pref_translation_tutorial_title
 
 object SettingsTranslationScreen : SearchableSettings {
 
@@ -91,7 +109,10 @@ object SettingsTranslationScreen : SearchableSettings {
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(ATMR.strings.pref_translation_api_manager_title),
-                        subtitle = stringResource(ATMR.strings.pref_translation_api_manager_summary, storedProfilesCount),
+                        subtitle = stringResource(
+                            ATMR.strings.pref_translation_api_manager_summary,
+                            storedProfilesCount,
+                        ),
                         onClick = { showApiManager = true },
                     ),
                     Preference.PreferenceItem.TextPreference(

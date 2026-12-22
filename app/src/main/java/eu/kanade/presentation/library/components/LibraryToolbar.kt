@@ -48,10 +48,20 @@ import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import tachiyomi.i18n.label_more
+import tachiyomi.i18n.action_update_library
+import tachiyomi.i18n.action_update_category
+import tachiyomi.i18n.action_select_inverse
+import tachiyomi.i18n.action_select_all
+import tachiyomi.i18n.action_search
+import tachiyomi.i18n.action_open_random_manga
+import tachiyomi.i18n.action_open_more
+import tachiyomi.i18n.action_filter
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.Pill
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.theme.active
+import tachiyomi.i18n.action_manage_duplicates
 
 @Composable
 fun LibraryToolbar(

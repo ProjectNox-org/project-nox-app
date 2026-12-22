@@ -2,6 +2,16 @@ package eu.kanade.domain.ui.model
 
 import dev.icerock.moko.resources.StringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.layout_style_komikku
+import tachiyomi.i18n.layout_style_komikku_desc
+import tachiyomi.i18n.layout_style_mihon
+import tachiyomi.i18n.layout_style_mihon_desc
+import tachiyomi.i18n.layout_style_nox
+import tachiyomi.i18n.layout_style_nox_desc
+import tachiyomi.i18n.layout_style_tadami
+import tachiyomi.i18n.layout_style_tadami_desc
+import tachiyomi.i18n.layout_style_yokai
+import tachiyomi.i18n.layout_style_yokai_desc
 
 /**
  * Overall interface layout & navigation style for the application.

@@ -3,7 +3,6 @@ package eu.kanade.presentation.more.settings.screen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.collectAsState as composeCollectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,14 +24,53 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.tasks.await
-import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.domain.translation.TranslationLlmProvider
 import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.pref_auto_translate_novels
+import tachiyomi.i18n.at.pref_auto_translate_novels_summary
+import tachiyomi.i18n.at.pref_auto_translate_queue_status
+import tachiyomi.i18n.at.pref_group_engine
+import tachiyomi.i18n.at.pref_group_offline_fallback
+import tachiyomi.i18n.at.pref_novel_auto_glossary
+import tachiyomi.i18n.at.pref_novel_auto_glossary_sub
+import tachiyomi.i18n.at.pref_novel_concurrency
+import tachiyomi.i18n.at.pref_novel_concurrency_1
+import tachiyomi.i18n.at.pref_novel_concurrency_2
+import tachiyomi.i18n.at.pref_novel_concurrency_3
+import tachiyomi.i18n.at.pref_novel_concurrency_4
+import tachiyomi.i18n.at.pref_novel_fallback
+import tachiyomi.i18n.at.pref_novel_group_batch
+import tachiyomi.i18n.at.pref_novel_group_formatting
+import tachiyomi.i18n.at.pref_novel_group_general
+import tachiyomi.i18n.at.pref_novel_offline_nmt_note
+import tachiyomi.i18n.at.pref_novel_preserve_html
+import tachiyomi.i18n.at.pref_novel_preserve_html_sub
+import tachiyomi.i18n.at.pref_novel_strict_offline
+import tachiyomi.i18n.at.pref_novel_strict_offline_sub
+import tachiyomi.i18n.at.pref_novel_translation_title
+import tachiyomi.i18n.at.pref_online_consent_novel_sub
+import tachiyomi.i18n.at.pref_online_consent_title
+import tachiyomi.i18n.at.pref_translate_from
+import tachiyomi.i18n.at.pref_translate_to
+import tachiyomi.i18n.at.pref_translation_advanced_entry
+import tachiyomi.i18n.at.pref_translation_advanced_entry_sub
+import tachiyomi.i18n.at.pref_translation_api_manager_summary
+import tachiyomi.i18n.at.pref_translation_api_manager_title
+import tachiyomi.i18n.at.pref_translation_engine_catalog_summary
+import tachiyomi.i18n.at.pref_translation_engine_catalog_title
+import tachiyomi.i18n.at.pref_translation_glossary_hint_summary
+import tachiyomi.i18n.at.pref_translation_hub_shared_group
+import tachiyomi.i18n.at.pref_translation_missing_offline_pack_sub
+import tachiyomi.i18n.at.pref_translation_offline_models_summary
+import tachiyomi.i18n.at.pref_translation_offline_models_title
+import tachiyomi.i18n.at.pref_translator_active
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import androidx.compose.runtime.collectAsState as composeCollectAsState
+import tachiyomi.core.common.preference.Preference as PreferenceData
 
 object SettingsNovelTranslationScreen : SearchableSettings {
 
@@ -148,7 +186,8 @@ object SettingsNovelTranslationScreen : SearchableSettings {
         val translatorIdx by translationPreferences.novelTranslationEngine().collectAsState()
         var targetOfflinePackMissing by remember { mutableStateOf(false) }
         LaunchedEffect(toLangRaw, translatorIdx) {
-            val isLocalTranslator = (TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MLKIT) == TextTranslators.MLKIT
+            val isLocalTranslator =
+                (TextTranslators.entries.getOrNull(translatorIdx) ?: TextTranslators.MLKIT) == TextTranslators.MLKIT
             if (!isLocalTranslator) {
                 targetOfflinePackMissing = false
                 return@LaunchedEffect
@@ -254,7 +293,9 @@ object SettingsNovelTranslationScreen : SearchableSettings {
             add(
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(ATMR.strings.pref_translator_active),
-                    subtitle = "${localizedTranslatorLabel(selectedEngine)} • ${localizedEngineModeBadge(catalogEntry.isLocalOffline)}",
+                    subtitle = "${localizedTranslatorLabel(
+                        selectedEngine,
+                    )} • ${localizedEngineModeBadge(catalogEntry.isLocalOffline)}",
                     onClick = onOpenTranslatorSelector,
                 ),
             )

@@ -9,6 +9,11 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.pref_mpv_conf
+import tachiyomi.i18n.aniyomi.pref_mpv_input
+import tachiyomi.i18n.aniyomi.pref_mpv_user_files
+import tachiyomi.i18n.aniyomi.pref_mpv_user_files_summary
+import tachiyomi.i18n.aniyomi.pref_player_advanced
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get

@@ -23,6 +23,11 @@ import eu.kanade.domain.ui.model.PerformanceProfile
 import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
 import eu.kanade.presentation.more.settings.widget.AppThemeModePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.AppThemePreferenceWidget
+import tachiyomi.i18n.pref_performance_quality
+import tachiyomi.i18n.pref_performance_max
+import tachiyomi.i18n.pref_performance_balanced
+import tachiyomi.i18n.pref_performance_auto
+import tachiyomi.i18n.onboarding_performance_title
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource

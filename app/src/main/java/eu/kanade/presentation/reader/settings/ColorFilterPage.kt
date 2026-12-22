@@ -26,12 +26,30 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.Companion.ColorFi
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.color_filter_a_value
+import tachiyomi.i18n.color_filter_b_value
+import tachiyomi.i18n.color_filter_g_value
+import tachiyomi.i18n.color_filter_r_value
+import tachiyomi.i18n.pref_color_filter_mode
+import tachiyomi.i18n.pref_custom_brightness
+import tachiyomi.i18n.pref_custom_color_filter
+import tachiyomi.i18n.pref_grayscale
+import tachiyomi.i18n.pref_inverted_colors
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SliderItem
 import tachiyomi.presentation.core.components.noxFilterChipColors
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
+import tachiyomi.i18n.action_reset
+import tachiyomi.i18n.pref_image_adaptive_binarization
+import tachiyomi.i18n.pref_image_denoise
+import tachiyomi.i18n.pref_image_levels_title
+import tachiyomi.i18n.pref_image_processing_title
+import tachiyomi.i18n.pref_image_sharpening
+import tachiyomi.i18n.pref_levels_black_point
+import tachiyomi.i18n.pref_levels_midtone_gamma
+import tachiyomi.i18n.pref_levels_white_point
 
 @Composable
 internal fun ColumnScope.ColorFilterPage(viewModel: ReaderSettingsViewModel) {

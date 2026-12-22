@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.ui.player.cast.controls.CastMainControls
 import eu.kanade.tachiyomi.ui.player.cast.controls.CastTopControls
 import tachiyomi.domain.anime.model.Anime
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_cast_unknown_device
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

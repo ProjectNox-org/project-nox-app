@@ -14,6 +14,11 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_ass_force
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_ass_no
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_ass_scale
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_ass_strip
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_ass_yes
 
 class SubtitlePreferences(
     private val preferenceStore: PreferenceStore,

@@ -20,6 +20,13 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import tachiyomi.i18n.doc_error_encrypted_pdf
+import tachiyomi.i18n.pdf_error_corrupt
+import tachiyomi.i18n.pdf_error_empty
+import tachiyomi.i18n.pdf_error_invalid
+import tachiyomi.i18n.pdf_error_open
+import tachiyomi.i18n.pdf_error_read_stream
+import tachiyomi.i18n.pdf_error_too_large
 
 /**
  * Thread-safe, on-demand `android.graphics.pdf.PdfRenderer` session.

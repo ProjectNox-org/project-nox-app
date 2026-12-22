@@ -43,6 +43,9 @@ import eu.kanade.tachiyomi.ui.player.TrackState
 import eu.kanade.tachiyomi.ui.player.VideoTrack
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_sheets_add_ext_audio
+import tachiyomi.i18n.aniyomi.player_sheets_track_delay
+import tachiyomi.i18n.aniyomi.pref_player_audio
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

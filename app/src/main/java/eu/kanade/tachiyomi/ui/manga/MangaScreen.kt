@@ -88,6 +88,9 @@ import tachiyomi.domain.merge.model.ContentType
 import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.novel_epub_export_error
+import tachiyomi.i18n.novel_epub_saved
+import tachiyomi.i18n.novel_generating_epub
 
 class MangaScreen(
     private val mangaId: Long,

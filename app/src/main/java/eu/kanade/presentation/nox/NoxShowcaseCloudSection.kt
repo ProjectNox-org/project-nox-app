@@ -67,6 +67,31 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.text.NumberFormat
 import java.util.Locale
+import tachiyomi.i18n.action_close
+import tachiyomi.i18n.nox_cloud_account_desc
+import tachiyomi.i18n.nox_cloud_account_title
+import tachiyomi.i18n.nox_cloud_antifraud_quota
+import tachiyomi.i18n.nox_cloud_device_current
+import tachiyomi.i18n.nox_cloud_device_scopes
+import tachiyomi.i18n.nox_cloud_devices_empty
+import tachiyomi.i18n.nox_cloud_devices_title
+import tachiyomi.i18n.nox_cloud_disconnect
+import tachiyomi.i18n.nox_cloud_disconnected_toast
+import tachiyomi.i18n.nox_cloud_offline_queue
+import tachiyomi.i18n.nox_cloud_progress_title
+import tachiyomi.i18n.nox_cloud_rank_number
+import tachiyomi.i18n.nox_cloud_ranking_btn
+import tachiyomi.i18n.nox_cloud_revoke
+import tachiyomi.i18n.nox_cloud_session_revoked
+import tachiyomi.i18n.nox_cloud_sessions_btn
+import tachiyomi.i18n.nox_cloud_sign_in_cta
+import tachiyomi.i18n.nox_cloud_sync_cd
+import tachiyomi.i18n.nox_cloud_synced_toast
+import tachiyomi.i18n.nox_cloud_view_site_profile
+import tachiyomi.i18n.nox_cloud_xp_paused
+import tachiyomi.i18n.nox_cloud_xp_unavailable
+import tachiyomi.i18n.showcase_level_xp_line
+import tachiyomi.i18n.showcase_ranking_active
 
 private val CloudPurple = Color(0xFF2563EB)
 private val CloudGoldDark = Color(0xFFFBBF24)

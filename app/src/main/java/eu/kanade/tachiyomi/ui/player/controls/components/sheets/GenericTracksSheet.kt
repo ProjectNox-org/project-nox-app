@@ -42,6 +42,11 @@ import eu.kanade.presentation.player.components.PlayerSheet
 import eu.kanade.tachiyomi.ui.player.VideoTrack
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_sheets_chapter_title_substitute_audio
+import tachiyomi.i18n.aniyomi.player_sheets_chapter_title_substitute_subtitle
+import tachiyomi.i18n.aniyomi.player_sheets_track_lang_wo_title
+import tachiyomi.i18n.aniyomi.player_sheets_track_title_w_lang
+import tachiyomi.i18n.aniyomi.player_sheets_track_title_wo_lang
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

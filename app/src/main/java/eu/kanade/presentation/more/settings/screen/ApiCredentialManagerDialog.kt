@@ -47,6 +47,27 @@ import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import java.util.UUID
+import tachiyomi.i18n.action_close
+import tachiyomi.i18n.action_test
+import tachiyomi.i18n.action_testing
+import tachiyomi.i18n.api_credential_save_profile
+import tachiyomi.i18n.api_key_manager_title
+import tachiyomi.i18n.api_mgr_add_profile_title
+import tachiyomi.i18n.api_mgr_api_key_optional
+import tachiyomi.i18n.api_mgr_api_key_required
+import tachiyomi.i18n.api_mgr_endpoint_label
+import tachiyomi.i18n.api_mgr_key_default_label
+import tachiyomi.i18n.api_mgr_make_primary
+import tachiyomi.i18n.api_mgr_model_label
+import tachiyomi.i18n.api_mgr_next_btn
+import tachiyomi.i18n.api_mgr_prev_btn
+import tachiyomi.i18n.api_mgr_primary_badge
+import tachiyomi.i18n.api_mgr_profile_name_label
+import tachiyomi.i18n.api_mgr_provider_prefix
+import tachiyomi.i18n.api_mgr_region_label
+import tachiyomi.i18n.api_mgr_remove_profile_cd
+import tachiyomi.i18n.api_mgr_saved_profiles
+import tachiyomi.i18n.api_setup_tutorial_cd
 
 /**
  * Multi-key / multi-endpoint API credential manager allowing users to store primary + fallback

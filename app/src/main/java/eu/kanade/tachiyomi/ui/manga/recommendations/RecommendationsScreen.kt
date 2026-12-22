@@ -63,6 +63,18 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.manga_recommendations_empty
+import tachiyomi.i18n.rec_library_category
+import tachiyomi.i18n.rec_library_provider
+import tachiyomi.i18n.rec_provider_community
+import tachiyomi.i18n.rec_provider_similar
+import tachiyomi.i18n.rec_querying_providers
+import tachiyomi.i18n.rec_refresh
+import tachiyomi.i18n.rec_retry
+import tachiyomi.i18n.rec_saved_badge
+import tachiyomi.i18n.rec_screen_title
+import tachiyomi.i18n.rec_source_related_category
+import tachiyomi.i18n.rec_source_related_title
 
 class RecommendationsScreen(
     private val mangaId: Long,

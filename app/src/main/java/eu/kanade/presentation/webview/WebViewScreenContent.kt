@@ -60,8 +60,17 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_open_in_browser
+import tachiyomi.i18n.action_share
+import tachiyomi.i18n.action_webview_back
+import tachiyomi.i18n.action_webview_close_tab
+import tachiyomi.i18n.action_webview_forward
+import tachiyomi.i18n.action_webview_refresh
+import tachiyomi.i18n.information_cloudflare_help
+import tachiyomi.i18n.pref_clear_cookies
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.information_webview_crashed
 
 class WebViewWindow(webContent: WebContent, val navigator: WebViewNavigator) {
     var state by mutableStateOf(WebViewState(webContent))

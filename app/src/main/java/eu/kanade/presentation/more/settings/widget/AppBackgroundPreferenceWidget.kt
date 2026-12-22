@@ -38,6 +38,11 @@ import eu.kanade.domain.ui.model.AppBackgroundCategory
 import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.presentation.theme.background.NoxAppBackground
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.bg_section_animated
+import tachiyomi.i18n.bg_section_custom
+import tachiyomi.i18n.bg_section_png
+import tachiyomi.i18n.pref_app_background
+import tachiyomi.i18n.selected
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.secondaryItemAlpha

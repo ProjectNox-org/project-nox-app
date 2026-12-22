@@ -7,6 +7,13 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_pref_subtitle_black_bars
+import tachiyomi.i18n.aniyomi.player_pref_subtitle_black_bars_summary
+import tachiyomi.i18n.aniyomi.player_pref_subtitle_system_fonts
+import tachiyomi.i18n.aniyomi.pref_player_subtitle
+import tachiyomi.i18n.aniyomi.pref_player_subtitle_blacklist
+import tachiyomi.i18n.aniyomi.pref_player_subtitle_lang
+import tachiyomi.i18n.aniyomi.pref_player_subtitle_whitelist
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get

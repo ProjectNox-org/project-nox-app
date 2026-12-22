@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.translation.api.ApiProviderGuide
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.api_tut_steps_header
+import tachiyomi.i18n.api_tut_troubleshooting_header
+import tachiyomi.i18n.dialog_understood
 
 @Composable
 fun ApiProviderTutorialDialog(

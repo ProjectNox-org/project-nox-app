@@ -42,6 +42,8 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.cover_updated
+import tachiyomi.i18n.notification_cover_update_failed
 import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.image.LocalCoverManager
 import uy.kohesive.injekt.Injekt

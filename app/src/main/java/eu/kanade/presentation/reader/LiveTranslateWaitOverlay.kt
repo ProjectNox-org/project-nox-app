@@ -24,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.at.live_translate_read_now
+import tachiyomi.i18n.at.live_translate_waiting_page
 
 /**
  * Compact non-blocking corner status pill while the visible page is being translated live.

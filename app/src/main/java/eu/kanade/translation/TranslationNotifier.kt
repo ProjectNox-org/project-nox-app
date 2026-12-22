@@ -15,6 +15,17 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.translation_error_google_busy_resumable
+import tachiyomi.i18n.at.translation_notification_chapter_progress
+import tachiyomi.i18n.at.translation_notification_error
+import tachiyomi.i18n.at.translation_notification_group
+import tachiyomi.i18n.at.translation_notification_inpaint_progress
+import tachiyomi.i18n.at.translation_notification_page_progress
+import tachiyomi.i18n.at.translation_notification_preparing
+import tachiyomi.i18n.at.translation_notification_text_batch_progress
+import tachiyomi.i18n.at.translation_notification_text_progress
+import tachiyomi.i18n.at.translation_waiting_network_saved
+import tachiyomi.i18n.at.translation_waiting_translator_resume_time
 import uy.kohesive.injekt.injectLazy
 
 internal class TranslationNotifier(private val context: Context) {

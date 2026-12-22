@@ -102,6 +102,31 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_close
+import tachiyomi.i18n.nox_adult_blocked_minor
+import tachiyomi.i18n.nox_adult_on_chip
+import tachiyomi.i18n.nox_adult_sign_in_manage
+import tachiyomi.i18n.nox_auth_2fa_label
+import tachiyomi.i18n.nox_auth_enter_2fa
+import tachiyomi.i18n.nox_auth_enter_identifier
+import tachiyomi.i18n.nox_auth_enter_password
+import tachiyomi.i18n.nox_auth_forgot_password
+import tachiyomi.i18n.nox_auth_hide_password
+import tachiyomi.i18n.nox_auth_identifier_label
+import tachiyomi.i18n.nox_auth_open_site
+import tachiyomi.i18n.nox_auth_recover_enter_id
+import tachiyomi.i18n.nox_auth_show_password
+import tachiyomi.i18n.nox_auth_sign_in
+import tachiyomi.i18n.nox_auth_subtitle
+import tachiyomi.i18n.nox_auth_welcome
+import tachiyomi.i18n.nox_header_adult_all
+import tachiyomi.i18n.nox_header_adult_hidden
+import tachiyomi.i18n.nox_header_chapter_num
+import tachiyomi.i18n.nox_header_continue
+import tachiyomi.i18n.nox_header_level_xp
+import tachiyomi.i18n.nox_header_profile
+import tachiyomi.i18n.password
 
 private val NoxPurplePrimary = Color(0xFF60A5FA)
 private val NoxPurpleStrong = Color(0xFF2563EB)

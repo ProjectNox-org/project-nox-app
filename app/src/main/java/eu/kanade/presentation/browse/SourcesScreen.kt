@@ -32,6 +32,13 @@ import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_disable
+import tachiyomi.i18n.action_pin
+import tachiyomi.i18n.action_search_for_source
+import tachiyomi.i18n.action_unpin
+import tachiyomi.i18n.latest
+import tachiyomi.i18n.no_results_found
+import tachiyomi.i18n.source_empty_screen
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.padding

@@ -31,6 +31,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import tachiyomi.i18n.updates_summary_series
+import tachiyomi.i18n.updates_summary_chapters
+import tachiyomi.i18n.updates_group_episodes_count
+import tachiyomi.i18n.updates_group_chapters_count
+import tachiyomi.i18n.unread
+import tachiyomi.i18n.chapter_progress
+import tachiyomi.i18n.aniyomi.episode_progress_no_total
+import tachiyomi.i18n.aniyomi.action_mark_as_unseen
+import tachiyomi.i18n.aniyomi.action_mark_as_seen
+import tachiyomi.i18n.action_update_library
+import tachiyomi.i18n.action_mark_as_unread
+import tachiyomi.i18n.action_mark_as_read
+import tachiyomi.i18n.action_filter_bookmarked
 import me.saket.swipe.SwipeAction
 import me.saket.swipe.SwipeableActionsBox
 import androidx.compose.runtime.Composable
@@ -67,6 +80,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.selectedBackground
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.episode_prefix
 
 private const val NEW_BADGE_WINDOW_MS = 24L * 60L * 60L * 1000L
 

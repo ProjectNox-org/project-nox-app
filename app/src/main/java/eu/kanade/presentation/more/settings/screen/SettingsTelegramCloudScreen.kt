@@ -47,10 +47,51 @@ import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.launch
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.pref_enable_telegram_cloud
+import tachiyomi.i18n.pref_enable_telegram_cloud_summary
+import tachiyomi.i18n.pref_telegram_auto_sync_local_source
+import tachiyomi.i18n.pref_telegram_auto_sync_local_source_summary
+import tachiyomi.i18n.pref_telegram_bot_token
+import tachiyomi.i18n.pref_telegram_bot_token_summary
+import tachiyomi.i18n.pref_telegram_chat_id
+import tachiyomi.i18n.pref_telegram_chat_id_summary
+import tachiyomi.i18n.pref_telegram_cloud
+import tachiyomi.i18n.pref_telegram_cloud_manager
+import tachiyomi.i18n.pref_telegram_delete_local
+import tachiyomi.i18n.pref_telegram_drive
+import tachiyomi.i18n.pref_telegram_drive_summary
+import tachiyomi.i18n.pref_telegram_restore_to_local_source
+import tachiyomi.i18n.pref_telegram_restore_to_local_source_summary
+import tachiyomi.i18n.tg_cloud_delete_local_safe_summary
+import tachiyomi.i18n.tg_cloud_wizard_title
+import tachiyomi.i18n.tg_view_tutorial
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
+import tachiyomi.i18n.pref_tg_naming_auto
+import tachiyomi.i18n.pref_tg_naming_custom
+import tachiyomi.i18n.pref_tg_naming_custom_subtitle
+import tachiyomi.i18n.pref_tg_naming_custom_title
+import tachiyomi.i18n.pref_tg_naming_preserve
+import tachiyomi.i18n.pref_tg_upload_naming
+import tachiyomi.i18n.tg_auth_title
+import tachiyomi.i18n.tg_cloud_advanced_settings
+import tachiyomi.i18n.tg_cloud_advanced_toggle_hide
+import tachiyomi.i18n.tg_cloud_advanced_toggle_show
+import tachiyomi.i18n.tg_cloud_forum_topics_badge
+import tachiyomi.i18n.tg_cloud_manage_collection_fallback
+import tachiyomi.i18n.tg_cloud_sample_filename
+import tachiyomi.i18n.tg_cloud_topic_mode_manual
+import tachiyomi.i18n.tg_cloud_topic_mode_media
+import tachiyomi.i18n.tg_cloud_topic_mode_work
+import tachiyomi.i18n.tg_cloud_topic_organize_title
+import tachiyomi.i18n.tg_cloud_translate_mode_auto
+import tachiyomi.i18n.tg_cloud_translate_mode_both
+import tachiyomi.i18n.tg_cloud_translate_mode_original
+import tachiyomi.i18n.tg_cloud_translate_mode_translated
+import tachiyomi.i18n.tg_cloud_translate_upload_mode_title
+import tachiyomi.i18n.tg_cloud_work_dests_title_plain
 
 object SettingsTelegramCloudScreen : SearchableSettings {
 

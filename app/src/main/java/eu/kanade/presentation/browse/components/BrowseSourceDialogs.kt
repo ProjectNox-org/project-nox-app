@@ -19,6 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_remove
+import tachiyomi.i18n.are_you_sure
+import tachiyomi.i18n.merge_sources_remove_all_action
+import tachiyomi.i18n.remove_manga
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

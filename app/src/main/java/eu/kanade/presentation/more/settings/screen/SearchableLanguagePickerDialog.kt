@@ -36,6 +36,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.ImmutableMap
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.at.language_picker_all
+import tachiyomi.i18n.at.language_picker_close
+import tachiyomi.i18n.at.language_picker_popular
+import tachiyomi.i18n.at.language_picker_search_hint
 
 /**
  * Layman-friendly searchable language picker dialog supporting dozens of Origin/Output languages

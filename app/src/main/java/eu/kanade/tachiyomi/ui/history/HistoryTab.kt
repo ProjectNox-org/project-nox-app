@@ -36,6 +36,10 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.clear_history_completed
+import tachiyomi.i18n.internal_error
+import tachiyomi.i18n.label_recent_manga
+import tachiyomi.i18n.no_next_chapter
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get

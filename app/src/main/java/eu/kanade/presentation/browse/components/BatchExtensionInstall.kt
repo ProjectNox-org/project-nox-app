@@ -29,6 +29,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_ok
+import tachiyomi.i18n.ext_install_all_action
+import tachiyomi.i18n.ext_install_all_confirm
+import tachiyomi.i18n.ext_install_all_count
+import tachiyomi.i18n.ext_install_all_done_title
+import tachiyomi.i18n.ext_install_all_progress
+import tachiyomi.i18n.ext_install_all_summary
+import tachiyomi.i18n.ext_install_all_title
 
 private val NoxAccentYellow = Color(0xFFFACC15)
 

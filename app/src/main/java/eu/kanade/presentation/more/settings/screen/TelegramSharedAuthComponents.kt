@@ -71,6 +71,47 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_retry
+import tachiyomi.i18n.tg_auth_change_phone
+import tachiyomi.i18n.tg_auth_code
+import tachiyomi.i18n.tg_auth_connect
+import tachiyomi.i18n.tg_auth_connected
+import tachiyomi.i18n.tg_auth_connected_as
+import tachiyomi.i18n.tg_auth_continue
+import tachiyomi.i18n.tg_auth_delivery_app
+import tachiyomi.i18n.tg_auth_delivery_call
+import tachiyomi.i18n.tg_auth_delivery_fragment
+import tachiyomi.i18n.tg_auth_delivery_generic
+import tachiyomi.i18n.tg_auth_delivery_sms
+import tachiyomi.i18n.tg_auth_disconnect
+import tachiyomi.i18n.tg_auth_disconnect_confirm_action
+import tachiyomi.i18n.tg_auth_disconnect_confirm_body
+import tachiyomi.i18n.tg_auth_disconnect_confirm_title
+import tachiyomi.i18n.tg_auth_disconnected
+import tachiyomi.i18n.tg_auth_email
+import tachiyomi.i18n.tg_auth_email_desc
+import tachiyomi.i18n.tg_auth_err_code
+import tachiyomi.i18n.tg_auth_err_code_expired
+import tachiyomi.i18n.tg_auth_err_password
+import tachiyomi.i18n.tg_auth_err_phone
+import tachiyomi.i18n.tg_auth_err_resend
+import tachiyomi.i18n.tg_auth_password
+import tachiyomi.i18n.tg_auth_password_desc
+import tachiyomi.i18n.tg_auth_phone
+import tachiyomi.i18n.tg_auth_phone_desc
+import tachiyomi.i18n.tg_auth_qr_button
+import tachiyomi.i18n.tg_auth_qr_copied
+import tachiyomi.i18n.tg_auth_qr_copy_link
+import tachiyomi.i18n.tg_auth_qr_desc
+import tachiyomi.i18n.tg_auth_resend
+import tachiyomi.i18n.tg_auth_restarting
+import tachiyomi.i18n.tg_auth_send
+import tachiyomi.i18n.tg_auth_shared_cloud_note
+import tachiyomi.i18n.tg_auth_shared_ext_note
+import tachiyomi.i18n.tg_auth_title
+import tachiyomi.i18n.tg_auth_use_phone
+import tachiyomi.i18n.tg_ext_error_flood_wait
 
 enum class TelegramAuthUiContext {
     CLOUD,

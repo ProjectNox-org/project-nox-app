@@ -72,6 +72,8 @@ import eu.kanade.translation.translator.TextTranslatorLanguage
 import eu.kanade.translation.translator.TextTranslators
 import eu.kanade.translation.translator.TranslationFailureCategory
 import eu.kanade.translation.translator.TranslationProviderException
+import tachiyomi.i18n.at.error_paddle_ocr_english_only
+import tachiyomi.i18n.at.error_mlkit_language_unsupported
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

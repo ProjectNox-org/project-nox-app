@@ -112,6 +112,14 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.cover_updated
+import tachiyomi.i18n.loading
+import tachiyomi.i18n.notification_cover_update_failed
+import tachiyomi.i18n.notification_first_add_to_library
+import tachiyomi.i18n.off
+import tachiyomi.i18n.on
+import tachiyomi.i18n.picture_saved
+import tachiyomi.i18n.share_page_info
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get

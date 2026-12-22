@@ -44,7 +44,21 @@ import eu.kanade.presentation.util.LocalBackPress
 import eu.kanade.presentation.util.Screen
 import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_search
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.label_player_settings
+import tachiyomi.i18n.aniyomi.pref_player_advanced
+import tachiyomi.i18n.aniyomi.pref_player_advanced_summary
+import tachiyomi.i18n.aniyomi.pref_player_audio
+import tachiyomi.i18n.aniyomi.pref_player_audio_summary
+import tachiyomi.i18n.aniyomi.pref_player_decoder
+import tachiyomi.i18n.aniyomi.pref_player_decoder_summary
+import tachiyomi.i18n.aniyomi.pref_player_gestures
+import tachiyomi.i18n.aniyomi.pref_player_gestures_summary
+import tachiyomi.i18n.aniyomi.pref_player_internal
+import tachiyomi.i18n.aniyomi.pref_player_internal_summary
+import tachiyomi.i18n.aniyomi.pref_player_subtitle
+import tachiyomi.i18n.aniyomi.pref_player_subtitle_summary
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import cafe.adriel.voyager.core.screen.Screen as VoyagerScreen

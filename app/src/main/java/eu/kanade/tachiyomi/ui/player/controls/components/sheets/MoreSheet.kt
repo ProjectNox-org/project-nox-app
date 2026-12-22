@@ -69,7 +69,20 @@ import eu.kanade.tachiyomi.ui.player.Decoder
 import eu.kanade.tachiyomi.ui.player.settings.AudioChannels
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_ok
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_hwdec_mode
+import tachiyomi.i18n.aniyomi.player_sheets_filters_title
+import tachiyomi.i18n.aniyomi.player_sheets_more_title
+import tachiyomi.i18n.aniyomi.player_sheets_stats_page_chip
+import tachiyomi.i18n.aniyomi.player_sheets_stats_page_title
+import tachiyomi.i18n.aniyomi.player_sheets_tracks_off
+import tachiyomi.i18n.aniyomi.pref_audio_channels
+import tachiyomi.i18n.aniyomi.timer_cancel_timer
+import tachiyomi.i18n.aniyomi.timer_picker_enter_timer
+import tachiyomi.i18n.aniyomi.timer_picker_pick_time
+import tachiyomi.i18n.aniyomi.timer_remaining
+import tachiyomi.i18n.aniyomi.timer_title
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

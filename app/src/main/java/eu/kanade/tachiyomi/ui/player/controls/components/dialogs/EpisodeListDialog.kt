@@ -44,6 +44,8 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.datetime.LocalDate
 import tachiyomi.domain.anime.model.Anime
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.display_mode_episode
+import tachiyomi.i18n.aniyomi.episodes
 import tachiyomi.presentation.core.components.VerticalFastScroller
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.padding

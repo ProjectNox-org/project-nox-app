@@ -62,6 +62,27 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.injectLazy
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_webview_back
+import tachiyomi.i18n.action_webview_refresh
+import tachiyomi.i18n.information_webview_required
+import tachiyomi.i18n.login_success
+import tachiyomi.i18n.settings_tracking_login_to
+import tachiyomi.i18n.tracker_webview_complete_login_cd
+import tachiyomi.i18n.tracker_webview_dialog_title_default
+import tachiyomi.i18n.tracker_webview_dialog_title_novellist
+import tachiyomi.i18n.tracker_webview_dialog_title_ranobedb
+import tachiyomi.i18n.tracker_webview_enter_token_cd
+import tachiyomi.i18n.tracker_webview_extract_failed_toast
+import tachiyomi.i18n.tracker_webview_instructions_default
+import tachiyomi.i18n.tracker_webview_instructions_novellist
+import tachiyomi.i18n.tracker_webview_instructions_novelupdates
+import tachiyomi.i18n.tracker_webview_instructions_ranobedb
+import tachiyomi.i18n.tracker_webview_placeholder_default
+import tachiyomi.i18n.tracker_webview_placeholder_novellist
+import tachiyomi.i18n.tracker_webview_placeholder_ranobedb
+import tachiyomi.i18n.tracker_webview_token_or_cookie_label
+import tachiyomi.i18n.tracker_webview_use_button
 
 /**
  * WebView-based login activity for Light Novel trackers using cookie/JWT authentication

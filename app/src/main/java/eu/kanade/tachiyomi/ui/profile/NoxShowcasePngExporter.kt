@@ -26,6 +26,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.gamification_level
+import tachiyomi.i18n.gamification_xp_progress
+import tachiyomi.i18n.showcase_default_bio
+import tachiyomi.i18n.showcase_default_name
+import tachiyomi.i18n.showcase_stat_achievements
+import tachiyomi.i18n.showcase_stat_chapters
+import tachiyomi.i18n.showcase_stat_completed
+import tachiyomi.i18n.showcase_stat_episodes
+import tachiyomi.i18n.showcase_stat_library
+import tachiyomi.i18n.showcase_stat_novels
 import java.io.File
 
 object NoxShowcasePngExporter {
@@ -45,7 +55,10 @@ object NoxShowcasePngExporter {
         // Background obsidian gradient
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(),
+                0f,
+                0f,
+                WIDTH.toFloat(),
+                HEIGHT.toFloat(),
                 intArrayOf(0xFF090611.toInt(), 0xFF140B24.toInt(), 0xFF090611.toInt()),
                 null,
                 Shader.TileMode.CLAMP,
@@ -65,7 +78,10 @@ object NoxShowcasePngExporter {
         } else {
             val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
-                    0f, 0f, WIDTH.toFloat(), 360f,
+                    0f,
+                    0f,
+                    WIDTH.toFloat(),
+                    360f,
                     intArrayOf(0xFF3B1A78.toInt(), 0xFF1E1038.toInt(), 0xFF090611.toInt()),
                     null,
                     Shader.TileMode.CLAMP,
@@ -96,7 +112,12 @@ object NoxShowcasePngExporter {
                 val clipPath = Path().apply { addCircle(cx, cy, radius - 3f, Path.Direction.CW) }
                 canvas.clipPath(clipPath)
                 val dst = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
-                canvas.drawBitmap(avatarBmp, Rect(0, 0, avatarBmp.width, avatarBmp.height), dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.drawBitmap(
+                    avatarBmp,
+                    Rect(0, 0, avatarBmp.width, avatarBmp.height),
+                    dst,
+                    Paint(Paint.FILTER_BITMAP_FLAG),
+                )
                 canvas.restore()
                 avatarBmp.recycle()
             } else {
@@ -153,8 +174,15 @@ object NoxShowcasePngExporter {
             canvas.drawRoundRect(cardRect, 24f, 24f, cardPaint)
             canvas.drawRoundRect(cardRect, 24f, 24f, borderPaint)
 
-            val lvlText = "${context.stringResource(MR.strings.gamification_level, state.level)} • ${context.stringResource(state.levelNameRes)}"
-            val xpText = context.stringResource(MR.strings.gamification_xp_progress, state.currentLevelXp, state.xpToNextLevel)
+            val lvlText = "${context.stringResource(
+                MR.strings.gamification_level,
+                state.level,
+            )} • ${context.stringResource(state.levelNameRes)}"
+            val xpText = context.stringResource(
+                MR.strings.gamification_xp_progress,
+                state.currentLevelXp,
+                state.xpToNextLevel,
+            )
 
             canvas.drawText(
                 lvlText,
@@ -189,11 +217,13 @@ object NoxShowcasePngExporter {
         if (profile.showStats) {
             val stats = listOf(
                 context.stringResource(MR.strings.showcase_stat_library) to state.libraryCount.toString(),
-                context.stringResource(MR.strings.showcase_stat_completed) to (state.mangaCompleted + state.animeCompleted + state.novelCompleted).toString(),
+                context.stringResource(MR.strings.showcase_stat_completed) to
+                    (state.mangaCompleted + state.animeCompleted + state.novelCompleted).toString(),
                 context.stringResource(MR.strings.showcase_stat_chapters) to state.chaptersRead.toString(),
                 context.stringResource(MR.strings.showcase_stat_episodes) to state.episodesWatched.toString(),
                 context.stringResource(MR.strings.showcase_stat_novels) to state.novelChaptersRead.toString(),
-                context.stringResource(MR.strings.showcase_stat_achievements) to "${state.unlockedAt.size}/${NoxGamificationManager.ACHIEVEMENTS.size}",
+                context.stringResource(MR.strings.showcase_stat_achievements) to
+                    "${state.unlockedAt.size}/${NoxGamificationManager.ACHIEVEMENTS.size}",
             )
             val colW = (WIDTH - 168f) / 2f
             val rowH = 112f
@@ -233,7 +263,9 @@ object NoxShowcasePngExporter {
 
         // Unlocked achievements summary
         if (gamificationEnabled && profile.showAchievements) {
-            val unlockedDefs = NoxGamificationManager.ACHIEVEMENTS.filter { state.unlockedAt.containsKey(it.id) }.take(4)
+            val unlockedDefs = NoxGamificationManager.ACHIEVEMENTS.filter {
+                state.unlockedAt.containsKey(it.id)
+            }.take(4)
             if (unlockedDefs.isNotEmpty()) {
                 val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF21163A.toInt() }
                 val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -273,7 +305,9 @@ object NoxShowcasePngExporter {
                 put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Nox")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
-            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
+            val uri =
+                context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext null
             val ok = runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)

@@ -69,7 +69,17 @@ import eu.kanade.tachiyomi.ui.player.utils.deleteAndGet
 import `is`.xyz.mpv.MPV
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_reset
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_sheets_sub_typography_border_size
+import tachiyomi.i18n.aniyomi.player_sheets_sub_typography_border_style
+import tachiyomi.i18n.aniyomi.player_sheets_sub_typography_font
+import tachiyomi.i18n.aniyomi.player_sheets_sub_typography_font_size
+import tachiyomi.i18n.aniyomi.player_sheets_sub_typography_title
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_border_style_background_box
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_border_style_opaque_box
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_border_style_outline_and_shadow
+import tachiyomi.i18n.aniyomi.player_sheets_subtitles_shadow_offset
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

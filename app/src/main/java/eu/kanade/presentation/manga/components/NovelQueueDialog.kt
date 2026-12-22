@@ -25,6 +25,16 @@ import eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.novel_dl_close
+import tachiyomi.i18n.novel_dl_empty
+import tachiyomi.i18n.novel_dl_failures
+import tachiyomi.i18n.novel_dl_pause
+import tachiyomi.i18n.novel_dl_paused
+import tachiyomi.i18n.novel_dl_queue
+import tachiyomi.i18n.novel_dl_resume
+import tachiyomi.i18n.novel_dl_retry
+import tachiyomi.i18n.novel_dl_running
+import tachiyomi.i18n.novel_dl_warnings
 
 private val NoxQueueAccentYellow = Color(0xFFFACC15)
 

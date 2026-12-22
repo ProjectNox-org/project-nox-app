@@ -12,6 +12,8 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.storage_failed_to_create_directory
+import tachiyomi.i18n.storage_failed_to_create_download_directory
 import tachiyomi.source.local.LocalAnimeSource
 import tachiyomi.source.local.io.LocalAnimeSourceFileSystem
 import tachiyomi.source.local.io.LocalSourceFileSystem

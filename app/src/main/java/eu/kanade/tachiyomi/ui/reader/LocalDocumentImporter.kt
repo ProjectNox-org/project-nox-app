@@ -23,6 +23,27 @@ import tachiyomi.source.local.io.PdfCoverHelper
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
+import tachiyomi.i18n.doc_default_epub_title
+import tachiyomi.i18n.doc_default_name
+import tachiyomi.i18n.doc_default_pdf_title
+import tachiyomi.i18n.doc_error_copy_file
+import tachiyomi.i18n.doc_error_create_file
+import tachiyomi.i18n.doc_error_create_folder
+import tachiyomi.i18n.doc_error_encrypted_pdf
+import tachiyomi.i18n.doc_error_invalid_epub
+import tachiyomi.i18n.doc_error_invalid_pdf
+import tachiyomi.i18n.doc_error_invalid_type
+import tachiyomi.i18n.doc_error_local_dir
+import tachiyomi.i18n.doc_error_local_source
+import tachiyomi.i18n.doc_error_open_epub
+import tachiyomi.i18n.doc_error_open_pdf
+import tachiyomi.i18n.doc_error_open_selected
+import tachiyomi.i18n.doc_error_read_epub
+import tachiyomi.i18n.doc_error_read_pdf_pages
+import tachiyomi.i18n.doc_error_unsupported
+import tachiyomi.i18n.doc_subtitle_epub_chapters
+import tachiyomi.i18n.doc_subtitle_epub_illustrated
+import tachiyomi.i18n.doc_subtitle_pdf_pages
 
 enum class DocumentKind {
     PDF,

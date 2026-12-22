@@ -100,7 +100,23 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_resume
+import tachiyomi.i18n.action_start
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.action_watch
+import tachiyomi.i18n.aniyomi.display_mode_episode
+import tachiyomi.i18n.aniyomi.episode_progress
+import tachiyomi.i18n.aniyomi.episode_progress_no_total
+import tachiyomi.i18n.chapter_progress
+import tachiyomi.i18n.display_mode_chapter
+import tachiyomi.i18n.telegram_cloud_local_safety_promise
+import tachiyomi.i18n.telegram_cloud_send_action
+import tachiyomi.i18n.telegram_cloud_send_confirm_summary
+import tachiyomi.i18n.telegram_cloud_send_confirm_title
+import tachiyomi.i18n.telegram_cloud_send_duplicates_hint
+import tachiyomi.i18n.telegram_cloud_send_over20mb_notice
+import tachiyomi.i18n.telegram_cloud_send_queued_toast
 import tachiyomi.presentation.core.components.TwoPanelBox
 import tachiyomi.presentation.core.components.VerticalFastScroller
 import tachiyomi.presentation.core.components.material.PullRefresh
@@ -115,6 +131,30 @@ import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
 import tachiyomi.core.common.i18n.stringResource as ctxStringResource
+import tachiyomi.i18n.action_search
+import tachiyomi.i18n.tg_cloud_apply_topic
+import tachiyomi.i18n.tg_cloud_auto_sync_work
+import tachiyomi.i18n.tg_cloud_change_work_topic
+import tachiyomi.i18n.tg_cloud_dest_not_configured
+import tachiyomi.i18n.tg_cloud_discover_topics
+import tachiyomi.i18n.tg_cloud_discovering_topics
+import tachiyomi.i18n.tg_cloud_download_one_first
+import tachiyomi.i18n.tg_cloud_effective_dest_auto_media
+import tachiyomi.i18n.tg_cloud_effective_dest_auto_work
+import tachiyomi.i18n.tg_cloud_effective_dest_chat
+import tachiyomi.i18n.tg_cloud_effective_dest_topic
+import tachiyomi.i18n.tg_cloud_forum_need_topic_error
+import tachiyomi.i18n.tg_cloud_hide_work_topic
+import tachiyomi.i18n.tg_cloud_invalid_topic_link
+import tachiyomi.i18n.tg_cloud_need_config_error
+import tachiyomi.i18n.tg_cloud_one_time_send
+import tachiyomi.i18n.tg_cloud_save_dest_for_work
+import tachiyomi.i18n.tg_cloud_send_mode_badge
+import tachiyomi.i18n.tg_cloud_topic_id_or_link_label
+import tachiyomi.i18n.tg_cloud_translate_mode_auto
+import tachiyomi.i18n.tg_cloud_translate_mode_both
+import tachiyomi.i18n.tg_cloud_translate_mode_original
+import tachiyomi.i18n.tg_cloud_translate_mode_translated
 
 /** Room kept under the chapter list for the "Start / Resume" extended FAB. */
 private val MangaChapterListFabClearance = 80.dp

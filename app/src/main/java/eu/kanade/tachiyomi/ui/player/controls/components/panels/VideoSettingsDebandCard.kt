@@ -36,7 +36,9 @@ import eu.kanade.tachiyomi.ui.player.Debanding
 import eu.kanade.tachiyomi.ui.player.controls.CARDS_MAX_WIDTH
 import eu.kanade.tachiyomi.ui.player.controls.panelCardsColors
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_reset
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.pref_category_display
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 

@@ -17,6 +17,17 @@ import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
 import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.browse
+import tachiyomi.i18n.extensionStores
+import tachiyomi.i18n.label_sources
+import tachiyomi.i18n.num_repos
+import tachiyomi.i18n.parental_controls_info
+import tachiyomi.i18n.pref_category_nsfw_content
+import tachiyomi.i18n.pref_content_rating
+import tachiyomi.i18n.pref_content_rating_18
+import tachiyomi.i18n.pref_content_rating_mixed
+import tachiyomi.i18n.pref_content_rating_safe
+import tachiyomi.i18n.pref_hide_in_library_items
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt

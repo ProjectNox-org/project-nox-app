@@ -52,6 +52,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.MessageDigest
+import tachiyomi.i18n.pref_telegram_cloud
+import tachiyomi.i18n.tg_cloud_invalid_token_format
+import tachiyomi.i18n.tg_cloud_notif_chapter_restored
+import tachiyomi.i18n.tg_cloud_notif_file_error
+import tachiyomi.i18n.tg_cloud_notif_restore_error
+import tachiyomi.i18n.tg_cloud_notif_title
+import tachiyomi.i18n.tg_cloud_single_file_requires_tdlib
 
 enum class TopicDiscoverySource {
     USER_TDLIB_COMPLETE,

@@ -32,10 +32,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.ui.main.MainActivity
-import tachiyomi.core.common.Constants
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.launch
+import tachiyomi.core.common.Constants
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.doc_action_add_library
+import tachiyomi.i18n.doc_action_read_now
+import tachiyomi.i18n.doc_comic_epub_notice
+import tachiyomi.i18n.doc_importing
+import tachiyomi.i18n.doc_open_title
+import tachiyomi.i18n.loading
 import tachiyomi.presentation.core.i18n.stringResource
 
 /**
@@ -212,10 +219,16 @@ class LocalDocumentActivity : ComponentActivity() {
                                                 isImporting = false
                                                 res.onSuccess { mangaId ->
                                                     startActivity(
-                                                        Intent(this@LocalDocumentActivity, MainActivity::class.java).apply {
+                                                        Intent(
+                                                            this@LocalDocumentActivity,
+                                                            MainActivity::class.java,
+                                                        ).apply {
                                                             action = Constants.SHORTCUT_MANGA
                                                             putExtra(Constants.MANGA_EXTRA, mangaId)
-                                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            addFlags(
+                                                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                                                    Intent.FLAG_ACTIVITY_NEW_TASK,
+                                                            )
                                                         },
                                                     )
                                                     finish()

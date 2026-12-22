@@ -9,6 +9,8 @@ import eu.kanade.tachiyomi.util.system.LocaleHelper
 import mihon.domain.extension.model.RepoFilterOption
 import mihon.domain.extension.model.displayRepoName
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.ext_installed
+import tachiyomi.i18n.ext_updates_pending
 
 internal object ExtensionSearchHelper {
 

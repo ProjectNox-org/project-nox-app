@@ -51,6 +51,8 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.nox_adult_blocked_minor
+import tachiyomi.i18n.nox_adult_sign_in_enable
 
 class SourcePreferencesScreen(val sourceId: Long) : Screen() {
 

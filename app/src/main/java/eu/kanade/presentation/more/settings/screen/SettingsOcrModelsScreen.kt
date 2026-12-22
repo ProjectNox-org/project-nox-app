@@ -50,10 +50,31 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import eu.kanade.translation.recognizer.ModelPackState
 import eu.kanade.translation.recognizer.OcrModelManager
 import eu.kanade.translation.recognizer.OcrModelPackInfo
+import tachiyomi.i18n.at.ocr_models_title
+import tachiyomi.i18n.at.ocr_models_storage_info
+import tachiyomi.i18n.at.ocr_models_status_offline
+import tachiyomi.i18n.at.ocr_models_status_not_downloaded
+import tachiyomi.i18n.at.ocr_models_status_installed
+import tachiyomi.i18n.at.ocr_models_status_busy
+import tachiyomi.i18n.at.ocr_models_status_bundled
+import tachiyomi.i18n.at.ocr_models_mlkit_target_pt
+import tachiyomi.i18n.at.ocr_models_mlkit_summary
+import tachiyomi.i18n.at.ocr_models_mlkit_section
+import tachiyomi.i18n.at.ocr_models_mlkit_pair_zh
+import tachiyomi.i18n.at.ocr_models_mlkit_pair_ko
+import tachiyomi.i18n.at.ocr_models_mlkit_pair_ja
+import tachiyomi.i18n.at.ocr_models_mlkit_pair_es
+import tachiyomi.i18n.at.ocr_models_mlkit_pair_en
+import tachiyomi.i18n.at.ocr_models_action_resume
+import tachiyomi.i18n.at.ocr_models_action_remove
+import tachiyomi.i18n.at.ocr_models_action_pause
+import tachiyomi.i18n.at.ocr_models_action_download
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.at.ocr_mega_local
+import tachiyomi.i18n.ocr_mega_local_summary
 
 private data class MlKitLangPackInfo(
     val code: String,

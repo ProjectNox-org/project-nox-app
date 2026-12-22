@@ -35,11 +35,75 @@ import tachiyomi.domain.library.service.LibraryPreferences.Companion.MANGA_OUTSI
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.MARK_DUPLICATE_CHAPTER_READ_EXISTING
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.MARK_DUPLICATE_CHAPTER_READ_NEW
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_bookmark
+import tachiyomi.i18n.action_download
+import tachiyomi.i18n.action_edit_categories
+import tachiyomi.i18n.action_mark_as_read
+import tachiyomi.i18n.action_merge_source_icons
+import tachiyomi.i18n.action_series_merging
+import tachiyomi.i18n.categories
+import tachiyomi.i18n.categorized_display_settings
+import tachiyomi.i18n.charging
+import tachiyomi.i18n.connected_to_wifi
+import tachiyomi.i18n.default_category
+import tachiyomi.i18n.default_category_summary
+import tachiyomi.i18n.disabled
+import tachiyomi.i18n.label_merged_series
+import tachiyomi.i18n.library_grouping_author
+import tachiyomi.i18n.library_grouping_none
+import tachiyomi.i18n.library_grouping_source
+import tachiyomi.i18n.library_grouping_status
+import tachiyomi.i18n.library_grouping_tag
+import tachiyomi.i18n.network_not_metered
+import tachiyomi.i18n.num_categories
+import tachiyomi.i18n.pref_behavior
+import tachiyomi.i18n.pref_category_library
+import tachiyomi.i18n.pref_category_library_update
+import tachiyomi.i18n.pref_chapter_swipe_end
+import tachiyomi.i18n.pref_chapter_swipe_start
+import tachiyomi.i18n.pref_group_discovery
+import tachiyomi.i18n.pref_hidden_categories
+import tachiyomi.i18n.pref_hidden_categories_summary
+import tachiyomi.i18n.pref_hide_missing_chapter_indicators
+import tachiyomi.i18n.pref_library_grouping
+import tachiyomi.i18n.pref_library_grouping_summary
+import tachiyomi.i18n.pref_library_update_categories_details
+import tachiyomi.i18n.pref_library_update_interval
+import tachiyomi.i18n.pref_library_update_refresh_metadata
+import tachiyomi.i18n.pref_library_update_refresh_metadata_summary
+import tachiyomi.i18n.pref_library_update_restriction
+import tachiyomi.i18n.pref_library_update_show_tab_badge
+import tachiyomi.i18n.pref_library_update_smart_update
+import tachiyomi.i18n.pref_mark_duplicate_read_chapter_read
+import tachiyomi.i18n.pref_mark_duplicate_read_chapter_read_existing
+import tachiyomi.i18n.pref_mark_duplicate_read_chapter_read_new
+import tachiyomi.i18n.pref_series_merging_summary
+import tachiyomi.i18n.pref_single_list_library
+import tachiyomi.i18n.pref_single_list_library_summary
+import tachiyomi.i18n.pref_suggest_group_same_title
+import tachiyomi.i18n.pref_suggest_group_same_title_summary
+import tachiyomi.i18n.pref_suggestions_from_sources
+import tachiyomi.i18n.pref_suggestions_from_sources_summary
+import tachiyomi.i18n.pref_taste_profile
+import tachiyomi.i18n.pref_taste_profile_summary
+import tachiyomi.i18n.pref_update_only_completely_read
+import tachiyomi.i18n.pref_update_only_in_release_period
+import tachiyomi.i18n.pref_update_only_non_completed
+import tachiyomi.i18n.pref_update_only_started
+import tachiyomi.i18n.restrictions
+import tachiyomi.i18n.update_12hour
+import tachiyomi.i18n.update_24hour
+import tachiyomi.i18n.update_48hour
+import tachiyomi.i18n.update_72hour
+import tachiyomi.i18n.update_never
+import tachiyomi.i18n.update_weekly
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.pref_manage_duplicates
+import tachiyomi.i18n.pref_manage_duplicates_summary
 
 object SettingsLibraryScreen : SearchableSettings {
 
@@ -261,11 +325,16 @@ object SettingsLibraryScreen : SearchableSettings {
                 Preference.PreferenceItem.ListPreference(
                     preference = libraryPreferences.libraryGrouping,
                     entries = mapOf(
-                        tachiyomi.domain.library.model.LibraryGrouping.NONE to stringResource(MR.strings.library_grouping_none),
-                        tachiyomi.domain.library.model.LibraryGrouping.SOURCE to stringResource(MR.strings.library_grouping_source),
-                        tachiyomi.domain.library.model.LibraryGrouping.AUTHOR to stringResource(MR.strings.library_grouping_author),
-                        tachiyomi.domain.library.model.LibraryGrouping.STATUS to stringResource(MR.strings.library_grouping_status),
-                        tachiyomi.domain.library.model.LibraryGrouping.TAG to stringResource(MR.strings.library_grouping_tag),
+                        tachiyomi.domain.library.model.LibraryGrouping.NONE to
+                            stringResource(MR.strings.library_grouping_none),
+                        tachiyomi.domain.library.model.LibraryGrouping.SOURCE to
+                            stringResource(MR.strings.library_grouping_source),
+                        tachiyomi.domain.library.model.LibraryGrouping.AUTHOR to
+                            stringResource(MR.strings.library_grouping_author),
+                        tachiyomi.domain.library.model.LibraryGrouping.STATUS to
+                            stringResource(MR.strings.library_grouping_status),
+                        tachiyomi.domain.library.model.LibraryGrouping.TAG to
+                            stringResource(MR.strings.library_grouping_tag),
                     ),
                     title = stringResource(MR.strings.pref_library_grouping),
                     subtitle = stringResource(MR.strings.pref_library_grouping_summary),

@@ -14,6 +14,10 @@ import eu.kanade.presentation.util.Screen
 import kotlinx.coroutines.flow.collectLatest
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.internal_error
+import tachiyomi.i18n.label_animeextensions
+import tachiyomi.i18n.label_extensions
+import tachiyomi.i18n.label_novels
 import tachiyomi.presentation.core.screens.LoadingScreen
 
 data class ExtensionFilterScreen(

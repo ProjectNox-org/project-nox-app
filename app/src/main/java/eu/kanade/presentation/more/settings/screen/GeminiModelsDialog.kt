@@ -5,6 +5,11 @@ import eu.kanade.translation.translator.GeminiModelInfo
 import eu.kanade.translation.translator.GeminiModelsCatalog
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.gemini_models_empty
+import tachiyomi.i18n.at.gemini_models_error
+import tachiyomi.i18n.at.gemini_models_loading
+import tachiyomi.i18n.at.gemini_models_missing_key_hint
+import tachiyomi.i18n.at.gemini_models_title
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable

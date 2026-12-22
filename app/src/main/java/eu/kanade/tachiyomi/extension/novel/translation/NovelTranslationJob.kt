@@ -30,6 +30,7 @@ import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
+import tachiyomi.i18n.novel_translating_background
 
 /**
  * Durable WorkManager + ForegroundService (dataSync) worker processing queued Novel chapters in the

@@ -44,7 +44,11 @@ import eu.kanade.tachiyomi.data.discord.DiscordRpcService
 import eu.kanade.tachiyomi.ui.setting.discord.DiscordLoginScreen
 import tachiyomi.domain.discord.DiscordPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_add
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.pref_discord_accounts_title
+import tachiyomi.i18n.at.pref_discord_no_accounts
+import tachiyomi.i18n.logout
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState

@@ -37,6 +37,29 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.util.Screen
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.tg_faq_1_a
+import tachiyomi.i18n.tg_faq_1_q
+import tachiyomi.i18n.tg_faq_2_a
+import tachiyomi.i18n.tg_faq_2_q
+import tachiyomi.i18n.tg_faq_3_a
+import tachiyomi.i18n.tg_faq_3_q
+import tachiyomi.i18n.tg_faq_4_a
+import tachiyomi.i18n.tg_faq_4_q
+import tachiyomi.i18n.tg_faq_5_a
+import tachiyomi.i18n.tg_faq_5_q
+import tachiyomi.i18n.tg_faq_6_a
+import tachiyomi.i18n.tg_faq_6_q
+import tachiyomi.i18n.tg_help_cloud_a
+import tachiyomi.i18n.tg_help_cloud_q
+import tachiyomi.i18n.tg_help_cloud_setup_a
+import tachiyomi.i18n.tg_help_cloud_setup_q
+import tachiyomi.i18n.tg_help_ext_a
+import tachiyomi.i18n.tg_help_ext_q
+import tachiyomi.i18n.tg_help_ext_steps_a
+import tachiyomi.i18n.tg_help_ext_steps_q
+import tachiyomi.i18n.tg_help_privacy_a
+import tachiyomi.i18n.tg_help_privacy_q
+import tachiyomi.i18n.tg_help_title
 import tachiyomi.presentation.core.i18n.stringResource
 
 enum class TelegramHelpTopic {

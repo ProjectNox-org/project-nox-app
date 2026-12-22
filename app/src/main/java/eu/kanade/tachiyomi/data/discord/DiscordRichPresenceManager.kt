@@ -23,6 +23,10 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import tachiyomi.i18n.discord_status_active_as
+import tachiyomi.i18n.discord_status_inactive
+import tachiyomi.i18n.discord_status_local_preview
+import tachiyomi.i18n.discord_status_nsfw_shield
 
 enum class DiscordMediaType {
     MANGA,

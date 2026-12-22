@@ -27,7 +27,12 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_pause
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.action_next_episode
+import tachiyomi.i18n.aniyomi.action_play
+import tachiyomi.i18n.aniyomi.action_previous_episode
+import tachiyomi.i18n.aniyomi.pref_skip_10
 
 fun createPipActions(
     context: Context,

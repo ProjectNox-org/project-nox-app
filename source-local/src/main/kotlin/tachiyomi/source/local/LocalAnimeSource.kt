@@ -25,6 +25,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.tachiyomi.MangaDetails
 import tachiyomi.domain.chapter.service.ChapterRecognition
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.local_source
 import tachiyomi.source.local.filter.AnimeOrderBy
 import tachiyomi.source.local.image.LocalAnimeCoverManager
 import tachiyomi.source.local.io.LocalAnimeSourceFileSystem

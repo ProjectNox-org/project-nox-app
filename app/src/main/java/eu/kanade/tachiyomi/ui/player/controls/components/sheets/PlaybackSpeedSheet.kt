@@ -45,6 +45,11 @@ import eu.kanade.presentation.player.components.PlayerSheet
 import eu.kanade.presentation.player.components.SliderItem
 import eu.kanade.presentation.player.components.SwitchPreference
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.player_sheets_speed_make_default
+import tachiyomi.i18n.aniyomi.player_sheets_speed_slider_label
+import tachiyomi.i18n.aniyomi.player_speed
+import tachiyomi.i18n.aniyomi.pref_audio_pitch_correction_summary
+import tachiyomi.i18n.aniyomi.pref_audio_pitch_correction_title
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.math.pow

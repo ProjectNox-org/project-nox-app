@@ -66,6 +66,8 @@ import uy.kohesive.injekt.api.get
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import tachiyomi.i18n.action_close
+import tachiyomi.i18n.translation_full_bubble_title
 
 @Composable
 fun SmartTranslationBlock(

@@ -40,8 +40,36 @@ import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.model.TranslationPageEditor
 import eu.kanade.translation.model.applyCustomizationGeometry
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_save
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.translation_editor_background
+import tachiyomi.i18n.at.translation_editor_color_black
+import tachiyomi.i18n.at.translation_editor_color_transparent
+import tachiyomi.i18n.at.translation_editor_color_white
+import tachiyomi.i18n.at.translation_editor_delete
+import tachiyomi.i18n.at.translation_editor_error
+import tachiyomi.i18n.at.translation_editor_field
+import tachiyomi.i18n.at.translation_editor_height
+import tachiyomi.i18n.at.translation_editor_move_horizontal
+import tachiyomi.i18n.at.translation_editor_move_vertical
+import tachiyomi.i18n.at.translation_editor_original
+import tachiyomi.i18n.at.translation_editor_position
+import tachiyomi.i18n.at.translation_editor_retranslate
+import tachiyomi.i18n.at.translation_editor_retranslating
+import tachiyomi.i18n.at.translation_editor_size
+import tachiyomi.i18n.at.translation_editor_text_color
+import tachiyomi.i18n.at.translation_editor_title
+import tachiyomi.i18n.at.translation_editor_translate
+import tachiyomi.i18n.at.translation_editor_width
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.at.translation_editor_audit_ref
+import tachiyomi.i18n.at.translation_editor_ocr_label
+import tachiyomi.i18n.at.translation_editor_retranslate_ocr
+import tachiyomi.i18n.at.translation_editor_split_after
+import tachiyomi.i18n.at.translation_editor_split_balloon
+import tachiyomi.i18n.at.translation_editor_split_horizontal
+import tachiyomi.i18n.at.translation_editor_split_vertical
 
 private enum class BalloonBgColor {
     WHITE,

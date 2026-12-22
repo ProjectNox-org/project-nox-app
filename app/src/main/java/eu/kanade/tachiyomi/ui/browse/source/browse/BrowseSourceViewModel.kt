@@ -71,6 +71,8 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
+import tachiyomi.i18n.saved_filter_clamped_note
+import tachiyomi.i18n.saved_filter_removed_ext_note
 
 class BrowseSourceViewModel(
     private val sourceId: Long,

@@ -24,8 +24,13 @@ import androidx.compose.ui.unit.dp
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import tachiyomi.domain.category.model.Category
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_delete
+import tachiyomi.i18n.action_rename_category
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.category_media_manga
+import tachiyomi.i18n.label_anime
+import tachiyomi.i18n.label_novels
 
 @Composable
 fun ReorderableCollectionItemScope.CategoryListItem(

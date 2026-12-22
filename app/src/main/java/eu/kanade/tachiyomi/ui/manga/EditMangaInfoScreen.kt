@@ -35,6 +35,15 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_edit_info
+import tachiyomi.i18n.action_fill_from_tracker
+import tachiyomi.i18n.action_save
+import tachiyomi.i18n.manga_artist
+import tachiyomi.i18n.manga_author
+import tachiyomi.i18n.manga_description
+import tachiyomi.i18n.manga_genre
+import tachiyomi.i18n.manga_status
+import tachiyomi.i18n.manga_title
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource

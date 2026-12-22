@@ -37,6 +37,16 @@ import eu.kanade.presentation.selection.SelectionState
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableItem
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_close
+import tachiyomi.i18n.action_manage_sources
+import tachiyomi.i18n.action_select_all
+import tachiyomi.i18n.merge_sources_primary
+import tachiyomi.i18n.merge_sources_remove_action
+import tachiyomi.i18n.merge_sources_remove_all_action
+import tachiyomi.i18n.merge_sources_reorder_hint
+import tachiyomi.i18n.merge_sources_reset_order_action
+import tachiyomi.i18n.merge_sources_split_action
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.selectedBackground
 

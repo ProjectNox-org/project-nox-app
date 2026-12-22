@@ -46,6 +46,11 @@ import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import tachiyomi.core.common.Constants
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.label_support_us
+import tachiyomi.i18n.support_us_donation_platform_livepix
+import tachiyomi.i18n.support_us_free_forever_note
+import tachiyomi.i18n.support_us_intro
+import tachiyomi.i18n.support_us_livepix_card_subtitle
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState

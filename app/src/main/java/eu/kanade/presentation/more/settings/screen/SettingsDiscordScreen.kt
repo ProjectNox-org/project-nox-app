@@ -65,11 +65,84 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import tachiyomi.domain.discord.DiscordPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_ok
+import tachiyomi.i18n.action_reset
 import tachiyomi.i18n.at.ATMR
+import tachiyomi.i18n.at.pref_discord_account_group
+import tachiyomi.i18n.at.pref_discord_advanced_group
+import tachiyomi.i18n.at.pref_discord_connect_btn
+import tachiyomi.i18n.at.pref_discord_connect_summary
+import tachiyomi.i18n.at.pref_discord_cover_backdrop_blur
+import tachiyomi.i18n.at.pref_discord_cover_backdrop_dark
+import tachiyomi.i18n.at.pref_discord_cover_backdrop_title
+import tachiyomi.i18n.at.pref_discord_custom_message
+import tachiyomi.i18n.at.pref_discord_custom_message_summary
+import tachiyomi.i18n.at.pref_discord_disconnect
+import tachiyomi.i18n.at.pref_discord_preview_title
+import tachiyomi.i18n.at.pref_discord_show_navigation
+import tachiyomi.i18n.at.pref_discord_show_navigation_summary
+import tachiyomi.i18n.at.pref_discord_show_timestamp
+import tachiyomi.i18n.at.pref_discord_show_timestamp_summary
+import tachiyomi.i18n.at.pref_discord_status
+import tachiyomi.i18n.at.pref_discord_status_dnd
+import tachiyomi.i18n.at.pref_discord_status_idle
+import tachiyomi.i18n.at.pref_discord_status_online
+import tachiyomi.i18n.at.pref_discord_switch_account
+import tachiyomi.i18n.pref_category_discord
+import tachiyomi.i18n.pref_discord_enabled
+import tachiyomi.i18n.pref_discord_enabled_summary
+import tachiyomi.i18n.pref_discord_freeze_pause
+import tachiyomi.i18n.pref_discord_freeze_pause_summary
+import tachiyomi.i18n.pref_discord_hide_incognito
+import tachiyomi.i18n.pref_discord_hide_nsfw
+import tachiyomi.i18n.pref_discord_hide_nsfw_summary
+import tachiyomi.i18n.pref_discord_media_group
+import tachiyomi.i18n.pref_discord_privacy_group
+import tachiyomi.i18n.pref_discord_show_anime
+import tachiyomi.i18n.pref_discord_show_cover
+import tachiyomi.i18n.pref_discord_show_cover_summary
+import tachiyomi.i18n.pref_discord_show_manga
+import tachiyomi.i18n.pref_discord_show_novel
+import tachiyomi.i18n.pref_discord_show_progress
+import tachiyomi.i18n.pref_discord_show_title
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
+import tachiyomi.i18n.discord_accounts_btn
+import tachiyomi.i18n.discord_action_connect
+import tachiyomi.i18n.discord_action_manage
+import tachiyomi.i18n.discord_badge_active
+import tachiyomi.i18n.discord_badge_disabled
+import tachiyomi.i18n.discord_badge_preview
+import tachiyomi.i18n.discord_card_connected_subtitle
+import tachiyomi.i18n.discord_card_disconnected_subtitle
+import tachiyomi.i18n.discord_logout_btn
+import tachiyomi.i18n.discord_nox_card_group
+import tachiyomi.i18n.discord_nsfw_cover_only
+import tachiyomi.i18n.discord_nsfw_generic_safe
+import tachiyomi.i18n.discord_nsfw_hide_all
+import tachiyomi.i18n.discord_nsfw_mode_badge
+import tachiyomi.i18n.discord_nsfw_off
+import tachiyomi.i18n.discord_nsfw_shield_active
+import tachiyomi.i18n.discord_nsfw_shield_title
+import tachiyomi.i18n.discord_preview_enable_hint
+import tachiyomi.i18n.discord_preview_local
+import tachiyomi.i18n.discord_preview_no_activity
+import tachiyomi.i18n.discord_preview_paused_suffix
+import tachiyomi.i18n.discord_preview_shielded_desc
+import tachiyomi.i18n.discord_preview_shielded_title
+import tachiyomi.i18n.discord_status_connected
+import tachiyomi.i18n.discord_status_paused
+import tachiyomi.i18n.discord_style_compact
+import tachiyomi.i18n.discord_style_minimal
+import tachiyomi.i18n.discord_style_signature
+import tachiyomi.i18n.discord_test_nsfw
+import tachiyomi.i18n.discord_visual_style
+import tachiyomi.i18n.label_anime
+import tachiyomi.i18n.media_type_manga
+import tachiyomi.i18n.media_type_novel_percent
 
 object SettingsDiscordScreen : SearchableSettings {
 
@@ -320,7 +393,9 @@ object SettingsDiscordScreen : SearchableSettings {
                     ),
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(ATMR.strings.pref_discord_custom_message),
-                        subtitle = customMessage.ifBlank { stringResource(ATMR.strings.pref_discord_custom_message_summary) },
+                        subtitle = customMessage.ifBlank {
+                            stringResource(ATMR.strings.pref_discord_custom_message_summary)
+                        },
                         onClick = { showCustomMessageDialog = true },
                     ),
                 ),
@@ -359,8 +434,10 @@ object SettingsDiscordScreen : SearchableSettings {
                         preference = preferences.coverBackdropStyle(),
                         title = stringResource(ATMR.strings.pref_discord_cover_backdrop_title),
                         entries = persistentMapOf(
-                            DiscordCoverBackdropStyle.AMBIENT_BLUR.name to stringResource(ATMR.strings.pref_discord_cover_backdrop_blur),
-                            DiscordCoverBackdropStyle.NEUTRAL_DARK.name to stringResource(ATMR.strings.pref_discord_cover_backdrop_dark),
+                            DiscordCoverBackdropStyle.AMBIENT_BLUR.name to
+                                stringResource(ATMR.strings.pref_discord_cover_backdrop_blur),
+                            DiscordCoverBackdropStyle.NEUTRAL_DARK.name to
+                                stringResource(ATMR.strings.pref_discord_cover_backdrop_dark),
                         ),
                     ),
                 ),

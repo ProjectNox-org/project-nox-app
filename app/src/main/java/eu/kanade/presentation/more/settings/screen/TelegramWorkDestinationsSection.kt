@@ -40,6 +40,18 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.noxFilterChipColors
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState as prefCollectAsState
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_delete
+import tachiyomi.i18n.action_save
+import tachiyomi.i18n.tg_cloud_change_topic_title
+import tachiyomi.i18n.tg_cloud_change_work_topic
+import tachiyomi.i18n.tg_cloud_invalid_topic_link
+import tachiyomi.i18n.tg_cloud_topic_fallback
+import tachiyomi.i18n.tg_cloud_topic_id_or_link_label
+import tachiyomi.i18n.tg_cloud_work_dests_empty
+import tachiyomi.i18n.tg_cloud_work_dests_guide
+import tachiyomi.i18n.tg_cloud_work_dests_title
+import tachiyomi.i18n.tg_cloud_work_fallback
 
 @Composable
 internal fun TelegramWorkDestinationsCard(

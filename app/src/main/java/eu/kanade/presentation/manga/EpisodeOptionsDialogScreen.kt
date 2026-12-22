@@ -86,6 +86,14 @@ import tachiyomi.domain.episode.model.Episode
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.action_play_externally
+import tachiyomi.i18n.aniyomi.action_play_internally
+import tachiyomi.i18n.aniyomi.action_start_download_externally
+import tachiyomi.i18n.aniyomi.action_start_download_internally
+import tachiyomi.i18n.aniyomi.choose_video_quality
+import tachiyomi.i18n.aniyomi.copied_video_link_to_clipboard
+import tachiyomi.i18n.aniyomi.no_available_videos
+import tachiyomi.i18n.copy
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen

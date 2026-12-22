@@ -48,7 +48,19 @@ import androidx.compose.ui.window.Dialog
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.R
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.app_name
+import tachiyomi.i18n.categories
+import tachiyomi.i18n.label_data_storage
+import tachiyomi.i18n.label_download_queue
+import tachiyomi.i18n.label_downloaded_only
+import tachiyomi.i18n.label_settings
+import tachiyomi.i18n.label_stats
+import tachiyomi.i18n.pref_category_about
+import tachiyomi.i18n.pref_incognito_mode
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.action_manage_duplicates
+import tachiyomi.i18n.label_showcase
+import tachiyomi.i18n.label_support_us
 
 /**
  * Yōkai-inspired quick overflow card dialog invoked from top bars when using [AppLayoutStyle.YOKAI].

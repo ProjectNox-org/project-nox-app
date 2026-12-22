@@ -113,6 +113,14 @@ import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_delete
+import tachiyomi.i18n.action_filter
+import tachiyomi.i18n.action_save
+import tachiyomi.i18n.latest
+import tachiyomi.i18n.popular
+import tachiyomi.i18n.saved_search_name
+import tachiyomi.i18n.saved_search_save
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -120,6 +128,23 @@ import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.action_rename
+import tachiyomi.i18n.saved_filter_added_to_feed
+import tachiyomi.i18n.saved_filter_already_in_feed
+import tachiyomi.i18n.saved_filter_default_name
+import tachiyomi.i18n.saved_filter_default_summary
+import tachiyomi.i18n.saved_filter_filters_label
+import tachiyomi.i18n.saved_filter_query_label
+import tachiyomi.i18n.saved_filter_saved_snackbar
+import tachiyomi.i18n.saved_search_pin_to_feed
+import tachiyomi.i18n.saved_search_rename_title
+import tachiyomi.i18n.saved_searches_empty
+import tachiyomi.i18n.source_no_filters_available
+import tachiyomi.i18n.source_no_latest_available
+import tachiyomi.i18n.source_saved_searches
+import tachiyomi.i18n.source_saved_searches_count
+import tachiyomi.i18n.source_saved_searches_hint
+import tachiyomi.i18n.source_saved_searches_title
 
 data class BrowseSourceScreen(
     val sourceId: Long,

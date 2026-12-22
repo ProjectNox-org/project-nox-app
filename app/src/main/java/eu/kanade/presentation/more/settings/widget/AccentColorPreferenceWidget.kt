@@ -40,6 +40,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.theme.parseAccentHex
+import tachiyomi.i18n.selected
+import tachiyomi.i18n.pref_accent_color_reset
+import tachiyomi.i18n.pref_accent_color_invalid
+import tachiyomi.i18n.pref_accent_color_hex_hint
+import tachiyomi.i18n.pref_accent_color_default
+import tachiyomi.i18n.pref_accent_color_custom
+import tachiyomi.i18n.pref_accent_color
+import tachiyomi.i18n.action_save
+import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 

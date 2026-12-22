@@ -33,8 +33,11 @@ import eu.kanade.presentation.components.MangaPreviewCard
 import eu.kanade.tachiyomi.data.recommendations.RecommendationItem
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.manga_recommendations
+import tachiyomi.i18n.manga_recommendations_empty
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.i18n.action_see_more
 
 /**
  * Horizontal recommendations shelf shown on the details screen (even without favoriting).

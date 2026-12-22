@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.kanade.domain.ui.model.AppLayoutStyle
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.layout_style_default_badge
+import tachiyomi.i18n.pref_layout_style
+import tachiyomi.i18n.selected
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.secondaryItemAlpha
@@ -324,7 +327,13 @@ private fun LayoutStylePreviewCard(
                                 .width(22.dp)
                                 .height(9.dp)
                                 .background(
-                                    if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                                    if (idx ==
+                                        0
+                                    ) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
                                     CircleShape,
                                 ),
                         )
@@ -378,7 +387,13 @@ private fun LayoutStylePreviewCard(
                                 modifier = Modifier
                                     .size(if (idx == 0) 6.dp else 4.dp)
                                     .background(
-                                        if (idx == 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        if (idx ==
+                                            0
+                                        ) {
+                                            MaterialTheme.colorScheme.tertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        },
                                         CircleShape,
                                     ),
                             )
@@ -406,7 +421,13 @@ private fun LayoutStylePreviewCard(
                                     .width(if (idx == 0) 14.dp else 5.dp)
                                     .height(5.dp)
                                     .background(
-                                        if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        if (idx ==
+                                            0
+                                        ) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        },
                                         CircleShape,
                                     ),
                             )
@@ -433,7 +454,13 @@ private fun LayoutStylePreviewCard(
                                 modifier = Modifier
                                     .size(if (idx == 0) 6.dp else 4.dp)
                                     .background(
-                                        if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                        if (idx ==
+                                            0
+                                        ) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                        },
                                         CircleShape,
                                     ),
                             )
@@ -460,7 +487,13 @@ private fun LayoutStylePreviewCard(
                                     .width(if (idx == 0) 11.dp else 4.dp)
                                     .height(4.dp)
                                     .background(
-                                        if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                        if (idx ==
+                                            0
+                                        ) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        },
                                         CircleShape,
                                     ),
                             )

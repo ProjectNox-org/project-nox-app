@@ -18,10 +18,27 @@ import eu.kanade.tachiyomi.data.telegram.TelegramExtensionManager
 import kotlinx.collections.immutable.persistentMapOf
 import tachiyomi.domain.telegram.TelegramPreferences
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.tg_ext_clear_cache
+import tachiyomi.i18n.tg_ext_clear_cache_summary
+import tachiyomi.i18n.tg_ext_mode_auto
+import tachiyomi.i18n.tg_ext_mode_multi
+import tachiyomi.i18n.tg_ext_mode_single
+import tachiyomi.i18n.tg_ext_open_manager
+import tachiyomi.i18n.tg_ext_open_manager_summary
+import tachiyomi.i18n.tg_ext_organize_mode
+import tachiyomi.i18n.tg_ext_title
+import tachiyomi.i18n.tg_ext_tutorial_banner_subtitle
+import tachiyomi.i18n.tg_ext_tutorial_banner_title
+import tachiyomi.i18n.tg_ext_wifi_only
+import tachiyomi.i18n.tg_view_tutorial
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.i18n.tg_auth_title
+import tachiyomi.i18n.tg_ext_badge_active
+import tachiyomi.i18n.tg_ext_badge_ready
+import tachiyomi.i18n.tg_ext_open_manager_short
 
 object SettingsTelegramExtensionScreen : SearchableSettings {
 

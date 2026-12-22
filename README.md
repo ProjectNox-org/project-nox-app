@@ -88,7 +88,7 @@ O aplicativo é desenvolvido como fork do [**Yomotsu**](https://github.com/kirit
 - **Planos de fundo personalizados:** fundos cósmicos e shaders animados, ilustrações estáticas e importação de imagens próprias em **PNG** e **GIF**.
 - **Organização da biblioteca:** modos de grade (incluindo grade densa), lista única opcional, categorias por mídia, tags/badges configuráveis e agrupamento dinâmico.
 
-#### Discord Rich Presence
+#### Rich Presence
 
 - Exibição de atividade de leitura, reprodução e navegação para mangás, animes (com pausa do cronômetro quando o player é pausado), novels e telas do aplicativo.
 - Controles granulares de privacidade para ocultar obras +18 (NSFW), respeitar o Modo Incógnito e controlar exibição de título, progresso e capas com enquadramento 1:1.
@@ -128,8 +128,7 @@ Utilize o canal adequado ao tipo de solicitação:
 - **Problemas no aplicativo (crashes, leitor, player, interface, tradução):** abra um relato usando o formulário oficial em [**Reportar bug (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml).
 - **Sugestões de recursos no aplicativo:** envie em [**Sugerir melhoria (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml).
 - **Falhas de segurança:** envie de forma privada pelos [**Avisos de Segurança do repositório**](https://github.com/ProjectNox-org/project-nox-app/security/advisories/new).
-- **Pedidos de novas extensões ou sites que pararam de funcionar:** não são problemas do aplicativo — utilize a central [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests) e acompanhe pelo [**Project Nox Tracker**](https://projectnox-org.github.io/project-nox-tracker/).
-- **Portal oficial da organização:** [**projectnox-org.github.io**](https://projectnox-org.github.io/).
+- **Pedidos de novas extensões ou sites que pararam de funcionar:** não são problemas do aplicativo — utilize a central [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests).
 
 ### Informações técnicas
 
@@ -266,7 +265,7 @@ The app is built as a fork of [**Yomotsu**](https://github.com/kiritsuguxs/yomot
 - **Custom backgrounds:** animated cosmic/shader backgrounds, static artwork, and custom user-selected **PNG** and **GIF** backgrounds.
 - **Library organization:** flexible grid modes (including dense grid), optional single-list view, per-media categories, configurable badges, and dynamic grouping.
 
-#### Discord Rich Presence
+#### Rich Presence
 
 - Displays reading, playback, and navigation activity for manga, anime (freezing elapsed time when paused), novels, and app navigation screens.
 - Granular privacy controls to suppress +18 (NSFW) works, respect Incognito mode, and toggle title, progress, and 1:1 framed covers.
@@ -306,8 +305,7 @@ Use the appropriate channel depending on your request:
 - **App bugs (crashes, reader, player, UI, translation):** open an issue using [**Report a bug (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml).
 - **App feature suggestions:** submit via [**Suggest an improvement (`project-nox-app`)**](https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml).
 - **Security vulnerabilities:** report privately through [**Repository Security Advisories**](https://github.com/ProjectNox-org/project-nox-app/security/advisories/new).
-- **Extension requests or broken websites:** these belong outside the main app repo — use [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests) and track progress on the [**Project Nox Tracker**](https://projectnox-org.github.io/project-nox-tracker/).
-- **Official portal:** [**projectnox-org.github.io**](https://projectnox-org.github.io/).
+- **Extension requests or broken websites:** these belong outside the main app repo — use [**`ProjectNox-org/project-nox-requests`**](https://github.com/ProjectNox-org/project-nox-requests).
 
 ### Technical details
 

@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.numeric_chooser_value_too_big
+import tachiyomi.i18n.aniyomi.numeric_chooser_value_too_small
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 
