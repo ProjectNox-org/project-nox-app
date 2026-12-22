@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,6 +26,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -487,6 +489,37 @@ class TelegramExtensionManager(
         ensureInitialized()
     }
 
+    /**
+     * Ensures TDLib is initialized when a persisted session exists and waits for the
+     * asynchronous authorization state machine to settle (up to [timeoutMs]).
+     * Prevents race conditions after Android Clear Cache or process cold start where
+     * `ensureInitialized()` starts TDLib while `_authState` is still `Idle`.
+     */
+    suspend fun ensureReadyIfSessionExists(timeoutMs: Long = 15_000L): Boolean = withContext(Dispatchers.IO) {
+        if (_authState.value == TelegramUserAuthState.Ready) return@withContext true
+        if (tdClient == null && !hasPersistedSession()) return@withContext false
+        if (!ensureInitialized()) return@withContext false
+        awaitAuthSettledReady(timeoutMs)
+    }
+
+    internal suspend fun awaitAuthSettledReady(timeoutMs: Long = 15_000L): Boolean {
+        if (_authState.value == TelegramUserAuthState.Ready) return true
+        val settled = withTimeoutOrNull(timeoutMs) {
+            _authState.first { state ->
+                state == TelegramUserAuthState.Ready ||
+                    state is TelegramUserAuthState.WaitPhone ||
+                    state is TelegramUserAuthState.WaitCode ||
+                    state is TelegramUserAuthState.WaitPassword ||
+                    state is TelegramUserAuthState.WaitQrCode ||
+                    state is TelegramUserAuthState.WaitEmailAddress ||
+                    state is TelegramUserAuthState.WaitEmailCode ||
+                    state is TelegramUserAuthState.WaitRegistration ||
+                    state is TelegramUserAuthState.Error
+            }
+        }
+        return settled == TelegramUserAuthState.Ready
+    }
+
     @Synchronized
     fun ensureInitialized(): Boolean {
         if (tdClient != null) return true
@@ -509,6 +542,7 @@ class TelegramExtensionManager(
                     is TdApi.AuthorizationStateWaitTdlibParameters -> {
                         val params = TdApi.SetTdlibParameters().apply {
                             databaseDirectory = sessionDir().absolutePath
+                            filesDirectory = sessionDir().absolutePath
                             useMessageDatabase = true
                             useChatInfoDatabase = true
                             useFileDatabase = true
@@ -844,7 +878,7 @@ class TelegramExtensionManager(
         val ref = parseTelegramReference(rawLink)
             ?: return@withContext Result.failure(IllegalArgumentException("INVALID_LINK"))
 
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (!ensureReadyIfSessionExists()) {
             val offlineScope = if (
                 (ref as? TelegramReference.PublicChannel)?.topicId != null ||
                 (ref as? TelegramReference.PrivateInternal)?.topicId != null
@@ -941,7 +975,7 @@ class TelegramExtensionManager(
     suspend fun fetchForumTopicsForChannel(channelId: String): Result<List<TelegramForumTopicSummary>> = withContext(Dispatchers.IO) {
         val current = _channels.value.firstOrNull { it.id == channelId }
             ?: return@withContext Result.failure(IllegalArgumentException("CHANNEL_NOT_FOUND"))
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (!ensureReadyIfSessionExists()) {
             return@withContext Result.failure(IllegalStateException("NEEDS_AUTH"))
         }
         val chatRes = resolveChat(current)
@@ -995,7 +1029,7 @@ class TelegramExtensionManager(
         if (!file.exists() || !file.isFile || file.length() <= 0L) {
             return@withContext Result.failure(IllegalArgumentException("EMPTY_OR_MISSING_FILE"))
         }
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (!ensureReadyIfSessionExists()) {
             return@withContext Result.failure(IllegalStateException("NEEDS_USER_AUTH"))
         }
         val chat = resolveChatForCloud(chatId).getOrElse { return@withContext Result.failure(it) }
@@ -1089,7 +1123,7 @@ class TelegramExtensionManager(
         remoteFileId: String = "",
         timeoutMs: Long = 300_000L,
     ): File? = withContext(Dispatchers.IO) {
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (!ensureReadyIfSessionExists()) {
             return@withContext null
         }
 
@@ -1160,14 +1194,14 @@ class TelegramExtensionManager(
     }
 
     internal suspend fun resolveSavedMessagesChatIdForCloud(): Long? = withContext(Dispatchers.IO) {
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) return@withContext null
+        if (!ensureReadyIfSessionExists()) return@withContext null
         val me = sendTdObject(TdApi.GetMe()) as? TdApi.User ?: return@withContext null
         val chat = sendTdObject(TdApi.CreatePrivateChat(me.id, false)) as? TdApi.Chat ?: return@withContext null
         chat.id
     }
 
     internal suspend fun deleteMessageForCloud(chatId: Long, messageId: Long): Boolean = withContext(Dispatchers.IO) {
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) return@withContext false
+        if (!ensureReadyIfSessionExists()) return@withContext false
         if (chatId == 0L || messageId == 0L) return@withContext false
         val res = sendTdObject(TdApi.DeleteMessages(chatId, longArrayOf(messageId), true))
         res is TdApi.Ok
@@ -1179,7 +1213,7 @@ class TelegramExtensionManager(
      */
     suspend fun discoverForumTopicsForCloud(chatId: Long): Result<List<TelegramForumTopicSummary>> =
         withContext(Dispatchers.IO) {
-            if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+            if (!ensureReadyIfSessionExists()) {
                 return@withContext Result.failure(IllegalStateException("NEEDS_USER_AUTH"))
             }
             val chat = resolveChatForCloud(chatId).getOrElse { err ->
@@ -1413,7 +1447,7 @@ class TelegramExtensionManager(
     }
 
     suspend fun listJoinedChannels(limit: Int = 100): Result<List<TelegramAccountChat>> = withContext(Dispatchers.IO) {
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (!ensureReadyIfSessionExists()) {
             return@withContext Result.failure(IllegalStateException("NEEDS_AUTH"))
         }
         val safeLimit = limit.coerceIn(10, 200)
@@ -1538,7 +1572,7 @@ class TelegramExtensionManager(
         ensureCatalogLoaded()
         syncSemaphore.withPermit {
             val current = _channels.value.firstOrNull { it.id == id } ?: return@withPermit null to 0
-            if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+            if (!ensureReadyIfSessionExists()) {
                 val updated = current.copy(status = "NEEDS_AUTH", errorDetail = "")
                 updateChannelAndReconcile(updated)
                 return@withPermit updated to 0
@@ -1843,7 +1877,7 @@ class TelegramExtensionManager(
         ensureCatalogLoaded()
         val work = _works.value.firstOrNull { it.id == workId } ?: return@withContext null to 0
         val current = _channels.value.firstOrNull { it.id == work.channelId } ?: return@withContext work to 0
-        if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (!ensureReadyIfSessionExists()) {
             return@withContext work to 0
         }
         val topicId = work.topicId
@@ -2922,7 +2956,7 @@ class TelegramExtensionManager(
         if (doc.internalSubChapters.isNotEmpty()) return@withContext doc.internalSubChapters
         val ext = doc.fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         if (ext != "zip" && ext != "cbz") return@withContext emptyList()
-        if (doc.sizeBytes < 64L * 1024L || !ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) {
+        if (doc.sizeBytes < 64L * 1024L || !ensureReadyIfSessionExists()) {
             return@withContext emptyList()
         }
 
@@ -3045,47 +3079,22 @@ class TelegramExtensionManager(
                 inspectArchiveAndCacheStructure(channelId, doc, destFile)
                 return@withLock destFile
             }
-            if (!ensureInitialized() || _authState.value != TelegramUserAuthState.Ready) return@withLock null
+            if (!ensureReadyIfSessionExists()) return@withLock null
 
-            fileIdToDocKey[doc.fileId] = docKey
-            downloadSpeedSamples[docKey] = System.currentTimeMillis() to 0L
-            _downloadProgress.update {
-                it + (
-                    docKey to TelegramDownloadProgress(
-                        docKey = docKey,
-                        fileId = doc.fileId,
-                        fileName = doc.fileName,
-                        downloadedBytes = 0L,
-                        totalBytes = doc.sizeBytes,
-                        isActive = true,
-                        stage = TelegramDownloadStage.DOWNLOADING,
-                    )
-                    )
+            var effectiveFileId = doc.fileId
+            var downloadedPath = if (effectiveFileId > 0) {
+                downloadTdFile(effectiveFileId, docKey, doc)
+            } else {
+                null
             }
 
-            val downloadedPath = try {
-                suspendCancellableCoroutine<String?> { cont ->
-                    pendingDownloads[doc.fileId] = { path ->
-                        if (cont.isActive) cont.resume(path)
-                    }
-                    cont.invokeOnCancellation {
-                        pendingDownloads.remove(doc.fileId)
-                        downloadSpeedSamples.remove(docKey)
-                        tdClient?.send(TdApi.CancelDownloadFile(doc.fileId, false)) {}
-                    }
-                    tdClient?.send(TdApi.DownloadFile(doc.fileId, 16, 0L, 0L, true)) { res ->
-                        if (res is TdApi.Error) {
-                            pendingDownloads.remove(doc.fileId)
-                            if (cont.isActive) cont.resume(null)
-                        } else if (res is TdApi.File && res.local.isDownloadingCompleted && res.local.path.isNotBlank()) {
-                            pendingDownloads.remove(doc.fileId)
-                            if (cont.isActive) cont.resume(res.local.path)
-                        }
-                    }
+            // Recover from stale TDLib fileIds (e.g. after cache/file db reset) by fetching the message.
+            if (downloadedPath == null && doc.messageId > 0L) {
+                val refreshedFileId = refreshDocFileIdFromMessage(channelId, doc.messageId)
+                if (refreshedFileId > 0 && refreshedFileId != effectiveFileId) {
+                    effectiveFileId = refreshedFileId
+                    downloadedPath = downloadTdFile(effectiveFileId, docKey, doc)
                 }
-            } finally {
-                fileIdToDocKey.remove(doc.fileId)
-                downloadSpeedSamples.remove(docKey)
             }
 
             if (downloadedPath == null) {
@@ -3113,10 +3122,81 @@ class TelegramExtensionManager(
                 src.copyTo(destFile, overwrite = true)
                 destFile
             }
-            inspectArchiveAndCacheStructure(channelId, doc, finalFile)
+            inspectArchiveAndCacheStructure(channelId, doc.copy(fileId = effectiveFileId), finalFile)
             _downloadProgress.update { it - docKey }
             finalFile
         }
+    }
+
+    private suspend fun downloadTdFile(
+        fileId: Int,
+        docKey: String,
+        doc: TelegramChannelDoc,
+    ): String? {
+        fileIdToDocKey[fileId] = docKey
+        downloadSpeedSamples[docKey] = System.currentTimeMillis() to 0L
+        _downloadProgress.update {
+            it + (
+                docKey to TelegramDownloadProgress(
+                    docKey = docKey,
+                    fileId = fileId,
+                    fileName = doc.fileName,
+                    downloadedBytes = 0L,
+                    totalBytes = doc.sizeBytes,
+                    isActive = true,
+                    stage = TelegramDownloadStage.DOWNLOADING,
+                )
+                )
+        }
+        return try {
+            suspendCancellableCoroutine<String?> { cont ->
+                pendingDownloads[fileId] = { path ->
+                    if (cont.isActive) cont.resume(path)
+                }
+                cont.invokeOnCancellation {
+                    pendingDownloads.remove(fileId)
+                    downloadSpeedSamples.remove(docKey)
+                    tdClient?.send(TdApi.CancelDownloadFile(fileId, false)) {}
+                }
+                tdClient?.send(TdApi.DownloadFile(fileId, 16, 0L, 0L, true)) { res ->
+                    if (res is TdApi.Error) {
+                        pendingDownloads.remove(fileId)
+                        if (cont.isActive) cont.resume(null)
+                    } else if (res is TdApi.File && res.local.isDownloadingCompleted && res.local.path.isNotBlank()) {
+                        pendingDownloads.remove(fileId)
+                        if (cont.isActive) cont.resume(res.local.path)
+                    }
+                }
+            }
+        } finally {
+            fileIdToDocKey.remove(fileId)
+            downloadSpeedSamples.remove(docKey)
+        }
+    }
+
+    private suspend fun refreshDocFileIdFromMessage(channelId: String, messageId: Long): Int {
+        val channel = _channels.value.firstOrNull { it.id == channelId } ?: return 0
+        val chatId = channel.chatId.takeIf { it != 0L }
+            ?: runCatching { resolveChat(channel).chatId }.getOrDefault(0L)
+        if (chatId == 0L) return 0
+        val msg = sendTdObject(TdApi.GetMessage(chatId, messageId)) as? TdApi.Message ?: return 0
+        val freshId = (msg.content as? TdApi.MessageDocument)?.document?.document?.id ?: return 0
+        if (freshId <= 0) return 0
+        stateMutex.withLock {
+            val newChannels = _channels.value.map { ch ->
+                if (ch.id != channelId) {
+                    ch
+                } else {
+                    ch.copy(
+                        docs = ch.docs.map { d ->
+                            if (d.messageId == messageId) d.copy(fileId = freshId) else d
+                        },
+                    )
+                }
+            }
+            updateAndPublishLocked(newChannels, _works.value)
+        }
+        return freshId
     }
 
     private suspend fun inspectArchiveAndCacheStructure(

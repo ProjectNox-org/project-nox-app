@@ -3,11 +3,13 @@ package eu.kanade.tachiyomi.ui.reader.loader
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.source.TelegramSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,7 +51,11 @@ internal class HttpPageLoader(
      */
     override suspend fun getPages(): List<ReaderPage> {
         val pages = try {
-            chapterCache.getPageListFromCache(chapter.chapter.toDomainChapter()!!)
+            val cached = chapterCache.getPageListFromCache(chapter.chapter.toDomainChapter()!!)
+            if (cached.isEmpty() || (source is TelegramSource && !source.hasValidCachedPageUrls(cached))) {
+                throw IOException("Cached page list is empty or points to cleared Telegram cache")
+            }
+            cached
         } catch (e: Throwable) {
             if (e is CancellationException) {
                 throw e
@@ -290,7 +296,16 @@ internal class HttpPageLoader(
             if (!isCachedValid) {
                 page.status = Page.State.DownloadImage
                 val imageResponse = source.getImage(page)
+                if (!imageResponse.isSuccessful) {
+                    val code = imageResponse.code
+                    imageResponse.close()
+                    throw IOException("HTTP $code loading $imageUrl")
+                }
                 chapterCache.putImageToCache(imageUrl, imageResponse)
+                val writtenFile = chapterCache.getImageFile(imageUrl)
+                if (!writtenFile.isFile || writtenFile.length() <= 0L) {
+                    throw IOException("Empty image written to cache for $imageUrl")
+                }
             }
 
             page.stream = { chapterCache.getImageFile(imageUrl).inputStream() }

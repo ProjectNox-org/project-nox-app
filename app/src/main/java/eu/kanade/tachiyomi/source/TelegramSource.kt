@@ -42,6 +42,7 @@ import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
@@ -62,6 +63,7 @@ class TelegramSource(
     private val pdfLock = Any()
     private var activePdfKey: String? = null
     private var activePdfSession: PdfDocumentSession? = null
+    private val digestToChapterUrl = ConcurrentHashMap<String, String>()
 
     override val client: OkHttpClient by lazy {
         Injekt.get<NetworkHelper>().client.newBuilder()
@@ -70,13 +72,24 @@ class TelegramSource(
                 when {
                     url.startsWith("http://telegram-cache/") -> {
                         val path = url.substringAfter("http://telegram-cache/")
-                        val file = resolvePageFile(path)
-                        val body = if (file != null && file.exists()) {
-                            file.readBytes()
-                        } else {
-                            ByteArray(0)
+                        var file = resolvePageFile(path)
+                        if (file == null || !file.exists() || file.length() == 0L) {
+                            val dirSegment = path.substringBefore('/', "")
+                            val chapterUrl = digestToChapterUrl[dirSegment]
+                            if (!chapterUrl.isNullOrBlank()) {
+                                runCatching {
+                                    runBlocking {
+                                        getPageList(SChapter.create().apply { this.url = chapterUrl })
+                                    }
+                                }
+                                file = resolvePageFile(path)
+                            }
                         }
-                        val mimeType = when (file?.extension?.lowercase()) {
+                        if (file == null || !file.exists() || file.length() == 0L) {
+                            return@addInterceptor buildNotFoundResponse(chain.request())
+                        }
+                        val body = file.readBytes()
+                        val mimeType = when (file.extension.lowercase()) {
                             "png" -> "image/png"
                             "webp" -> "image/webp"
                             "gif" -> "image/gif"
@@ -91,9 +104,9 @@ class TelegramSource(
                             .firstOrNull { it.id == workId }
                             ?.customCoverPath
                             .orEmpty()
-                        val file = coverPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
-                        val body = file?.readBytes() ?: ByteArray(0)
-                        buildBinaryResponse(chain.request(), body, "image/png")
+                        val file = coverPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                            ?: return@addInterceptor buildNotFoundResponse(chain.request())
+                        buildBinaryResponse(chain.request(), file.readBytes(), "image/png")
                     }
                     url.startsWith("http://telegram-ext-pdf/") -> {
                         val parts = url.removePrefix("http://telegram-ext-pdf/").split('/')
@@ -102,9 +115,13 @@ class TelegramSource(
                             val msgId = parts[1].toLongOrNull() ?: 0L
                             val pageIdx = parts[2].toIntOrNull() ?: 0
                             val bytes = renderPdfPageBytes(channelId, msgId, pageIdx)
-                            buildBinaryResponse(chain.request(), bytes, "image/png")
+                            if (bytes.isEmpty()) {
+                                buildNotFoundResponse(chain.request())
+                            } else {
+                                buildBinaryResponse(chain.request(), bytes, "image/png")
+                            }
                         } else {
-                            buildBinaryResponse(chain.request(), ByteArray(0), "image/png")
+                            buildNotFoundResponse(chain.request())
                         }
                     }
                     else -> chain.proceed(chain.request())
@@ -120,6 +137,29 @@ class TelegramSource(
             .request(request)
             .body(body.toResponseBody(mimeType.toMediaTypeOrNull()))
             .build()
+    }
+
+    private fun buildNotFoundResponse(request: Request): Response {
+        return Response.Builder()
+            .code(404)
+            .message("Not Found")
+            .protocol(Protocol.HTTP_1_1)
+            .request(request)
+            .body(ByteArray(0).toResponseBody(null))
+            .build()
+    }
+
+    internal fun hasValidCachedPageUrls(pages: List<Page>): Boolean {
+        if (pages.isEmpty()) return false
+        return pages.all { page ->
+            val imgUrl = page.imageUrl
+            if (imgUrl != null && imgUrl.startsWith("http://telegram-cache/")) {
+                val file = resolvePageFile(imgUrl.substringAfter("http://telegram-cache/"))
+                file != null && file.isFile && file.length() > 0L
+            } else {
+                true
+            }
+        }
     }
 
     private fun renderPdfPageBytes(channelId: String, messageId: Long, pageIdx: Int): ByteArray {
@@ -286,7 +326,7 @@ class TelegramSource(
         // appear immediately with minimal RPC latency (~0.3-1.2s).
         val resolvedChapters = if (fetchChapters && manga.url.startsWith(EXT_WORK_PREFIX)) {
             val workId = manga.url.removePrefix(EXT_WORK_PREFIX)
-            if (telegramExtensionManager.authState.value == TelegramUserAuthState.Ready) {
+            if (telegramExtensionManager.ensureReadyIfSessionExists(timeoutMs = 8_000L)) {
                 withTimeoutOrNull(15_000L) {
                     telegramExtensionManager.syncWorkChannelIncremental(workId, forceRefresh = true)
                 }
@@ -336,7 +376,7 @@ class TelegramSource(
                     item.doc.internalSubChapters.size >= 2 -> item.doc.internalSubChapters
                     (item.formatExt == "zip" || item.formatExt == "cbz") &&
                         item.doc.sizeBytes >= 32L * 1024L * 1024L &&
-                        telegramExtensionManager.authState.value == TelegramUserAuthState.Ready -> {
+                        telegramExtensionManager.ensureReadyIfSessionExists(timeoutMs = 8_000L) -> {
                         withTimeoutOrNull(4_000L) {
                             telegramExtensionManager.prefetchRemoteZipSubChapters(item.channel.id, item.doc)
                         }.orEmpty()
@@ -499,6 +539,7 @@ class TelegramSource(
 
         // SHA-256 deterministic directory key prevents cross-work hashCode collisions in cache.
         val chapterKeyDigest = sha256Hex(chapterUrlKey)
+        digestToChapterUrl[chapterKeyDigest] = chapterUrlKey
         val rootDir = File(context.cacheDir, "telegram_pages")
         val extractDir = File(rootDir, chapterKeyDigest)
         val existingCached = extractDir.listFiles()
@@ -506,6 +547,7 @@ class TelegramSource(
             ?.sortedBy { it.name }
             .orEmpty()
         if (existingCached.isNotEmpty()) {
+            extractDir.setLastModified(System.currentTimeMillis())
             return existingCached.mapIndexed { idx, file ->
                 Page(idx, "", "http://telegram-cache/$chapterKeyDigest/${file.name}")
             }

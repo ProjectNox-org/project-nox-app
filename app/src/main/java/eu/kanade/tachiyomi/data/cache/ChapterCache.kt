@@ -29,18 +29,42 @@ class ChapterCache(
     private val json: Json,
 ) {
 
-    /** Cache class used for cache management. */
-    private val diskCache = DiskLruCache.open(
-        File(context.cacheDir, "chapter_disk_cache"),
+    private val cacheLock = Any()
+
+    /**
+     * Returns directory of cache.
+     */
+    private val cacheDir: File = File(context.cacheDir, "chapter_disk_cache")
+
+    /** Cache class used for cache management. Reopened transparently if wiped externally (e.g. Android Clear Cache). */
+    @Volatile
+    private var diskCache: DiskLruCache = DiskLruCache.open(
+        cacheDir.apply { mkdirs() },
         PARAMETER_APP_VERSION,
         PARAMETER_VALUE_COUNT,
         PARAMETER_CACHE_SIZE,
     )
 
-    /**
-     * Returns directory of cache.
-     */
-    private val cacheDir: File = diskCache.directory
+    private fun ensureDiskCache(): DiskLruCache {
+        val current = diskCache
+        if (!current.isClosed && cacheDir.exists() && File(cacheDir, "journal").exists()) {
+            return current
+        }
+        return synchronized(cacheLock) {
+            val latest = diskCache
+            if (!latest.isClosed && cacheDir.exists() && File(cacheDir, "journal").exists()) {
+                return@synchronized latest
+            }
+            runCatching { latest.close() }
+            cacheDir.mkdirs()
+            DiskLruCache.open(
+                cacheDir,
+                PARAMETER_APP_VERSION,
+                PARAMETER_VALUE_COUNT,
+                PARAMETER_CACHE_SIZE,
+            ).also { diskCache = it }
+        }
+    }
 
     /**
      * Returns real size of directory.
@@ -65,7 +89,7 @@ class ChapterCache(
         val key = DiskUtil.hashKeyForDisk(getKey(chapter))
 
         // Convert JSON string to list of objects. Throws an exception if snapshot is null
-        return diskCache.get(key).use {
+        return ensureDiskCache().get(key).use {
             json.decodeFromString(it.getString(0))
         }
     }
@@ -79,29 +103,41 @@ class ChapterCache(
     fun putPageListToCache(chapter: Chapter, pages: List<Page>) {
         // Convert list of pages to json string.
         val cachedValue = json.encodeToString(pages)
+        val key = DiskUtil.hashKeyForDisk(getKey(chapter))
 
-        // Initialize the editor (edits the values for an entry).
-        var editor: DiskLruCache.Editor? = null
+        fun writeOnce(): Boolean {
+            var editor: DiskLruCache.Editor? = null
+            return try {
+                val activeCache = ensureDiskCache()
+                editor = activeCache.edit(key) ?: return false
+                editor.newOutputStream(0).sink().buffer().use {
+                    it.write(cachedValue.toByteArray())
+                    it.flush()
+                }
+                activeCache.flush()
+                editor.commit()
+                editor.abortUnlessCommitted()
+                true
+            } finally {
+                editor?.abortUnlessCommitted()
+            }
+        }
 
         try {
-            // Get editor from md5 key.
-            val key = DiskUtil.hashKeyForDisk(getKey(chapter))
-            editor = diskCache.edit(key) ?: return
-
-            // Write chapter urls to cache.
-            editor.newOutputStream(0).sink().buffer().use {
-                it.write(cachedValue.toByteArray())
-                it.flush()
+            writeOnce()
+        } catch (e: IOException) {
+            if (!cacheDir.exists() || !File(cacheDir, "journal").exists()) {
+                try {
+                    writeOnce()
+                    return
+                } catch (retryError: Exception) {
+                    logcat(LogPriority.WARN, retryError) { "Failed to put page list to cache after reopen" }
+                    return
+                }
             }
-
-            diskCache.flush()
-            editor.commit()
-            editor.abortUnlessCommitted()
+            logcat(LogPriority.WARN, e) { "Failed to put page list to cache" }
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "Failed to put page list to cache" }
-            // Ignore.
-        } finally {
-            editor?.abortUnlessCommitted()
         }
     }
 
@@ -114,8 +150,8 @@ class ChapterCache(
     fun isImageInCache(imageUrl: String): Boolean {
         return try {
             val key = DiskUtil.hashKeyForDisk(imageUrl)
-            val inJournal = diskCache.get(key).use { it != null }
-            val fileExists = getImageFile(imageUrl).exists()
+            val inJournal = ensureDiskCache().get(key).use { it != null }
+            val fileExists = getImageFile(imageUrl).let { it.isFile && it.length() > 0L }
             if (inJournal && !fileExists) {
                 logcat(LogPriority.WARN) { "Image is in journal but file is missing: $imageUrl" }
             }
@@ -134,7 +170,7 @@ class ChapterCache(
     fun getImageFile(imageUrl: String): File {
         // Get file from md5 key.
         val imageName = DiskUtil.hashKeyForDisk(imageUrl) + ".0"
-        return File(diskCache.directory, imageName)
+        return File(cacheDir, imageName)
     }
 
     /**
@@ -150,14 +186,15 @@ class ChapterCache(
         var editor: DiskLruCache.Editor? = null
 
         try {
+            val activeCache = ensureDiskCache()
             // Get editor from md5 key.
             val key = DiskUtil.hashKeyForDisk(imageUrl)
-            editor = diskCache.edit(key) ?: return
+            editor = activeCache.edit(key) ?: return
 
             // Get OutputStream and write image with Okio.
             response.body.source().saveTo(editor.newOutputStream(0))
 
-            diskCache.flush()
+            activeCache.flush()
             editor.commit()
         } finally {
             response.body.close()
@@ -166,6 +203,7 @@ class ChapterCache(
     }
 
     fun clear(): Int {
+        ensureDiskCache()
         var deletedFiles = 0
         cacheDir.listFiles()?.forEach {
             if (removeFileFromCache(it.name)) {
@@ -191,7 +229,7 @@ class ChapterCache(
             // Remove the extension from the file to get the key of the cache
             val key = file.substringBeforeLast(".")
             // Remove file from cache
-            diskCache.remove(key)
+            ensureDiskCache().remove(key)
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "Failed to remove file from cache" }
             false
