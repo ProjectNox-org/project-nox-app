@@ -124,7 +124,7 @@ jobs:
               bytes=$(wc -c < "$fname")
               size_mb=$(awk -v b="$bytes" 'BEGIN { printf "%.2f MB", b / 1048576 }')
               hash=$(sha256sum "$fname" | awk '{print $1}')
-              echo "| \`${fname}\` | ${desc} | ${size_mb} | \`${hash}\` |"
+              echo "| [${fname}](https://github.com/ProjectNox-org/project-nox-app/releases/download/v${VERSION}/${fname}) | ${desc} | ${size_mb} | \`${hash}\` |"
             done
           } > DOWNLOAD_TABLE.md
 
@@ -174,7 +174,7 @@ jobs:
           elif [[ "$VERSION" == *alpha* ]]; then
             TITLE="Project Nox ${VERSION} — ALPHA"
           else
-            TITLE="Project Nox ${VERSION}"
+            TITLE="Project Nox ${VERSION} — Estável / Stable"
           fi
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "title=$TITLE" >> "$GITHUB_OUTPUT"
@@ -223,4 +223,5 @@ jobs:
             SHA256SUMS.txt
           draft: false
           prerelease: ${{ steps.meta.outputs.prerelease }}
+          make_latest: ${{ steps.meta.outputs.prerelease == 'false' && 'true' || 'false' }}
           token: ${{ secrets.GITHUB_TOKEN }}

@@ -3,6 +3,139 @@
 Este arquivo documenta as mudanças relevantes de cada versão do **Project Nox App**.
 O workflow oficial de lançamento utiliza automaticamente a seção da versão publicada.
 
+## 0.4.0
+
+> **🎉 Marco Histórico — Primeira Versão Estável (`0.4.0` — `versionCode 29`) / First Official Stable Release:**
+> O **Project Nox** conclui oficialmente as fases **Alpha** e **Beta** e entra na era **Estável**! Esta é a maior atualização da história do aplicativo — consolidando dezenas de rodadas de engenharia em **Ultra OCR & Ultra Tradução (nível scanlator)**, **otimização extrema de desempenho (60/120 Hz)**, **Telegram Cloud & Extensão Plug & Play em arquivo único**, **todas as extensões privadas (zero Play Protect)**, **tema Cósmico AMOLED Roxo & Amarelo**, **interface 100% em Árabe (RTL)**, **18 idiomas completos**, **rastreadores de Light Novels** e **todas as correções das issues da comunidade**.
+>
+> **Atualização segura / Safe upgrade:** quem já utiliza qualquer `0.3.x BETA` oficial pode instalar o APK `0.4.0` diretamente por cima, sem desinstalar — sua biblioteca, categorias, histórico, downloads e configurações são preservados. *(Recomendamos sempre manter um backup local preventivo.)*
+
+### 📥 Download Recomendado / Recommended Download
+<!-- DOWNLOAD_ASSETS_TABLE -->
+- **Qual escolher? / Which build to pick?**
+  - **PT-BR:** Para celulares Android modernos (64 bits), recomendamos **`arm64-v8a`** (menor e mais rápido). Em caso de dúvida sobre a arquitetura do seu aparelho, baixe o **`universal`**. As variantes `armeabi-v7a`, `x86_64` e `x86` atendem aparelhos antigos e emuladores.
+  - **EN:** For modern 64-bit Android phones, pick **`arm64-v8a`** (smaller and faster). If unsure about your CPU architecture, download **`universal`**. Use `armeabi-v7a`, `x86_64`, or `x86` for older devices and emulators.
+- **Verificação de integridade (SHA-256):** confira os hashes oficiais em [`SHA256SUMS.txt`](https://github.com/ProjectNox-org/project-nox-app/releases/download/v0.4.0/SHA256SUMS.txt).
+
+---
+
+### 🇧🇷 Português (Brasil) — Changelog Completo
+
+#### 🧠 Ultra OCR, Ultra Tradução & Renderização de Quadrinhos (Nível Scanlator)
+- **Pipeline de OCR/Tradução totalmente evoluído (Mega → Ultra):** paridade visual entre **Tempo Real (`live` / `fastLive`, pipeline v8)** e **Capítulo Baixado (`offline_prerender`, pipeline v7)**, reaproveitando automaticamente o cache da tradução ao vivo durante o download para evitar retrabalho.
+- **Tradução automática ativa por padrão:** tanto a tradução em **Tempo Real** quanto no **Download** já vêm ativadas em instalações limpas (enquanto a opção avançada de gravar tradução diretamente na RAW/CBZ permanece **desativada por padrão** por segurança).
+- **Expansão massiva de idiomas (47 × 59 bidirecional):** traduza livremente entre **47 idiomas de origem e 59 idiomas de saída** (incluindo seletor pesquisável), com suporte completo a **Light Novels** (incluindo textos longos de RPG), correção da auto-tradução **`PT ↔ EN`** em extensões em português/multi e **Árabe/Persa RTL** dentro dos balões (**#59**).
+- **APK enxuto + modelos locais sob demanda:** apenas 2 modelos ONNX essenciais vêm embutidos no APK para manter o download leve. Na primeira abertura (pop-up único de exibição exclusiva após a escolha da tradução online), o usuário pode baixar sob demanda os **15 pacotes oficiais PP-OCR v5 / RT-DETR** e os modelos offline do **ML Kit Translate** — com cards de status claros em **Configurações**.
+- **Provedores online gratuitos em lote & correção Grok (xAI):** cascata híbrida com `GoogleClients5BatchTranslator`, `GTX`, `GoogleAndroidAt` e `MyMemory`, além da correção do nome e endpoint do **Grok (xAI)** (antes exibido incorretamente como "Groq").
+- **Separação cirúrgica de balões duplos, diagonais e conectados:** motor aprimorado (inspirado no Yōmotsu + proteções próprias) que divide balões em figura-8, colunas encostadas e balões sangrados nas bordas, preservando divisórias e contornos (`BalloonBorderProtector`).
+- **Centralização e limpeza impecáveis:** centralização horizontal e vertical rigorosa em cada lóbulo/balão, limpeza sem borrão sobre rostos e arte (`OpenCvPageInpainter` / `AotPageInpainter`), suporte correto a balões escuros e cinzas (`#DEDFDE`), fundo preto sólido sem vazamento de texto original, supressão de runas fictícias/alucinações e ruído SFX (Hangul/TAT), correção de reticências (`WHAT..? -> O QUE...?`), preservação de til (`~`) e termos de RPG (`E-RANK -> NÍVEL E`).
+- **Fontes adaptativas PT-BR (OFL) & ferramentas de edição:** tipografia automática conforme o estilo do balão (diálogo, grito/impacto, narração, sussurro), **Separar balões** finalizado de ponta a ponta e correção crítica no fluxo **Apagar tradução** (que agora preserva intactas a máscara e as coordenadas das falas).
+- **Exportação de CBZ traduzido:** exporte capítulos traduzidos diretamente em `.cbz` íntegro pela tela de detalhes da obra (mantendo a segurança do arquivo RAW original).
+- **Validação em escala real:** testado e auditado visualmente em **milhares de capítulos reais** cobrindo webtoons coloridos, mangás P&B, manhuas, obras escuras, tiras longas (`690×9740`) e múltiplos idiomas (incluindo o conjunto dourado `golden_063/` de 26 páginas e 1.126/1.126 testes unitários verdes).
+
+#### ⚡ Desempenho Extremo, Fluidez 60/120 Hz & Memória
+- **Zero stutter no scroll rápido (fling) e pinch-to-zoom:** desacoplamento total do overlay de tradução em capítulos offline baixados e ao vivo (`overlayCompositionsDuringScroll = 0`, `liveCallsOnDownloaded = 0`, `openMs = 0`, **`2,17%–3,24%` janky offline**, **`-33%` janky ao vivo**), carregamento *lazy* de `translations.json` e redução drástica de heap em webtoons longos (`ORV` `596 → 417 MB`, `Solo Leveling` `457 → 337 MB`, `Kagurabachi` `499 → 277 MB`, `Horimiya` `519 → 425 MB` com `-60%` no `analyzeMs`).
+- **Cold Start, Compose, RAM, CPU e GPU otimizados:** inicialização preguiçosa (*lazy*) de dependências pesadas de download, `WidgetManager`, `DiscordRichPresenceManager` (quando desativado) e `cloudManager` na tela da obra; eliminação de lag na troca de abas (`p90 -8 ms`, `p95 -12 ms`); `NoxAppBackground` com backdrop e partículas alinhadas ao VSync nativo em cache (pausando automaticamente em telas cobertas); `MangaInfoHeader` otimizado (`320×480` + brushes `BlendMode.DstIn` em cache); `LanguageBadge` com *fast-path* em cache; `UpdatesViewModel` deduplicado.
+- **Cold Start `preview` R8 mais rápido (`785 ms`)** e menor consumo de RAM/PSS/RSS em uso real (`TOTAL RSS -1.660 KB`).
+- **Performance da biblioteca e downloads:** eliminação de recomposições redundantes ao rolar a biblioteca, otimização do cache de capas (Coil 3.7.0) e paralelismo padrão ajustado (**12 threads**) para downloads mais rápidos.
+
+#### ☁️ Telegram Nuvem & Telegram Extensão (Plug & Play)
+- **Sessão TDLib (MTProto) unificada e compartilhada:** entre com sua conta uma única vez (código ou QR Code) e use tanto o **Telegram Nuvem** quanto o **Telegram Extensão**, com experiência simplificada e sem burocracia.
+- **Upload SEMPRE em arquivo único (até 2 GB / 4 GB Premium):** fim definitivo do fatiamento automático em partes de 18 MB! Capítulos pesados sobem como **1 único `.cbz` íntegro** via TDLib (no modo `BOTH`: 1 `[RAW]` + 1 `[Traduzido]`), com streaming e progresso real.
+- **Sincronização sequencial com a tradução (#47):** ao ativar Tradução Automática + Nuvem Telegram + apagar após envio, o upload aguarda a conclusão total da tradução antes de enviar e limpar os arquivos locais — sem duplicatas e sem perder a tradução.
+- **Telegram Extensão mais rápida e completa:** suporte real a grupos/canais com **tópicos de fórum**, paginação e cache local inteligente, extração automática de **capa, sinopse e tags** a partir da postagem inicial do tópico, e refresh individual por tópico.
+- **Correção pós-limpeza de cache do Android (#90):** limpar o cache do app nas configurações do sistema não quebra mais a extensão do Telegram com *"Página não encontrada"*. O app agora reabre o `ChapterCache` automaticamente, aguarda a prontidão da sessão TDLib e recupera `fileId` expirados via `GetMessage`.
+
+#### 🎨 Visual Cósmico AMOLED, Roxo & Amarelo e Personalização
+- **Preto Absoluto AMOLED (`#000000`) por padrão** com identidade cromática **Roxo & Amarelo** equilibrada em todo o aplicativo (barra inferior com ícone e rótulo ativos em amarelo, indicador de aba amarelo, badges de contagem perfeitamente circulares para 1 dígito, switches, cabeçalhos e controles ativos), mantendo o **logo oficial limpo** em `MoreScreen` (sem borda amarela artificial).
+- **Fundo animado cósmico e transições suaves:** flocos brancos pequenos e ultra-fluidos (0-alloc em VSync nativo), aba **GIF / Horizonte de Eventos** sem roubar `AudioFocus`, e `BlendMode.DstIn` no backdrop da capa e na sinopse (fim definitivo do corte seco horizontal e da tarja preta).
+- **Personalização da navegação (#76):** permita **ocultar opções/abas não utilizadas** (como Novels ou Feed) e **transferir a aba Histórico para Mais**, mantendo o app mais limpo.
+- **Perfil / Showcase 100% local:** removido o card de conta do site na tela de Perfil/Showcase (que passa a ser exclusivamente local: banner, avatar, bio, XP, sequência e estatísticas) e removido o atalho duplicado na aba `Mais` (permanecendo acessível em **Configurações**).
+- **Seção "Apoiar o projeto" (padrão Mihon):** integração limpa e exclusiva com **LivePix** (`https://livepix.gg/projectnox`) na aba `Mais`, traduzida nos **18 idiomas** suportados (sem Patreon/Open Collective e sem segredos embutidos).
+
+#### 📖 Leitor, Biblioteca, Light Novels & Recomendações
+- **Níveis e Processamento de Imagem no Leitor (#77):** ajuste fino de níveis, brilho, contraste e processamento diretamente no leitor (portado do Tadami).
+- **Detecção global de obras duplicadas (#57):** varredura em toda a biblioteca com normalização de títulos e agrupamento inteligente, além da opção de **auto-marcar capítulos duplicados como lidos** ativada por padrão.
+- **Pasta Local Unificada:** suporte unificado para mangás, animes, **capas personalizadas locais** e **Light Novels locais (`.epub`)**.
+- **Rastreadores dedicados de Light Novels (#74):** integração nativa de **RanobeDB**, **NovelList** e **NovelUpdates**, exibidos exclusivamente para Light Novels (sem poluir mangá/anime).
+- **Filtros salvos nas extensões e no Feed (#60):** salve combinações de filtros (sozinhos ou com busca) nas extensões e utilize filtros ou filtros salvos diretamente na aba **Feed**.
+- **Recomendações (paridade Komikku) & relacionados de anime (PR #91):** nova aba de recomendações com streaming progressivo e isolamento de mídia — e agora, em obras de **anime**, a seção de sugestões também exibe **temporadas e filmes relacionados informados diretamente pela extensão** (contribuição de `@animesfhd`).
+
+#### 🧩 Extensões Privadas, Compatibilidade Upstream & Idiomas (18 Locales)
+- **Sincronização 1-para-1 com o upstream Yōmotsu (até `v0.23.0`):** **todas as extensões agora funcionam em modo privado** (sem instalar APKs soltos no Android, **zero aviso do Google Play Protect**, **zero burocracia de "Confiar na extensão"**, instalação em 1 clique e botão **Baixar todas**).
+- **Correções de extensões, busca e rede:**
+  - Corrigido **`NoSuchMethodError: HttpException.getCode()I`** (**#78**) preservando compatibilidade de bytecode no APK release.
+  - Corrigida colisão de extensões de Mangá e Anime com o mesmo nome (ex.: **Tomato**).
+  - Corrigido recarregamento indevido na barra de busca em **Explorar → Fontes** ao tocar no botão **"X"**.
+  - Padronizada a grade 2×2 de extensões e contida propagação de falhas de extensões (Komikku #2068).
+- **Project Schicksal Protocolo v2 (`v1.6.6`):** compatibilidade completa com o novo protocolo da extensão e melhorias de WebView/Cloudflare e compatibilidade de backups cross-fork (Komikku, Yōmotsu, Tadami, Mihon, Aniyomi).
+- **Discord Rich Presence renovado:** nome **`Project Nox`**, estados dinâmicos (*Lendo / Assistindo / Navegando*), suporte a capítulos/episódios/fontes com ícones e escudo NSFW.
+- **Interface 100% em Árabe (`العربية`) + RTL (#75) e 18 locales completos:** auditoria integral de strings e layout **Right-to-Left** em todas as telas (incluindo Telegram Cloud, Tempo Real, Editor de OCR, Feed, Rastreadores de Novel e Pasta Local Unificada), além de tradução completa dos catálogos Ultra OCR/Tradutor e LivePix nos **18 idiomas** (`I18nCompletenessTest` 100% verde).
+- **Atualizações de dependências e segurança:** OkHttp 5.5.1, Coil 3.7.0, kotlinx-serialization 1.13.0, Jsoup 1.24.1, MediaRouter 1.9.1, Material, AppCompat 1.8.0, redação de tokens em logs do TDLib/OkHttp e endurecimento de workflows de CI/Dependabot.
+
+---
+
+### 🇺🇸 English — Full Changelog
+
+#### 🧠 Ultra OCR, Ultra Translation & Comic Rendering (Scanlator Grade)
+- **Next-generation OCR & Translation pipeline (Mega → Ultra):** visual parity between **Live Translation (`live` / `fastLive`, pipeline v8)** and **Downloaded Chapters (`offline_prerender`, pipeline v7)**, reusing live-translation cache entries automatically when downloading chapters to avoid redundant processing.
+- **Auto-translation enabled by default:** both **Live Translation** and **Auto-Translate on Download** now ship enabled on clean installs (while direct writing into RAW/CBZ files stays **disabled by default** for safety).
+- **Massive language expansion (47 × 59 bidirectional):** translate freely across **47 source languages and 59 target languages** with a searchable picker, full **Light Novel** support (including long RPG paragraphs), fixed **`PT ↔ EN`** auto-translation on Portuguese/multi extensions, and **Arabic/Persian RTL** shaping inside speech bubbles (**#59**).
+- **Slim APK + on-demand local models:** only 2 core ONNX models are bundled to keep the APK lightweight. On first launch (one-time prompt shown right after the online-translation opt-in), users can download **15 official PP-OCR v5 / RT-DETR packs** and **ML Kit Translate** offline models on demand, with clear status cards in **Settings**.
+- **Free batched online providers & Grok (xAI) fix:** hybrid cascade featuring `GoogleClients5BatchTranslator`, `GTX`, `GoogleAndroidAt`, and `MyMemory`, plus fixed **Grok (xAI)** label and endpoint (previously mislabeled as "Groq").
+- **Surgical double, diagonal, and connected bubble splitting:** upgraded splitter (Yōmotsu-inspired + custom safeguards) accurately splits figure-8 bubbles, touching columns, and page-edge open balloons while preserving borders and dividers (`BalloonBorderProtector`).
+- **Precise centering & clean inpainting:** strict horizontal/vertical centering per lobe/bubble, blur-free cleanup over faces and art (`OpenCvPageInpainter` / `AotPageInpainter`), clean handling of dark and gray bubbles (`#DEDFDE`), solid black backgrounds without original text bleed, suppression of fictional runes/hallucinations and SFX noise (Hangul/TAT), ellipsis fixes (`WHAT..? -> O QUE...?`), tilde (`~`) preservation, and RPG rank normalization (`E-RANK -> NÍVEL E`).
+- **Adaptive PT-BR fonts (OFL) & editing tools:** automatic font selection per bubble style (dialogue, shout/impact, narration, whisper), end-to-end **Split bubbles** completion, and critical fix for **Delete translation** so speech masks and coordinates remain intact.
+- **Translated CBZ export:** export translated chapters directly as intact `.cbz` archives from the entry details screen while keeping original RAW archives safe.
+- **Large-scale real-world validation:** tested and visually audited across **thousands of real chapters** covering color webtoons, B&W manga, manhua, dark scenes, tall strips (`690×9740`), and multiple scripts (including the 26-page `golden_063/` golden set and 1,126/1,126 passing unit tests).
+
+#### ⚡ Extreme Performance, 60/120 Hz Fluidity & Memory
+- **Zero stutter on fast fling and pinch-to-zoom:** fully decoupled translation overlays during scroll/zoom in both offline downloaded and live chapters (`overlayCompositionsDuringScroll = 0`, `liveCallsOnDownloaded = 0`, `openMs = 0`, **`2.17%–3.24%` offline jank**, **`-33%` live jank**), lazy `translations.json` loading, and sharp heap reductions on tall webtoons (`ORV` `596 → 417 MB`, `Solo Leveling` `457 → 337 MB`, `Kagurabachi` `499 → 277 MB`, `Horimiya` `519 → 425 MB` with `-60%` `analyzeMs`).
+- **Optimized Cold Start, Compose, RAM, CPU, and GPU:** lazy initialization of heavy download cache dependencies, `WidgetManager`, disabled `DiscordRichPresenceManager`, and `cloudManager` on entry screens; reduced tab-switch lag (`p90 -8 ms`, `p95 -12 ms`); cached `NoxAppBackground` backdrop and native VSync-aligned particles (auto-paused when covered); optimized `MangaInfoHeader` (`320×480` + cached `BlendMode.DstIn` brushes); `LanguageBadge` cache fast-path; deduplicated `UpdatesViewModel` queue collectors.
+- **Faster R8 `preview` Cold Start (`785 ms`)** and lower runtime memory footprint (`TOTAL RSS -1,660 KB`).
+- **Library & download throughput:** eliminated redundant recompositions during library scrolling, tuned cover caching (Coil 3.7.0), and bumped default download parallelism (**12 threads**) for faster chapter downloads.
+
+#### ☁️ Telegram Cloud & Telegram Extension (Plug & Play)
+- **Unified shared TDLib (MTProto) session:** sign in once (code or QR code) to power both **Telegram Cloud** and **Telegram Extension** seamlessly.
+- **Always single-file uploads (up to 2 GB / 4 GB Premium):** completely removed silent 18 MB chunk splitting! Large chapters now upload as **one intact `.cbz` file** via TDLib (`BOTH` mode: 1 `[RAW]` + 1 `[Translated]`), using streaming and real-time progress.
+- **Sequential translation-then-upload sync (#47):** when Auto-Translate, Telegram Cloud, and Delete-after-upload are all enabled, uploads wait until translation finishes before sending and cleaning up local files — zero duplicates and zero lost translations.
+- **Faster, richer Telegram Extension:** full **forum topic** support for channels/groups, pagination and smart local caching, automatic extraction of **cover, synopsis, and tags** from the topic header post, and per-topic refresh.
+- **Fix after clearing Android app cache (#90):** clearing app cache in Android settings no longer breaks the Telegram extension with *"Page not found"*. The app now automatically reopens `ChapterCache`, awaits TDLib readiness, and self-heals expired `fileId` references via `GetMessage`.
+
+#### 🎨 Cosmic AMOLED Theme, Purple & Yellow Palette & Customization
+- **Pure Black AMOLED (`#000000`) by default** with balanced **Purple & Yellow** brand accents across the app (active bottom-bar icon and label in yellow, yellow tab indicator, perfectly circular single-digit count badges, switches, headers, and active controls) while keeping the **clean official logo** in `MoreScreen` (no artificial yellow border).
+- **Cosmic animated background & smooth fades:** ultra-fluid fine white flakes (0-alloc on native VSync), **GIF / Event Horizon** tab without stealing `AudioFocus`, and `BlendMode.DstIn` fades on cover backdrops and synopsis (eliminating hard horizontal cuts and black bars).
+- **Customizable navigation (#76):** hide unused sections/tabs (such as Novels or Feed) and move the **History** tab into **More** for a cleaner layout.
+- **100% local Profile / Showcase:** removed the website account card from Profile/Showcase (now strictly local: banner, avatar, bio, XP, streak, and stats) and removed the duplicate shortcut from `More` (still available under **Settings**).
+- **"Support us" section (Mihon pattern):** clean, exclusive **LivePix** integration (`https://livepix.gg/projectnox`) in `More`, localized across all **18 supported languages** (no Patreon/Open Collective, zero embedded secrets).
+
+#### 📖 Reader, Library, Light Novels & Recommendations
+- **Reader Levels & Image Processing (#77):** fine-grained levels, brightness, contrast, and image processing controls inside the reader (ported from Tadami).
+- **Library-wide duplicate detection (#57):** normalized title matching and global grouping across the entire library, plus **auto-mark duplicate chapters as read** enabled by default.
+- **Unified Local Folder:** unified storage supporting manga, anime, **custom local covers**, and **local Light Novels (`.epub`)**.
+- **Dedicated Light Novel trackers (#74):** native **RanobeDB**, **NovelList**, and **NovelUpdates** integrations, filtered strictly to Light Novels (never cluttering manga/anime tracker lists).
+- **Saved extension filters & Feed filters (#60):** save filter presets (alone or combined with search queries) in extensions and pick filters or saved filters directly inside the **Feed** tab.
+- **Recommendations (Komikku parity) & related anime titles (PR #91):** progressive-streaming recommendations tab with media isolation — and for **anime**, suggestions now also display **related seasons and movies reported directly by the extension** (contributed by `@animesfhd`).
+
+#### 🧩 Private Extensions, Upstream Compatibility & Languages (18 Locales)
+- **1-to-1 sync with upstream Yōmotsu (through `v0.23.0`):** **all extensions now run in private mode** (no standalone system APKs, **zero Google Play Protect warnings**, **zero "Trust extension" friction**, 1-click install, and **Download all** action).
+- **Extension, search & network fixes:**
+  - Fixed **`NoSuchMethodError: HttpException.getCode()I`** (**#78**), preserving bytecode/API compatibility in release builds.
+  - Fixed Manga/Anime extension name collisions (e.g., **Tomato**).
+  - Fixed unnecessary reloads when tapping **"X"** to clear search in **Browse → Sources**.
+  - Standardized 2×2 extension grid and contained extension `Throwable` crashes (Komikku #2068).
+- **Project Schicksal Protocol v2 (`v1.6.6`):** full compatibility with the updated extension protocol, WebView/Cloudflare improvements, and cross-fork backup compatibility (Komikku, Yōmotsu, Tadami, Mihon, Aniyomi).
+- **Redesigned Discord Rich Presence:** branded as **`Project Nox`**, with dynamic *Reading / Watching / Browsing* states, chapter/episode/source icons, and NSFW shield.
+- **Full Arabic (`العربية`) UI + RTL (#75) and 18 complete locales:** end-to-end string and **Right-to-Left** layout audit across every screen (including Telegram Cloud, Live Translation, OCR Editor, Feed, Novel Trackers, and Unified Local Folder), plus complete Ultra OCR/Translator and LivePix catalogs across all **18 languages** (`I18nCompletenessTest` 100% green).
+- **Dependency & security updates:** OkHttp 5.5.1, Coil 3.7.0, kotlinx-serialization 1.13.0, Jsoup 1.24.1, MediaRouter 1.9.1, Material, AppCompat 1.8.0, TDLib/OkHttp token redaction in logs, and hardened CI/Dependabot workflows.
+
+---
+
+### ❤️ Créditos & Agradecimentos / Credits & Acknowledgements
+- **Contribuição de código / Code contribution:** obrigado especial a **`@animesfhd`** pelo **PR #91** (exibição de temporadas e filmes relacionados informados pelas extensões de anime nas sugestões — integrado com crédito `Co-authored-by`).
+- **Comunidade / Community reporters:** agradecimento a todos que reportaram bugs e sugeriram melhorias incluídas nesta `0.4.0`: `@xLIVESEYx` (#47), `@Alex17273747576777` (#57), `@dibradouane` (#59), `@D4ryl11` (#60), `@felipebonfim2006` (#74), `@55fthy55-code` (#75), `@Sallfew` (#76), `@fakkingg` (#77), `@claudioriverajimenes-cyber` (#78) e `@digongas` (#90).
+- **Upstream Open-Source:** Mihon, Yōmotsu, Komikku, Tadami, Aniyomi e demais projetos da comunidade que tornam o ecossistema possível.
+
 ## 0.3.7
 
 ### 🇧🇷 Português (Brasil)
