@@ -165,6 +165,18 @@ class BrowseSourceViewModel(
         if (!getIncognitoState.await(source.id)) {
             sourcePreferences.lastUsedSource.set(source.id)
         }
+        if (sourceId == eu.kanade.domain.nox.ProjectNoxConstants.OFFICIAL_SOURCE_ID) {
+            val noxManager = Injekt.get<eu.kanade.domain.nox.NoxSiteAccountManager>()
+            viewModelScope.launchIO {
+                var lastVer = noxManager.catalogConfigVersion.value
+                noxManager.catalogConfigVersion.collect { nextVer ->
+                    if (nextVer != lastVer) {
+                        lastVer = nextVer
+                        refreshNoxCatalog()
+                    }
+                }
+            }
+        }
         val initMs = (System.nanoTime() - initStartNs) / 1_000_000L
         logcat(LogPriority.INFO) {
             "[NoxPerf][BrowseSource] vmInit sourceId=$sourceId (${source.name}) took=${initMs}ms"

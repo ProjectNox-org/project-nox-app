@@ -172,7 +172,6 @@ data class BrowseSourceScreen(
         }
         val noxSession by noxManager.session.collectAsState()
         val noxAdultEnabled by noxManager.adultCatalogEnabled.collectAsState()
-        val noxAdultMode by noxManager.adultCatalogMode.collectAsState()
         val noxHeaderExpanded by noxManager.headerExpanded.collectAsState()
         val noxCatalogConfigVersion by noxManager.catalogConfigVersion.collectAsState()
         var lastObservedCatalogConfigVersion by remember { mutableStateOf(noxCatalogConfigVersion) }
@@ -299,7 +298,6 @@ data class BrowseSourceScreen(
                         NoxSourceBrandHeader(
                             session = noxSession,
                             adultEnabled = noxAdultEnabled,
-                            adultMode = noxAdultMode,
                             pendingSyncCount = noxPendingSync,
                             latestHistory = noxHistory.firstOrNull(),
                             isExpanded = noxHeaderExpanded,
@@ -314,6 +312,12 @@ data class BrowseSourceScreen(
                                 runCatching { uriHandler.openUri(targetProfileUrl) }
                             },
                             onOpenRankingClick = { showNoxRankingDialog = true },
+                            onLogoutClick = {
+                                scope.launch {
+                                    noxManager.logout()
+                                    viewModel.refreshNoxCatalog()
+                                }
+                            },
                             onContinueLastReadClick = { item ->
                                 viewModel.openNoxHistoryWork(item) { localId ->
                                     navigator.push(MangaScreen(localId, true))
@@ -323,12 +327,7 @@ data class BrowseSourceScreen(
                                 if (noxSession == null) {
                                     showNoxAuthDialog = true
                                 } else {
-                                    val (nextEnabled, nextMode) = when {
-                                        !noxAdultEnabled || noxAdultMode == "normal" -> true to "all"
-                                        noxAdultMode == "all" -> true to "adult"
-                                        else -> false to "normal"
-                                    }
-                                    noxManager.setAdultCatalogConfig(enabled = nextEnabled, mode = nextMode)
+                                    noxManager.setAdultCatalogConfig(enabled = !noxAdultEnabled)
                                 }
                             },
                         )

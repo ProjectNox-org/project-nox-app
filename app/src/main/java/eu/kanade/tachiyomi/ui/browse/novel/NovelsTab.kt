@@ -98,7 +98,9 @@ fun novelsTab(
                 enabled = !state.isLoading,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    BackHandler(enabled = searchQuery != null) {
+                    val isBrowseTabActive = cafe.adriel.voyager.navigator.tab.LocalTabNavigator.current.current.key ==
+                        eu.kanade.tachiyomi.ui.browse.BrowseTab.key
+                    BackHandler(enabled = isBrowseTabActive && searchQuery != null) {
                         viewModel.search(null)
                     }
 

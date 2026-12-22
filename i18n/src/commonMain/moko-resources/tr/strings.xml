@@ -900,7 +900,7 @@
     <string name="supportUsScreen.contactPlatform">Discord</string>
     <string name="donationCampaign.title">Uygulamayı beğendiniz mi?</string>
     <string name="donationCampaign.paragraph1">Merhaba! Ben, Mihon\'un ana geliştiricisiyim ve geliştirme sürecine maddi olarak destek olmayı düşünmenizi isterim. Yeterli destek olursa Mihon üzerinde tam zamanlı olarak çalışabilirim ve uzun zamandır olan sorunlara ve çok istenen özelliklere odaklanabilirim.</string>
-    <string name="donationCampaign.paragraph2">Patreon (tercih edilen) veya OpenCollective üzerinden bağışta bulunabilirsiniz. Sorularınız varsa veya başka bir yolla destek olmak isterseniz Mihon\'un Discord sunucusu üzerinden bana ulaşmaktan çekinmeyin.</string>
+    <string name="donationCampaign.paragraph2">Projeyi doğrudan LivePix üzerinden destekleyebilirsiniz.</string>
     <string name="donationCampaign.paragraph3">Ancak ne olursa olsun Mihon, ben ve gönüllü insanlar tarafından geliştirilmeye devam edecek ve açık kaynak kodlu olarak kalacaktır.</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Kapat</string>
@@ -2544,4 +2544,9 @@
     <string name="novel_dl_close">Kapat</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Yinelenen bölümleri otomatik olarak okundu işaretle</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">Okurken, elle işaretlerken veya güncellerken diğer çeviri gruplarındaki aynı numaralı bölümler otomatik olarak okundu işaretlenir.</string>
+    <string name="support_us_livepix_subtitle">Project Nox\'u LivePix ile destekleyin</string>
+    <string name="support_us_intro">Project Nox %100 ücretsiz, açık kaynaklı ve topluluk tarafından sürdürülen bir projedir. Uygulama işinize yarıyorsa, güncellemeler ve yeni özellikler için geliştirmeyi desteklemeyi düşünebilirsiniz.</string>
+    <string name="support_us_donation_platform_livepix">LivePix ile destekle</string>
+    <string name="support_us_livepix_card_subtitle">LivePix (PIX) ile hızlı ve doğrudan katkı</string>
+    <string name="support_us_free_forever_note">Destek tamamen isteğe bağlıdır — Project Nox herkes için her zaman ücretsiz ve açık kaynak kalacaktır.</string>
 </resources>

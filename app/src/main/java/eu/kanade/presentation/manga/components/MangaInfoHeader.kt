@@ -67,8 +67,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -135,15 +140,10 @@ fun MangaInfoBox(
     val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
     Box(modifier = modifier) {
         // Backdrop
-        val bottomScrimColor = if (bgActive) {
-            MaterialTheme.colorScheme.background.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.background
-        }
         val backdropGradientColors = listOf(
             Color.Transparent,
             MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
-            bottomScrimColor,
+            MaterialTheme.colorScheme.background,
         )
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
@@ -154,14 +154,35 @@ fun MangaInfoBox(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .matchParentSize()
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(colors = backdropGradientColors),
-                    )
-                }
+                .then(
+                    if (bgActive) {
+                        // True alpha dissolve via DstIn so the cover backdrop melts seamlessly into
+                        // the cosmic AMOLED background with zero hard horizontal cutoff seam.
+                        Modifier
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.0f to Color.Black.copy(alpha = 0.90f),
+                                        0.45f to Color.Black.copy(alpha = 0.62f),
+                                        0.78f to Color.Black.copy(alpha = 0.20f),
+                                        1.0f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                    } else {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(colors = backdropGradientColors),
+                            )
+                        }
+                    },
+                )
                 .blur(if (panoramaCover) 12.dp else 4.dp)
-                .alpha(if (panoramaCover) 0.4f else 0.2f),
+                .alpha(if (panoramaCover) 0.4f else 0.22f),
         )
 
         // Manga & source info
@@ -664,6 +685,8 @@ private fun MangaSummary(
         label = "summary",
     )
     var infoHeight by remember { mutableIntStateOf(0) }
+    var visibleHeightPx by remember { mutableIntStateOf(0) }
+    val bgActive = LocalNoxBackgroundActive.current
     Layout(
         modifier = modifier.clipToBounds(),
         contents = listOf(
@@ -677,9 +700,40 @@ private fun MangaSummary(
             },
             {
                 Column(
-                    modifier = Modifier.onSizeChanged { size ->
-                        infoHeight = size.height
-                    },
+                    modifier = Modifier
+                        .onSizeChanged { size ->
+                            infoHeight = size.height
+                        }
+                        .then(
+                            if (bgActive) {
+                                // True alpha fade on the last collapsed synopsis lines so no opaque
+                                // black bar ever floats above the cosmic AMOLED purple background.
+                                Modifier
+                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (animProgress < 0.99f && visibleHeightPx > 0) {
+                                            val vh = visibleHeightPx.toFloat().coerceAtMost(size.height)
+                                            val fadeH = 34.dp.toPx().coerceAtMost(vh)
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Black,
+                                                        Color.Black.copy(alpha = animProgress),
+                                                    ),
+                                                    startY = vh - fadeH,
+                                                    endY = vh,
+                                                ),
+                                                topLeft = Offset(0f, vh - fadeH),
+                                                size = Size(size.width, fadeH),
+                                                blendMode = BlendMode.DstIn,
+                                            )
+                                        }
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     MangaNotesSection(
                         content = notes,
@@ -700,22 +754,32 @@ private fun MangaSummary(
                 }
             },
             {
-                val bgActive = LocalNoxBackgroundActive.current
-                val scrimAlpha = if (bgActive) (1f - animProgress * 0.88f).coerceIn(0f, 1f) else 1f
-                val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
-                Box(
-                    modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_caret_down)
-                    Icon(
-                        painter = rememberAnimatedVectorPainter(image, !expanded),
-                        contentDescription = stringResource(
-                            if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
-                        ),
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.background(Brush.radialGradient(colors = colors.asReversed())),
-                    )
+                val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_caret_down)
+                if (bgActive) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = rememberAnimatedVectorPainter(image, !expanded),
+                            contentDescription = stringResource(
+                                if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
+                            ),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                } else {
+                    val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                    Box(
+                        modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = rememberAnimatedVectorPainter(image, !expanded),
+                            contentDescription = stringResource(
+                                if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
+                            ),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.background(Brush.radialGradient(colors = colors.asReversed())),
+                        )
+                    }
                 }
             },
         ),
@@ -732,6 +796,9 @@ private fun MangaSummary(
             .measure(Constraints.fixed(width = constraints.maxWidth, height = scrimHeight))
 
         val currentHeight = shrunkHeight + ((heightDelta + scrimHeight) * animProgress).roundToInt()
+        if (visibleHeightPx != currentHeight) {
+            visibleHeightPx = currentHeight
+        }
         layout(constraints.maxWidth, currentHeight) {
             actualPlaceable.place(0, 0)
 

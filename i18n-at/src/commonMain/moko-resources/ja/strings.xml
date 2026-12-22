@@ -466,4 +466,11 @@
     <string name="language_picker_all">すべての言語</string>
     <string name="language_picker_close">閉じる</string>
     <string name="translation_status_not_validated">未検証</string>
+    <string name="ocr_category_local_offline">ローカルOCR — 無料・オフライン</string>
+    <string name="ocr_category_online_api">API OCR — オンライン</string>
+    <string name="ocr_category_lan_pc">ローカルネットワークOCR — オプション</string>
+    <string name="translator_pricing_local_free">無料・オフライン — APIキー不要</string>
+    <string name="translator_pricing_online_free">無料オンライン — APIキー不要</string>
+    <string name="translator_pricing_online_api_key">オンラインAPI — APIキー必須</string>
+    <string name="translator_pricing_self_hosted">無料セルフホスト(LAN/PC)またはAPIキー</string>
 </resources>

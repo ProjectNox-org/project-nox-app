@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,7 @@ fun YokaiOverflowDialog(
     onClickStats: () -> Unit,
     onClickDataAndStorage: () -> Unit,
     onClickSettings: () -> Unit,
+    onClickSupportUs: () -> Unit = {},
     onClickAbout: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
@@ -203,6 +205,14 @@ fun YokaiOverflowDialog(
                     onClick = {
                         onDismissRequest()
                         onClickSettings()
+                    },
+                )
+                OverflowActionRow(
+                    icon = Icons.Outlined.VolunteerActivism,
+                    title = stringResource(MR.strings.label_support_us),
+                    onClick = {
+                        onDismissRequest()
+                        onClickSupportUs()
                     },
                 )
                 OverflowActionRow(

@@ -900,7 +900,7 @@
     <string name="supportUsScreen.contactPlatform">Discord</string>
     <string name="donationCampaign.title">Gefällt dir die App?</string>
     <string name="donationCampaign.paragraph1">Hi! Ich bin der Hauptentwickler von Mihon und möchte darum bitten, die Entwicklung finanziell zu unterstützen. Mit genügend Unterstützung werde ich in der Lage sein, in Vollzeit an Mihon zu arbeiten und sowohl langjährige Probleme zu beheben als auch häufig gewünschte Features zu implementieren.</string>
-    <string name="donationCampaign.paragraph2">Du kannst entweder mittels Patreon (bevorzugt) oder OpenCollective spenden. Wenn du Fragen hast oder auf anderem Wege die Entwicklung unterstützen möchstest, dann kannst du mich gerne über Mihons Discord-Server erreichen.</string>
+    <string name="donationCampaign.paragraph2">Du kannst das Projekt direkt über LivePix unterstützen.</string>
     <string name="donationCampaign.paragraph3">Unabhängig davon wird Mihon weiterhin von mir und anderen Freiwilligen entwickelt werden und bleibt open-source.</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Verwerfen</string>
@@ -2544,4 +2544,9 @@
     <string name="novel_dl_close">Schließen</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Doppelte Kapitel automatisch als gelesen markieren</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">Beim Lesen, manuellen Markieren oder Aktualisieren werden Kapitel derselben Nummer anderer Scans automatisch als gelesen markiert.</string>
+    <string name="support_us_livepix_subtitle">Project Nox über LivePix unterstützen</string>
+    <string name="support_us_intro">Project Nox ist zu 100 % kostenlos, Open Source und wird von der Community gepflegt. Wenn dir die App im Alltag hilft, erwäge eine Unterstützung der Entwicklung für weitere Updates und Funktionen.</string>
+    <string name="support_us_donation_platform_livepix">Über LivePix unterstützen</string>
+    <string name="support_us_livepix_card_subtitle">Schneller &amp; direkter Beitrag über LivePix (PIX)</string>
+    <string name="support_us_free_forever_note">Unterstützung ist völlig freiwillig — Project Nox bleibt für alle kostenlos und Open Source.</string>
 </resources>

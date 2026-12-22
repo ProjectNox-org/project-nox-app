@@ -464,4 +464,11 @@
     <string name="language_picker_all">所有語言</string>
     <string name="language_picker_close">關閉</string>
     <string name="translation_status_not_validated">未驗證</string>
+    <string name="ocr_category_local_offline">本機 OCR — 免費離線</string>
+    <string name="ocr_category_online_api">API OCR — 線上</string>
+    <string name="ocr_category_lan_pc">區域網路 OCR — 選用</string>
+    <string name="translator_pricing_local_free">免費離線 — 無需 API 金鑰</string>
+    <string name="translator_pricing_online_free">免費線上 — 無需 API 金鑰</string>
+    <string name="translator_pricing_online_api_key">線上 API — 需要 API 金鑰</string>
+    <string name="translator_pricing_self_hosted">免費自架 (LAN/PC) 或 API 金鑰</string>
 </resources>

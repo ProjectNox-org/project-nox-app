@@ -936,7 +936,7 @@
     <string name="supportUsScreen.contactPlatform">Comunidade</string>
     <string name="donationCampaign.title">Gostando do Nox?</string>
     <string name="donationCampaign.paragraph1">Olá! Eu sou o desenvolvedor por trás do Nox, e eu gostaria de convidar você a apoiar o desenvolvimento do projeto. Com apoio suficiente, poderei dedicar mais tempo ao Nox e focar em novos recursos e melhorias contínuas.</string>
-    <string name="donationCampaign.paragraph2">Você pode apoiar através do Patreon, OpenCollective ou participando da nossa comunidade no Telegram e Discord.</string>
+    <string name="donationCampaign.paragraph2">Você pode apoiar o projeto diretamente através do LivePix.</string>
     <string name="donationCampaign.paragraph3">Apesar disso, o Nox continuará sendo mantido ativamente e se manterá 100% gratuito e de código aberto.</string>
     <string name="donationCampaign.contactPlatform">Comunidade</string>
     <string name="donationCampaign.dismiss">Ignorar</string>
@@ -2565,4 +2565,9 @@
     <string name="novel_dl_close">Fechar</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Marcar capítulos duplicados como lidos</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">Ao ler, marcar manualmente ou atualizar a obra, capítulos com o mesmo número de outras scans são marcados automaticamente como lidos.</string>
+    <string name="support_us_livepix_subtitle">Apoie o Project Nox via LivePix</string>
+    <string name="support_us_intro">O Project Nox é 100% gratuito, de código aberto e mantido pela comunidade. Se o app ajuda no seu dia a dia, considere apoiar o desenvolvimento para continuarmos lançando atualizações e novidades.</string>
+    <string name="support_us_donation_platform_livepix">Apoiar via LivePix</string>
+    <string name="support_us_livepix_card_subtitle">Contribuição rápida e direta via LivePix (PIX)</string>
+    <string name="support_us_free_forever_note">Apoiar é totalmente opcional — o Project Nox continuará sempre gratuito e de código aberto para todos.</string>
 </resources>

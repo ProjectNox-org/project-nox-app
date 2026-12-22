@@ -103,7 +103,7 @@ fun OcrEngineSelectorDialog(
                         append(stringResource(ATMR.strings.dialog_badge_free))
                     }
                     CompactEngineChoiceRow(
-                        title = info.title,
+                        title = localizedOcrEngineLabel(info.type),
                         subtitle = if (info.overallScore != null) {
                             info.formattedScore
                         } else {
@@ -136,7 +136,7 @@ fun OcrEngineSelectorDialog(
                 onlineEngines.forEach { info ->
                     val guide = ocrTypeToProviderId(info.type)?.let(ApiProviderMetadata::get)
                     CompactEngineChoiceRow(
-                        title = info.title,
+                        title = localizedOcrEngineLabel(info.type),
                         subtitle = if (info.overallScore != null) {
                             info.formattedScore
                         } else {
@@ -406,11 +406,16 @@ fun OcrEngineDetailDialog(
     info: OcrEngineRatingInfo,
     onDismissRequest: () -> Unit,
 ) {
+    val scoreLabel = if (info.overallScore != null) {
+        info.formattedScore
+    } else {
+        stringResource(ATMR.strings.translation_status_not_validated)
+    }
     AlertDialog(
         onDismissRequest = onDismissRequest,
         title = {
             Text(
-                text = "${info.title} (${info.formattedScore})",
+                text = "${localizedOcrEngineLabel(info.type)} ($scoreLabel)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -423,7 +428,7 @@ fun OcrEngineDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(stringResource(ATMR.strings.dialog_detail_category, info.categoryLabel), style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(ATMR.strings.dialog_detail_category, localizedOcrCategoryLabel(info.type)), style = MaterialTheme.typography.labelMedium)
                 Text(stringResource(ATMR.strings.dialog_detail_status, info.measurementStatus), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(ATMR.strings.dialog_detail_hardware, info.hardwareProfile), style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
@@ -461,11 +466,17 @@ fun TranslatorEngineDetailDialog(
 ) {
     val yes = stringResource(ATMR.strings.common_yes)
     val no = stringResource(ATMR.strings.common_no)
+    val engineEnum = TextTranslators.entries.getOrNull(info.ordinalId) ?: TextTranslators.GOOGLE
+    val scoreLabel = if (info.overallScore != null) {
+        info.formattedScore
+    } else {
+        stringResource(ATMR.strings.translation_status_not_validated)
+    }
     AlertDialog(
         onDismissRequest = onDismissRequest,
         title = {
             Text(
-                text = "${info.title} (${info.formattedScore})",
+                text = "${localizedTranslatorLabel(engineEnum)} ($scoreLabel)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -481,7 +492,7 @@ fun TranslatorEngineDetailDialog(
                 Text(stringResource(ATMR.strings.dialog_detail_status, info.measurementStatus), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(ATMR.strings.dialog_detail_quality, info.qualityNote), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(ATMR.strings.dialog_detail_speed, info.speedNote), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(ATMR.strings.dialog_detail_pricing, info.pricingSummary), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(ATMR.strings.dialog_detail_pricing, localizedTranslatorPricingSummary(info)), style = MaterialTheme.typography.bodySmall)
                 Text(
                     text = stringResource(
                         ATMR.strings.dialog_detail_support_flags,
@@ -555,8 +566,8 @@ fun EngineComparisonCatalogDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(ocr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(ocr.categoryLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(localizedOcrEngineLabel(ocr.type), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(localizedOcrCategoryLabel(ocr.type), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(
                                 if (ocr.overallScore != null) {
@@ -592,9 +603,10 @@ fun EngineComparisonCatalogDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val trEnum = TextTranslators.entries.getOrNull(tr.ordinalId) ?: TextTranslators.GOOGLE
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(tr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(tr.pricingSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(localizedTranslatorLabel(trEnum), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(localizedTranslatorPricingSummary(tr), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(
                                 if (tr.overallScore != null) {

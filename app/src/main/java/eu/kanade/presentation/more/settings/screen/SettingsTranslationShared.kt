@@ -388,6 +388,34 @@ internal fun buildTranslatorCredentialPreferences(
 }
 
 @Composable
+internal fun localizedOcrCategoryLabel(type: OcrEngineType): String {
+    return when (type) {
+        OcrEngineType.PC_SERVER -> stringResource(ATMR.strings.ocr_category_lan_pc)
+        OcrEngineType.OCR_SPACE,
+        OcrEngineType.GEMINI_VISION,
+        OcrEngineType.GOOGLE_CLOUD_VISION,
+        OcrEngineType.AZURE_AI_VISION,
+        OcrEngineType.CUSTOM_VISION_API,
+        -> stringResource(ATMR.strings.ocr_category_online_api)
+        else -> stringResource(ATMR.strings.ocr_category_local_offline)
+    }
+}
+
+@Composable
+internal fun localizedTranslatorPricingSummary(info: eu.kanade.translation.translator.TranslatorEngineRatingInfo): String {
+    return when {
+        info.id == "libre_translate" || info.id == "custom_openai" ->
+            stringResource(ATMR.strings.translator_pricing_self_hosted)
+        info.isLocalOffline ->
+            stringResource(ATMR.strings.translator_pricing_local_free)
+        info.requiresApiKey ->
+            stringResource(ATMR.strings.translator_pricing_online_api_key)
+        else ->
+            stringResource(ATMR.strings.translator_pricing_online_free)
+    }
+}
+
+@Composable
 internal fun localizedEngineModeBadge(isLocalOffline: Boolean): String {
     return if (isLocalOffline) {
         stringResource(ATMR.strings.dialog_badge_offline)

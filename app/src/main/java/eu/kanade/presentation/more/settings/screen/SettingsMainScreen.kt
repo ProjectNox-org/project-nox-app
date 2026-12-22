@@ -87,7 +87,12 @@ object SettingsMainScreen : Screen() {
     fun Content(twoPane: Boolean) {
         val navigator = LocalNavigator.currentOrThrow
         val backPress = LocalBackPress.currentOrThrow
-        val containerColor = if (twoPane) getPalerSurface() else MaterialTheme.colorScheme.surface
+        val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
+        val containerColor = when {
+            twoPane -> getPalerSurface()
+            bgActive -> Color.Transparent
+            else -> MaterialTheme.colorScheme.surface
+        }
         val topBarState = rememberTopAppBarState()
 
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -119,6 +124,7 @@ object SettingsMainScreen : Screen() {
                         )
                     },
                     scrollBehavior = scrollBehavior,
+                    backgroundColor = if (bgActive && !twoPane) Color.Transparent else null,
                 )
             },
             containerColor = containerColor,

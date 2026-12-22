@@ -78,7 +78,9 @@ fun animeExtensionsTab(
         ),
         content = { contentPadding, _ ->
             val layoutDirection = LocalLayoutDirection.current
-            BackHandler(enabled = state.searchQuery != null) {
+            val isBrowseTabActive = cafe.adriel.voyager.navigator.tab.LocalTabNavigator.current.current.key ==
+                eu.kanade.tachiyomi.ui.browse.BrowseTab.key
+            BackHandler(enabled = isBrowseTabActive && state.searchQuery != null) {
                 extensionsViewModel.search(null)
             }
 

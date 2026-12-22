@@ -1319,7 +1319,7 @@
 
     <string name="donationCampaign.title">Enjoying Project Nox?</string>
     <string name="donationCampaign.paragraph1">Hi! I’m one of the developers behind Project Nox, and I’d like to ask you to consider supporting its development. With enough support, I’ll be able to work on Project Nox full-time and focus on long-standing issues as well as highly requested features.</string>
-    <string name="donationCampaign.paragraph2">You can donate through either Patreon or OpenCollective, or reach out to us through our Telegram and Discord communities.</string>
+    <string name="donationCampaign.paragraph2">You can support the project directly through LivePix.</string>
     <string name="donationCampaign.paragraph3">Regardless, Project Nox will continue to be maintained and will stay free and open source.</string>
     <string name="donationCampaign.contactPlatform">Community</string>
     <string name="donationCampaign.dismiss">Dismiss</string>
@@ -2711,4 +2711,9 @@
     <string name="novel_dl_close">Close</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Auto-mark duplicate chapters as read</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">When reading, marking, or updating, chapters with the same number from other scanlators are automatically marked as read.</string>
+    <string name="support_us_livepix_subtitle">Support Project Nox via LivePix</string>
+    <string name="support_us_intro">Project Nox is 100% free, open-source, and maintained by the community. If the app helps you every day, consider supporting its development so we can keep shipping updates and new features.</string>
+    <string name="support_us_donation_platform_livepix">Support via LivePix</string>
+    <string name="support_us_livepix_card_subtitle">Fast &amp; direct contribution via LivePix (PIX)</string>
+    <string name="support_us_free_forever_note">Supporting is completely optional — Project Nox will always remain free and open-source for everyone.</string>
 </resources>

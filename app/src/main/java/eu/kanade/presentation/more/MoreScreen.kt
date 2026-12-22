@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,6 +74,7 @@ fun MoreScreen(
     onClickStats: () -> Unit,
     onClickDataAndStorage: () -> Unit,
     onClickSettings: () -> Unit,
+    onClickSupportUs: () -> Unit = {},
     onClickAbout: () -> Unit,
 ) {
     val layoutStyle = LocalAppLayoutStyle.current
@@ -190,6 +192,12 @@ fun MoreScreen(
                                 onPreferenceClick = onClickSettings,
                             )
                             TextPreferenceWidget(
+                                title = stringResource(MR.strings.label_support_us),
+                                subtitle = stringResource(MR.strings.support_us_livepix_subtitle),
+                                icon = Icons.Outlined.VolunteerActivism,
+                                onPreferenceClick = onClickSupportUs,
+                            )
+                            TextPreferenceWidget(
                                 title = stringResource(MR.strings.pref_category_about),
                                 icon = Icons.Outlined.Info,
                                 onPreferenceClick = onClickAbout,
@@ -282,6 +290,14 @@ fun MoreScreen(
                             title = stringResource(MR.strings.label_settings),
                             icon = Icons.Outlined.Settings,
                             onPreferenceClick = onClickSettings,
+                        )
+                    }
+                    item {
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_support_us),
+                            subtitle = stringResource(MR.strings.support_us_livepix_subtitle),
+                            icon = Icons.Outlined.VolunteerActivism,
+                            onPreferenceClick = onClickSupportUs,
                         )
                     }
                     item {

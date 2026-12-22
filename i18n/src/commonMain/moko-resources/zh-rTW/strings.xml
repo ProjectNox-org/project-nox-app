@@ -893,7 +893,7 @@
     <string name="supportUsScreen.contactForDetailsMessage">如需其他贊助方式或有相關問題，請加入我們的 Discord 伺服器。</string>
     <string name="donationCampaign.title">喜歡這個 App 嗎？</string>
     <string name="donationCampaign.paragraph1">您好！我是 Mihon 的主要開發者，想邀請您考慮以金錢方式支持本專案的開發。若能獲得足夠的支持，將能全職投入 Mihon 的開發，專注解決長期存在的問題，以及實作許多使用者期待已久的功能。</string>
-    <string name="donationCampaign.paragraph2">您可以透過 Patreon（建議優先使用）或 OpenCollective 進行贊助。如果有任何問題，或希望透過其他方式支持，歡迎透過 Mihon 的 Discord 伺服器與我聯繫。</string>
+    <string name="donationCampaign.paragraph2">你可以透過 LivePix 直接支持本專案。</string>
     <string name="donationCampaign.paragraph3">無論是否贊助，Mihon 都會持續由我與志工維護，並且維持開源。</string>
     <string name="donationCampaign.dismiss">關閉</string>
     <string name="extensionStores">擴充套件商店</string>
@@ -2543,4 +2543,9 @@
     <string name="novel_dl_close">關閉</string>
     <string name="pref_auto_mark_duplicate_chapters_read">自動將重複章節標記為已讀</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">閱讀、手動標記或更新時，自動將其他漢化組相同話數的章節標記為已讀。</string>
+    <string name="support_us_livepix_subtitle">透過 LivePix 支持 Project Nox</string>
+    <string name="support_us_intro">Project Nox 100% 免費、開源並由社群維護。如果應用程式對你有幫助，歡迎考慮支持開發，讓我們持續推出更新與新功能。</string>
+    <string name="support_us_donation_platform_livepix">透過 LivePix 支持</string>
+    <string name="support_us_livepix_card_subtitle">透過 LivePix (PIX) 快速直接支持</string>
+    <string name="support_us_free_forever_note">支持完全自願 — Project Nox 將永遠對所有人保持免費與開源。</string>
 </resources>

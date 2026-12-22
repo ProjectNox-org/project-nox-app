@@ -6,12 +6,14 @@ import eu.kanade.domain.source.interactor.GetEnabledSources
 import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.interactor.ToggleSourcePin
 import eu.kanade.presentation.browse.SourceUiModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -53,9 +55,26 @@ class SourcesViewModel(
                         _events.send(Event.FailedFetchingSources)
                     },
                 searchQueryFlow.map { it.trim() }.distinctUntilChanged(),
-            ) { sources, query -> sources to query }
-                .collectLatest { (sources, query) ->
-                    collectLatestSources(sources, query.ifEmpty { null })
+            ) { sources, query ->
+                val effectiveQuery = query.ifEmpty { null }
+                val filtered = if (effectiveQuery.isNullOrBlank()) {
+                    sources
+                } else {
+                    sources.filter { src ->
+                        SourceSearchMatcher.matches(effectiveQuery, src.name, src.lang, src.id.toString())
+                    }
+                }
+                effectiveQuery to groupSourcesUiModels(filtered)
+            }
+                .flowOn(Dispatchers.Default)
+                .collectLatest { (effectiveQuery, items) ->
+                    mutableState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            searchQuery = effectiveQuery,
+                            items = items,
+                        )
+                    }
                 }
         }
     }

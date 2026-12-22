@@ -109,27 +109,62 @@ data object BrowseTab : Tab {
         }
 
         val context = LocalContext.current
+        val isTabActive = LocalTabNavigator.current.current.key == key
 
-        val sourcesViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel>()
-        val animeSourcesViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.anime.AnimeSourcesViewModel>()
-        val novelSourcesViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelSourcesViewModel>()
+        // Lazily create only the ViewModels for the currently selected media so opening Browse
+        // never triggers 7 ViewModel/DB subscriptions simultaneously on the main thread.
+        val sourcesViewModel = if (selectedMedia != "Anime" && selectedMedia != "Novel") {
+            viewModel<eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel>()
+        } else {
+            null
+        }
+        val animeSourcesViewModel = if (selectedMedia == "Anime") {
+            viewModel<eu.kanade.tachiyomi.ui.browse.anime.AnimeSourcesViewModel>()
+        } else {
+            null
+        }
+        val novelSourcesViewModel = if (selectedMedia == "Novel") {
+            viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelSourcesViewModel>()
+        } else {
+            null
+        }
 
-        val extensionsViewModel = viewModel<ExtensionsViewModel>()
-        val animeExtensionsViewModel = viewModel<AnimeExtensionsViewModel>()
+        val extensionsViewModel = if (selectedMedia != "Anime" && selectedMedia != "Novel") {
+            viewModel<ExtensionsViewModel>()
+        } else {
+            null
+        }
+        val animeExtensionsViewModel = if (selectedMedia == "Anime") {
+            viewModel<AnimeExtensionsViewModel>()
+        } else {
+            null
+        }
 
-        val novelsViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelsViewModel>()
-        val feedViewModel = viewModel<eu.kanade.tachiyomi.ui.browse.feed.FeedViewModel>()
-        val feedSearchQuery by feedViewModel.searchQuery.collectAsState()
+        val novelsViewModel = if (selectedMedia == "Novel") {
+            viewModel<eu.kanade.tachiyomi.ui.browse.novel.NovelsViewModel>()
+        } else {
+            null
+        }
+        val feedViewModel = if (!hideFeedTab) {
+            viewModel<eu.kanade.tachiyomi.ui.browse.feed.FeedViewModel>()
+        } else {
+            null
+        }
+        val feedSearchQuery = if (feedViewModel != null) {
+            feedViewModel.searchQuery.collectAsState().value
+        } else {
+            null
+        }
 
         val activeSourcesTab = when (selectedMedia) {
-            "Anime" -> animeSourcesTab(animeSourcesViewModel)
-            "Novel" -> novelSourcesTab(novelSourcesViewModel)
-            else -> sourcesTab(sourcesViewModel)
+            "Anime" -> animeSourcesTab(animeSourcesViewModel!!)
+            "Novel" -> novelSourcesTab(novelSourcesViewModel!!)
+            else -> sourcesTab(sourcesViewModel!!)
         }
         val activeExtensionsTab = when (selectedMedia) {
-            "Anime" -> animeExtensionsTab(animeExtensionsViewModel)
-            "Novel" -> novelsTab(novelsViewModel)
-            else -> extensionsTab(extensionsViewModel)
+            "Anime" -> animeExtensionsTab(animeExtensionsViewModel!!)
+            "Novel" -> novelsTab(novelsViewModel!!)
+            else -> extensionsTab(extensionsViewModel!!)
         }
 
         val tabsCount = if (hideFeedTab) 3 else 4
@@ -144,19 +179,20 @@ data object BrowseTab : Tab {
             add(activeSourcesTab)
             add(activeExtensionsTab)
             add(migrateSourceTab(selectedMedia))
-            if (!hideFeedTab) {
-                add(feedTab(selectedMedia, isActive = state.currentPage == 3, feedViewModel = feedViewModel))
+            if (!hideFeedTab && feedViewModel != null) {
+                add(feedTab(selectedMedia, isActive = isTabActive && state.currentPage == 3, feedViewModel = feedViewModel))
             }
         }
 
         var isTopContentVisible by rememberSaveable { mutableStateOf(true) }
 
-        LaunchedEffect(state.currentPage, selectedMedia) {
+        LaunchedEffect(isTabActive, state.currentPage, selectedMedia) {
+            if (!isTabActive) return@LaunchedEffect
             isTopContentVisible = true
             if (state.currentPage == 1) {
                 when (selectedMedia) {
-                    "Anime" -> animeExtensionsViewModel.ensureCatalogLoaded()
-                    "Manga" -> extensionsViewModel.ensureCatalogLoaded()
+                    "Anime" -> animeExtensionsViewModel?.ensureCatalogLoaded()
+                    "Manga" -> extensionsViewModel?.ensureCatalogLoaded()
                 }
             }
             val browseScreen = when (state.currentPage) {
@@ -169,9 +205,11 @@ data object BrowseTab : Tab {
                 3 -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.FEED
                 else -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.BROWSE
             }
-            val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
-            Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
-                .updateAppNavigationPresence(browseScreen, isIncognito = isIncognito)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
+                Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+                    .updateAppNavigationPresence(browseScreen, isIncognito = isIncognito)
+            }
         }
 
         val homeBottomBarScroll = eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection.current
@@ -231,7 +269,7 @@ data object BrowseTab : Tab {
             },
             onChangeSearchQuery = { query ->
                 if (!hideFeedTab && state.currentPage == 3) {
-                    feedViewModel.search(query)
+                    feedViewModel?.search(query)
                 }
             },
             topContent = {

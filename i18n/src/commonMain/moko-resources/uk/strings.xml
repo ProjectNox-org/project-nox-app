@@ -1744,7 +1744,7 @@
     <string name="supportUsScreen.contactPlatform">Спільнота</string>
     <string name="donationCampaign.title">Подобається Project Nox?</string>
     <string name="donationCampaign.paragraph1">Привіт! Я один із розробників Project Nox, і хочу попросити вас розглянути можливість підтримати розробку. За достатньої підтримки я зможу працювати над Project Nox повний робочий день і зосередитися на давніх проблемах та довгоочікуваних функціях.</string>
-    <string name="donationCampaign.paragraph2">Ви можете підтримати нас через Patreon або OpenCollective, чи зв’язатися з нами через спільноти в Telegram і Discord.</string>
+    <string name="donationCampaign.paragraph2">Ви можете підтримати проєкт напряму через LivePix.</string>
     <string name="donationCampaign.paragraph3">У будь-якому разі Project Nox і надалі розвиватиметься та залишатиметься безкоштовним і відкритим.</string>
     <string name="donationCampaign.contactPlatform">Спільнота</string>
     <string name="donationCampaign.dismiss">Закрити</string>
@@ -2540,4 +2540,9 @@
     <string name="novel_dl_close">Закрити</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Автоматично позначати дублікати розділів прочитаними</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">Під час читання, ручного позначення або оновлення розділи з таким самим номером від інших сканлейтерів автоматично позначаються прочитаними.</string>
+    <string name="support_us_livepix_subtitle">Підтримати Project Nox через LivePix</string>
+    <string name="support_us_intro">Project Nox на 100% безкоштовний, з відкритим кодом і підтримується спільнотою. Якщо додаток допомагає вам щодня, підтримайте розробку для нових оновлень і функцій.</string>
+    <string name="support_us_donation_platform_livepix">Підтримати через LivePix</string>
+    <string name="support_us_livepix_card_subtitle">Швидкий і прямий внесок через LivePix (PIX)</string>
+    <string name="support_us_free_forever_note">Підтримка повністю добровільна — Project Nox завжди залишатиметься безкоштовним і відкритим.</string>
 </resources>

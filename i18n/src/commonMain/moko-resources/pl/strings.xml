@@ -1752,7 +1752,7 @@
     <string name="supportUsScreen.contactPlatform">Społeczność</string>
     <string name="donationCampaign.title">Podoba Ci się Project Nox?</string>
     <string name="donationCampaign.paragraph1">Cześć! Jestem jednym z twórców Project Nox i chciałbym Cię poprosić o rozważenie wsparcia naszego rozwoju. Dzięki wystarczającemu wsparciu będę mógł pracować nad Project Nox na pełen etat i zająć się zaległymi problemami oraz wyczekiwanymi funkcjami.</string>
-    <string name="donationCampaign.paragraph2">Możesz przekazać darowiznę przez Patreon lub OpenCollective albo skontaktować się z nami przez społeczności na Telegramie i Discordzie.</string>
+    <string name="donationCampaign.paragraph2">Możesz wesprzeć projekt bezpośrednio przez LivePix.</string>
     <string name="donationCampaign.paragraph3">Niezależnie od wszystkiego Project Nox będzie nadal rozwijany oraz pozostanie darmowy i otwartoźródłowy.</string>
     <string name="donationCampaign.contactPlatform">Społeczność</string>
     <string name="donationCampaign.dismiss">Odrzuć</string>
@@ -2548,4 +2548,9 @@
     <string name="novel_dl_close">Zamknij</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Automatycznie oznaczaj duplikaty rozdziałów jako przeczytane</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">Podczas czytania, ręcznego oznaczania lub aktualizacji rozdziały o tym samym numerze z innych skanów są automatycznie oznaczane jako przeczytane.</string>
+    <string name="support_us_livepix_subtitle">Wesprzyj Project Nox przez LivePix</string>
+    <string name="support_us_intro">Project Nox jest w 100% darmowy, open-source i utrzymywany przez społeczność. Jeśli aplikacja pomaga Ci na co dzień, rozważ wsparcie jej rozwoju, abyśmy mogli dalej wydawać aktualizacje.</string>
+    <string name="support_us_donation_platform_livepix">Wesprzyj przez LivePix</string>
+    <string name="support_us_livepix_card_subtitle">Szybkie i bezpośrednie wsparcie przez LivePix (PIX)</string>
+    <string name="support_us_free_forever_note">Wsparcie jest całkowicie dobrowolne — Project Nox zawsze pozostanie darmowy i open-source.</string>
 </resources>

@@ -464,4 +464,11 @@ Auto: %2$s</string>
     <string name="language_picker_all">Todos los idiomas</string>
     <string name="language_picker_close">Cerrar</string>
     <string name="translation_status_not_validated">No validado</string>
+    <string name="ocr_category_local_offline">OCR local — Gratis y sin conexión</string>
+    <string name="ocr_category_online_api">OCR por API — En línea</string>
+    <string name="ocr_category_lan_pc">OCR en red local — Opcional</string>
+    <string name="translator_pricing_local_free">Gratis y sin conexión — Sin clave API</string>
+    <string name="translator_pricing_online_free">Gratis en línea — Sin clave API</string>
+    <string name="translator_pricing_online_api_key">API en línea — Requiere clave API</string>
+    <string name="translator_pricing_self_hosted">Gratis autoalojado (LAN/PC) o clave API</string>
 </resources>

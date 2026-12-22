@@ -37,6 +37,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Login
+import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NoAdultContent
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Sync
@@ -118,12 +119,12 @@ private fun noxCropAlignment(xPercent: Float, yPercent: Float): Alignment {
 fun NoxSourceBrandHeader(
     session: NoxVaultSession?,
     adultEnabled: Boolean,
-    adultMode: String,
     pendingSyncCount: Int,
     latestHistory: NoxHistoryItemDto?,
     onConnectClick: () -> Unit,
     onOpenProfileClick: () -> Unit,
     onOpenRankingClick: () -> Unit,
+    onLogoutClick: () -> Unit = {},
     onContinueLastReadClick: (NoxHistoryItemDto) -> Unit,
     onToggleAdultCatalog: () -> Unit,
     isExpanded: Boolean = false,
@@ -132,6 +133,7 @@ fun NoxSourceBrandHeader(
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("pt-BR")) }
     val progressTarget = if (session != null) (session.progressPercent.coerceIn(0, 100) / 100f) else 0f
     val animatedProgress by animateFloatAsState(
@@ -449,10 +451,10 @@ fun NoxSourceBrandHeader(
                                 shape = RoundedCornerShape(4.dp),
                             ) {
                                 Text(
-                                    text = when {
-                                        !adultEnabled || adultMode == "normal" -> "+18"
-                                        adultMode == "adult" -> stringResource(MR.strings.nox_adult_only_chip)
-                                        else -> stringResource(MR.strings.nox_adult_on_chip)
+                                    text = if (adultEnabled) {
+                                        stringResource(MR.strings.nox_adult_on_chip)
+                                    } else {
+                                        "+18"
                                     },
                                     color = adultTxt,
                                     fontSize = 9.sp,
@@ -809,22 +811,22 @@ fun NoxSourceBrandHeader(
                         )
 
                         val isAdultEligible = session != null && !session.ageStatus.equals("MINOR", ignoreCase = true)
-                        val adultLabel = when {
-                            !adultEnabled || adultMode == "normal" -> stringResource(MR.strings.nox_header_adult_hidden)
-                            adultMode == "adult" -> stringResource(MR.strings.nox_header_adult_only)
-                            else -> stringResource(MR.strings.nox_header_adult_all)
+                        val adultLabel = if (adultEnabled) {
+                            stringResource(MR.strings.nox_header_adult_all)
+                        } else {
+                            stringResource(MR.strings.nox_header_adult_hidden)
                         }
-                        val adultBg = if (adultEnabled && adultMode != "normal") {
+                        val adultBg = if (adultEnabled) {
                             if (isDark) Color(0xFF5E1125).copy(alpha = 0.90f) else Color(0xFFFEE2E2)
                         } else {
                             pillBg
                         }
-                        val adultBorder = if (adultEnabled && adultMode != "normal") {
+                        val adultBorder = if (adultEnabled) {
                             Color(0xFFE11D48).copy(alpha = 0.65f)
                         } else {
                             pillBorder
                         }
-                        val adultTxt = if (adultEnabled && adultMode != "normal") {
+                        val adultTxt = if (adultEnabled) {
                             if (isDark) Color(0xFFFFE4E6) else Color(0xFF9F1239)
                         } else {
                             subColor
@@ -836,7 +838,7 @@ fun NoxSourceBrandHeader(
                             } else {
                                 Icons.Outlined.Lock
                             },
-                            iconTint = if (adultEnabled && adultMode != "normal") Color(0xFFE11D48) else subColor,
+                            iconTint = if (adultEnabled) Color(0xFFE11D48) else subColor,
                             textColor = adultTxt,
                             bg = adultBg,
                             border = adultBorder,
@@ -852,10 +854,62 @@ fun NoxSourceBrandHeader(
                             },
                             modifier = Modifier.weight(1.15f),
                         )
+                        if (session != null) {
+                            NoxCompactHeaderPill(
+                                text = "Sair",
+                                icon = Icons.Outlined.Logout,
+                                iconTint = Color(0xFFFCA5A5),
+                                textColor = if (isDark) Color(0xFFFECACA) else Color(0xFF991B1B),
+                                bg = if (isDark) Color(0xFF3B1219).copy(alpha = 0.85f) else Color(0xFFFEE2E2),
+                                border = Color(0xFFDC2626).copy(alpha = 0.45f),
+                                onClick = { showLogoutConfirm = true },
+                                modifier = Modifier.weight(0.85f),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showLogoutConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = Color(0xFF09111F),
+            title = {
+                Text(
+                    text = "Sair da conta",
+                    color = Color(0xFFFCA5A5),
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "Deseja desconectar sua conta Project Schicksal neste dispositivo? O catálogo e o conteúdo +18 serão bloqueados até entrar novamente.",
+                    color = Color(0xFFD1D5DB),
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutConfirm = false
+                        onLogoutClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("Sair da conta")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Cancelar", color = Color(0xFF93C5FD))
+                }
+            },
+        )
     }
 }
 

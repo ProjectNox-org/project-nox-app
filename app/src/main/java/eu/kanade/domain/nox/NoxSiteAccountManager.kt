@@ -129,9 +129,6 @@ class NoxSiteAccountManager(
     private val _adultCatalogEnabled = MutableStateFlow(readExtensionAdultPref())
     val adultCatalogEnabled: StateFlow<Boolean> = _adultCatalogEnabled.asStateFlow()
 
-    private val _adultCatalogMode = MutableStateFlow(readExtensionCatalogModePref())
-    val adultCatalogMode: StateFlow<String> = _adultCatalogMode.asStateFlow()
-
     private val _headerExpanded = MutableStateFlow(readHeaderExpandedPref())
     val headerExpanded: StateFlow<Boolean> = _headerExpanded.asStateFlow()
 
@@ -145,12 +142,26 @@ class NoxSiteAccountManager(
     @Volatile
     private var isReconcilingAdultPrefs = false
 
-    private val extensionPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    private val extensionPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (isReconcilingAdultPrefs) return@OnSharedPreferenceChangeListener
-        if (key == PREF_ADULT_ENABLED || key == PREF_CATALOG_MODE) {
-            reconcileAdultPrefsFromStore(changedKey = key)
+        when (key) {
+            PREF_ADULT_ENABLED, LEGACY_PREF_CATALOG_MODE -> {
+                reconcileAdultPrefsFromStore(changedKey = key)
+            }
+            PREF_NOX_HOST_LOGOUT_NONCE -> {
+                val nonce = prefs.getLong(PREF_NOX_HOST_LOGOUT_NONCE, 0L)
+                if (nonce > lastHandledExtLogoutNonce && _session.value != null) {
+                    lastHandledExtLogoutNonce = nonce
+                    scope.launch { logout() }
+                } else {
+                    lastHandledExtLogoutNonce = nonce
+                }
+            }
         }
     }
+
+    @Volatile
+    private var lastHandledExtLogoutNonce: Long = 0L
 
     private val mangaSyncMap = ConcurrentHashMap<Long, MutableStateFlow<NoxMangaSyncSummary>>()
 
@@ -199,6 +210,7 @@ class NoxSiteAccountManager(
 
     init {
         runCatching {
+            lastHandledExtLogoutNonce = noxExtensionPrefs.getLong(PREF_NOX_HOST_LOGOUT_NONCE, 0L)
             noxExtensionPrefs.registerOnSharedPreferenceChangeListener(extensionPrefsListener)
             syncHostSessionFlags(_session.value)
             reconcileAdultPrefsFromStore(changedKey = null, bumpVersion = false)
@@ -575,7 +587,7 @@ class NoxSiteAccountManager(
             _session.value = updated
             syncHostSessionFlags(updated)
             if (!isAdultAccountEligible(updated)) {
-                setAdultCatalogConfig(enabled = false, mode = "normal")
+                setAdultCatalogConfig(enabled = false)
             }
             scope.launch { refreshHistory(limit = 20) }
             updated
@@ -688,98 +700,63 @@ class NoxSiteAccountManager(
         _sessionsList.value = emptyList()
         mangaSyncMap.clear()
         _deviceAuthState.value = NoxDeviceAuthState.Idle
-        setAdultCatalogConfig(enabled = false, mode = "normal")
+        setAdultCatalogConfig(enabled = false)
+        _catalogConfigVersion.value = _catalogConfigVersion.value + 1L
     }
 
-    fun setAdultCatalogConfig(enabled: Boolean, mode: String? = null) {
-        val eligible = isAdultAccountEligible()
-        val normalizedRequested = mode?.lowercase()?.takeIf { it in VALID_CATALOG_MODES }
-        val effectiveEnabled: Boolean
-        val effectiveMode: String
-        if (!eligible) {
-            effectiveEnabled = false
-            effectiveMode = "normal"
-        } else if (normalizedRequested != null) {
-            when (normalizedRequested) {
-                "normal" -> {
-                    effectiveEnabled = false
-                    effectiveMode = "normal"
-                }
-                "adult", "all" -> {
-                    effectiveEnabled = enabled
-                    effectiveMode = if (enabled) normalizedRequested else "normal"
-                }
-                else -> {
-                    effectiveEnabled = false
-                    effectiveMode = "normal"
-                }
-            }
-        } else {
-            effectiveEnabled = enabled
-            val currentMode = _adultCatalogMode.value.lowercase()
-            effectiveMode = if (!enabled) {
-                "normal"
-            } else if (currentMode == "adult" || currentMode == "all") {
-                currentMode
-            } else {
-                "all"
-            }
-        }
-
-        writeAdultPrefsSynced(effectiveEnabled, effectiveMode, bumpVersion = true)
+    fun setAdultCatalogConfig(enabled: Boolean) {
+        val effectiveEnabled = enabled && isAdultAccountEligible()
+        writeAdultPrefsSynced(effectiveEnabled, bumpVersion = true)
     }
 
     private fun reconcileAdultPrefsFromStore(changedKey: String?, bumpVersion: Boolean = true) {
         val storedEnabled = readExtensionAdultPref()
-        val storedMode = readExtensionCatalogModePref().lowercase()
+        val hasLegacyMode = runCatching { noxExtensionPrefs.contains(LEGACY_PREF_CATALOG_MODE) }.getOrDefault(false)
+        val legacyMode = if (hasLegacyMode) {
+            readExtensionLegacyCatalogModePref()
+        } else {
+            null
+        }
         val eligible = isAdultAccountEligible()
 
-        val (targetEnabled, targetMode) = when {
-            !eligible -> false to "normal"
-            changedKey == PREF_CATALOG_MODE -> when (storedMode) {
-                "adult", "all" -> true to storedMode
-                else -> false to "normal"
-            }
-            changedKey == PREF_ADULT_ENABLED -> if (!storedEnabled) {
-                false to "normal"
-            } else if (storedMode == "adult" || storedMode == "all") {
-                true to storedMode
-            } else {
-                true to "all"
-            }
-            else -> when {
-                !storedEnabled && (storedMode == "adult" || storedMode == "all") -> false to "normal"
-                storedEnabled && storedMode !in listOf("adult", "all") -> true to "all"
-                storedEnabled -> true to storedMode
-                else -> false to "normal"
-            }
+        val migratedEnabled = when {
+            !eligible -> false
+            legacyMode != null && legacyMode in LEGACY_ADULT_ON_MODES -> true
+            changedKey == LEGACY_PREF_CATALOG_MODE && legacyMode != null -> false
+            else -> storedEnabled
         }
 
-        val changedState = targetEnabled != _adultCatalogEnabled.value ||
-            targetMode != _adultCatalogMode.value ||
-            targetEnabled != storedEnabled ||
-            targetMode != storedMode
-
-        if (changedState) {
-            writeAdultPrefsSynced(targetEnabled, targetMode, bumpVersion = bumpVersion)
+        val needsWrite = migratedEnabled != storedEnabled || hasLegacyMode
+        val stateChanged = migratedEnabled != _adultCatalogEnabled.value
+        if (needsWrite || stateChanged) {
+            writeAdultPrefsSynced(
+                enabled = migratedEnabled,
+                bumpVersion = bumpVersion && stateChanged,
+                removeLegacyMode = hasLegacyMode,
+            )
         }
     }
 
-    private fun writeAdultPrefsSynced(enabled: Boolean, mode: String, bumpVersion: Boolean) {
+    private fun writeAdultPrefsSynced(
+        enabled: Boolean,
+        bumpVersion: Boolean,
+        removeLegacyMode: Boolean = true,
+    ) {
         isReconcilingAdultPrefs = true
         try {
             runCatching {
-                noxExtensionPrefs.edit()
+                val editor = noxExtensionPrefs.edit()
                     .putBoolean(PREF_ADULT_ENABLED, enabled)
-                    .putString(PREF_CATALOG_MODE, mode)
-                    .apply()
+                if (removeLegacyMode) {
+                    editor.remove(LEGACY_PREF_CATALOG_MODE)
+                }
+                editor.apply()
             }
         } finally {
             isReconcilingAdultPrefs = false
         }
-        val stateChanged = _adultCatalogEnabled.value != enabled || _adultCatalogMode.value != mode
+        val stateChanged = _adultCatalogEnabled.value != enabled
         _adultCatalogEnabled.value = enabled
-        _adultCatalogMode.value = mode
         if (bumpVersion && stateChanged) {
             _catalogConfigVersion.value = _catalogConfigVersion.value + 1L
         }
@@ -787,33 +764,81 @@ class NoxSiteAccountManager(
 
     private fun syncHostSessionFlags(session: NoxVaultSession?) {
         runCatching {
+            val prevEpoch = noxExtensionPrefs.getLong(PREF_NOX_HOST_SESSION_EPOCH, 0L)
+            val prevActive = noxExtensionPrefs.getBoolean(PREF_NOX_HOST_SESSION_ACTIVE, false)
+            val prevUserId = noxExtensionPrefs.getString(PREF_NOX_HOST_USER_ID, "").orEmpty()
+            val newActive = session != null
+            val newUserId = session?.userId.orEmpty()
+            val identityChanged = (prevActive != newActive) || (newActive && newUserId != prevUserId)
+            val nextEpoch = if (identityChanged) prevEpoch + 1L else prevEpoch.coerceAtLeast(1L)
+
             val editor = noxExtensionPrefs.edit()
+                .putInt(PREF_NOX_HOST_PROTOCOL_VERSION, HOST_PROTOCOL_VERSION)
+                .putString(PREF_NOX_HOST_BASE_URL, ProjectNoxConstants.OFFICIAL_SITE_URL)
+                .putLong(PREF_NOX_HOST_SESSION_EPOCH, nextEpoch)
+
             if (session != null) {
                 editor
                     .putBoolean(PREF_NOX_HOST_SESSION_ACTIVE, true)
+                    .putString(PREF_NOX_HOST_USER_ID, session.userId)
                     .putString(PREF_NOX_HOST_AGE_STATUS, session.ageStatus)
                     .putBoolean(PREF_NOX_HOST_XP_ELIGIBLE, session.xpEligible)
                     .putString(PREF_NOX_HOST_XP_REASON, session.xpReason)
                     .putString(PREF_NOX_HOST_DISPLAY_NAME, session.displayName.ifBlank { session.username })
                     .putString(PREF_NOX_HOST_USERNAME, session.username)
+                    .putString(PREF_NOX_HOST_AVATAR_URL, session.avatarUrl)
+                    .putFloat(PREF_NOX_HOST_AVATAR_CROP_X, session.avatarCropX.coerceIn(0f, 100f))
+                    .putFloat(PREF_NOX_HOST_AVATAR_CROP_Y, session.avatarCropY.coerceIn(0f, 100f))
+                    .putFloat(PREF_NOX_HOST_AVATAR_CROP_ZOOM, session.avatarCropZoom.coerceIn(1f, 3f))
+                    .putString(PREF_NOX_HOST_BANNER_URL, session.bannerUrl)
+                    .putFloat(PREF_NOX_HOST_BANNER_CROP_X, session.bannerCropX.coerceIn(0f, 100f))
+                    .putFloat(PREF_NOX_HOST_BANNER_CROP_Y, session.bannerCropY.coerceIn(0f, 100f))
+                    .putFloat(PREF_NOX_HOST_BANNER_CROP_ZOOM, session.bannerCropZoom.coerceIn(1f, 3f))
+                    .putString(PREF_NOX_HOST_FRAME_NAME, session.frameName)
+                    .putString(PREF_NOX_HOST_FRAME_COLOR, session.frameColor)
+                    .putString(PREF_NOX_HOST_EQUIPPED_TITLE, session.equippedTitle)
                     .putInt(PREF_NOX_HOST_LEVEL, session.level)
                     .putLong(PREF_NOX_HOST_SEASON_XP, session.seasonXp.coerceAtLeast(session.xp))
+                    .putInt(PREF_NOX_HOST_PROGRESS_PERCENT, session.progressPercent.coerceIn(0, 100))
+                    .putInt(PREF_NOX_HOST_UNLOCKED_ACH, session.unlockedAchievements)
+                    .putInt(PREF_NOX_HOST_TOTAL_ACH, session.totalAchievements)
                     .putInt(PREF_NOX_HOST_RANK, session.rankPosition)
+                    // Drop any standalone extension token so the official host `nox_app` session is the single source of truth.
+                    .remove(EXT_KEY_ENCRYPTED_SESSION)
+                    .remove(EXT_LEGACY_KEY_ENCRYPTED_SESSION)
             } else {
                 editor
                     .putBoolean(PREF_NOX_HOST_SESSION_ACTIVE, false)
+                    .remove(PREF_NOX_HOST_USER_ID)
                     .remove(PREF_NOX_HOST_AGE_STATUS)
                     .remove(PREF_NOX_HOST_XP_ELIGIBLE)
                     .remove(PREF_NOX_HOST_XP_REASON)
                     .remove(PREF_NOX_HOST_DISPLAY_NAME)
                     .remove(PREF_NOX_HOST_USERNAME)
+                    .remove(PREF_NOX_HOST_AVATAR_URL)
+                    .remove(PREF_NOX_HOST_AVATAR_CROP_X)
+                    .remove(PREF_NOX_HOST_AVATAR_CROP_Y)
+                    .remove(PREF_NOX_HOST_AVATAR_CROP_ZOOM)
+                    .remove(PREF_NOX_HOST_BANNER_URL)
+                    .remove(PREF_NOX_HOST_BANNER_CROP_X)
+                    .remove(PREF_NOX_HOST_BANNER_CROP_Y)
+                    .remove(PREF_NOX_HOST_BANNER_CROP_ZOOM)
+                    .remove(PREF_NOX_HOST_FRAME_NAME)
+                    .remove(PREF_NOX_HOST_FRAME_COLOR)
+                    .remove(PREF_NOX_HOST_EQUIPPED_TITLE)
                     .remove(PREF_NOX_HOST_LEVEL)
                     .remove(PREF_NOX_HOST_SEASON_XP)
+                    .remove(PREF_NOX_HOST_PROGRESS_PERCENT)
+                    .remove(PREF_NOX_HOST_UNLOCKED_ACH)
+                    .remove(PREF_NOX_HOST_TOTAL_ACH)
                     .remove(PREF_NOX_HOST_RANK)
                     .remove(EXT_KEY_ENCRYPTED_SESSION)
                     .remove(EXT_LEGACY_KEY_ENCRYPTED_SESSION)
             }
             editor.apply()
+            if (identityChanged) {
+                _catalogConfigVersion.value = _catalogConfigVersion.value + 1L
+            }
         }
     }
 
@@ -852,11 +877,13 @@ class NoxSiteAccountManager(
         }.getOrDefault(false)
     }
 
-    private fun readExtensionCatalogModePref(): String {
+    private fun readExtensionLegacyCatalogModePref(): String? {
         return runCatching {
             app.getSharedPreferences("source_${ProjectNoxConstants.OFFICIAL_SOURCE_ID}", Context.MODE_PRIVATE)
-                .getString("pref_catalog_mode", "normal") ?: "normal"
-        }.getOrDefault("normal")
+                .getString(LEGACY_PREF_CATALOG_MODE, null)
+                ?.trim()
+                ?.lowercase()
+        }.getOrNull()
     }
 
     // =========================================================================
@@ -1692,19 +1719,47 @@ class NoxSiteAccountManager(
     companion object {
         internal const val PREF_HEADER_EXPANDED = "pref_nox_header_expanded"
         internal const val PREF_ADULT_ENABLED = "pref_show_adult_18"
-        internal const val PREF_CATALOG_MODE = "pref_catalog_mode"
+        private const val LEGACY_PREF_CATALOG_MODE = "pref_catalog_mode"
+        internal const val HOST_PROTOCOL_VERSION = 2
+        internal const val PREF_NOX_HOST_PROTOCOL_VERSION = "pref_nox_host_protocol_version"
+        internal const val PREF_NOX_HOST_BASE_URL = "pref_nox_host_base_url"
+        internal const val PREF_NOX_HOST_SESSION_EPOCH = "pref_nox_host_session_epoch"
+        internal const val PREF_NOX_HOST_LOGOUT_NONCE = "pref_nox_host_logout_nonce"
         internal const val PREF_NOX_HOST_SESSION_ACTIVE = "pref_nox_host_session_active"
+        internal const val PREF_NOX_HOST_USER_ID = "pref_nox_host_user_id"
         internal const val PREF_NOX_HOST_AGE_STATUS = "pref_nox_host_age_status"
         internal const val PREF_NOX_HOST_XP_ELIGIBLE = "pref_nox_host_xp_eligible"
         internal const val PREF_NOX_HOST_XP_REASON = "pref_nox_host_xp_reason"
         internal const val PREF_NOX_HOST_DISPLAY_NAME = "pref_nox_host_display_name"
         internal const val PREF_NOX_HOST_USERNAME = "pref_nox_host_username"
+        internal const val PREF_NOX_HOST_AVATAR_URL = "pref_nox_host_avatar_url"
+        internal const val PREF_NOX_HOST_AVATAR_CROP_X = "pref_nox_host_avatar_crop_x"
+        internal const val PREF_NOX_HOST_AVATAR_CROP_Y = "pref_nox_host_avatar_crop_y"
+        internal const val PREF_NOX_HOST_AVATAR_CROP_ZOOM = "pref_nox_host_avatar_crop_zoom"
+        internal const val PREF_NOX_HOST_BANNER_URL = "pref_nox_host_banner_url"
+        internal const val PREF_NOX_HOST_BANNER_CROP_X = "pref_nox_host_banner_crop_x"
+        internal const val PREF_NOX_HOST_BANNER_CROP_Y = "pref_nox_host_banner_crop_y"
+        internal const val PREF_NOX_HOST_BANNER_CROP_ZOOM = "pref_nox_host_banner_crop_zoom"
+        internal const val PREF_NOX_HOST_FRAME_NAME = "pref_nox_host_frame_name"
+        internal const val PREF_NOX_HOST_FRAME_COLOR = "pref_nox_host_frame_color"
+        internal const val PREF_NOX_HOST_EQUIPPED_TITLE = "pref_nox_host_equipped_title"
         internal const val PREF_NOX_HOST_LEVEL = "pref_nox_host_level"
         internal const val PREF_NOX_HOST_SEASON_XP = "pref_nox_host_season_xp"
+        internal const val PREF_NOX_HOST_PROGRESS_PERCENT = "pref_nox_host_progress_percent"
+        internal const val PREF_NOX_HOST_UNLOCKED_ACH = "pref_nox_host_unlocked_ach"
+        internal const val PREF_NOX_HOST_TOTAL_ACH = "pref_nox_host_total_ach"
         internal const val PREF_NOX_HOST_RANK = "pref_nox_host_rank"
         private const val EXT_KEY_ENCRYPTED_SESSION = "__APP_STATE_nox_enc_session_v1"
         private const val EXT_LEGACY_KEY_ENCRYPTED_SESSION = "__PRIVATE_nox_enc_session_v1"
-        private val VALID_CATALOG_MODES = setOf("normal", "adult", "all")
+        private val LEGACY_ADULT_ON_MODES = setOf(
+            "adult",
+            "only_adult",
+            "somente adulto",
+            "apenas +18",
+            "apenas conteúdo adulto (+18)",
+            "all",
+            "todos",
+        )
         private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private val UUID_FIND_REGEX =
             Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")

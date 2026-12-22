@@ -464,4 +464,11 @@
     <string name="language_picker_all">Усі мови</string>
     <string name="language_picker_close">Закрити</string>
     <string name="translation_status_not_validated">Не перевірено</string>
+    <string name="ocr_category_local_offline">Локальний OCR — Безкоштовно й офлайн</string>
+    <string name="ocr_category_online_api">API OCR — Онлайн</string>
+    <string name="ocr_category_lan_pc">OCR локальної мережі — Опційно</string>
+    <string name="translator_pricing_local_free">Безкоштовно й офлайн — Без ключа API</string>
+    <string name="translator_pricing_online_free">Безкоштовно онлайн — Без ключа API</string>
+    <string name="translator_pricing_online_api_key">Онлайн API — Потрібен ключ API</string>
+    <string name="translator_pricing_self_hosted">Безкоштовний власний сервер (LAN/PC) або ключ API</string>
 </resources>

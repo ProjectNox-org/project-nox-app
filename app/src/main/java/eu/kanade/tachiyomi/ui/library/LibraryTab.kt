@@ -100,6 +100,7 @@ data object LibraryTab : Tab {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
+        val isTabActive = LocalTabNavigator.current.current.key == key
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
@@ -128,16 +129,19 @@ data object LibraryTab : Tab {
             isMediaSelectorVisibleState.value = true
         }
 
-        LaunchedEffect(selectedMedia) {
-            runCatching {
-                val screen = when (selectedMedia) {
-                    "Anime" -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_ANIME
-                    "Novel" -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_NOVEL
-                    else -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_MANGA
+        LaunchedEffect(isTabActive, selectedMedia) {
+            if (!isTabActive) return@LaunchedEffect
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                runCatching {
+                    val screen = when (selectedMedia) {
+                        "Anime" -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_ANIME
+                        "Novel" -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_NOVEL
+                        else -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_MANGA
+                    }
+                    val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
+                    Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
+                        .updateAppNavigationPresence(screen, isIncognito = isIncognito)
                 }
-                val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
-                Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
-                    .updateAppNavigationPresence(screen, isIncognito = isIncognito)
             }
         }
 
@@ -366,14 +370,15 @@ data object LibraryTab : Tab {
             null -> {}
         }
 
-        BackHandler(enabled = state.selectionMode || state.searchQuery != null) {
+        BackHandler(enabled = isTabActive && (state.selectionMode || state.searchQuery != null)) {
             when {
                 state.selectionMode -> viewModel.clearSelection()
                 state.searchQuery != null -> viewModel.search(null)
             }
         }
 
-        LaunchedEffect(state.selectionMode) {
+        LaunchedEffect(isTabActive, state.selectionMode) {
+            if (!isTabActive) return@LaunchedEffect
             // Bottom nav visibility is independent from the media selector / scroll state.
             HomeScreen.showBottomNav(!state.selectionMode)
         }

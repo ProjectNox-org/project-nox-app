@@ -37,7 +37,9 @@ fun animeSourcesTab(
             ),
         ),
         content = { contentPadding, _ ->
-            BackHandler(enabled = !state.searchQuery.isNullOrBlank()) {
+            val isBrowseTabActive = cafe.adriel.voyager.navigator.tab.LocalTabNavigator.current.current.key ==
+                eu.kanade.tachiyomi.ui.browse.BrowseTab.key
+            BackHandler(enabled = isBrowseTabActive && !state.searchQuery.isNullOrBlank()) {
                 viewModel.search(null)
             }
 

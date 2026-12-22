@@ -6,11 +6,15 @@ import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.interactor.ToggleSourcePin
 import eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher
 import eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import logcat.LogPriority
@@ -39,22 +43,25 @@ class NovelSourcesViewModel(
                         logcat(LogPriority.ERROR, it)
                         _events.send(SourcesViewModel.Event.FailedFetchingSources)
                     },
-                searchQueryFlow,
-            ) { sources, query -> sources to query }
-                .collectLatest { (sources, query) ->
-                    val trimmed = query.trim()
-                    val filtered = if (trimmed.isEmpty()) {
-                        sources
-                    } else {
-                        sources.filter { src ->
-                            SourceSearchMatcher.matches(trimmed, src.name, src.lang, src.id.toString())
-                        }
+                searchQueryFlow.map { it.trim() }.distinctUntilChanged(),
+            ) { sources, query ->
+                val effectiveQuery = query.ifEmpty { null }
+                val filtered = if (effectiveQuery.isNullOrBlank()) {
+                    sources
+                } else {
+                    sources.filter { src ->
+                        SourceSearchMatcher.matches(effectiveQuery, src.name, src.lang, src.id.toString())
                     }
+                }
+                effectiveQuery to SourcesViewModel.groupSourcesUiModels(filtered)
+            }
+                .flowOn(Dispatchers.Default)
+                .collectLatest { (effectiveQuery, items) ->
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
-                            searchQuery = query.ifEmpty { null },
-                            items = SourcesViewModel.groupSourcesUiModels(filtered),
+                            searchQuery = effectiveQuery,
+                            items = items,
                         )
                     }
                 }

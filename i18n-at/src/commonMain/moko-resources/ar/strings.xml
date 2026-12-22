@@ -466,4 +466,11 @@
     <string name="language_picker_all">جميع اللغات</string>
     <string name="language_picker_close">إغلاق</string>
     <string name="translation_status_not_validated">غير متحقق منه</string>
+    <string name="ocr_category_local_offline">OCR محلي — مجاني ودون اتصال</string>
+    <string name="ocr_category_online_api">OCR عبر API — متصل</string>
+    <string name="ocr_category_lan_pc">OCR عبر الشبكة المحلية — اختياري</string>
+    <string name="translator_pricing_local_free">مجاني ودون اتصال — بدون مفتاح API</string>
+    <string name="translator_pricing_online_free">مجاني عبر الإنترنت — بدون مفتاح API</string>
+    <string name="translator_pricing_online_api_key">API عبر الإنترنت — يتطلب مفتاح API</string>
+    <string name="translator_pricing_self_hosted">مجاني مستضاف ذاتياً (LAN/PC) أو مفتاح API</string>
 </resources>

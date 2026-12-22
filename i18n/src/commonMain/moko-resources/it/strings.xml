@@ -1748,7 +1748,7 @@
     <string name="supportUsScreen.contactPlatform">Comunità</string>
     <string name="donationCampaign.title">Ti piace Project Nox?</string>
     <string name="donationCampaign.paragraph1">Ciao! Sono uno degli sviluppatori dietro Project Nox e vorrei chiederti di considerare di supportarne lo sviluppo. Con un supporto sufficiente, potrò lavorare a Project Nox a tempo pieno e concentrarmi sui problemi storici e sulle funzionalità più richieste.</string>
-    <string name="donationCampaign.paragraph2">Puoi donare tramite Patreon o OpenCollective, oppure contattarci tramite le nostre community su Telegram e Discord.</string>
+    <string name="donationCampaign.paragraph2">Puoi sostenere il progetto direttamente tramite LivePix.</string>
     <string name="donationCampaign.paragraph3">In ogni caso, Project Nox continuerà a essere mantenuto e resterà gratuito e open source.</string>
     <string name="donationCampaign.contactPlatform">Comunità</string>
     <string name="donationCampaign.dismiss">Chiudi</string>
@@ -2544,4 +2544,9 @@
     <string name="novel_dl_close">Chiudi</string>
     <string name="pref_auto_mark_duplicate_chapters_read">Segna automaticamente i capitoli duplicati come letti</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">Durante la lettura, la selezione manuale o l'aggiornamento, i capitoli con lo stesso numero di altre scan vengono segnati automaticamente come letti.</string>
+    <string name="support_us_livepix_subtitle">Sostieni Project Nox tramite LivePix</string>
+    <string name="support_us_intro">Project Nox è gratuito al 100%, open-source e mantenuto dalla community. Se l\'app ti aiuta ogni giorno, considera di sostenerne lo sviluppo per continuare a rilasciare aggiornamenti e novità.</string>
+    <string name="support_us_donation_platform_livepix">Sostieni via LivePix</string>
+    <string name="support_us_livepix_card_subtitle">Contributo rapido e diretto tramite LivePix (PIX)</string>
+    <string name="support_us_free_forever_note">Il sostegno è del tutto facoltativo — Project Nox resterà sempre gratuito e open-source per tutti.</string>
 </resources>

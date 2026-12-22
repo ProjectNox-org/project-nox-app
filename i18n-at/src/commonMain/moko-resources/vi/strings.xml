@@ -464,4 +464,11 @@ Tự động: %2$s</string>
     <string name="language_picker_all">Tất cả ngôn ngữ</string>
     <string name="language_picker_close">Đóng</string>
     <string name="translation_status_not_validated">Chưa xác thực</string>
+    <string name="ocr_category_local_offline">OCR cục bộ — Miễn phí &amp; ngoại tuyến</string>
+    <string name="ocr_category_online_api">OCR API — Trực tuyến</string>
+    <string name="ocr_category_lan_pc">OCR mạng nội bộ — Tùy chọn</string>
+    <string name="translator_pricing_local_free">Miễn phí &amp; ngoại tuyến — Không cần khóa API</string>
+    <string name="translator_pricing_online_free">Miễn phí trực tuyến — Không cần khóa API</string>
+    <string name="translator_pricing_online_api_key">API trực tuyến — Cần khóa API</string>
+    <string name="translator_pricing_self_hosted">Miễn phí tự lưu trữ (LAN/PC) hoặc khóa API</string>
 </resources>

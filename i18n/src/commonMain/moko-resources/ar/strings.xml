@@ -894,7 +894,7 @@
     <string name="supportUsScreen.contactPlatform">ديسكورد</string>
     <string name="donationCampaign.title">أتستمع بالتطبيق؟</string>
     <string name="donationCampaign.paragraph1">أهلاً! أنا المطور الرئيسي وراء «ميهون »، وأود أن أطلب منك التفكير في دعم تطويره ماليًا. ومع الدعم الكافي، سأكون قادرًا على العمل على «ميهون » طوال اليوم والتركيز على المشكلات طويلة الأمد التي تؤثر في تجربتك بالإضافة إلى الميزات المطلوبة بشدة.</string>
-    <string name="donationCampaign.paragraph2">يمكنك التبرع من خلال باتريون(مستحسن) أو منصة OpenCollective. إذا كانت لديك أسئلة أو كنت ترغب في الدعم باستخدام طرق بديلة، فلا تتردد في التواصل معي من خلال خادم ميهون على الديسكورد.</string>
+    <string name="donationCampaign.paragraph2">يمكنك دعم المشروع مباشرة عبر LivePix.</string>
     <string name="donationCampaign.paragraph3">عمومًا، سأستمر في صيانة ميهون بواسطتي أنا والمتطوعين، وسيظل مفتوح المصدر.</string>
     <string name="donationCampaign.contactPlatform">ديسكورد</string>
     <string name="donationCampaign.dismiss">إغلاق</string>
@@ -2538,4 +2538,9 @@
     <string name="novel_dl_close">إغلاق</string>
     <string name="pref_auto_mark_duplicate_chapters_read">تحديد الفصول المكررة كمقروءة تلقائيًا</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">عند القراءة أو التحديد اليدوي أو التحديث، يتم تحديد الفصول التي تحمل نفس الرقم من فرق أخرى كمقروءة تلقائيًا.</string>
+    <string name="support_us_livepix_subtitle">ادعم Project Nox عبر LivePix</string>
+    <string name="support_us_intro">تطبيق Project Nox مجاني 100% ومفتوح المصدر ويديره المجتمع. إذا كان التطبيق يساعدك يومياً، فكر في دعم تطويره لنواصل إطلاق التحديثات والميزات الجديدة.</string>
+    <string name="support_us_donation_platform_livepix">الدعم عبر LivePix</string>
+    <string name="support_us_livepix_card_subtitle">مساهمة سريعة ومباشرة عبر LivePix</string>
+    <string name="support_us_free_forever_note">الدعم اختياري تماماً — سيبقى Project Nox دائماً مجانياً ومفتوح المصدر للجميع.</string>
 </resources>

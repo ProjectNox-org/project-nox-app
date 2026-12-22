@@ -52,18 +52,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -304,20 +310,52 @@ object HomeScreen : Screen() {
                                         .consumeWindowInsets(contentPadding),
                                 ) {
                                     val tabScopeKey = rememberSaveable { UUID.randomUUID().toString() }
-                                    AnimatedContent(
-                                        targetState = tabNavigator.current,
-                                        transitionSpec = {
-                                            materialFadeThroughIn(
-                                                initialScale = 1f,
-                                                durationMillis = TabFadeDuration,
-                                            ) togetherWith
-                                                materialFadeThroughOut(durationMillis = TabFadeDuration)
-                                        },
-                                        label = "tabContent",
-                                        contentKey = { it.key },
+                                    val visitedTabKeys = rememberSaveable(
+                                        tabScopeKey,
+                                        saver = listSaver(
+                                            save = { it.toList() },
+                                            restore = { it.toMutableStateList() },
+                                        ),
                                     ) {
-                                        tabNavigator.saveableState(key = "currentTab:$tabScopeKey", it) {
-                                            it.Content()
+                                        mutableStateListOf(tabNavigator.current.key)
+                                    }
+                                    val currentTabKey = tabNavigator.current.key
+                                    LaunchedEffect(currentTabKey) {
+                                        if (currentTabKey !in visitedTabKeys) {
+                                            visitedTabKeys.add(currentTabKey)
+                                        }
+                                    }
+                                    // Lazy-mounted keep-alive tab host: avoids cold-recreating tab trees and
+                                    // blending two full-screen layers on every click. Inactive tabs skip measure,
+                                    // placement, draw, touch, and semantics with zero GPU overdraw.
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        activeTabs.fastForEach { tab ->
+                                            if (tab.key in visitedTabKeys || tab.key == currentTabKey) {
+                                                val isActive = tab.key == currentTabKey
+                                                key(tab.key) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .layout { measurable, constraints ->
+                                                                if (isActive) {
+                                                                    val placeable = measurable.measure(constraints)
+                                                                    layout(placeable.width, placeable.height) {
+                                                                        placeable.place(0, 0)
+                                                                    }
+                                                                } else {
+                                                                    layout(0, 0) {}
+                                                                }
+                                                            },
+                                                    ) {
+                                                        tabNavigator.saveableState(
+                                                            key = "tab:${tab.key}:$tabScopeKey",
+                                                            tab = tab,
+                                                        ) {
+                                                            tab.Content()
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -326,7 +364,9 @@ object HomeScreen : Screen() {
 
                         if (!tabletUi) {
                             HomeBottomBarOverlay(
-                                modifier = Modifier.align(Alignment.BottomCenter),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .graphicsLayer {},
                                 scrollBottomNavVisibleState = scrollBottomNavVisibleState,
                                 forceShowBottomNavState = forceShowBottomNavState,
                                 layoutStyle = layoutStyle,
@@ -354,6 +394,7 @@ object HomeScreen : Screen() {
                                 navigator.push(SettingsScreen(SettingsScreen.Destination.DataAndStorage))
                             },
                             onClickSettings = { navigator.push(SettingsScreen()) },
+                            onClickSupportUs = { navigator.push(mihon.feature.support.SupportUsScreen()) },
                             onClickAbout = { navigator.push(SettingsScreen(SettingsScreen.Destination.About)) },
                             onDismissRequest = { showYokaiOverflow = false },
                         )
@@ -489,12 +530,6 @@ object HomeScreen : Screen() {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .shadow(
-                                elevation = 14.dp,
-                                shape = RoundedCornerShape(32.dp),
-                                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                                ambientColor = Color.Black.copy(alpha = 0.45f),
-                            )
                             .border(
                                 width = 1.dp,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
@@ -502,7 +537,7 @@ object HomeScreen : Screen() {
                             ),
                         shape = RoundedCornerShape(32.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 6.dp,
+                        tonalElevation = 0.dp,
                     ) {
                         Row(
                             modifier = Modifier
@@ -533,14 +568,10 @@ object HomeScreen : Screen() {
                 ) {
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(
-                                elevation = 12.dp,
-                                shape = RoundedCornerShape(24.dp),
-                                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                            ),
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 0.dp,
                         border = BorderStroke(
                             width = 1.dp,
                             brush = Brush.horizontalGradient(

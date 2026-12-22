@@ -22,9 +22,9 @@ import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.preference.DialogPreference
 import androidx.preference.EditTextPreference
-import androidx.preference.ListPreference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
@@ -63,6 +63,7 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
 
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
+        var showUnifiedNoxLogin by androidx.compose.runtime.remember { mutableStateOf(false) }
 
         Scaffold(
             topBar = {
@@ -79,8 +80,26 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
                     .fillMaxSize()
                     .padding(contentPadding),
             ) {
-                replace(it, SourcePreferencesFragment.getInstance(sourceId), "source_prefs_$sourceId")
+                replace(
+                    it,
+                    SourcePreferencesFragment.getInstance(sourceId).apply {
+                        if (sourceId == ProjectNoxConstants.OFFICIAL_SOURCE_ID) {
+                            onRequestUnifiedLogin = { showUnifiedNoxLogin = true }
+                        }
+                    },
+                    "source_prefs_$sourceId",
+                )
             }
+        }
+
+        if (sourceId == ProjectNoxConstants.OFFICIAL_SOURCE_ID && showUnifiedNoxLogin) {
+            val noxManager = Injekt.get<NoxSiteAccountManager>()
+            eu.kanade.presentation.browse.components.NoxDeviceAuthDialog(
+                onDirectLogin = noxManager::loginWithCredentials,
+                onRecoverPassword = noxManager::requestPasswordRecovery,
+                onLoginSuccess = { showUnifiedNoxLogin = false },
+                onDismiss = { showUnifiedNoxLogin = false },
+            )
         }
     }
 
@@ -126,6 +145,8 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
 }
 
 class SourcePreferencesFragment : PreferenceFragmentCompat() {
+
+    var onRequestUnifiedLogin: (() -> Unit)? = null
 
     override fun getContext(): Context? {
         val superCtx = super.getContext() ?: return null
@@ -205,15 +226,92 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
 
     private fun bindOfficialNoxAdultPreferences(sourceScreen: PreferenceScreen) {
         val noxManager = Injekt.get<NoxSiteAccountManager>()
+        val primaryAccountPref = sourceScreen.findPreference<androidx.preference.Preference>("pref_ui_account_primary")
+        val secondaryAccountPref = sourceScreen.findPreference<androidx.preference.Preference>("pref_ui_account_secondary")
+        val xpPref = sourceScreen.findPreference<androidx.preference.Preference>("pref_ui_xp")
         val adultSwitch = sourceScreen.findPreference<SwitchPreferenceCompat>(NoxSiteAccountManager.PREF_ADULT_ENABLED)
-        val catalogModePref = sourceScreen.findPreference<ListPreference>(NoxSiteAccountManager.PREF_CATALOG_MODE)
+        val numberFormat = java.text.NumberFormat.getIntegerInstance(java.util.Locale.forLanguageTag("pt-BR"))
 
-        val currentEnabled = noxManager.adultCatalogEnabled.value
-        val currentMode = noxManager.adultCatalogMode.value
-        adultSwitch?.isChecked = currentEnabled
-        catalogModePref?.value = currentMode
+        adultSwitch?.isChecked = noxManager.adultCatalogEnabled.value
+
+        // Keep account/XP/logout actions unified with the host app session (protocol v2).
+        val existingPrimaryClick = primaryAccountPref?.onPreferenceClickListener
+        primaryAccountPref?.setOnPreferenceClickListener { pref ->
+            if (noxManager.session.value == null && onRequestUnifiedLogin != null) {
+                onRequestUnifiedLogin?.invoke()
+                true
+            } else {
+                existingPrimaryClick?.onPreferenceClick(pref) ?: false
+            }
+        }
+
+        val existingSecondaryClick = secondaryAccountPref?.onPreferenceClickListener
+        secondaryAccountPref?.setOnPreferenceClickListener { pref ->
+            if (noxManager.session.value != null) {
+                androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                    .setTitle("Sair da conta")
+                    .setMessage("Deseja sair da sua conta Project Schicksal neste dispositivo? O catálogo e o conteúdo +18 serão bloqueados até entrar novamente.")
+                    .setPositiveButton("Sair da conta") { _, _ ->
+                        lifecycleScope.launch {
+                            noxManager.logout()
+                            requireContext().toast("Conta Project Schicksal desconectada.")
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                true
+            } else {
+                existingSecondaryClick?.onPreferenceClick(pref) ?: false
+            }
+        }
 
         var syncingWidgets = false
+
+        fun applySessionAndAdultState(
+            session: eu.kanade.domain.nox.NoxVaultSession?,
+            enabled: Boolean,
+        ) {
+            if (session != null) {
+                val xpVal = numberFormat.format(session.seasonXp.coerceAtLeast(session.xp))
+                val rankTxt = if (session.rankPosition > 0) " · #${session.rankPosition}" else ""
+                primaryAccountPref?.title = session.displayName.ifBlank { session.username }
+                primaryAccountPref?.summary = "Nível ${session.level} · $xpVal XP$rankTxt · Toque para ver perfil"
+                secondaryAccountPref?.title = "Sair da conta"
+                secondaryAccountPref?.summary = if (session.username.isNotBlank()) {
+                    "@${session.username} · Toque para desconectar imediatamente"
+                } else {
+                    "Toque para desconectar imediatamente"
+                }
+                xpPref?.summary = if (session.xpEligible) {
+                    "Ativo (validado por antifraude no servidor) · Toque para detalhes"
+                } else {
+                    "Indisponível no Mihon padrão (requer leitor oficial Project Schicksal) · Toque para detalhes"
+                }
+            } else {
+                primaryAccountPref?.title = "Entrar na minha conta Project Schicksal"
+                primaryAccountPref?.summary = "Login obrigatório · Toque para entrar com e-mail ou @usuário e senha"
+                secondaryAccountPref?.title = "Esqueci minha senha"
+                secondaryAccountPref?.summary = "Recupere o acesso à sua conta Project Schicksal por e-mail"
+                xpPref?.summary = "Entre na sua conta para verificar elegibilidade de XP · Toque para detalhes"
+            }
+
+            syncingWidgets = true
+            try {
+                if (adultSwitch != null && adultSwitch.isChecked != enabled) {
+                    adultSwitch.isChecked = enabled
+                }
+            } finally {
+                syncingWidgets = false
+            }
+        }
+
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(
+                noxManager.session,
+                noxManager.adultCatalogEnabled,
+            ) { s, e -> s to e }
+                .collect { (s, e) -> applySessionAndAdultState(s, e) }
+        }
         adultSwitch?.setOnPreferenceChangeListener { _, newValue ->
             if (syncingWidgets) return@setOnPreferenceChangeListener true
             val enable = newValue == true
@@ -225,45 +323,7 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
                 requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_blocked_minor))
                 return@setOnPreferenceChangeListener false
             }
-            val targetMode = if (!enable) {
-                "normal"
-            } else {
-                val curr = catalogModePref?.value ?: currentMode
-                if (curr == "adult" || curr == "all") curr else "all"
-            }
-            syncingWidgets = true
-            try {
-                if (catalogModePref != null && catalogModePref.value != targetMode) {
-                    catalogModePref.value = targetMode
-                }
-            } finally {
-                syncingWidgets = false
-            }
-            noxManager.setAdultCatalogConfig(enabled = enable, mode = targetMode)
-            true
-        }
-
-        catalogModePref?.setOnPreferenceChangeListener { _, newValue ->
-            if (syncingWidgets) return@setOnPreferenceChangeListener true
-            val mode = newValue?.toString()?.lowercase() ?: "normal"
-            val wantsAdult = mode == "adult" || mode == "all"
-            if (wantsAdult && noxManager.session.value == null) {
-                requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_sign_in_enable))
-                return@setOnPreferenceChangeListener false
-            }
-            if (wantsAdult && !noxManager.isAdultAccountEligible()) {
-                requireContext().toast(requireContext().stringResource(MR.strings.nox_adult_blocked_minor))
-                return@setOnPreferenceChangeListener false
-            }
-            syncingWidgets = true
-            try {
-                if (adultSwitch != null && adultSwitch.isChecked != wantsAdult) {
-                    adultSwitch.isChecked = wantsAdult
-                }
-            } finally {
-                syncingWidgets = false
-            }
-            noxManager.setAdultCatalogConfig(enabled = wantsAdult, mode = if (wantsAdult) mode else "normal")
+            noxManager.setAdultCatalogConfig(enabled = enable)
             true
         }
     }

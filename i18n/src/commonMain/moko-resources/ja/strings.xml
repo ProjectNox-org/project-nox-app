@@ -870,7 +870,7 @@
     <string name="migrationConfigScreen.additionalSearchQuerySupportingText">キーワードを追加することで、検索結果を絞り込むのに役立ちます</string>
     <string name="donationCampaign.title">このアプリは気に入っていただけましたか？</string>
     <string name="donationCampaign.paragraph1">こんにちは！Mihon のメイン開発者です。Mihon の開発を資金面でご支援いただけないでしょうか。十分なご支援をいただければ、Mihon の開発に専念し、長年の課題解決や多くのユーザーから要望のあった機能開発に集中できるようになります。</string>
-    <string name="donationCampaign.paragraph2">寄付は Patreon（推奨）または OpenCollective を通じて行うことができます。ご質問がある場合や、別の方法で支援をご希望の場合は、Mihon の Discord サーバーからお気軽にご連絡ください。</string>
+    <string name="donationCampaign.paragraph2">LivePix から直接プロジェクトを支援できます。</string>
     <string name="donationCampaign.paragraph3">いずれにせよ、Mihon は私とボランティアによって引き続きメンテナンスされ、オープンソースのまま維持されます。</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="migrationListScreenTitle">移行</string>
@@ -2537,4 +2537,9 @@
     <string name="novel_dl_close">閉じる</string>
     <string name="pref_auto_mark_duplicate_chapters_read">重複チャプターを自動的に既読にする</string>
     <string name="pref_auto_mark_duplicate_chapters_read_summary">閲覧・手動チェック・更新時に、別スキャンによる同じ話数のチャプターを自動で既読にします。</string>
+    <string name="support_us_livepix_subtitle">LivePix で Project Nox を支援する</string>
+    <string name="support_us_intro">Project Nox は 100% 無料・オープンソースでコミュニティにより維持されています。日常的に役立っている場合は、今後のアップデートと新機能のために開発支援をご検討ください。</string>
+    <string name="support_us_donation_platform_livepix">LivePix で支援する</string>
+    <string name="support_us_livepix_card_subtitle">LivePix（PIX）で素早く直接支援できます</string>
+    <string name="support_us_free_forever_note">支援は完全に任意です — Project Nox はこれからもずっと無料でオープンソースです。</string>
 </resources>
