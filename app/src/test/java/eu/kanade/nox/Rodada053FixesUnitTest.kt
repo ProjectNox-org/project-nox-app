@@ -266,6 +266,22 @@ class Rodada053FixesUnitTest {
                     val y = secondArg<Int>()
                     if (whiteDividerY != null && y in whiteDividerY!!..(whiteDividerY!! + 4)) Color.WHITE else Color.BLACK
                 }
+                every { getPixels(any(), any(), any(), any(), any(), any(), any()) } answers {
+                    val dst = firstArg<IntArray>()
+                    val offset = arg<Int>(1)
+                    val stride = arg<Int>(2)
+                    val y0 = arg<Int>(4)
+                    val w = arg<Int>(5)
+                    val h = arg<Int>(6)
+                    for (ry in 0 until h) {
+                        val y = y0 + ry
+                        val color = if (whiteDividerY != null && y in whiteDividerY!!..(whiteDividerY!! + 4)) Color.WHITE else Color.BLACK
+                        val rowStart = offset + ry * stride
+                        for (rx in 0 until w) {
+                            dst[rowStart + rx] = color
+                        }
+                    }
+                }
             }
             val detector = PanelBarrierDetector(bmp, 600, 500)
             val line1 = TranslationBlock(
@@ -285,8 +301,9 @@ class Rodada053FixesUnitTest {
                 "Black narration box lines without white separator must not trigger panel barrier",
             )
             whiteDividerY = 132
+            val dividerDetector = PanelBarrierDetector(bmp, 600, 500)
             assertTrue(
-                detector.hasBarrierBetween(line1, line2),
+                dividerDetector.hasBarrierBetween(line1, line2),
                 "Two distinct black narration boxes separated by a white horizontal border must stay split",
             )
         } finally {
