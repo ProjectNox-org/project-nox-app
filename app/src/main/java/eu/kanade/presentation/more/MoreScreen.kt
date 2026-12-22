@@ -58,7 +58,6 @@ import tachiyomi.i18n.label_data_storage
 import tachiyomi.i18n.label_download_queue
 import tachiyomi.i18n.label_downloaded_only
 import tachiyomi.i18n.label_settings
-import tachiyomi.i18n.label_showcase
 import tachiyomi.i18n.label_stats
 import tachiyomi.i18n.more_management
 import tachiyomi.i18n.more_quick_modes
@@ -67,7 +66,6 @@ import tachiyomi.i18n.paused
 import tachiyomi.i18n.pref_category_about
 import tachiyomi.i18n.pref_incognito_mode
 import tachiyomi.i18n.pref_incognito_mode_summary
-import tachiyomi.i18n.showcase_summary
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.pluralStringResource

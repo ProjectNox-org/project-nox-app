@@ -463,9 +463,9 @@ private fun NoxCosmicParticlesLayer(
     animate: Boolean,
     reduced: Boolean,
 ) {
-    // Cap particle ticks at silky 60 Hz (16 ms) even on 120/144 Hz OLED panels so slow-drifting
-    // snow never stalls touch/tab transitions while UI scrolling stays 100% native 120/144 Hz.
-    val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 16L)
+    // Run particle ticks on native VSync cadence (0L) so slow-drifting flakes stay locked to
+    // 60/90/120/144 Hz panels without artificial 16 ms frame skipping (0-alloc, leaf graphicsLayer).
+    val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 0L)
     val particleCount = if (reduced) 28 else 42
     val field = remember(isDark, particleCount) {
         CosmicParticleField.create(particleCount, isDark)
@@ -614,7 +614,7 @@ private fun AmoledStarsParticlesLayer(
     animate: Boolean,
     reduced: Boolean,
 ) {
-    val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 16L)
+    val timeMillisState = rememberBackgroundClockState(animate, intervalMs = 0L)
     val starCount = if (reduced) 26 else 38
     val starXs = remember(starCount) { FloatArray(starCount) { halton(it + 3, 2) } }
     val starYs = remember(starCount) { FloatArray(starCount) { halton(it + 3, 3) } }

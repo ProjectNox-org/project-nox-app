@@ -208,7 +208,7 @@ class OcrSupremo500ChaptersStressTest {
         val p99 = pct(0.99)
         val breakerSnap = TranslationCircuitBreaker.snapshot("google_clients5")
 
-        val metricsDir = File("temporarios/rodada-05.6-ocr").apply { mkdirs() }
+        val metricsDir = File("build/tmp/rodada-05.6-ocr").apply { mkdirs() }
         val json = """
             {
               "chapters": $totalChapters,
