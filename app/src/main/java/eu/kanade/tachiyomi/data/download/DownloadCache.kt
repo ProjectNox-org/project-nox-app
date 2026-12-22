@@ -63,11 +63,24 @@ import kotlin.time.Duration.Companion.seconds
  */
 class DownloadCache(
     private val context: Context,
-    private val provider: DownloadProvider = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val extensionManager: ExtensionManager = Injekt.get(),
-    private val storageManager: StorageManager = Injekt.get(),
+    providerOverride: DownloadProvider? = null,
+    sourceManagerOverride: SourceManager? = null,
+    extensionManagerOverride: ExtensionManager? = null,
+    storageManagerOverride: StorageManager? = null,
 ) {
+
+    private val provider: DownloadProvider by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        providerOverride ?: Injekt.get()
+    }
+    private val sourceManager: SourceManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        sourceManagerOverride ?: Injekt.get()
+    }
+    private val extensionManager: ExtensionManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        extensionManagerOverride ?: Injekt.get()
+    }
+    private val storageManager: StorageManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        storageManagerOverride ?: Injekt.get()
+    }
 
     private val scope = CoroutineScope(Dispatchers.IO)
 
@@ -100,7 +113,8 @@ class DownloadCache(
     private var rootDownloadsDir = RootDirectory(null)
 
     init {
-        // Attempt to read cache file off the calling thread
+        // Attempt to read cache file and subscribe to storage changes strictly off the calling thread
+        // so MainActivity observing isInitializing on Frame 1 never blocks on SourceManager/ExtensionManager init.
         scope.launch {
             var loadedFromDisk = false
             rootDownloadsDirMutex.withLock {
@@ -124,11 +138,10 @@ class DownloadCache(
             if (loadedFromDisk) {
                 _changes.trySend(Unit)
             }
+            storageManager.changes
+                .onEach { invalidateCache() }
+                .launchIn(scope)
         }
-
-        storageManager.changes
-            .onEach { invalidateCache() }
-            .launchIn(scope)
     }
 
     /**

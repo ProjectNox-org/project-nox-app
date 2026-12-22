@@ -149,8 +149,8 @@ data object LibraryTab : Tab {
                         else -> eu.kanade.tachiyomi.data.discord.DiscordAppScreen.LIBRARY_MANGA
                     }
                     val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
-                    Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
-                        .updateAppNavigationPresence(screen, isIncognito = isIncognito)
+                    eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager
+                        .updateAppNavigationIfEnabled(screen, isIncognito = isIncognito)
                 }
             }
         }

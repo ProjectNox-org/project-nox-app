@@ -211,8 +211,8 @@ data object BrowseTab : Tab {
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 val isIncognito = Injekt.get<eu.kanade.domain.base.BasePreferences>().incognitoMode.get()
-                Injekt.get<eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager>()
-                    .updateAppNavigationPresence(browseScreen, isIncognito = isIncognito)
+                eu.kanade.tachiyomi.data.discord.DiscordRichPresenceManager
+                    .updateAppNavigationIfEnabled(browseScreen, isIncognito = isIncognito)
             }
         }
 

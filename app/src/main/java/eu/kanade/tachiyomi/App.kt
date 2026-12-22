@@ -217,8 +217,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             .onEach { ImageUtil.hardwareBitmapThreshold = it }
             .launchIn(scope)
 
-        // Updates widget update
-        WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
+        // Updates widget update (deferred off cold-start main thread)
+        warmupScope.launch {
+            kotlinx.coroutines.delay(1_200L)
+            runCatching { WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) } }
+                .onFailure { logcat(LogPriority.WARN, it) { "WidgetManager init failed" } }
+        }
 
         initializeMigrator()
 

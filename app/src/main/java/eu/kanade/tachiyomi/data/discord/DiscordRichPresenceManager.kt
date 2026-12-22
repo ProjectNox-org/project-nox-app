@@ -722,6 +722,22 @@ class DiscordRichPresenceManager(
         var hasActiveInstance: Boolean = false
             private set
 
+        /**
+         * Avoids eagerly instantiating [DiscordRichPresenceManager] (and its OkHttp/coroutine scope)
+         * during cold start or tab switches when Discord Rich Presence is disabled.
+         */
+        fun updateAppNavigationIfEnabled(
+            screen: DiscordAppScreen,
+            isIncognito: Boolean,
+        ) {
+            if (!hasActiveInstance) {
+                val enabled = runCatching { Injekt.get<DiscordPreferences>().enabled().get() }.getOrDefault(false)
+                if (!enabled) return
+            }
+            Injekt.get<DiscordRichPresenceManager>()
+                .updateAppNavigationPresence(screen, isIncognito = isIncognito)
+        }
+
         private fun normalizeChapterLabel(raw: String, fallback: String): String {
             val trimmed = raw.trim()
             if (trimmed.isBlank()) return fallback

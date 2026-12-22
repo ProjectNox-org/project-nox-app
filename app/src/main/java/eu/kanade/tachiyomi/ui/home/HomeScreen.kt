@@ -190,8 +190,7 @@ object HomeScreen : Screen() {
                     else -> DiscordAppScreen.LIBRARY
                 }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    Injekt.get<DiscordRichPresenceManager>()
-                        .updateAppNavigationPresence(appScreen, isIncognito = incognitoMode)
+                    DiscordRichPresenceManager.updateAppNavigationIfEnabled(appScreen, isIncognito = incognitoMode)
                 }
             }
             LaunchedEffect(layoutStyle, moveHistoryToMore) {
