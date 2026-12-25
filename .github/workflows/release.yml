@@ -22,7 +22,7 @@ jobs:
       version: ${{ steps.extract.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Obter versão do aplicativo
         id: extract
         shell: bash
@@ -52,14 +52,14 @@ jobs:
     needs: get_tag
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configurar JDK
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version-file: .github/.java-version
           distribution: temurin
       - name: Configurar Gradle
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Verificar identidade visual do Nox
         shell: bash
         run: |
@@ -152,9 +152,9 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Baixar APKs e Checksums
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: project-nox-release
       - name: Definir metadados da Release (BETA vs Stable)
@@ -211,7 +211,7 @@ jobs:
           '
           fi
       - name: Criar ou atualizar Release do Project Nox
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ needs.get_tag.outputs.tag }}
           target_commitish: main
