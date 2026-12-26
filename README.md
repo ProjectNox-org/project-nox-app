@@ -5,8 +5,8 @@
 <h1 align="center">Project Nox App</h1>
 
 <p align="center">
-  Leitor unificado e de código aberto para <strong>mangás, animes e light novels</strong> no Android.<br />
-  Unified open-source reader for <strong>manga, anime, and light novels</strong> on Android.
+  Leitor unificado, gratuito e de código aberto para <strong>mangás, animes e light novels</strong> no Android.<br />
+  Free, open-source unified reader for <strong>manga, anime, and light novels</strong> on Android.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 ## 🇧🇷 Português (Brasil)
 
-O Project Nox está em desenvolvimento ativo.
+O **Project Nox App** é uma aplicação **estável** (desde a versão `0.4.0`), com manutenção contínua e código aberto.
 
 ### O que é o Project Nox?
 
@@ -47,7 +47,7 @@ O aplicativo é desenvolvido como fork do [**Yomotsu**](https://github.com/kirit
 - **Requisitos mínimos:** **Android 8.0 (API 26)** ou superior.
 - **Integridade:** cada release oficial acompanha hashes SHA-256 em `SHA256SUMS.txt` para conferência antes da instalação.
 - **Atualizações:** as assinaturas digitais precisam coincidir entre versões. Se você instalou anteriormente uma compilação local de debug com outra chave, faça um backup da biblioteca antes de migrar para um pacote oficial.
-- **Recomendação:** mantenha backups locais periódicos antes de atualizar o aplicativo, especialmente em versões de desenvolvimento ou BETA.
+- **Recomendação:** mantenha backups locais periódicos antes de atualizar o aplicativo, especialmente antes de grandes atualizações ou ao testar pré-lançamentos (`Pre-release`).
 
 ### Principais funcionalidades
 
@@ -200,7 +200,7 @@ BSD-3-Clause, BSL-1.0, and OFL-1.1 notices for upstream and third-party componen
 
 ## 🇺🇸 English
 
-Project Nox is under active development.
+**Project Nox App** is in its **stable** release cycle (since `0.4.0`), with ongoing open-source maintenance.
 
 ### What is Project Nox?
 
@@ -224,7 +224,7 @@ The app is built as a fork of [**Yomotsu**](https://github.com/kiritsuguxs/yomot
 - **Minimum requirements:** **Android 8.0 (API 26)** or newer.
 - **Integrity verification:** every official release ships with SHA-256 checksums in `SHA256SUMS.txt`.
 - **Upgrades:** release signing keys must match across updates. If you previously installed a locally signed debug build with a different key, back up your library before switching to an official release.
-- **Backup recommendation:** create a local backup before updating, especially when trying development or BETA releases.
+- **Backup recommendation:** create a local backup before updating, especially before major upgrades or when testing pre-release builds.
 
 ### Main features
 

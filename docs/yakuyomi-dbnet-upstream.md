@@ -1,7 +1,7 @@
 # Y19 DBNet upstream inventory and integration boundary
 
-Historical pre-implementation inventory. The approved integration and current
-validation results are recorded in [y19-dbnet-execution.md](y19-dbnet-execution.md).
+Upstream provenance and licensing inventory for the DBNet detector integrated
+into this repository.
 
 Inventory date: 2026-08-31. This is Task 1 documentation only. No upstream production code, native library, model weight, or recognition change is introduced by this document. The experiment remains on `agent/y19-yakuyomi-dbnet-test1`; there is no PR, merge, or release; only documentation is prepared for a commit on the temporary branch.
 

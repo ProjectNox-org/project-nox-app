@@ -39,7 +39,7 @@ body:
     attributes:
       label: "Versão do Nox (Nox version)"
       description: "Confira em **Mais → Sobre → Versão**. (Check **More → About → Version**.)"
-      placeholder: "Ex.: 0.2.7"
+      placeholder: "Ex.: 0.4.0"
     validations:
       required: true
 

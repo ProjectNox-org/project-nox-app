@@ -24,3 +24,16 @@ compile_output*.txt
 scratch/
 
 **/.cxx/**
+
+# Internal development reports, round audits, and agent scratchpads
+# Keep internal reports outside this public repository
+RELATORIO_*.md
+**/RELATORIO_*.md
+*_RODADA_*.md
+**/*_RODADA_*.md
+AUDITORIA_INTERNA*.md
+**/AUDITORIA_INTERNA*.md
+docs/PROJECT_NOX_AUDIT.md
+docs/superpowers/
+docs/*-execution.md
+docs/*-preflight-status.md

@@ -40,3 +40,7 @@ Under AGPLv3 Section 7(e) and Apache-2.0 Section 6, when distributing or buildin
   - Change `applicationId` in [`app/build.gradle.kts`](app/build.gradle.kts).
 - Keep telemetry disabled or use your own configuration:
   - By default Project Nox builds with `Config.includeTelemetry = false` (`telemetry/src/foss`). If enabling telemetry in a custom flavor, supply your own configuration instead of third-party credentials.
+
+# Repository hygiene
+
+Keep internal development round reports, temporary audits, and agent scratchpads outside this public repository. Only user- or contributor-facing documentation, changelogs, legal notices, and maintained technical references should be committed.

@@ -1,0 +1,49 @@
+name: Repository Hygiene
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - '.github/workflows/repo-hygiene.yml'
+  pull_request:
+    paths:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - '.github/workflows/repo-hygiene.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Block internal reports
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check tracked files for internal reports and agent scratchpads
+        shell: bash
+        run: |
+          set -euo pipefail
+          FORBIDDEN_REGEX='((^|/)RELATORIO_.*\.md$|(^|/).*_RODADA_.*\.md$|(^|/)AUDITORIA_INTERNA.*\.md$|^docs/PROJECT_NOX_AUDIT\.md$|^docs/superpowers/|^docs/.*-(execution|preflight-status)\.md$)'
+          MATCHES=$(git ls-files | grep -E "$FORBIDDEN_REGEX" || true)
+          if [[ -n "$MATCHES" ]]; then
+            echo "::error::Internal development reports or agent scratchpads must not be tracked in this public repository:" >&2
+            echo "$MATCHES" >&2
+            echo "" >&2
+            echo "Relatórios internos de desenvolvimento e rascunhos de agentes não devem ser commitados neste repositório público." >&2
+            echo "Move them to your private workspace outside Git and remove them from the repository tree." >&2
+            exit 1
+          fi
+          echo "Repository hygiene check passed: no forbidden internal reports tracked."

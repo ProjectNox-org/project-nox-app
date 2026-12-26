@@ -1,0 +1,11 @@
+O Project Nox App é um aplicativo Android gratuito e de código aberto (AGPL-3.0) que reúne mangás, animes e light novels em uma única experiência.
+
+Recursos:
+* Mangás, manhwas, manhuas e quadrinhos com modos paginado e webtoon, downloads e leitura local (CBZ, ZIP, RAR, PDF e EPUB).
+* Animes com player nativo baseado em libmpv, seleção de faixas de áudio e legendas, downloads offline e Google Cast.
+* Light novels e web novels com plugins compatíveis com LNReader, importação/exportação em EPUB, leitura em voz alta (TTS) e tradução automática.
+* OCR e tradução automática integrados, com suporte a motores offline e provedores online opcionais configurados pelo usuário.
+* Personalização avançada com temas AMOLED, estilos de interface independentes, fundos personalizados, Telegram Cloud e Rich Presence.
+* Armazenamento local e sem telemetria nas compilações oficiais.
+
+O Project Nox App é exclusivamente um aplicativo cliente: não hospeda, distribui nem pré-configura conteúdos ou repositórios de extensões de terceiros.

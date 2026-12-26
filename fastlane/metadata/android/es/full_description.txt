@@ -1,9 +1,11 @@
-Características:
-* Lee a tu manera con modos de visualización personalizables, incluido el tradicional de derecha a izquierda, de izquierda a derecha y modo cascada para webtoons.
-* Organiza tu colección en categorías personalizadas, consulta las insignias de no leídos y recibe actualizaciones automáticas cuando salgan nuevos capítulos.
-* Sincroniza tu progreso de lectura automáticamente con servicios populares como MyAnimeList, AniList, Kitsu, MangaBaka y muchos más.
-* Descarga capítulos para leer sin conexión y haz copias de seguridad de toda tu biblioteca y ajustes fácilmente para migrar de dispositivo o mantenerlo todo a salvo.
-* Disfruta de una interfaz Material You con personalización completa del tema, incluido un modo True Dark estricto.
-* Y mucho más...
+Project Nox App es una aplicación Android gratuita y de código abierto (AGPL-3.0) que reúne manga, anime y novelas ligeras en una sola aplicación.
 
-El desarrollador de esta aplicación no tiene ninguna afiliación con los proveedores de contenido disponibles, y esta aplicación no aloja ningún contenido.
+Características:
+* Lee manga, manhwa, manhua y cómics con modos paginado y webtoon continuo, descargas y soporte local (CBZ, ZIP, RAR, PDF y EPUB).
+* Mira anime con un reproductor nativo basado en libmpv, selección de pistas de audio y subtítulos, descargas sin conexión y Google Cast.
+* Lee novelas ligeras y web novels con complementos compatibles con LNReader, importación/exportación EPUB, lectura en voz alta (TTS) y traducción automática.
+* OCR y traducción automática integrados, con motores sin conexión y proveedores en línea opcionales configurados por el usuario.
+* Personalización avanzada con temas AMOLED, estilos de interfaz independientes, fondos personalizados, Telegram Cloud y Rich Presence.
+* Almacenamiento local y sin telemetría en las compilaciones oficiales.
+
+Project Nox App es únicamente un cliente: no aloja, distribuye ni preconfigura contenido ni repositorios de extensiones de terceros.
