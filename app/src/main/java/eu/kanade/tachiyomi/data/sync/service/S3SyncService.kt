@@ -115,8 +115,10 @@ class S3SyncService(
                 response.isSuccessful -> {
                     val bytes = response.body.bytes()
                     if (bytes.isEmpty()) {
-                        logcat(LogPriority.WARN) { "Remote S3 sync object is empty; treating it as absent" }
-                        Pulled(PullStatus.NOT_FOUND, null, "")
+                        // Nothing to merge, but the object exists: replace it with If-Match, because
+                        // If-None-Match: * would be rejected forever.
+                        logcat(LogPriority.WARN) { "Remote S3 sync object is empty; replacing it" }
+                        Pulled(PullStatus.LOADED, null, response.header("ETag").orEmpty())
                     } else {
                         val backup = runCatching { protoBuf.decodeFromByteArray(Backup.serializer(), bytes) }
                             .getOrElse {

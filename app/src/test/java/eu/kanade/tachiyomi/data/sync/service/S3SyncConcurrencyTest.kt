@@ -142,6 +142,29 @@ class S3SyncConcurrencyTest {
         assertEquals(4, putCalls.get())
     }
 
+    @Test
+    fun `zero byte remote object is replaced with If-Match`() {
+        var stored = ByteArray(0)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            when (req.method) {
+                "GET" -> resp(req, 200, stored, etag = "\"empty\"")
+                "PUT" -> if (req.header("If-None-Match") == "*") {
+                    resp(req, 412, ByteArray(0)) // the object exists
+                } else {
+                    assertEquals("\"empty\"", req.header("If-Match"))
+                    stored = Buffer().also { req.body!!.writeTo(it) }.readByteArray()
+                    resp(req, 200, ByteArray(0), etag = "\"v1\"")
+                }
+                else -> error("unexpected method ${req.method}")
+            }
+        }.build()
+
+        runBlocking { S3SyncService(prefs(), client, proto).doSync(backup("a")) }
+
+        assertTrue(stored.isNotEmpty())
+    }
+
     private fun backup(vararg urls: String) =
         Backup(backupManga = urls.map { BackupManga(source = 1L, url = it) })
 
