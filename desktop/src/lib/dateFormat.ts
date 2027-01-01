@@ -12,8 +12,6 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
-const SHORT_MONTHS_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-
 export function formatNoxDate(input: string | number | Date, prefs: DateFormatPrefs): string {
   const d = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(d.getTime())) return '';
@@ -40,7 +38,12 @@ export function formatNoxDate(input: string | number | Date, prefs: DateFormatPr
     case 'dd/MM/yy': return `${day}/${mon}/${yy}`;
     case 'MM/dd/yy': return `${mon}/${day}/${yy}`;
     case 'yyyy-MM-dd': return `${yyyy}-${mon}-${day}`;
-    case 'dd MMM yyyy': return `${day} ${SHORT_MONTHS_PT[d.getMonth()]} ${yyyy}`;
+    case 'dd MMM yyyy': {
+      const month = new Intl.DateTimeFormat(prefs.locale || undefined, { month: 'short' })
+        .format(d)
+        .replace(/\.$/, '');
+      return `${day} ${month} ${yyyy}`;
+    }
     default:
       try {
         return d.toLocaleDateString(prefs.locale || undefined);
