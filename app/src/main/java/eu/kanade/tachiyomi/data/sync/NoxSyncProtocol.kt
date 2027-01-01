@@ -664,9 +664,12 @@ fun sanitizeRepoUrl(raw: String): String? {
         }
         ?.takeIf { it.isNotEmpty() }
         ?.joinToString("&")
-    return runCatching {
-        URI(scheme, uri.rawAuthority, uri.rawPath, keptQuery, null).toString()
-    }.getOrNull()
+    // The parts are already percent-encoded; the multi-argument URI constructor would encode `%` again.
+    val authority = uri.rawAuthority ?: return null
+    return buildString {
+        append(scheme).append("://").append(authority).append(uri.rawPath.orEmpty())
+        if (keptQuery != null) append('?').append(keptQuery)
+    }
 }
 
 /**
