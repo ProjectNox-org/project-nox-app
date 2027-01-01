@@ -5391,7 +5391,7 @@
     if (scrollEl) historyScrollTop = scrollEl.scrollTop;
     activeExtPkg = h.sourcePkg;
     activeSourceId = h.sourceId;
-    const targetMedia = (h.contentType === 'anime' || h.contentType === 'novel' ? h.contentType : 'manga') as MediaTab;
+    const targetMedia = (h.contentType === 'anime' || h.contentType === 'novel' || h.contentType === 'streaming' ? h.contentType : 'manga') as MediaTab;
     const extObj = installed.find((e) => e.pkgName === h.sourcePkg)
       || installed.find((e) => (e.mediaType || 'manga') === targetMedia && e.sources.some((s) => matchesSourceIdForMedia(s.id, h.sourceId, targetMedia)));
     activeSourceName = extObj?.name || h.sourcePkg.split('.').pop() || 'Fonte';
@@ -6608,7 +6608,8 @@
               if (playerWorkUrl && playerEpisodeUrl) {
                 try {
                   const saved = await invoke<any>('get_chapter_progress', {
-                    contentType: 'anime',
+                    contentType: 'streaming',
+                    sourcePkg: playerSourcePkg,
                     mangaUrl: playerWorkUrl,
                     chapterUrl: playerEpisodeUrl,
                   });
@@ -7406,7 +7407,7 @@
                   <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Streaming</div><div style="font-size:28px;font-weight:800;color:var(--secondary)">{statsData?.db?.library?.streaming ?? libraryItems.filter((x) => x.contentType === 'streaming').length}</div></div>
                 {/if}
                 <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Capítulos/Ep. concluídos</div><div style="font-size:28px;font-weight:800;color:var(--ok)">{statsData?.db?.chaptersCompleted ?? 0}</div><div style="font-size:11px;color:var(--text-dim)">de {statsData?.db?.chaptersProgressTotal ?? 0} registrados</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo assistido (Anime)</div><div style="font-size:28px;font-weight:800">{Math.floor((statsData?.db?.animeWatchSeconds ?? 0) / 3600)}h {Math.floor(((statsData?.db?.animeWatchSeconds ?? 0) % 3600) / 60)}m</div></div>
+                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo assistido (Anime/Streaming)</div><div style="font-size:28px;font-weight:800">{Math.floor((statsData?.db?.animeWatchSeconds ?? 0) / 3600)}h {Math.floor(((statsData?.db?.animeWatchSeconds ?? 0) % 3600) / 60)}m</div></div>
                 <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Extensões instaladas</div><div style="font-size:28px;font-weight:800">{statsData?.db?.extensions?.total ?? installed.length}</div><div style="font-size:11px;color:var(--text-dim)">{statsData?.db?.reposCount ?? savedRepos.length} repositório(s) • {statsData?.db?.trackedWorks ?? 0} obras rastreadas</div></div>
                 <div class="surface-card" style="padding:16px" data-testid="stats-streak-card"><div style="font-size:12px;color:var(--text-dim)">Sequência de leitura</div><div style="font-size:28px;font-weight:800;color:var(--accent)">{advancedStats.streakDays} dia(s)</div><div style="font-size:11px;color:var(--text-dim)">Em progresso: {advancedStats.inProgressCount} • Concluídas: {advancedStats.completedCount}</div></div>
                 <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo estimado total</div><div style="font-size:28px;font-weight:800">{advancedStats.estimatedHours}h</div><div style="font-size:11px;color:var(--text-dim)">Paradas +30d: {advancedStats.abandonedCount} • Ritmo: {readingTelemetry.mangaSecPerPage.toFixed(1)}s/pág</div></div>
@@ -7777,9 +7778,10 @@
           { coverUrl: playerCoverUrl, isPaused: false, posSec: playerStartSec, durSec, sourceName: activeSourceName || '', forceImmediate: true },
         );
         if (!incognitoMode && playerWorkUrl && playerOpenTitle && playerEpisodeUrl) {
+          const playbackContentType = playerIsStreaming ? 'streaming' : 'anime';
           invoke('record_reading_history', {
             item: {
-              contentType: 'anime',
+              contentType: playbackContentType,
               mangaTitle: playerOpenTitle,
               mangaUrl: playerWorkUrl,
               chapterName: playerEpisodeName,
@@ -7793,14 +7795,16 @@
               readAt: new Date().toISOString(),
             },
           }).catch(() => {});
-          autoPushTrackers(playerSourceId, playerWorkUrl || playerOpenTitle, 'anime', playerEpisodeName);
+          if (!playerIsStreaming) {
+            autoPushTrackers(playerSourceId, playerWorkUrl || playerOpenTitle, 'anime', playerEpisodeName);
+          }
         }
       }}
       onProgress={(posSec, durSec) => {
         if (!incognitoMode && playerWorkUrl && playerEpisodeUrl && durSec > 0) {
           invoke('upsert_chapter_progress', {
             progress: {
-              contentType: 'anime',
+              contentType: playerIsStreaming ? 'streaming' : 'anime',
               sourcePkg: playerSourcePkg,
               mangaUrl: playerWorkUrl,
               chapterUrl: playerEpisodeUrl,

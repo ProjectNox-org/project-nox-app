@@ -706,6 +706,7 @@ impl SyncStore {
         let manga_count = works.iter().filter(|w| w.key.content_type == ContentType::Manga).count() as u64;
         let anime_count = works.iter().filter(|w| w.key.content_type == ContentType::Anime).count() as u64;
         let novel_count = works.iter().filter(|w| w.key.content_type == ContentType::Novel).count() as u64;
+        let streaming_count = works.iter().filter(|w| w.key.content_type == ContentType::Streaming).count() as u64;
         let category_count = self.list_categories(false)?.len() as u64;
         let progress_count = self.list_progress(false)?.len() as u64;
         let history_count = self.list_history(false)?.len() as u64;
@@ -714,7 +715,7 @@ impl SyncStore {
 
         let mut hasher = Sha256::new();
         hasher.update(device_id.as_bytes());
-        hasher.update(format!("{manga_count}:{anime_count}:{novel_count}:{category_count}:{progress_count}:{history_count}:{xp_event_count}:{repo_count}").as_bytes());
+        hasher.update(format!("{manga_count}:{anime_count}:{novel_count}:{streaming_count}:{category_count}:{progress_count}:{history_count}:{xp_event_count}:{repo_count}").as_bytes());
         let revision_digest = hex::encode(&hasher.finalize()[..8]);
 
         Ok(LibrarySummary {
@@ -724,6 +725,7 @@ impl SyncStore {
             manga_count,
             anime_count,
             novel_count,
+            streaming_count,
             category_count,
             progress_count,
             history_count,

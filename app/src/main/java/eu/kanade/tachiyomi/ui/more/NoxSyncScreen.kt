@@ -302,6 +302,7 @@ class NoxSyncScreen : Screen() {
                         val ct = when (cat.mediaType) {
                             Category.MediaType.ANIME -> SyncContentType.ANIME
                             Category.MediaType.NOVEL -> SyncContentType.NOVEL
+                            Category.MediaType.STREAMING -> SyncContentType.STREAMING
                             else -> SyncContentType.MANGA
                         }
                         CategoryRecordDto(
@@ -329,6 +330,7 @@ class NoxSyncScreen : Screen() {
                         val ct = when (mediaTypeResolver.contentTypeOf(manga.source, manga.id)) {
                             ContentType.ANIME -> SyncContentType.ANIME
                             ContentType.NOVEL -> SyncContentType.NOVEL
+                            ContentType.STREAMING -> SyncContentType.STREAMING
                             else -> SyncContentType.MANGA
                         }
                         val wk = WorkKeyDto(
@@ -432,6 +434,7 @@ class NoxSyncScreen : Screen() {
                             val ct = when (mediaTypeResolver.contentTypeOf(m.source, m.id)) {
                                 ContentType.ANIME -> SyncContentType.ANIME
                                 ContentType.NOVEL -> SyncContentType.NOVEL
+                                ContentType.STREAMING -> SyncContentType.STREAMING
                                 else -> SyncContentType.MANGA
                             }
                             WorkKeyDto(ct, m.source, normalizeSyncUrl(m.url)).also { workKeyByMangaId[m.id] = it }
@@ -683,6 +686,7 @@ class NoxSyncScreen : Screen() {
                             val ct = when (mediaTypeResolver.contentTypeOf(m.source, m.id)) {
                                 ContentType.ANIME -> SyncContentType.ANIME
                                 ContentType.NOVEL -> SyncContentType.NOVEL
+                                ContentType.STREAMING -> SyncContentType.STREAMING
                                 else -> SyncContentType.MANGA
                             }
                             WorkKeyDto(ct, m.source, normalizeSyncUrl(m.url)).also { workKeyByMangaId[m.id] = it }
@@ -730,6 +734,7 @@ class NoxSyncScreen : Screen() {
                     val filteredProgress = progressRecords.filter { pr ->
                         when (pr.workKey.contentType) {
                             SyncContentType.ANIME -> selection.progressAnime
+                            SyncContentType.STREAMING -> selection.progressAnime || selection.progress
                             SyncContentType.NOVEL -> selection.progressNovel
                             SyncContentType.MANGA -> selection.progressManga
                         }
@@ -804,6 +809,7 @@ class NoxSyncScreen : Screen() {
                                         val ct = when (c.mediaType) {
                                             Category.MediaType.ANIME -> SyncContentType.ANIME
                                             Category.MediaType.NOVEL -> SyncContentType.NOVEL
+                                            Category.MediaType.STREAMING -> SyncContentType.STREAMING
                                             else -> SyncContentType.MANGA
                                         }
                                         ct to c.name.trim().lowercase(Locale.ROOT)
@@ -815,6 +821,7 @@ class NoxSyncScreen : Screen() {
                                         val ctFlag = when (cat.contentType) {
                                             SyncContentType.ANIME -> Category.MediaType.ANIME.flag
                                             SyncContentType.NOVEL -> Category.MediaType.NOVEL.flag
+                                            SyncContentType.STREAMING -> Category.MediaType.STREAMING.flag
                                             SyncContentType.MANGA -> Category.MediaType.MANGA.flag
                                         }
                                         if (createCategoryWithName.await(cat.name.trim(), ctFlag) is CreateCategoryWithName.Result.Success) {
@@ -829,6 +836,7 @@ class NoxSyncScreen : Screen() {
                                         val mappedContentType = when (inc.key.contentType) {
                                             SyncContentType.ANIME -> ContentType.ANIME
                                             SyncContentType.NOVEL -> ContentType.NOVEL
+                                            SyncContentType.STREAMING -> ContentType.STREAMING
                                             SyncContentType.MANGA -> ContentType.MANGA
                                         }
                                         val existing = getMangaByUrlAndSourceId.await(

@@ -99,9 +99,10 @@ pub fn desktop_platform_id() -> &'static str {
 }
 
 fn parse_ct(s: &str) -> ContentType {
-    match s.to_ascii_lowercase().as_str() {
+    match s.trim().to_ascii_lowercase().as_str() {
         "anime" => ContentType::Anime,
         "novel" => ContentType::Novel,
+        "streaming" => ContentType::Streaming,
         _ => ContentType::Manga,
     }
 }
@@ -182,6 +183,7 @@ fn pref_matches_selection(key: &str, sel: &SyncCategorySelection) -> bool {
 fn progress_matches_selection(ct: ContentType, sel: &SyncCategorySelection) -> bool {
     match ct {
         ContentType::Anime => sel.progress_anime,
+        ContentType::Streaming => sel.progress_anime || sel.progress,
         ContentType::Novel => sel.progress_novel,
         ContentType::Manga => sel.progress_manga,
     }
@@ -270,7 +272,7 @@ fn parse_source_pref_key(full_key: &str) -> (ContentType, String, String) {
         .or_else(|| full_key.strip_prefix("source_pref."))
         .unwrap_or(full_key);
     let parts: Vec<&str> = stripped.splitn(3, '.').collect();
-    if parts.len() == 3 && matches!(parts[0], "manga" | "anime" | "novel") {
+    if parts.len() == 3 && matches!(parts[0], "manga" | "anime" | "novel" | "streaming") {
         (parse_ct(parts[0]), parts[1].to_string(), full_key.to_string())
     } else if parts.len() >= 2 {
         (ContentType::Manga, parts[0].to_string(), full_key.to_string())
@@ -805,12 +807,12 @@ pub fn export_app_db_delta_with_store(
                         scanlator: Some(p.source_pkg),
                         read_or_watched: p.completed,
                         bookmark: false,
-                        last_page_or_ms: if p.content_type == "anime" {
+                        last_page_or_ms: if matches!(ct, ContentType::Anime | ContentType::Streaming) {
                             (p.position_sec * 1000.0).round() as i64
                         } else {
                             p.page_index
                         },
-                        total_pages_or_ms: if p.content_type == "anime" {
+                        total_pages_or_ms: if matches!(ct, ContentType::Anime | ContentType::Streaming) {
                             (p.duration_sec * 1000.0).round() as i64
                         } else {
                             0
@@ -1207,13 +1209,14 @@ pub fn apply_delta_to_app_db_with_context(
             }
             let ct = p.work_key.content_type.as_str();
             let source_pkg = p.scanlator.clone().unwrap_or_else(|| "sync".into());
-            let page_index = if ct == "anime" { 0 } else { p.last_page_or_ms };
-            let position_sec = if ct == "anime" {
+            let is_video = ct == "anime" || ct == "streaming";
+            let page_index = if is_video { 0 } else { p.last_page_or_ms };
+            let position_sec = if is_video {
                 (p.last_page_or_ms as f64) / 1000.0
             } else {
                 0.0
             };
-            let duration_sec = if ct == "anime" {
+            let duration_sec = if is_video {
                 (p.total_pages_or_ms as f64) / 1000.0
             } else {
                 0.0
@@ -1340,7 +1343,7 @@ pub fn apply_delta_to_app_db_with_context(
                 } else {
                     h.item_url.clone()
                 };
-                if ct == "anime" {
+                if ct == "anime" || ct == "streaming" {
                     let dur = if p.total_pages_or_ms > 0 {
                         (p.total_pages_or_ms as f64) / 1000.0
                     } else {
@@ -3121,5 +3124,76 @@ mod tests {
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].title, "Vagabond Deluxe");
         assert_eq!(parse_rfc3339_ms(&restored[0].updated_at), Some(1_735_000_030_000));
+    }
+
+    #[test]
+    fn r206_sync_streaming_roundtrip_preserves_type_and_playback_seconds() {
+        let tmp_a = tempfile::TempDir::new().unwrap();
+        let tmp_b = tempfile::TempDir::new().unwrap();
+        let db_a = AppDb::open(&tmp_a.path().join("a.db")).unwrap();
+        let db_b = AppDb::open(&tmp_b.path().join("b.db")).unwrap();
+
+        let wk = WorkKey::new(ContentType::Streaming, 101, "/s1");
+        db_a.upsert_library_item(&LibraryItemDto {
+            stable_id: wk.stable_id(),
+            content_type: "streaming".into(),
+            source_id: 101,
+            url: "/s1".into(),
+            title: "Lab Series Delta".into(),
+            author: Some("Studio".into()),
+            cover_url: None,
+            original_cover_url: None,
+            category: "Default".into(),
+            favorite: true,
+            chapters_read: 0,
+            chapters_total: 12,
+            updated_at: "2027-01-01T00:00:00Z".into(),
+        })
+        .unwrap();
+        db_a.record_history(&HistoryEntryDto {
+            content_type: "streaming".into(),
+            manga_title: "Lab Series Delta".into(),
+            manga_url: "/s1".into(),
+            chapter_name: "Ep 1".into(),
+            chapter_url: "/s1/ep/1".into(),
+            source_pkg: "lab.stream".into(),
+            source_id: "101".into(),
+            cover_url: None,
+            page_index: 0,
+            position_sec: 123.5,
+            duration_sec: 1500.0,
+            read_at: "2027-01-01T00:05:00Z".into(),
+        })
+        .unwrap();
+
+        let sel = SyncCategorySelection::default();
+        let delta = export_app_db_delta(&db_a, tmp_a.path(), "dev_a", 1, &sel);
+        assert_eq!(delta.works.len(), 1);
+        assert_eq!(delta.works[0].key.content_type, ContentType::Streaming);
+        assert_eq!(delta.progress.len(), 1);
+        assert_eq!(delta.progress[0].work_key.content_type, ContentType::Streaming);
+        assert_eq!(delta.progress[0].last_page_or_ms, 123_500);
+        assert_eq!(delta.progress[0].total_pages_or_ms, 1_500_000);
+        assert_eq!(delta.history.len(), 1);
+        assert_eq!(delta.history[0].work_key.content_type, ContentType::Streaming);
+
+        let mut only_anime_off = SyncCategorySelection::default();
+        only_anime_off.progress_anime = false;
+        only_anime_off.progress = false;
+        assert!(!progress_matches_selection(ContentType::Streaming, &only_anime_off));
+        assert!(progress_matches_selection(ContentType::Streaming, &sel));
+
+        apply_delta_to_app_db_with_context(&db_b, None, None, &delta, &sel);
+        let libs_b = db_b.list_library_items(Some("streaming")).unwrap();
+        assert_eq!(libs_b.len(), 1);
+        let hist_b = db_b.list_all_history(Some("streaming")).unwrap();
+        assert_eq!(hist_b.len(), 1);
+        assert!((hist_b[0].position_sec - 123.5).abs() < 0.01);
+        assert!((hist_b[0].duration_sec - 1500.0).abs() < 0.01);
+        let prog_b = db_b.list_all_chapter_progress().unwrap();
+        assert_eq!(prog_b.len(), 1);
+        assert_eq!(prog_b[0].content_type, "streaming");
+        assert!((prog_b[0].position_sec - 123.5).abs() < 0.01);
+        assert!((prog_b[0].duration_sec - 1500.0).abs() < 0.01);
     }
 }

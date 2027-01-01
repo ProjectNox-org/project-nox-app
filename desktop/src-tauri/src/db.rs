@@ -291,11 +291,24 @@ pub fn infer_extension_media_type(pkg_name: &str, repo_url: &str, ext_class: &st
     let pkg = pkg_name.to_ascii_lowercase();
     let repo = repo_url.to_ascii_lowercase();
     let cls = ext_class.to_ascii_lowercase();
-    let h = hint.to_ascii_lowercase();
-    if pkg.contains("animeextension") || repo.contains("anime-extensoes") || cls.contains("animeextension") || h == "anime" {
+    let h = hint.trim().to_ascii_lowercase();
+    if h == "streaming" {
+        "streaming".to_string()
+    } else if pkg.contains("animeextension") || repo.contains("anime-extensoes") || cls.contains("animeextension") || h == "anime" {
         "anime".to_string()
     } else if repo.contains("novel-extensoes") || repo.contains("lnreader") || cls == "novel-js" || h == "novel" {
         "novel".to_string()
+    } else if cls == "streaming"
+        || cls == "stremio"
+        || pkg == "streaming"
+        || pkg.starts_with("streaming:")
+        || pkg.starts_with("streaming.")
+        || pkg.starts_with("stremio:")
+        || pkg.starts_with("stremio.")
+        || pkg.starts_with("lab.stream")
+        || repo.contains("streaming")
+    {
+        "streaming".to_string()
     } else {
         "manga".to_string()
     }
@@ -2198,7 +2211,8 @@ impl AppDb {
                    'app.installationId',
                    'app.donationCampaignShown',
                    'ui.categoryCustomizationPopupShown'
-                 )",
+                 )
+                 AND key NOT LIKE 'migration.%'",
                 [],
             )
             .map_err(|e| e.to_string())?;
@@ -2558,25 +2572,28 @@ impl AppDb {
         let lib_manga = count_where("SELECT COUNT(*) FROM library_items WHERE content_type='manga'");
         let lib_anime = count_where("SELECT COUNT(*) FROM library_items WHERE content_type='anime'");
         let lib_novel = count_where("SELECT COUNT(*) FROM library_items WHERE content_type='novel'");
+        let lib_streaming = count_where("SELECT COUNT(*) FROM library_items WHERE content_type='streaming'");
         let hist_manga = count_where("SELECT COUNT(*) FROM reading_history WHERE content_type='manga'");
         let hist_anime = count_where("SELECT COUNT(*) FROM reading_history WHERE content_type='anime'");
         let hist_novel = count_where("SELECT COUNT(*) FROM reading_history WHERE content_type='novel'");
+        let hist_streaming = count_where("SELECT COUNT(*) FROM reading_history WHERE content_type='streaming'");
         let ext_manga = count_where("SELECT COUNT(*) FROM installed_extensions WHERE media_type='manga'");
         let ext_anime = count_where("SELECT COUNT(*) FROM installed_extensions WHERE media_type='anime'");
         let ext_novel = count_where("SELECT COUNT(*) FROM installed_extensions WHERE media_type='novel'");
+        let ext_streaming = count_where("SELECT COUNT(*) FROM installed_extensions WHERE media_type='streaming'");
         let ch_total = count_where("SELECT COUNT(*) FROM chapter_progress");
         let ch_completed = count_where("SELECT COUNT(*) FROM chapter_progress WHERE completed=1");
         let watch_sec: f64 = conn
-            .query_row("SELECT COALESCE(SUM(position_sec), 0.0) FROM chapter_progress WHERE content_type='anime'", [], |r| r.get(0))
+            .query_row("SELECT COALESCE(SUM(position_sec), 0.0) FROM chapter_progress WHERE content_type IN ('anime', 'streaming')", [], |r| r.get(0))
             .unwrap_or(0.0);
         let tracked_works = count_where("SELECT COUNT(DISTINCT work_key) FROM work_trackers");
         let repos_count = count_where("SELECT COUNT(*) FROM extension_repos");
         let db_pages = count_where("PRAGMA page_count");
         let db_freelist = count_where("PRAGMA freelist_count");
         Ok(serde_json::json!({
-            "library": { "manga": lib_manga, "anime": lib_anime, "novel": lib_novel, "total": lib_manga + lib_anime + lib_novel },
-            "history": { "manga": hist_manga, "anime": hist_anime, "novel": hist_novel, "total": hist_manga + hist_anime + hist_novel },
-            "extensions": { "manga": ext_manga, "anime": ext_anime, "novel": ext_novel, "total": ext_manga + ext_anime + ext_novel },
+            "library": { "manga": lib_manga, "anime": lib_anime, "novel": lib_novel, "streaming": lib_streaming, "total": lib_manga + lib_anime + lib_novel + lib_streaming },
+            "history": { "manga": hist_manga, "anime": hist_anime, "novel": hist_novel, "streaming": hist_streaming, "total": hist_manga + hist_anime + hist_novel + hist_streaming },
+            "extensions": { "manga": ext_manga, "anime": ext_anime, "novel": ext_novel, "streaming": ext_streaming, "total": ext_manga + ext_anime + ext_novel + ext_streaming },
             "chaptersProgressTotal": ch_total,
             "chaptersCompleted": ch_completed,
             "animeWatchSeconds": watch_sec.round() as i64,
@@ -4929,6 +4946,19 @@ mod tests {
             assert_eq!(res["restoredHistory"].as_u64().unwrap(), count as u64);
             assert_eq!(db_b.list_all_history(None).unwrap().len(), all_a.len());
             assert_eq!(db_b.list_all_chapter_progress().unwrap().len(), prog_a.len());
+            for (idx, ct) in cts.iter().enumerate() {
+                let expected = if count > idx { (count - 1 - idx) / cts.len() + 1 } else { 0 };
+                assert_eq!(
+                    db_a.list_all_history(Some(ct)).unwrap().len(),
+                    expected,
+                    "export DB history content_type={ct} mismatch at count={count}"
+                );
+                assert_eq!(
+                    db_b.list_all_history(Some(ct)).unwrap().len(),
+                    expected,
+                    "restored DB history content_type={ct} mismatch at count={count}"
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4940,11 +4970,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("nox.db");
         let db = AppDb::open(&db_path).unwrap();
-        // Seed protected identity/onboarding settings + user UI settings
+        // Seed protected identity/onboarding/migration settings + user UI settings
         db.set_setting("storage.onboardingDone", "true").unwrap();
         db.set_setting("app.installationId", "install-r205-fixed").unwrap();
         db.set_setting("app.donationCampaignShown", "true").unwrap();
         db.set_setting("ui.categoryCustomizationPopupShown", "true").unwrap();
+        db.set_setting("migration.history_repair_v1", "true").unwrap();
         db.set_setting("ui.hideNovels", "true").unwrap();
         db.set_setting("ui.moveHistoryToMore", "true").unwrap();
         db.set_setting("ui.theme", "nord").unwrap();
@@ -4968,13 +4999,14 @@ mod tests {
         db.upsert_tracker_account("anilist", "AniList", "nox_lab", true).unwrap();
         let removed = db.reset_app_settings_to_defaults().unwrap();
         assert_eq!(removed, 5);
-        // Reload and verify UI prefs cleared while identity & user data remain intact
+        // Reload and verify UI prefs cleared while identity, migrations & user data remain intact
         let reopened = AppDb::open(&db_path).unwrap();
         let settings = reopened.get_all_settings().unwrap();
         assert_eq!(settings.get("storage.onboardingDone").map(String::as_str), Some("true"));
         assert_eq!(settings.get("app.installationId").map(String::as_str), Some("install-r205-fixed"));
         assert_eq!(settings.get("app.donationCampaignShown").map(String::as_str), Some("true"));
         assert_eq!(settings.get("ui.categoryCustomizationPopupShown").map(String::as_str), Some("true"));
+        assert_eq!(settings.get("migration.history_repair_v1").map(String::as_str), Some("true"));
         assert!(!settings.contains_key("ui.hideNovels"));
         assert!(!settings.contains_key("ui.moveHistoryToMore"));
         assert!(!settings.contains_key("ui.theme"));
@@ -4983,5 +5015,152 @@ mod tests {
         assert_eq!(reopened.list_all_history(None).unwrap().len(), 1);
         assert_eq!(reopened.list_tracker_accounts().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn r206_streaming_persistence_record_repair_reset_backup_roundtrip() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db_path = dir.path().join("nox_r206.db");
+        let cache = crate::cache::GlobalCacheManager::new(&dir.path().join("cache"));
+        let db = AppDb::open(&db_path).unwrap();
+
+        let works = [
+            ("streaming:lab:s1", "lab.stream", "101", "/s1", "/s1/ep/1", "Lab Series Delta"),
+            ("streaming:custom:s2", "custom.addon", "102", "/s2", "/s2/ep/1", "Custom Addon Show"),
+        ];
+        for (sid, pkg, src_id, url, ch_url, title) in works {
+            db.upsert_library_item(&LibraryItemDto {
+                stable_id: sid.into(),
+                content_type: "streaming".into(),
+                source_id: src_id.parse().unwrap(),
+                url: url.into(),
+                title: title.into(),
+                author: Some("Studio".into()),
+                cover_url: Some("https://example.invalid/cover.jpg".into()),
+                original_cover_url: None,
+                category: "Default".into(),
+                favorite: true,
+                chapters_read: 0,
+                chapters_total: 10,
+                updated_at: "2027-01-01T00:00:00Z".into(),
+            })
+            .unwrap();
+            db.record_history(&HistoryEntryDto {
+                content_type: "streaming".into(),
+                manga_title: title.into(),
+                manga_url: url.into(),
+                chapter_name: "Ep 1".into(),
+                chapter_url: ch_url.into(),
+                source_pkg: pkg.into(),
+                source_id: src_id.into(),
+                cover_url: Some("https://example.invalid/cover.jpg".into()),
+                page_index: 0,
+                position_sec: 120.5,
+                duration_sec: 1800.0,
+                read_at: "2027-01-01T00:05:00Z".into(),
+            })
+            .unwrap();
+            db.upsert_chapter_progress(&ChapterProgressDto {
+                content_type: "streaming".into(),
+                source_pkg: pkg.into(),
+                manga_url: url.into(),
+                chapter_url: ch_url.into(),
+                chapter_name: "Ep 1".into(),
+                page_index: 0,
+                position_sec: 120.5,
+                duration_sec: 1800.0,
+                completed: false,
+                read_at: "2027-01-01T00:05:00Z".into(),
+            })
+            .unwrap();
+        }
+
+        // Before repair: check record_history preserved 'streaming'
+        let hist_after_record = db.list_all_history(None).unwrap();
+        eprintln!(
+            "REPRO_RECORD_HISTORY: {:?}",
+            hist_after_record.iter().map(|h| (&h.source_pkg, &h.content_type)).collect::<Vec<_>>()
+        );
+        // Also seed a direct 'streaming' row to observe repair_legacy_history_once independently
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO reading_history (content_type, manga_title, manga_url, chapter_name, chapter_url, source_pkg, source_id, cover_url, page_index, position_sec, duration_sec, read_at)
+                 VALUES ('streaming', 'Direct Streaming Row', '/s3', 'Ep 1', '/s3/ep/1', 'lab.stream', '103', '', 0, 50.0, 1000.0, '2027-01-01T00:06:00Z')",
+                [],
+            )
+            .unwrap();
+        }
+        // Run one-time legacy history repair
+        db.repair_legacy_history_once(&db_path, &cache).unwrap();
+        let hist_after_repair = db.list_all_history(None).unwrap();
+        eprintln!(
+            "REPRO_REPAIR_HISTORY: {:?}",
+            hist_after_repair.iter().map(|h| (&h.source_pkg, &h.manga_url, &h.content_type)).collect::<Vec<_>>()
+        );
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("DELETE FROM reading_history WHERE manga_url = '/s3'", []).unwrap();
+            conn.execute("DELETE FROM chapter_progress WHERE manga_url = '/s3'", []).unwrap();
+        }
+        let hist_after_record_ok = hist_after_record.len() == 2
+            && hist_after_record.iter().all(|h| h.content_type == "streaming");
+        let hist_after_repair_ok = hist_after_repair.len() == 3
+            && hist_after_repair.iter().all(|h| h.content_type == "streaming");
+        assert!(
+            hist_after_record_ok,
+            "record_history corrupted streaming: {:?}",
+            hist_after_record.iter().map(|h| (&h.source_pkg, &h.content_type)).collect::<Vec<_>>()
+        );
+        assert!(
+            hist_after_repair_ok,
+            "repair_legacy_history_once corrupted streaming: {:?}",
+            hist_after_repair.iter().map(|h| (&h.source_pkg, &h.manga_url, &h.content_type)).collect::<Vec<_>>()
+        );
+
+        // Reset app settings and verify migration.history_repair_v1 survives
+        db.set_setting("ui.theme", "nord").unwrap();
+        db.reset_app_settings_to_defaults().unwrap();
+        assert_eq!(
+            db.get_setting("migration.history_repair_v1").unwrap().as_deref(),
+            Some("true"),
+            "reset_app_settings_to_defaults must preserve migration.history_repair_v1"
+        );
+        assert!(db.get_setting("ui.theme").unwrap().is_none());
+
+        // Reopen DB and verify all 3 tables still have 'streaming'
+        drop(db);
+        let reopened = AppDb::open(&db_path).unwrap();
+        assert_eq!(reopened.list_library_items(Some("streaming")).unwrap().len(), 2);
+        assert_eq!(reopened.list_all_history(Some("streaming")).unwrap().len(), 2);
+        assert_eq!(reopened.list_all_history(Some("manga")).unwrap().len(), 0);
+        let prog = reopened.list_all_chapter_progress().unwrap();
+        assert!(
+            prog.iter().all(|p| p.content_type == "streaming"),
+            "chapter_progress corrupted streaming: {:?}",
+            prog.iter().map(|p| (&p.source_pkg, &p.content_type)).collect::<Vec<_>>()
+        );
+        let stats = reopened.stats_summary().unwrap();
+        assert_eq!(stats["library"]["streaming"].as_i64(), Some(2));
+        assert_eq!(stats["library"]["total"].as_i64(), Some(2));
+        assert_eq!(stats["history"]["streaming"].as_i64(), Some(2));
+        assert_eq!(stats["history"]["total"].as_i64(), Some(2));
+        assert_eq!(stats["animeWatchSeconds"].as_i64(), Some(241));
+
+        // Backup export -> preview -> import roundtrip into fresh DB
+        let payload = reopened.export_backup_payload().unwrap();
+        let fresh_path = dir.path().join("fresh.db");
+        let fresh = AppDb::open(&fresh_path).unwrap();
+        let preview = fresh.preview_backup_import(&payload).unwrap();
+        assert_eq!(preview["history"]["new"].as_u64(), Some(2));
+        fresh.import_backup_payload(&payload, &fresh_path).unwrap();
+        assert_eq!(fresh.list_library_items(Some("streaming")).unwrap().len(), 2);
+        assert_eq!(fresh.list_all_history(Some("streaming")).unwrap().len(), 2);
+        assert_eq!(fresh.list_all_history(Some("manga")).unwrap().len(), 0);
+        assert!(fresh.list_all_chapter_progress().unwrap().iter().all(|p| p.content_type == "streaming"));
+        assert_eq!(fresh.list_all_chapter_progress().unwrap().len(), 2);
+        let preview_same = fresh.preview_backup_import(&payload).unwrap();
+        assert_eq!(preview_same["history"]["new"].as_u64(), Some(0));
+        assert_eq!(preview_same["history"]["unchanged"].as_u64(), Some(2));
     }
 }

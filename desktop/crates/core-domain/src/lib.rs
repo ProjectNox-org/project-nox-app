@@ -13,6 +13,7 @@ pub enum ContentType {
     Manga,
     Anime,
     Novel,
+    Streaming,
 }
 
 impl ContentType {
@@ -21,6 +22,7 @@ impl ContentType {
             ContentType::Manga => "manga",
             ContentType::Anime => "anime",
             ContentType::Novel => "novel",
+            ContentType::Streaming => "streaming",
         }
     }
 }
@@ -321,6 +323,8 @@ pub struct LibrarySummary {
     pub manga_count: u64,
     pub anime_count: u64,
     pub novel_count: u64,
+    #[serde(default)]
+    pub streaming_count: u64,
     pub category_count: u64,
     pub progress_count: u64,
     pub history_count: u64,
@@ -482,11 +486,23 @@ mod tests {
         let m = WorkKey::new(ContentType::Manga, 12345, "https://example.org/work/1/");
         let a = WorkKey::new(ContentType::Anime, 12345, "https://example.org/work/1");
         let n = WorkKey::new(ContentType::Novel, 12345, "https://example.org/work/1#top");
+        let s = WorkKey::new(ContentType::Streaming, 12345, "https://example.org/work/1");
         assert_ne!(m.stable_id(), a.stable_id());
         assert_ne!(a.stable_id(), n.stable_id());
         assert_ne!(m.stable_id(), n.stable_id());
+        assert_ne!(s.stable_id(), m.stable_id());
+        assert_ne!(s.stable_id(), a.stable_id());
+        assert_ne!(s.stable_id(), n.stable_id());
         assert_eq!(m.normalized_url, a.normalized_url);
         assert_eq!(a.normalized_url, n.normalized_url);
+        assert_eq!(s.normalized_url, m.normalized_url);
+        assert_eq!(serde_json::to_string(&ContentType::Streaming).unwrap(), "\"streaming\"");
+        assert_eq!(serde_json::from_str::<ContentType>("\"streaming\"").unwrap(), ContentType::Streaming);
+        let legacy_summary: LibrarySummary = serde_json::from_str(
+            r#"{"device_id":"d","display_name":"n","revision_digest":"r","manga_count":1,"anime_count":2,"novel_count":3,"category_count":4,"progress_count":5,"history_count":6,"xp_event_count":7,"repo_count":8}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_summary.streaming_count, 0);
     }
 
     #[test]

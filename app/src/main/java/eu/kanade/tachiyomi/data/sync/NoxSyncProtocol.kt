@@ -65,6 +65,7 @@ enum class SyncContentType {
     @SerialName("manga") MANGA,
     @SerialName("anime") ANIME,
     @SerialName("novel") NOVEL,
+    @SerialName("streaming") STREAMING,
 }
 
 @Serializable
