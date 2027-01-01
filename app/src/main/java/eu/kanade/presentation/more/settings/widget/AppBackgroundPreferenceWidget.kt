@@ -219,7 +219,7 @@ private fun BackgroundSectionRow(
                         softWrap = true,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            lineBreak = LineBreak.Heading,
+                            lineBreak = LineBreak.Heading.copy(wordBreak = LineBreak.WordBreak.Phrase),
                         ),
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     )

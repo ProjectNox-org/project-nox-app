@@ -159,17 +159,20 @@ private fun NoxIntegratedMediaTabs(
             ),
     ) {
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            val useFlowWrap = fontScale >= 1.15f || (items.size >= 4 && maxWidth < 360.dp)
+            val horizontalPadding = if (maxWidth < 380.dp) 6.dp else 12.dp
+            val contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp)
+            val useFlowWrap = fontScale >= 1.15f || (items.size >= 4 && contentWidth < 300.dp)
             if (useFlowWrap) {
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPadding),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
+                    maxItemsInEachRow = if (items.size == 4) 2 else Int.MAX_VALUE,
                 ) {
                     items.forEach { item ->
                         val isSelected = item.key == selectedMedia
@@ -225,21 +228,48 @@ private fun NoxIntegratedMediaTabs(
                 }
                 return@BoxWithConstraints
             }
-            val isCompactWidth = maxWidth < 380.dp || items.size >= 4
-            val narrowFiveTabs = items.size >= 5 && maxWidth < 430.dp
-            val tabWidth = maxWidth / items.size
+            val isCompactWidth = contentWidth < 380.dp || items.size >= 4
+            val narrowFiveTabs = items.size >= 5 && contentWidth < 430.dp
+            val useProportionalWeights = items.size == 4 && contentWidth < 370.dp
+            val weights = remember(items, useProportionalWeights) {
+                if (useProportionalWeights) {
+                    items.map { item ->
+                        when (item.key) {
+                            "Novel" -> 1.22f
+                            "Streaming" -> 1.02f
+                            "Manga" -> 0.88f
+                            "Anime" -> 0.88f
+                            else -> 1f
+                        }
+                    }
+                } else {
+                    List(items.size) { 1f }
+                }
+            }
+            val totalWeight = remember(weights) { weights.sum() }
+            val leadingWeightFraction = weights.take(selectedIndex).sum() / totalWeight
+            val selectedWeightFraction = weights[selectedIndex] / totalWeight
             val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedIndex,
+                targetValue = contentWidth * leadingWeightFraction,
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "mediaIndicatorOffset",
             )
+            val indicatorWidth by animateDpAsState(
+                targetValue = contentWidth * selectedWeightFraction,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "mediaIndicatorWidth",
+            )
 
-            Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items.forEach { item ->
+                    items.forEachIndexed { index, item ->
                         val isSelected = item.key == selectedMedia
                         val tint by animateColorAsState(
                             targetValue = if (isSelected) {
@@ -251,7 +281,7 @@ private fun NoxIntegratedMediaTabs(
                         )
                         Row(
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(weights[index])
                                 .defaultMinSize(minHeight = 38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .semantics { selected = isSelected }
@@ -299,7 +329,7 @@ private fun NoxIntegratedMediaTabs(
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
-                        .width(tabWidth)
+                        .width(indicatorWidth)
                         .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,8 +39,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
@@ -48,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import eu.kanade.presentation.layout.LocalHomeBottomBarPadding
-import eu.kanade.presentation.layout.LocalHomeBottomBarScrollConnection
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
@@ -131,28 +131,23 @@ fun MoreScreen(
         }
     }
 
-    val homeBottomBarScroll = LocalHomeBottomBarScrollConnection.current
     val homeBottomBarPadding = LocalHomeBottomBarPadding.current
     Scaffold(
-        modifier = if (homeBottomBarScroll != null) {
-            Modifier.nestedScroll(homeBottomBarScroll)
-        } else {
-            Modifier
-        },
         containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
         val layoutDirection = LocalLayoutDirection.current
         val bottomNavInset = contentPadding.calculateBottomPadding()
-        val overlayAboveNavBar = (homeBottomBarPadding - bottomNavInset).coerceAtLeast(0.dp)
+        val effectiveBottomPadding = maxOf(homeBottomBarPadding, bottomNavInset)
         ScrollbarLazyColumn(
             modifier = Modifier
-                .padding(bottom = bottomNavInset)
+                .fillMaxSize()
+                .padding(bottom = effectiveBottomPadding)
                 .clipToBounds(),
             contentPadding = PaddingValues(
                 start = contentPadding.calculateStartPadding(layoutDirection),
                 top = contentPadding.calculateTopPadding(),
                 end = contentPadding.calculateEndPadding(layoutDirection),
-                bottom = overlayAboveNavBar + 24.dp,
+                bottom = 16.dp,
             ),
         ) {
             if (layoutStyle != AppLayoutStyle.MIHON) {
@@ -366,17 +361,31 @@ fun MoreScreen(
 
 @Composable
 private fun NoxMoreLogoHeader(compact: Boolean = false) {
+    val isShortScreen = LocalConfiguration.current.screenHeightDp < 700
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = if (compact) 16.dp else 24.dp, bottom = 14.dp),
+            .padding(
+                top = when {
+                    isShortScreen -> 12.dp
+                    compact -> 16.dp
+                    else -> 24.dp
+                },
+                bottom = if (isShortScreen) 8.dp else 14.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 6.dp else 8.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(if (compact) 68.dp else 80.dp)
+                .size(
+                    when {
+                        isShortScreen -> 64.dp
+                        compact -> 68.dp
+                        else -> 80.dp
+                    },
+                )
                 .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {

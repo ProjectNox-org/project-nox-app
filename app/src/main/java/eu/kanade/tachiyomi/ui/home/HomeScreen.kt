@@ -604,6 +604,7 @@ object HomeScreen : Screen() {
         tabs: List<eu.kanade.presentation.util.Tab>,
     ) {
         val glassEnabled = tachiyomi.presentation.core.components.material.LocalGlassEnabled.current
+        val screenWidthDp = LocalConfiguration.current.screenWidthDp
         when (layoutStyle) {
             AppLayoutStyle.NOX -> {
                 // Floating pill bottom bar with optional Liquid Glass surface (Yōmotsu v0.24.0, Apache-2.0)
@@ -624,7 +625,11 @@ object HomeScreen : Screen() {
                                 WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
                             ),
                         )
-                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                        .padding(
+                            start = if (screenWidthDp < 380) 10.dp else 16.dp,
+                            end = if (screenWidthDp < 380) 10.dp else 16.dp,
+                            bottom = 10.dp,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Surface(
@@ -764,10 +769,10 @@ object HomeScreen : Screen() {
         } else {
             alwaysShowLabel
         }
-        val itemWeight = if (largeFontCompact) {
-            if (selected) (if (fontScale >= 1.75f) 2.5f else 2.0f) else 0.75f
-        } else {
-            1f
+        val itemWeight = when {
+            largeFontCompact -> if (selected) (if (fontScale >= 1.75f) 2.5f else 2.0f) else 0.75f
+            !adaptiveAlwaysShowLabel && screenWidthDp < 420 -> if (selected) 1.85f else 0.78f
+            else -> 1f
         }
         NavigationBarItem(
             selected = selected,
