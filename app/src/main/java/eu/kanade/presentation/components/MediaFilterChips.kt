@@ -1,13 +1,12 @@
 package eu.kanade.presentation.components
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -17,7 +16,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
@@ -32,6 +30,7 @@ import tachiyomi.i18n.browse_media_manga
 import tachiyomi.i18n.browse_media_novel
 import tachiyomi.presentation.core.i18n.stringResource
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediaFilterChips(
     selectedMedia: String,
@@ -63,31 +62,31 @@ fun MediaFilterChips(
         MaterialTheme.colorScheme.onPrimaryContainer
     }
 
-    // Use horizontally scrollable FilterChips when there are 5 segments or elevated font scale
-    // so "Light Novels" and "Streaming" never clip or truncate at 115%-200% accessibility scales.
+    // R20.5 §11: FlowRow keeps ALL 5 chips ("Todas | Mangás | Animes | Light Novels | Streaming")
+    // 100% legible without right-edge clipping ("Strea", "Light No", "L") across 100%-200% scales!
     if (filters.size >= 5 || fontScale >= 1.15f) {
-        Row(
+        FlowRow(
             modifier = modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (fontScale < 1.15f) 5.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             filters.forEach { (key, label) ->
                 val isSelected = selectedMedia == key
                 FilterChip(
                     selected = isSelected,
                     onClick = { onSelectMedia(key) },
-                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 32.dp),
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = activeContentColor,
                     ),
                     label = {
                         Text(
-                            text = if (key == "NOVEL" && fontScale >= 1.5f) "Novels" else label,
+                            text = label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
@@ -119,6 +118,7 @@ fun MediaFilterChips(
                 icon = {},
                 contentPadding = PaddingValues(horizontal = 6.dp),
                 colors = SegmentedButtonDefaults.colors(
+                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
                     activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     activeContentColor = activeContentColor,
                 ),

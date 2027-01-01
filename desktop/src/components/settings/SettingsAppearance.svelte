@@ -1077,20 +1077,20 @@
   <div class="group-label">{t.apPerfSection || 'Aparência e efeitos'}</div>
   <div class="more-group-card">
     <button type="button" class="pref-row" data-setting-id="appearance.openPerf" onclick={() => onOpenPerformance()}>
-      <div class="pref-copy"><span class="pref-title">Desempenho e otimização</span><span class="pref-sub">Perfis ({perfProfile}), animações, cache de imagens e diagnóstico</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apPerfTitle}</span><span class="pref-sub">{t.apPerfSub.replace('{profile}', perfProfile)}</span></div>
       <Icon name="forward" size={18} />
     </button>
     <div class="pref-row" data-setting-id="appearance.coverBasedTheme">
-      <div class="pref-copy"><span class="pref-title">Cor dinâmica baseada na capa</span><span class="pref-sub">Adapta o destaque na página de detalhes da obra</span></div>
-      <button type="button" role="switch" aria-checked={coverBasedTheme} aria-label="Cor dinâmica baseada na capa" class="nox-switch" class:on={coverBasedTheme} onclick={() => { coverBasedTheme = !coverBasedTheme; save('ui.coverBasedTheme', coverBasedTheme); }}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apCoverDynamicColor}</span><span class="pref-sub">{t.apCoverDynamicColorSub}</span></div>
+      <button type="button" role="switch" aria-checked={coverBasedTheme} aria-label={t.apCoverDynamicColor} class="nox-switch" class:on={coverBasedTheme} onclick={() => { coverBasedTheme = !coverBasedTheme; save('ui.coverBasedTheme', coverBasedTheme); }}></button>
     </div>
     <div class="pref-row" data-setting-id="appearance.glass">
-      <div class="pref-copy"><span class="pref-title">Efeito Liquid Glass</span><span class="pref-sub">Cabeçalhos, navegação e botões translúcidos com desfoque suave</span></div>
-      <button type="button" role="switch" aria-checked={glassEnabled} aria-label="Efeito Liquid Glass" class="nox-switch" class:on={glassEnabled} onclick={() => { glassEnabled = !glassEnabled; save('ui.glassEnabled', glassEnabled); }}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apLiquidGlass}</span><span class="pref-sub">{t.apLiquidGlassSub}</span></div>
+      <button type="button" role="switch" aria-checked={glassEnabled} aria-label={t.apLiquidGlass} class="nox-switch" class:on={glassEnabled} onclick={() => { glassEnabled = !glassEnabled; save('ui.glassEnabled', glassEnabled); }}></button>
     </div>
     <div class="pref-row" data-setting-id="appearance.profileEffects">
-      <div class="pref-copy"><span class="pref-title">Animações do perfil e vitrine</span><span class="pref-sub">Aura, anel do avatar, brilho de XP, parallax e cartões de troféus</span></div>
-      <button type="button" role="switch" aria-checked={profileEffects} aria-label="Animações do perfil e vitrine" class="nox-switch" class:on={profileEffects} onclick={() => { profileEffects = !profileEffects; save('ui.profileEffects', profileEffects); }}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apProfileEffects}</span><span class="pref-sub">{t.apProfileEffectsSub}</span></div>
+      <button type="button" role="switch" aria-checked={profileEffects} aria-label={t.apProfileEffects} class="nox-switch" class:on={profileEffects} onclick={() => { profileEffects = !profileEffects; save('ui.profileEffects', profileEffects); }}></button>
     </div>
     <div class="pref-row" data-setting-id="appearance.restoreDefaults">
       <div class="pref-copy"><span class="pref-title">{t.apRestoreNoxDefaults || 'Restaurar padrões Nox'}</span><span class="pref-sub">{t.apRestoreNoxSub || 'Volta para Obsidian Purple + AMOLED #000000 + Nox Cósmico'}</span></div>
@@ -1102,58 +1102,58 @@
   <div class="group-label">{t.apNavVisSection || 'Navegação e visibilidade'}</div>
   <div class="more-group-card">
     <div class="pref-row" data-setting-id="appearance.navPosition" style="flex-wrap:wrap;gap:10px">
-      <div class="pref-copy"><span class="pref-title">Posição da barra de navegação</span><span class="pref-sub">Preferência local deste computador</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apNavPosition}</span><span class="pref-sub">{t.apNavPositionSub}</span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        {#each [{id:'bottom_floating',label:'Inferior flutuante'},{id:'top',label:'Superior'},{id:'left',label:'Esquerda'},{id:'right',label:'Direita'}] as np}
+        {#each [{id:'bottom_floating',label:t.apNavBottomFloating},{id:'top',label:t.apNavTop},{id:'left',label:t.apNavLeft},{id:'right',label:t.apNavRight}] as np}
           <button class="chip" class:active={navPosition === np.id} onclick={() => onNavPositionChange(np.id as NavPosition)}>{np.label}</button>
         {/each}
       </div>
     </div>
-    <div class="pref-row" data-setting-id="appearance.navAutoHide"><div class="pref-copy"><span class="pref-title">Ocultar barra automaticamente ao rolar</span></div><button role="switch" aria-checked={navAutoHide} type="button" aria-label="Ocultar barra automaticamente ao rolar" class="nox-switch" class:on={navAutoHide} onclick={() => onNavAutoHideChange(!navAutoHide)}></button></div>
+    <div class="pref-row" data-setting-id="appearance.navAutoHide"><div class="pref-copy"><span class="pref-title">{t.apNavAutoHide}</span></div><button role="switch" aria-checked={navAutoHide} type="button" aria-label={t.apNavAutoHide} class="nox-switch" class:on={navAutoHide} onclick={() => onNavAutoHideChange(!navAutoHide)}></button></div>
     <div class="pref-row" data-setting-id="appearance.hideMangas">
-      <div class="pref-copy"><span class="pref-title">Ocultar mangás</span><span class="pref-sub">{!hideMangas && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? 'Pelo menos uma categoria deve permanecer visível.' : 'Esconde Mangás em todas as telas sem apagar seus dados'}</span></div>
-      <button role="switch" aria-checked={hideMangas} type="button" aria-label="Ocultar mangás" class="nox-switch" class:on={hideMangas} disabled={!hideMangas && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideMangasChange(!hideMangas)}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apHideMangas}</span><span class="pref-sub">{!hideMangas && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? t.apMinOneCategory : t.apHideMangasSub}</span></div>
+      <button role="switch" aria-checked={hideMangas} type="button" aria-label={t.apHideMangas} class="nox-switch" class:on={hideMangas} disabled={!hideMangas && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideMangasChange(!hideMangas)}></button>
     </div>
     <div class="pref-row" data-setting-id="appearance.hideAnimes">
-      <div class="pref-copy"><span class="pref-title">Ocultar animes</span><span class="pref-sub">{!hideAnimes && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? 'Pelo menos uma categoria deve permanecer visível.' : 'Esconde Animes em todas as telas sem apagar seus dados'}</span></div>
-      <button role="switch" aria-checked={hideAnimes} type="button" aria-label="Ocultar animes" class="nox-switch" class:on={hideAnimes} disabled={!hideAnimes && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideAnimesChange(!hideAnimes)}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apHideAnimes}</span><span class="pref-sub">{!hideAnimes && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? t.apMinOneCategory : t.apHideAnimesSub}</span></div>
+      <button role="switch" aria-checked={hideAnimes} type="button" aria-label={t.apHideAnimes} class="nox-switch" class:on={hideAnimes} disabled={!hideAnimes && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideAnimesChange(!hideAnimes)}></button>
     </div>
     <div class="pref-row" data-setting-id="appearance.hideNovels">
-      <div class="pref-copy"><span class="pref-title">Ocultar light novels</span><span class="pref-sub">{!hideNovels && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? 'Pelo menos uma categoria deve permanecer visível.' : 'Esconde Light Novels em todas as telas sem apagar seus dados'}</span></div>
-      <button role="switch" aria-checked={hideNovels} type="button" aria-label="Ocultar light novels" class="nox-switch" class:on={hideNovels} disabled={!hideNovels && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideNovelsChange(!hideNovels)}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apHideNovels}</span><span class="pref-sub">{!hideNovels && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? t.apMinOneCategory : t.apHideNovelsSub}</span></div>
+      <button role="switch" aria-checked={hideNovels} type="button" aria-label={t.apHideNovels} class="nox-switch" class:on={hideNovels} disabled={!hideNovels && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideNovelsChange(!hideNovels)}></button>
     </div>
     <div class="pref-row" data-setting-id="appearance.hideStreaming">
-      <div class="pref-copy"><span class="pref-title">Ocultar streaming</span><span class="pref-sub">{!hideStreaming && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? 'Pelo menos uma categoria deve permanecer visível.' : 'Esconde Streaming em todas as telas sem apagar dados; animes seguem em Animes'}</span></div>
-      <button role="switch" aria-checked={hideStreaming} type="button" aria-label="Ocultar streaming" class="nox-switch" class:on={hideStreaming} disabled={!hideStreaming && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideStreamingChange(!hideStreaming)}></button>
+      <div class="pref-copy"><span class="pref-title">{t.apHideStreaming}</span><span class="pref-sub">{!hideStreaming && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1 ? t.apMinOneCategory : t.apHideStreamingSub}</span></div>
+      <button role="switch" aria-checked={hideStreaming} type="button" aria-label={t.apHideStreaming} class="nox-switch" class:on={hideStreaming} disabled={!hideStreaming && [hideMangas, hideAnimes, hideNovels, hideStreaming].filter((x) => !x).length <= 1} onclick={() => onHideStreamingChange(!hideStreaming)}></button>
     </div>
-    <div class="pref-row" data-setting-id="appearance.hideFeedTab"><div class="pref-copy"><span class="pref-title">Ocultar aba Feed</span><span class="pref-sub">Remove a aba Feed da tela Navegar</span></div><button type="button" role="switch" aria-checked={hideFeedTab} class="nox-switch" class:on={hideFeedTab} onclick={() => onHideFeedChange(!hideFeedTab)}></button></div>
-    <div class="pref-row" data-setting-id="appearance.showSavedSearches"><div class="pref-copy"><span class="pref-title">Exibir pesquisas anteriores no Feed</span><span class="pref-sub">Mantém os dados salvos mesmo quando desativado</span></div><button type="button" role="switch" aria-checked={showSavedSearches} class="nox-switch" class:on={showSavedSearches} onclick={() => onShowSavedSearchesChange(!showSavedSearches)}></button></div>
+    <div class="pref-row" data-setting-id="appearance.hideFeedTab"><div class="pref-copy"><span class="pref-title">{t.apHideFeedTab}</span><span class="pref-sub">{t.apHideFeedTabSub}</span></div><button type="button" role="switch" aria-checked={hideFeedTab} class="nox-switch" class:on={hideFeedTab} onclick={() => onHideFeedChange(!hideFeedTab)}></button></div>
+    <div class="pref-row" data-setting-id="appearance.showSavedSearches"><div class="pref-copy"><span class="pref-title">{t.apShowSavedSearches}</span><span class="pref-sub">{t.apShowSavedSearchesSub}</span></div><button type="button" role="switch" aria-checked={showSavedSearches} class="nox-switch" class:on={showSavedSearches} onclick={() => onShowSavedSearchesChange(!showSavedSearches)}></button></div>
     <div class="pref-row" data-setting-id="appearance.feedTimeoutSeconds">
       <div class="pref-copy">
-        <span class="pref-title">Tempo limite de carregamento do Feed</span>
-        <span class="pref-sub">Tempo máximo de espera por linha do Feed antes de expirar ({feedTimeoutSeconds}s)</span>
+        <span class="pref-title">{t.apFeedTimeout}</span>
+        <span class="pref-sub">{t.apFeedTimeoutSub.replace('{seconds}', String(feedTimeoutSeconds))}</span>
       </div>
       <NoxSelect
         value={String(feedTimeoutSeconds)}
         options={[
-          { value: '15', label: '15 segundos' },
-          { value: '30', label: '30 segundos' },
-          { value: '45', label: '45 segundos (padrão)' },
-          { value: '60', label: '60 segundos' },
-          { value: '90', label: '90 segundos' },
-          { value: '120', label: '120 segundos' },
+          { value: '15', label: `15 ${t.apSecondsUnit}` },
+          { value: '30', label: `30 ${t.apSecondsUnit}` },
+          { value: '45', label: `45 ${t.apSecondsUnit} (${t.apDefaultBadge})` },
+          { value: '60', label: `60 ${t.apSecondsUnit}` },
+          { value: '90', label: `90 ${t.apSecondsUnit}` },
+          { value: '120', label: `120 ${t.apSecondsUnit}` },
         ]}
         onchange={(v) => onFeedTimeoutChange?.(Number(v) || 45)}
       />
     </div>
-    <div class="pref-row" data-setting-id="appearance.moveHistoryToMore"><div class="pref-copy"><span class="pref-title">Mover Histórico para Mais</span></div><button type="button" role="switch" aria-checked={moveHistoryToMore} class="nox-switch" class:on={moveHistoryToMore} onclick={() => onMoveHistoryChange(!moveHistoryToMore)}></button></div>
+    <div class="pref-row" data-setting-id="appearance.moveHistoryToMore"><div class="pref-copy"><span class="pref-title">{t.apMoveHistoryToMore}</span></div><button type="button" role="switch" aria-checked={moveHistoryToMore} class="nox-switch" class:on={moveHistoryToMore} onclick={() => onMoveHistoryChange(!moveHistoryToMore)}></button></div>
   </div>
 
   <!-- 7. Display Group -->
   <div class="group-label">{t.apDisplaySection || 'Exibição'}</div>
   <div class="more-group-card">
     <div class="pref-row" data-setting-id="appearance.locale">
-      <div class="pref-copy"><span class="pref-title">{t.apAppLanguage || 'Idioma do aplicativo'}</span><span class="pref-sub">18 idiomas suportados incluindo RTL</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apAppLanguage || 'Idioma do aplicativo'}</span><span class="pref-sub">{t.apLanguagesCountSub}</span></div>
       <NoxSelect
         value={locale}
         options={LOCALE_LIST.map((l) => ({ value: l.code, label: l.label }))}
@@ -1165,7 +1165,7 @@
       <NoxSelect
         value={uiScaleMode}
         options={[
-          { value: 'auto', label: 'Automático (recomendado)' },
+          { value: 'auto', label: t.apAutoRecommended },
           { value: '100', label: '100%' },
           { value: '110', label: '110%' },
           { value: '125', label: '125%' },
@@ -1178,16 +1178,16 @@
     </div>
     <div class="pref-row">
       <div class="pref-copy">
-        <span class="pref-title">Perfil de exibição</span>
-        <span class="pref-sub">Ajusta densidade e espaçamento global do aplicativo</span>
+        <span class="pref-title">{t.apDisplayProfile}</span>
+        <span class="pref-sub">{t.apDisplayProfileSub}</span>
       </div>
       <NoxSelect
         value={displayProfile}
         options={[
-          { value: 'default', label: 'Padrão' },
-          { value: 'compact', label: 'Compacto' },
-          { value: 'comfortable', label: 'Confortável' },
-          { value: 'wide', label: 'Amplo (Desktop)' },
+          { value: 'default', label: t.apProfileDefault },
+          { value: 'compact', label: t.apProfileCompact },
+          { value: 'comfortable', label: t.apProfileComfortable },
+          { value: 'wide', label: t.apProfileWide },
         ]}
         onchange={(v) => {
           displayProfile = String(v);
@@ -1197,11 +1197,11 @@
       />
     </div>
     <div class="pref-row">
-      <div class="pref-copy"><span class="pref-title">Formato de data</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apDateFormat}</span></div>
       <NoxSelect
         value={dateFormat}
         options={[
-          { value: '', label: 'Padrão do sistema' },
+          { value: '', label: t.apSystemDefault },
           { value: 'dd/MM/yy', label: 'DD/MM/AA' },
           { value: 'MM/dd/yy', label: 'MM/DD/AA' },
           { value: 'yyyy-MM-dd', label: 'AAAA-MM-DD' },
@@ -1211,22 +1211,22 @@
       />
     </div>
     <div class="pref-row">
-      <div class="pref-copy"><span class="pref-title">Formato de hora</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apTimeFormat}</span></div>
       <NoxSelect
         value={timeFormat}
         options={[
-          { value: 'FOLLOW_LANGUAGE', label: 'Seguir idioma' },
-          { value: 'FOLLOW_SYSTEM', label: 'Seguir sistema' },
-          { value: 'HOURS_24', label: '24 horas' },
-          { value: 'HOURS_12', label: '12 horas' },
+          { value: 'FOLLOW_LANGUAGE', label: t.apFollowLanguage },
+          { value: 'FOLLOW_SYSTEM', label: t.apFollowSystem },
+          { value: 'HOURS_24', label: t.apHours24 },
+          { value: 'HOURS_12', label: t.apHours12 },
         ]}
         onchange={(v) => { timeFormat = String(v); save('ui.timeFormat', timeFormat); }}
       />
     </div>
-    <div class="pref-row"><div class="pref-copy"><span class="pref-title">Tempo relativo</span><span class="pref-sub">Exibe "Hoje", "Ontem" e "Há 2 dias"</span></div><button type="button" role="switch" aria-checked={relativeTime} class="nox-switch" class:on={relativeTime} onclick={() => { relativeTime = !relativeTime; save('ui.relativeTime', relativeTime); }}></button></div>
-    <div class="pref-row"><div class="pref-copy"><span class="pref-title">Renderizar imagens na descrição</span></div><button type="button" role="switch" aria-checked={renderDescImages} class="nox-switch" class:on={renderDescImages} onclick={() => { renderDescImages = !renderDescImages; save('ui.renderDescImages', renderDescImages); }}></button></div>
-    <div class="pref-row"><div class="pref-copy"><span class="pref-title">Capa panorâmica na obra</span></div><button type="button" role="switch" aria-checked={panoramaCover} class="nox-switch" class:on={panoramaCover} onclick={() => { panoramaCover = !panoramaCover; save('ui.panoramaCover', panoramaCover); }}></button></div>
-    <div class="pref-row"><div class="pref-copy"><span class="pref-title">Agrupar atualizações por título</span></div><button role="switch" aria-checked={groupUpdates} type="button" aria-label="Agrupar atualizações por título" class="nox-switch" class:on={groupUpdates} onclick={() => { groupUpdates = !groupUpdates; save('ui.groupUpdates', groupUpdates); }}></button></div>
+    <div class="pref-row"><div class="pref-copy"><span class="pref-title">{t.apRelativeTime}</span><span class="pref-sub">{t.apRelativeTimeSub}</span></div><button type="button" role="switch" aria-checked={relativeTime} class="nox-switch" class:on={relativeTime} onclick={() => { relativeTime = !relativeTime; save('ui.relativeTime', relativeTime); }}></button></div>
+    <div class="pref-row"><div class="pref-copy"><span class="pref-title">{t.apRenderDescImages}</span></div><button type="button" role="switch" aria-checked={renderDescImages} class="nox-switch" class:on={renderDescImages} onclick={() => { renderDescImages = !renderDescImages; save('ui.renderDescImages', renderDescImages); }}></button></div>
+    <div class="pref-row"><div class="pref-copy"><span class="pref-title">{t.apPanoramaCover}</span></div><button type="button" role="switch" aria-checked={panoramaCover} class="nox-switch" class:on={panoramaCover} onclick={() => { panoramaCover = !panoramaCover; save('ui.panoramaCover', panoramaCover); }}></button></div>
+    <div class="pref-row"><div class="pref-copy"><span class="pref-title">{t.apGroupUpdates}</span></div><button role="switch" aria-checked={groupUpdates} type="button" aria-label={t.apGroupUpdates} class="nox-switch" class:on={groupUpdates} onclick={() => { groupUpdates = !groupUpdates; save('ui.groupUpdates', groupUpdates); }}></button></div>
   </div>
 
   <!-- 8. Página de detalhes da obra & Nox Ambient (Adendo 01 §03/§04) -->
@@ -1234,15 +1234,15 @@
   <div class="more-group-card">
     <div class="pref-row" style="flex-wrap:wrap;gap:12px">
       <div class="pref-copy">
-        <span class="pref-title">Estilo da página da obra</span>
-        <span class="pref-sub">Independente do tema geral do aplicativo</span>
+        <span class="pref-title">{t.apDetailStyle}</span>
+        <span class="pref-sub">{t.apDetailStyleSub}</span>
       </div>
       <div class="seg-row">
         {#each [
-          { id: 'nox', label: 'Nox Original' },
-          { id: 'cinematic', label: 'Cinematográfico' },
-          { id: 'centered', label: 'Centralizado' },
-          { id: 'compact', label: 'Compacto' },
+          { id: 'nox', label: t.apStyleNox },
+          { id: 'cinematic', label: t.apStyleCinematic },
+          { id: 'centered', label: t.apStyleCentered },
+          { id: 'compact', label: t.apStyleCompact },
         ] as st}
           <button
             type="button"
@@ -1256,16 +1256,16 @@
     </div>
     <div class="pref-row">
       <div class="pref-copy">
-        <span class="pref-title">Nox Ambient</span>
-        <span class="pref-sub">Extrai a paleta da capa com cache local e ilumina discretamente os detalhes</span>
+        <span class="pref-title">{t.apNoxAmbient}</span>
+        <span class="pref-sub">{t.apNoxAmbientSub}</span>
       </div>
-      <button role="switch" aria-checked={noxAmbientEnabled} type="button" aria-label="Ativar Nox Ambient" data-testid="nox-ambient-toggle" class="nox-switch" class:on={noxAmbientEnabled} onclick={() => { noxAmbientEnabled = !noxAmbientEnabled; save('ui.noxAmbientEnabled', noxAmbientEnabled); }}></button>
+      <button role="switch" aria-checked={noxAmbientEnabled} type="button" aria-label={t.apNoxAmbient} data-testid="nox-ambient-toggle" class="nox-switch" class:on={noxAmbientEnabled} onclick={() => { noxAmbientEnabled = !noxAmbientEnabled; save('ui.noxAmbientEnabled', noxAmbientEnabled); }}></button>
     </div>
     {#if noxAmbientEnabled}
       <div class="pref-row" style="flex-wrap:wrap;gap:10px">
-        <div class="pref-copy"><span class="pref-title">Intensidade do Nox Ambient</span></div>
+        <div class="pref-copy"><span class="pref-title">{t.apNoxAmbientIntensity}</span></div>
         <div class="seg-row">
-          {#each [{ id: 'low', label: 'Baixa' }, { id: 'medium', label: 'Média' }, { id: 'high', label: 'Alta' }] as lv}
+          {#each [{ id: 'low', label: t.apLevelLow }, { id: 'medium', label: t.apLevelMedium }, { id: 'high', label: t.apLevelHigh }] as lv}
             <button type="button" class="chip" class:active={noxAmbientIntensity === lv.id} onclick={() => { noxAmbientIntensity = lv.id as any; save('ui.noxAmbientIntensity', lv.id); }}>{lv.label}</button>
           {/each}
         </div>
@@ -1273,35 +1273,35 @@
     {/if}
     <div class="pref-row">
       <div class="pref-copy">
-        <span class="pref-title">Modo Big Picture (TV / Controle)</span>
-        <span class="pref-sub">Cards maiores e navegação espacial por gamepad (atalho Shift+F11)</span>
+        <span class="pref-title">{t.apBigPicture}</span>
+        <span class="pref-sub">{t.apBigPictureSub}</span>
       </div>
-      <button role="switch" aria-checked={bigPictureMode} type="button" aria-label="Ativar Modo Big Picture" data-testid="big-picture-toggle" class="nox-switch" class:on={bigPictureMode} onclick={() => { bigPictureMode = !bigPictureMode; save('ui.bigPictureMode', bigPictureMode); }}></button>
+      <button role="switch" aria-checked={bigPictureMode} type="button" aria-label={t.apBigPicture} data-testid="big-picture-toggle" class="nox-switch" class:on={bigPictureMode} onclick={() => { bigPictureMode = !bigPictureMode; save('ui.bigPictureMode', bigPictureMode); }}></button>
     </div>
   </div>
   <div class="more-group-card" data-setting-id="appearance.defaultMedia">
     <div class="pref-row">
-      <div class="pref-copy"><span class="pref-title">Mídia padrão da Biblioteca</span><span class="pref-sub">Define a aba inicial ao abrir o aplicativo</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apDefaultLibMedia}</span><span class="pref-sub">{t.apDefaultLibMediaSub}</span></div>
       <NoxSelect
         value={lastUsedLibraryMedia}
         options={[
-          ...(!hideMangas ? [{ value: 'Manga', label: 'Mangá' }] : []),
-          ...(!hideAnimes ? [{ value: 'Anime', label: 'Anime' }] : []),
-          ...(!hideNovels ? [{ value: 'Novel', label: 'Light Novel' }] : []),
-          ...(!hideStreaming ? [{ value: 'Streaming', label: 'Streaming' }] : []),
+          ...(!hideMangas ? [{ value: 'Manga', label: t.manga }] : []),
+          ...(!hideAnimes ? [{ value: 'Anime', label: t.anime }] : []),
+          ...(!hideNovels ? [{ value: 'Novel', label: t.novel }] : []),
+          ...(!hideStreaming ? [{ value: 'Streaming', label: t.streaming }] : []),
         ]}
         onchange={(v) => { lastUsedLibraryMedia = String(v); save('ui.lastUsedLibraryMedia', lastUsedLibraryMedia); }}
       />
     </div>
     <div class="pref-row">
-      <div class="pref-copy"><span class="pref-title">Mídia padrão de Navegar</span><span class="pref-sub">Define a mídia inicial quando a aba Navegar é aberta</span></div>
+      <div class="pref-copy"><span class="pref-title">{t.apDefaultBrowseMedia}</span><span class="pref-sub">{t.apDefaultBrowseMediaSub}</span></div>
       <NoxSelect
         value={lastUsedBrowseMedia}
         options={[
-          ...(!hideMangas ? [{ value: 'Manga', label: 'Mangá' }] : []),
-          ...(!hideAnimes ? [{ value: 'Anime', label: 'Anime' }] : []),
-          ...(!hideNovels ? [{ value: 'Novel', label: 'Light Novel' }] : []),
-          ...(!hideStreaming ? [{ value: 'Streaming', label: 'Streaming' }] : []),
+          ...(!hideMangas ? [{ value: 'Manga', label: t.manga }] : []),
+          ...(!hideAnimes ? [{ value: 'Anime', label: t.anime }] : []),
+          ...(!hideNovels ? [{ value: 'Novel', label: t.novel }] : []),
+          ...(!hideStreaming ? [{ value: 'Streaming', label: t.streaming }] : []),
         ]}
         onchange={(v) => { lastUsedBrowseMedia = String(v); save('ui.lastUsedBrowseMedia', lastUsedBrowseMedia); }}
       />

@@ -1128,8 +1128,8 @@
     <string name="tg_faq_5_a">Có, khi tệp đã tải về bộ nhớ đệm cục bộ, bạn có thể mở đọc ngoại tuyến bất kỳ lúc nào.</string>
     <string name="tg_faq_6_q">Xóa kênh khỏi đây có xóa kênh trên Telegram không?</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">Hình nền động (GIF)</string>
+    <string name="bg_section_png">Hình nền tĩnh (PNG)</string>
     <string name="bg_section_custom">Hình nền ứng dụng tùy chỉnh</string>
     <string name="bg_custom_png">Ảnh tùy chỉnh</string>
     <string name="pref_custom_png_pick">Chọn ảnh PNG</string>

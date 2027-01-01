@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntSize
@@ -128,7 +130,7 @@ fun NoxAppBackground(
     val style = styleOverride ?: savedStyle
     val userAnimate = animationsOverride ?: savedAnimations
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isLifecycleResumed by remember(lifecycleOwner) {
@@ -726,7 +728,7 @@ private fun StaticFileImageBackground(
     val scrimAlpha = (dimAlphaPercent.coerceIn(0, 85)) / 100f
     val blurDp = blurRadiusDp.coerceIn(0, 16)
     val imgMod = if (blurDp > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.fillMaxSize().blur(blurDp.dp)
+        Modifier.fillMaxSize().blur(blurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
     } else {
         Modifier.fillMaxSize()
     }
@@ -816,7 +818,7 @@ private fun CustomGifBackground(
     val scrimAlpha = (dimAlphaPercent.coerceIn(0, 85)) / 100f
     val blurDp = blurRadiusDp.coerceIn(0, 16)
     val gifMod = if (blurDp > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.fillMaxSize().blur(blurDp.dp)
+        Modifier.fillMaxSize().blur(blurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
     } else {
         Modifier.fillMaxSize()
     }

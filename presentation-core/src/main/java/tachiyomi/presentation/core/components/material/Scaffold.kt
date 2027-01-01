@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -154,11 +156,14 @@ fun Scaffold(
         contentColor = contentColor,
     ) {
         if (drawBackdrop) {
-            backdrop?.invoke()
+            Box(modifier = Modifier.fillMaxSize().zIndex(-1f)) {
+                backdrop?.invoke()
+            }
         }
         val childBackdrop = if (drawBackdrop && backdrop != null) null else backdrop
         CompositionLocalProvider(LocalScreenBackdrop provides childBackdrop) {
-            ScaffoldLayout(
+            Box(modifier = Modifier.fillMaxSize().zIndex(0f)) {
+                ScaffoldLayout(
                 fabPosition = floatingActionButtonPosition,
                 topBar = {
                     if (!glassHeader) {
@@ -225,6 +230,7 @@ fun Scaffold(
                     }
                 },
             )
+            }
         }
     }
 }

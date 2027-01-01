@@ -77,7 +77,7 @@
       <span class="pref-icon"><Icon name="info" size={22} /></span>
       <span class="pref-copy">
         <span class="pref-title">{t.aboutVersion || 'Versão'}</span>
-        <span class="pref-sub">{versionText} · {t.aboutCopyDiag || 'Toque para copiar diagnóstico'}</span>
+        <span class="pref-sub">{versionText} · {t.aboutCopyDiag || 'Clique para copiar diagnóstico'}</span>
       </span>
     </button>
 
@@ -184,16 +184,38 @@
     width: 100%;
     max-width: var(--page-reading-max-w);
     margin: 0 auto;
+    padding-bottom: 24px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
   }
   .about-hero {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
-    padding: 20px 0 8px;
+    gap: 6px;
+    padding: 14px 0 6px;
+  }
+  @media (max-height: 780px) {
+    .about-shell {
+      gap: 10px;
+    }
+    .about-hero {
+      padding: 6px 0 2px;
+    }
+    .about-shell :global(.more-logo) {
+      width: 44px;
+      height: 44px;
+    }
+    .about-shell :global(.pref-row) {
+      padding: 7px 14px;
+    }
+    .about-shell :global(.pref-copy) {
+      gap: 1px;
+    }
+    .about-footer {
+      padding: 2px 0 8px;
+    }
   }
   .about-name {
     font-size: 22px;

@@ -2,6 +2,7 @@ package eu.kanade.domain.ui.model
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 
 enum class PerformanceProfile {
     AUTO,
@@ -59,6 +60,43 @@ object DevicePerformanceTier {
         }
         if (totalMem > 0L) cachedTotalRamBytes = totalMem
         return totalMem
+    }
+
+    fun isSoftwareRenderer(): Boolean {
+        val eglProp = runCatching {
+            val sysProp = Class.forName("android.os.SystemProperties")
+            sysProp.getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "ro.hardware.egl", "") as? String ?: ""
+        }.getOrDefault("")
+        return isSoftwareRenderer(
+            hardware = Build.HARDWARE.orEmpty(),
+            product = Build.PRODUCT.orEmpty(),
+            fingerprint = Build.FINGERPRINT.orEmpty(),
+            model = Build.MODEL.orEmpty(),
+            eglHardware = eglProp,
+        )
+    }
+
+    internal fun isSoftwareRenderer(
+        hardware: String,
+        product: String,
+        fingerprint: String,
+        model: String,
+        eglHardware: String,
+    ): Boolean {
+        val joined = "$hardware $product $fingerprint $model $eglHardware".lowercase()
+        return joined.contains("swiftshader") ||
+            joined.contains("ranchu") ||
+            joined.contains("goldfish") ||
+            joined.contains("cuttlefish") ||
+            joined.contains("emulator") ||
+            joined.contains("sdk_gphone")
+    }
+
+    fun resolveAmbientFrameIntervalMs(isSoftwareRenderer: Boolean, reducedQuality: Boolean): Long = when {
+        isSoftwareRenderer -> 33L
+        reducedQuality -> 16L
+        else -> 0L
     }
 
     fun isEntryLevelDevice(context: Context): Boolean {

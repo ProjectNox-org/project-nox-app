@@ -69,14 +69,31 @@ import eu.kanade.presentation.theme.colorscheme.TwilightColorScheme
 import eu.kanade.presentation.theme.colorscheme.VoidRedColorScheme
 import eu.kanade.presentation.theme.colorscheme.YinYangColorScheme
 import eu.kanade.presentation.theme.colorscheme.YotsubaColorScheme
-import tachiyomi.presentation.core.util.collectAsState
+import tachiyomi.presentation.core.theme.LocalActiveAccentColor
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+
+import tachiyomi.presentation.core.util.collectAsState
 
 val NoxSecondaryAccent = Color(0xFFFBBF24)
 val NoxSecondaryAccentLight = Color(0xFFD97706)
 
 val LocalNoxSecondaryAccent = staticCompositionLocalOf { NoxSecondaryAccent }
+val LocalAppTheme = staticCompositionLocalOf { AppTheme.NOX_OBSIDIAN_PURPLE }
+
+fun isNoxBrandTheme(appTheme: AppTheme): Boolean =
+    appTheme == AppTheme.NOX_OBSIDIAN_PURPLE || appTheme == AppTheme.ONYX_GOLD
+
+fun resolveActiveIndicatorColor(
+    appTheme: AppTheme,
+    palettePrimary: Color,
+    secondaryAccentOverride: Color?,
+    isDark: Boolean,
+): Color = when {
+    secondaryAccentOverride != null -> secondaryAccentOverride
+    isNoxBrandTheme(appTheme) -> if (isDark) NoxSecondaryAccent else Color(0xFFB45309)
+    else -> palettePrimary
+}
 
 fun resolveNoxSecondaryAccent(
     customSecondaryHex: String,
@@ -160,7 +177,18 @@ fun TachiyomiTheme(
             val withSecondary = secondaryAccentOverride?.let { applySecondaryAccentOverride(withPrimary, it, isDark) } ?: withPrimary
             enforceWcagContrast(withSecondary, isDark)
         }
-        CompositionLocalProvider(LocalNoxSecondaryAccent provides resolvedSecondaryAccent) {
+        val resolvedTheme = appTheme ?: savedAppTheme
+        val resolvedActiveColor = resolveActiveIndicatorColor(
+            appTheme = resolvedTheme,
+            palettePrimary = colorScheme.primary,
+            secondaryAccentOverride = secondaryAccentOverride,
+            isDark = isDark,
+        )
+        CompositionLocalProvider(
+            LocalNoxSecondaryAccent provides (secondaryAccentOverride ?: if (isNoxBrandTheme(resolvedTheme)) resolvedSecondaryAccent else colorScheme.primary),
+            LocalAppTheme provides resolvedTheme,
+            LocalActiveAccentColor provides resolvedActiveColor,
+        ) {
             MaterialExpressiveTheme(
                 colorScheme = colorScheme,
                 content = content,
@@ -210,9 +238,23 @@ private fun BaseTachiyomiTheme(
         val withSecondary = secondaryAccentOverride?.let { applySecondaryAccentOverride(withPrimary, it, isDark) } ?: withPrimary
         enforceWcagContrast(withSecondary, isDark)
     }
+    val resolvedActiveColor = remember(appTheme, palette.primary, secondaryAccentOverride, isDark) {
+        resolveActiveIndicatorColor(
+            appTheme = appTheme,
+            palettePrimary = palette.primary,
+            secondaryAccentOverride = secondaryAccentOverride,
+            isDark = isDark,
+        )
+    }
+    val effectiveSecondaryAccent = secondaryAccentOverride
+        ?: if (isNoxBrandTheme(appTheme)) resolvedSecondaryAccent else palette.primary
     // Adapted from Yōmotsu v0.24.0 (Apache-2.0): smooth reactive theme palette transitions without Activity recreate.
     val spec = tween<Color>(durationMillis = 260)
-    CompositionLocalProvider(LocalNoxSecondaryAccent provides resolvedSecondaryAccent) {
+    CompositionLocalProvider(
+        LocalNoxSecondaryAccent provides effectiveSecondaryAccent,
+        LocalAppTheme provides appTheme,
+        LocalActiveAccentColor provides resolvedActiveColor,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = palette.copy(
                 primary = animateColorAsState(palette.primary, spec, label = "themePrimary").value,

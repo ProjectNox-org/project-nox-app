@@ -1045,8 +1045,8 @@
     <string name="tg_faq_5_a">Так, щойно файл завантажено до локального кешу, ви можете відкривати його офлайн будь-коли.</string>
     <string name="tg_faq_6_q">Чи видаляє видалення каналу його в самому Telegram?</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">Анімовані фони (GIF)</string>
+    <string name="bg_section_png">Статичні фони (PNG)</string>
     <string name="bg_section_custom">Власний фон додатка</string>
     <string name="bg_custom_png">Власне зображення</string>
     <string name="pref_custom_png_pick">Обрати зображення PNG</string>

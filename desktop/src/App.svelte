@@ -1141,10 +1141,25 @@
   }
 
   let viewportW = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  let viewportH = $state(typeof window !== 'undefined' ? window.innerHeight : 720);
   const effectiveUiScale = $derived(
     uiScaleMode === 'auto' ? autoScaleFactor : Number(uiScaleMode) / 100
   );
-  const isCompactViewport = $derived((viewportW / Math.max(0.5, effectiveUiScale)) <= 820);
+  const isCompactViewport = $derived((viewportW / Math.max(0.5, effectiveUiScale)) <= 880);
+  const logicalViewportH = $derived(viewportH / Math.max(0.5, effectiveUiScale));
+  const isShortViewport = $derived(logicalViewportH <= 540);
+  const isUltraShortViewport = $derived(logicalViewportH <= 400);
+  const libVirtualItemHeight = $derived.by(() => {
+    const base = libDisplayMode === 'cover_only_grid' || libDisplayMode === 'cover_only' ? 248 : libDisplayMode === 'comfortable_grid' ? 328 : 268;
+    if (!isShortViewport) return base;
+    if (isUltraShortViewport) return 96;
+    return Math.max(176, Math.min(232, Math.floor(logicalViewportH - 244)));
+  });
+  const libVirtualMinWidth = $derived.by(() => {
+    const base = libDisplayMode === 'comfortable_grid' ? 190 : 164;
+    if (!isShortViewport) return base;
+    return isUltraShortViewport ? 280 : 186;
+  });
 
   $effect(() => {
     document.documentElement.style.setProperty('--ui-scale', String(effectiveUiScale));
@@ -1158,6 +1173,7 @@
   $effect(() => {
     const upd = () => {
       viewportW = window.innerWidth || 1280;
+      viewportH = window.innerHeight || 720;
       autoScaleFactor = computeAutoScale();
     };
     upd();
@@ -5678,7 +5694,7 @@
   });
 </script>
 
-<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} class:scrolling={isScrolling} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
+<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} class:scrolling={isScrolling} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
   <CosmicBackground {theme} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
   <AmbientOverlay effectId={ambientEffect} intensity={ambientIntensity} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
 
@@ -6211,16 +6227,16 @@
         {:else}
           <VirtualGrid
             items={filteredLibrary}
-            minItemWidth={libDisplayMode === 'comfortable_grid' ? 190 : 164}
-            itemHeight={libDisplayMode === 'cover_only_grid' || libDisplayMode === 'cover_only' ? 248 : libDisplayMode === 'comfortable_grid' ? 328 : 268}
-            gap={14}
+            minItemWidth={libVirtualMinWidth}
+            itemHeight={libVirtualItemHeight}
+            gap={isShortViewport ? 10 : 14}
             scrollEl={scrollEl}
             columnsOverride={libGridColumns}
             getKey={(it) => it.stableId}
           >
             {#snippet children(item)}
               {@const libSrc = coverDisplaySrc(item.coverUrl, true)}
-              <button class="media-card" class:comfortable-card={libDisplayMode === 'comfortable_grid'} style="width:100%;height:100%;display:flex;flex-direction:column" oncontextmenu={(e) => { e.preventDefault(); libCtxItem = item; }} onclick={() => openLibraryWork(item)}>
+              <button class="media-card" class:comfortable-card={libDisplayMode === 'comfortable_grid'} class:compact-row-card={isUltraShortViewport} style="width:100%;height:100%" oncontextmenu={(e) => { e.preventDefault(); libCtxItem = item; }} onclick={() => openLibraryWork(item)}>
                 <div class="cover-wrap">
                   {#if libSrc}
                     <img src={libSrc} alt={item.title} loading="lazy" decoding="async" onerror={() => handleCoverError(item.coverUrl, findPkgForSourceId(item.sourceIdStr || String(item.sourceId || 'local')), item.sourceIdStr || String(item.sourceId || 'local'), true)} />
@@ -6233,13 +6249,13 @@
                   {#if libOverlays.localBadge && item.category === 'Local'}
                     <span class="unread-badge" style="top:8px;inset-inline-end:8px;inset-inline-start:auto;background:rgba(124,58,237,0.92);color:#fff">Local</span>
                   {/if}
-                  {#if libDisplayMode === 'compact_grid' || (!libSrc && libDisplayMode !== 'cover_only_grid' && libDisplayMode !== 'cover_only')}
+                  {#if !isUltraShortViewport && (libDisplayMode === 'compact_grid' || (!libSrc && libDisplayMode !== 'cover_only_grid' && libDisplayMode !== 'cover_only'))}
                     <div class="cover-scrim">
                       <span class="cover-title" dir="auto">{item.title}</span>
                     </div>
                   {/if}
                 </div>
-                {#if libDisplayMode === 'comfortable_grid'}
+                {#if libDisplayMode === 'comfortable_grid' || isUltraShortViewport}
                   <div class="cover-title-below" dir="auto">{item.title}</div>
                 {/if}
               </button>
@@ -8759,10 +8775,7 @@
 </div>
 
 <style>
-  /* R8/R20: Reserve bottom bar clearance ONLY when nav bar is visible! */
-  :global(.app.navpos-bottom_floating.nav-visible .content-scroll) {
-    padding-bottom: clamp(128px, 14vh, 148px);
-  }
+  /* R8/R20/R20.5: Shared bottom bar clearance via CSS token (tokens.css) */
   .more-header-brand {
     display: flex;
     flex-direction: column;
@@ -8772,15 +8785,16 @@
   .more-grid {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 14px;
+    gap: 12px;
   }
   @media (min-width: 960px) {
     :global(.more-header) {
       flex-direction: row;
       justify-content: space-between;
       align-items: center;
-      padding: 6px 8px 10px;
-      margin-bottom: 8px;
+      padding: 4px 8px 8px;
+      margin-bottom: 6px;
+      gap: 6px;
     }
     .more-header-brand {
       flex-direction: row;
@@ -8788,19 +8802,48 @@
       gap: 12px;
     }
     :global(.more-header .more-logo) {
-      width: 44px;
-      height: 44px;
+      width: 40px;
+      height: 40px;
     }
     .more-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      align-items: start;
-      gap: 18px;
+      align-items: stretch;
+      gap: 14px;
+    }
+    .more-grid .more-col {
+      gap: 4px;
+      height: 100%;
+    }
+    :global(.more-grid .more-col > .more-group-card:last-child) {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
     }
     .more-grid .more-group-title {
       padding: 4px 6px 2px;
+      line-height: 1.2;
+    }
+    :global(.more-grid .more-group-card) {
+      padding: 4px;
+      gap: 1px;
     }
     :global(.more-grid .pref-row) {
-      padding: 8px 14px;
+      padding: 6px 12px;
+      gap: 12px;
+      min-height: 44px;
+    }
+    :global(.more-grid .pref-copy) {
+      gap: 1px;
+      line-height: 1.22;
+    }
+    :global(.more-grid .pref-title) {
+      font-size: 0.94rem;
+      line-height: 1.22;
+    }
+    :global(.more-grid .pref-sub) {
+      font-size: 0.8rem;
+      line-height: 1.2;
     }
   }
   .more-col {

@@ -322,6 +322,20 @@
     const el = document.querySelector<HTMLElement>(`[data-setting-id="${res.id}"]`);
     if (el) {
       el.scrollIntoView({ behavior: 'auto', block: 'center' });
+      const scroller = el.closest<HTMLElement>('.content-scroll');
+      if (scroller) {
+        const sRect = scroller.getBoundingClientRect();
+        const grp = el.closest<HTMLElement>('.settings-group, .more-group-card, .pref-card');
+        const head = (grp?.previousElementSibling?.matches('.group-label, .settings-group-title, .section-head, .more-group-title')
+          ? (grp.previousElementSibling as HTMLElement)
+          : el.parentElement?.querySelector<HTMLElement>('.group-label, .settings-group-title, .section-head, .more-group-title'));
+        if (head) {
+          const hRect = head.getBoundingClientRect();
+          if (hRect.top < sRect.top + 8 && hRect.bottom > sRect.top - 48) {
+            scroller.scrollTop -= Math.ceil(sRect.top + 12 - hRect.top);
+          }
+        }
+      }
       el.classList.remove('nox-setting-highlight');
       void el.offsetWidth;
       el.classList.add('nox-setting-highlight');

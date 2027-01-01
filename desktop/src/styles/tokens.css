@@ -53,6 +53,11 @@
   --active-color: var(--accent);
   --nav-bg: rgba(18, 11, 32, 0.94);
   --scrim: rgba(4, 2, 8, 0.80);
+  /* Shared floating navigation clearance & toast geometry (R20.5) */
+  --nox-nav-float-height: 76px;
+  --nox-nav-float-bottom: 16px;
+  --nox-nav-clearance: calc(var(--nox-nav-float-height) + var(--nox-nav-float-bottom) + 36px);
+  --nox-toast-bottom: 24px;
   /* R7-W2B: Unified centered layout shells across 720p..4K & ultrawide */
   --page-max-w: 1440px;
   --page-reading-max-w: 1040px;
@@ -459,7 +464,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   min-height: 62px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 14px;
 }
@@ -538,6 +543,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex-shrink: 0;
   justify-self: start;
 }
 
@@ -636,7 +642,70 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   overflow-y: scroll;
   overflow-x: hidden;
   scrollbar-gutter: stable both-edges;
-  padding: 6px clamp(16px, 2.2vw, 36px) clamp(148px, 16vh, 192px);
+  padding: 6px clamp(16px, 2.2vw, 36px) 40px;
+}
+.app.navpos-bottom_floating.nav-visible .content-scroll {
+  padding-bottom: max(var(--nox-nav-clearance), 132px);
+}
+/* High-scale / short logical viewport (e.g., 150%-200% on 720p): stack content above docked bottom nav */
+.app.short-viewport.navpos-bottom_floating.nav-visible {
+  flex-direction: column;
+}
+.app.short-viewport.navpos-bottom_floating.nav-visible .main-col {
+  order: 1;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.app.short-viewport.navpos-bottom_floating.nav-visible .content-scroll {
+  padding-bottom: 24px;
+}
+.app.short-viewport .topbar {
+  padding: 6px 14px 4px;
+}
+.app.short-viewport .topbar-inner {
+  min-height: 40px;
+  row-gap: 4px;
+}
+.app.short-viewport .media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 96px), 1fr));
+  gap: 10px;
+}
+.app.short-viewport .toolbar-row {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+.app.short-viewport .cover-title-below {
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: 11px;
+  line-height: 1.18;
+}
+.app.short-viewport .media-card .cover-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  aspect-ratio: auto;
+  height: 100%;
+}
+.app.ultra-short-viewport .media-card.compact-row-card {
+  flex-direction: row;
+  align-items: stretch;
+}
+.app.ultra-short-viewport .media-card.compact-row-card .cover-wrap {
+  flex: 0 0 68px;
+  width: 68px;
+  height: 100%;
+}
+.app.ultra-short-viewport .media-card.compact-row-card .cover-title-below {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  max-height: none;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: hidden;
 }
 input[type="range"] {
   -webkit-appearance: none;
@@ -1272,6 +1341,9 @@ input[type="radio"]:disabled {
   0%, 100% { background-color: transparent; box-shadow: none; }
   25%, 65% { background-color: rgba(var(--primary-rgb, 147, 51, 234), 0.22); box-shadow: 0 0 0 2px rgba(var(--primary-rgb, 147, 51, 234), 0.45) inset; }
 }
+[data-setting-id] {
+  scroll-margin-top: 88px;
+}
 .nox-setting-highlight {
   animation: noxSettingPulse 2.4s ease-in-out 1;
   border-radius: 12px;
@@ -1280,14 +1352,14 @@ input[type="radio"]:disabled {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 8px 0 12px;
+  gap: 6px;
+  padding: 4px 0 8px;
   border-bottom: 1px solid var(--outline-variant);
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 .more-logo {
-  width: 60px;
-  height: 60px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   object-fit: cover;
   box-shadow: 0 10px 28px rgba(var(--primary-rgb, 147, 51, 234), 0.36);
@@ -1651,18 +1723,20 @@ input[type="radio"]:disabled {
   font-weight: 700;
 }
 
-/* Toast banner */
+/* Toast banner — placed cleanly in the top header strip so it never covers Settings toggles or subtitles */
 .toast {
   position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 12px;
+  right: 88px;
+  left: auto;
+  bottom: auto;
+  transform: none;
   z-index: 140;
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: min(460px, calc(100vw - 40px));
-  padding: 10px 16px;
+  max-width: min(440px, calc(100vw - 120px));
+  padding: 10px 14px;
   border-radius: var(--radius-md);
   background: var(--surface-glass-strong);
   border: 1px solid var(--outline-variant);
@@ -1670,9 +1744,24 @@ input[type="radio"]:disabled {
   font-size: 13px;
   font-weight: 500;
 }
+.app.nav-hidden .toast,
+.app.nav-hidden[dir="rtl"] .toast {
+  top: 14px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+.app[dir="rtl"] .toast,
+[dir="rtl"] .toast {
+  right: auto;
+  left: 88px;
+}
+.app.navpos-top .toast {
+  top: 96px;
+}
 .app.navpos-bottom_floating .toast,
 .app.navpos-bottom .toast {
-  bottom: 92px;
+  bottom: auto;
 }
 .toast.ok {
   border-color: rgba(52, 211, 153, 0.45);

@@ -215,21 +215,26 @@ class MainActivity : BaseActivity() {
                 }
             }
 
-            val isSystemInDarkTheme = isSystemInDarkTheme()
+            val isAppDark = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
             val statusBarBackgroundColor = when {
                 indexing -> IndexingBannerBackgroundColor
                 downloadOnly -> DownloadedOnlyBannerBackgroundColor
                 incognito -> IncognitoModeBannerBackgroundColor
                 else -> MaterialTheme.colorScheme.surface
             }
-            LaunchedEffect(isSystemInDarkTheme, statusBarBackgroundColor) {
-                // Draw edge-to-edge and set system bars color to transparent
-                val lightStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
+            val lightStatusBars = statusBarBackgroundColor.luminance() > 0.5f
+            LaunchedEffect(isAppDark, lightStatusBars) {
+                // Draw edge-to-edge with fully transparent system bars (no dark scrim line in light mode).
+                val lightStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 val darkStyle = SystemBarStyle.dark(Color.TRANSPARENT)
                 enableEdgeToEdge(
-                    statusBarStyle = if (statusBarBackgroundColor.luminance() > 0.5) lightStyle else darkStyle,
-                    navigationBarStyle = if (isSystemInDarkTheme) darkStyle else lightStyle,
+                    statusBarStyle = if (lightStatusBars) lightStyle else darkStyle,
+                    navigationBarStyle = if (isAppDark) darkStyle else lightStyle,
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isStatusBarContrastEnforced = false
+                    window.isNavigationBarContrastEnforced = false
+                }
             }
 
             Navigator(

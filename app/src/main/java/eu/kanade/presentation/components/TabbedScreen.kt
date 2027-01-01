@@ -155,7 +155,7 @@ fun TabbedScreen(
                 .clip(RoundedCornerShape(14.dp))
                 .background(
                     if (bgActive) {
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },

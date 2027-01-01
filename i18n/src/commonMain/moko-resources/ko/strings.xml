@@ -1130,8 +1130,8 @@
     <string name="tg_faq_5_a">네, 파일이 로컬 캐시에 다운로드되면 언제든 오프라인으로 열 수 있습니다.</string>
     <string name="tg_faq_6_q">채널을 제거하면 Telegram에서도 삭제되나요?</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">앱 배경(GIF)</string>
+    <string name="bg_section_png">앱 배경(PNG)</string>
     <string name="bg_section_custom">사용자 지정 배경</string>
     <string name="bg_custom_png">사용자 지정 이미지</string>
     <string name="pref_custom_png_pick">PNG 이미지 선택</string>

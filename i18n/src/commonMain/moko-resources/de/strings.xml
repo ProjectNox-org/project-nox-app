@@ -1131,8 +1131,8 @@
     <string name="tg_faq_5_a">Ja, sobald eine Datei in den lokalen Cache heruntergeladen wurde, kannst du sie jederzeit offline öffnen.</string>
     <string name="tg_faq_6_q">Wird ein Kanal durch Entfernen auch auf Telegram gelöscht?</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">Animierte Hintergründe (GIF)</string>
+    <string name="bg_section_png">Statische Hintergründe (PNG)</string>
     <string name="bg_section_custom">Benutzerdefinierter Hintergrund</string>
     <string name="bg_custom_png">Eigenes Bild</string>
     <string name="pref_custom_png_pick">PNG-Bild auswählen</string>

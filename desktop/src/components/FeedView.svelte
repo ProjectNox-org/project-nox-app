@@ -2915,26 +2915,26 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    gap: 12px;
-    padding: 42px 24px;
+    gap: 8px;
+    padding: clamp(14px, 2.2vh, 26px) 22px;
     border-radius: var(--radius-xl);
     background: var(--surface-glass);
     border: 1px solid var(--glass-border, var(--outline-variant));
     max-width: 660px;
-    margin: 12px auto 80px;
+    margin: 4px auto 16px;
   }
 
   .feed-empty-card h3 {
     margin: 0;
-    font-size: 1.15rem;
+    font-size: 1.05rem;
     font-weight: 750;
     color: var(--text);
   }
 
   .feed-empty-card p {
     margin: 0;
-    font-size: 0.9rem;
-    line-height: 1.5;
+    font-size: 0.86rem;
+    line-height: 1.4;
     color: var(--text-dim);
     max-width: 48ch;
   }
@@ -2944,7 +2944,41 @@
     flex-wrap: wrap;
     gap: 10px;
     justify-content: center;
-    margin-top: 4px;
+    margin-top: 2px;
+  }
+
+  @media (max-height: 780px) {
+    .feed-toolbar {
+      padding: 10px 14px;
+      gap: 8px;
+    }
+    .feed-heading-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+    }
+    .feed-heading-copy h2 {
+      font-size: 1.02rem;
+    }
+    .feed-heading-copy p {
+      font-size: 0.78rem;
+    }
+    .feed-empty-card {
+      padding: 14px 20px;
+      gap: 6px;
+      margin: 2px auto 10px;
+    }
+    .feed-empty-card .empty-icon-ring {
+      width: 44px;
+      height: 44px;
+    }
+    .feed-empty-card h3 {
+      font-size: 1rem;
+    }
+    .feed-empty-card p {
+      font-size: 0.83rem;
+      line-height: 1.35;
+    }
   }
 
   .feed-load-more {

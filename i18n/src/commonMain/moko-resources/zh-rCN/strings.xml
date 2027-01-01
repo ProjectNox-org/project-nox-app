@@ -1138,8 +1138,8 @@
     <string name="tg_faq_5_a">可以，文件下载到本地缓存后，您随时都可以离线打开阅读。</string>
     <string name="tg_faq_6_q">移除频道会删除 Telegram 上的内容吗？</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">应用动态背景 (GIF)</string>
+    <string name="bg_section_png">应用静态背景 (PNG)</string>
     <string name="bg_section_custom">自定义背景</string>
     <string name="bg_custom_png">自定义图片</string>
     <string name="pref_custom_png_pick">选择 PNG 图片</string>

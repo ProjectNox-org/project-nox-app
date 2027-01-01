@@ -1130,8 +1130,8 @@
     <string name="tg_faq_5_a">Evet, bir dosya yerel önbelleğe indirildikten sonra istediğiniz zaman çevrimdışı açabilirsiniz.</string>
     <string name="tg_faq_6_q">Bir kanalı kaldırmak onu Telegram\'da da siler mi?</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">Animasyonlu arka planlar (GIF)</string>
+    <string name="bg_section_png">Statik arka planlar (PNG)</string>
     <string name="bg_section_custom">Özel Uygulama Arka Planı</string>
     <string name="bg_custom_png">Özel görsel</string>
     <string name="pref_custom_png_pick">PNG görseli seç</string>

@@ -959,7 +959,7 @@
     <string name="bg_nox_cosmic">Nox コズミック</string>
     <string name="bg_none">単色（テーマの既定）</string>
     <string name="bg_amoled_stars">AMOLED 星空</string>
-    <string name="bg_aurora_ambient">オーロラアンビエント</string>
+    <string name="bg_aurora_ambient">オーロラ アンビエント</string>
     <string name="bg_petal_storm">花吹雪</string>
     <string name="bg_neon_orbit">ネオンオービット</string>
     <string name="bg_trinity_constellation">星座</string>
@@ -1124,8 +1124,8 @@
     <string name="tg_faq_5_a">はい。ファイルをローカルキャッシュにダウンロードすれば、いつでもオフラインで開けます。</string>
     <string name="tg_faq_6_q">チャンネルを削除すると Telegram 上でも削除されますか？</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">アプリ背景（GIF）</string>
+    <string name="bg_section_png">アプリ背景（PNG）</string>
     <string name="bg_section_custom">カスタム背景</string>
     <string name="bg_custom_png">カスタム画像</string>
     <string name="pref_custom_png_pick">PNG 画像を選択</string>

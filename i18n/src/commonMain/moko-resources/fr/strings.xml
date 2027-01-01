@@ -1125,8 +1125,8 @@
     <string name="tg_faq_5_a">Oui, une fois qu\'un fichier est téléchargé dans le cache local, vous pouvez l\'ouvrir hors ligne à tout moment.</string>
     <string name="tg_faq_6_q">Supprimer un canal l\'efface-t-il sur Telegram ?</string>
     <string name="tg_faq_6_a">No. Removing a source only removes it from Nox without leaving the channel or deleting messages.</string>
-    <string name="bg_section_animated">App Background GIF</string>
-    <string name="bg_section_png">App Background PNG</string>
+    <string name="bg_section_animated">Fonds animés (GIF)</string>
+    <string name="bg_section_png">Fonds statiques (PNG)</string>
     <string name="bg_section_custom">Arrière-plan personnalisé</string>
     <string name="bg_custom_png">Image personnalisée</string>
     <string name="pref_custom_png_pick">Sélectionner une image PNG</string>

@@ -80,9 +80,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.zIndex
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
@@ -97,8 +100,11 @@ import eu.kanade.presentation.layout.HomeChromeLayout
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import eu.kanade.presentation.layout.LocalOpenYokaiOverflow
 import eu.kanade.presentation.more.YokaiOverflowDialog
+import eu.kanade.presentation.theme.LocalAppTheme
+import eu.kanade.presentation.theme.isNoxBrandTheme
 import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.theme.background.NoxAppBackground
+import tachiyomi.presentation.core.components.material.LocalScreenBackdrop
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.data.GlobalProgressBus
@@ -279,8 +285,16 @@ object HomeScreen : Screen() {
                         maxOf(defaultClearance, measuredBarHeightDp)
                     }
 
+                    val screenBackdrop = LocalScreenBackdrop.current
                     Box(modifier = Modifier.fillMaxSize()) {
+                        if (screenBackdrop != null) {
+                            Box(modifier = Modifier.fillMaxSize().zIndex(-1f)) {
+                                screenBackdrop()
+                            }
+                        }
+                        CompositionLocalProvider(LocalScreenBackdrop provides null) {
                         Scaffold(
+                            modifier = Modifier.zIndex(0f),
                             containerColor = Color.Transparent,
                             drawBackdrop = false,
                             startBar = {
@@ -385,6 +399,7 @@ object HomeScreen : Screen() {
                             HomeBottomBarOverlay(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
+                                    .zIndex(2f)
                                     .onGloballyPositioned { coords ->
                                         val hDp = with(density) { coords.size.height.toDp() }
                                         if (hDp > 0.dp && hDp != measuredBarHeightDp) {
@@ -397,6 +412,7 @@ object HomeScreen : Screen() {
                                 layoutStyle = layoutStyle,
                                 activeTabs = activeTabs,
                             )
+                        }
                         }
                     }
 
@@ -733,20 +749,29 @@ object HomeScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
-        val activeLabelColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-            MaterialTheme.colorScheme.active
+        val currentAppTheme = LocalAppTheme.current
+        val activeLabelColor = MaterialTheme.colorScheme.active
+        val selectedIconColor = if (isNoxBrandTheme(currentAppTheme)) {
+            activeLabelColor
         } else {
-            Color(0xFFB45309)
+            MaterialTheme.colorScheme.onPrimaryContainer
         }
         val fontScale = LocalDensity.current.fontScale
         val screenWidthDp = LocalConfiguration.current.screenWidthDp
-        val adaptiveAlwaysShowLabel = if (alwaysShowLabel && fontScale >= 1.45f && screenWidthDp < 410 && !selected) {
+        val largeFontCompact = fontScale >= 1.3f && screenWidthDp < 480
+        val adaptiveAlwaysShowLabel = if (alwaysShowLabel && largeFontCompact && !selected) {
             false
         } else {
             alwaysShowLabel
         }
+        val itemWeight = if (largeFontCompact) {
+            if (selected) (if (fontScale >= 1.75f) 2.5f else 2.0f) else 0.75f
+        } else {
+            1f
+        }
         NavigationBarItem(
             selected = selected,
+            modifier = Modifier.weight(itemWeight),
             onClick = {
                 if (!selected) {
                     tabNavigator.current = tab
@@ -760,13 +785,15 @@ object HomeScreen : Screen() {
                     text = tab.options.title,
                     style = labelStyle,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
             colors = NavigationBarItemDefaults.colors(
                 selectedTextColor = activeLabelColor,
-                selectedIconColor = activeLabelColor,
+                selectedIconColor = selectedIconColor,
                 indicatorColor = MaterialTheme.colorScheme.primaryContainer,
             ),
             alwaysShowLabel = adaptiveAlwaysShowLabel,
@@ -779,10 +806,12 @@ object HomeScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
-        val activeLabelColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-            MaterialTheme.colorScheme.active
+        val currentAppTheme = LocalAppTheme.current
+        val activeLabelColor = MaterialTheme.colorScheme.active
+        val selectedIconColor = if (isNoxBrandTheme(currentAppTheme)) {
+            activeLabelColor
         } else {
-            Color(0xFFB45309)
+            MaterialTheme.colorScheme.onPrimaryContainer
         }
         NavigationRailItem(
             selected = selected,
@@ -799,13 +828,14 @@ object HomeScreen : Screen() {
                     text = tab.options.title,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
             colors = NavigationRailItemDefaults.colors(
                 selectedTextColor = activeLabelColor,
-                selectedIconColor = activeLabelColor,
+                selectedIconColor = selectedIconColor,
                 indicatorColor = MaterialTheme.colorScheme.primaryContainer,
             ),
             alwaysShowLabel = false,

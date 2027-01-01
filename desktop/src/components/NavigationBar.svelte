@@ -306,6 +306,47 @@
     }
   }
 
+  /* High-scale / short logical viewport: dock bottom bar cleanly in flex column so content never hides behind it */
+  :global(.app.short-viewport.navpos-bottom_floating.nav-visible) .nav-bottom-scrim,
+  :global(.app.short-viewport) .nav-bottom-scrim {
+    display: none;
+  }
+  :global(.app.short-viewport) .nox-nav.pos-bottom_floating {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 0;
+    order: 2;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    border-top: 1px solid var(--outline-variant);
+    box-shadow: none;
+    padding: 0 8px;
+  }
+  :global(.app.short-viewport) .nox-nav.pos-bottom_floating.nav-hidden {
+    display: none;
+  }
+  :global(.app.short-viewport) .nox-nav.horizontal .nav-inner {
+    height: 52px;
+  }
+  :global(.app.short-viewport) .nox-nav.horizontal .nav-pill {
+    width: 44px;
+    height: 24px;
+  }
+  :global(.app.short-viewport) .nox-nav.horizontal .nav-item {
+    padding: 3px 4px;
+    gap: 2px;
+  }
+  :global(.app.short-viewport) .nox-nav.horizontal .nav-label {
+    font-size: 0.68rem;
+  }
+
   .nav-badge {
     position: absolute;
     top: -4px;

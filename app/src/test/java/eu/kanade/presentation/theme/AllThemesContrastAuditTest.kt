@@ -89,4 +89,20 @@ class AllThemesContrastAuditTest {
             assertTrue(contrastRatio(l.primary, l.background) >= 3.0f, "light $hex primary/bg")
         }
     }
+
+    @Test
+    fun `active indicator uses Nox gold only on Nox brand themes and primary on other themes`() {
+        val noxPrimary = Color(0xFF9333EA)
+        val nordPrimary = Color(0xFF88C0D0)
+        val gruvboxPrimary = Color(0xFFAF3A03)
+        val solarizedPrimary = Color(0xFF268BD2)
+        assertEquals(NoxSecondaryAccent, resolveActiveIndicatorColor(AppTheme.NOX_OBSIDIAN_PURPLE, noxPrimary, null, isDark = true))
+        assertEquals(Color(0xFFB45309), resolveActiveIndicatorColor(AppTheme.NOX_OBSIDIAN_PURPLE, noxPrimary, null, isDark = false))
+        assertEquals(NoxSecondaryAccent, resolveActiveIndicatorColor(AppTheme.ONYX_GOLD, noxPrimary, null, isDark = true))
+        assertEquals(nordPrimary, resolveActiveIndicatorColor(AppTheme.NORD, nordPrimary, null, isDark = true))
+        assertEquals(gruvboxPrimary, resolveActiveIndicatorColor(AppTheme.GRUVBOX_LIGHT, gruvboxPrimary, null, isDark = false))
+        assertEquals(solarizedPrimary, resolveActiveIndicatorColor(AppTheme.SOLARIZED_LIGHT, solarizedPrimary, null, isDark = false))
+        val custom = Color(0xFF00E5FF)
+        assertEquals(custom, resolveActiveIndicatorColor(AppTheme.NORD, nordPrimary, custom, isDark = true))
+    }
 }

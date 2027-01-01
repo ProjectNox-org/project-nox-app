@@ -212,9 +212,9 @@ fun NoxSourceBrandHeader(
         color = if (isExpanded) {
             cardBase
         } else if (isDark) {
-            Color(0xFF0D1729).copy(alpha = 0.78f)
+            Color(0xFF0D1729).copy(alpha = 0.94f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.80f else 0.96f)
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.94f else 0.96f)
         },
     ) {
         Box(

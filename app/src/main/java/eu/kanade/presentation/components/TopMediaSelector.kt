@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -21,7 +23,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Layers
@@ -51,6 +62,7 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.ui.model.AppLayoutStyle
 import eu.kanade.presentation.layout.LocalAppLayoutStyle
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.all
 import tachiyomi.i18n.browse_media_anime
 import tachiyomi.i18n.browse_media_manga
 import tachiyomi.i18n.browse_media_novel
@@ -77,7 +89,7 @@ fun TopMediaSelector(
     val items = remember(showAll, showMangas, showAnimes, showNovels, showStreaming) {
         buildList {
             if (showAll) {
-                add(MediaItem("All", MR.strings.browse_media_manga, Icons.Outlined.Layers, labelText = "Todos"))
+                add(MediaItem("All", MR.strings.all, Icons.Outlined.Layers))
             }
             if (showMangas) {
                 add(MediaItem("Manga", MR.strings.browse_media_manga, Icons.Outlined.MenuBook))
@@ -131,15 +143,18 @@ private fun NoxIntegratedMediaTabs(
 ) {
     val selectedIndex = items.indexOfFirst { it.key == selectedMedia }.coerceAtLeast(0)
     val glassEnabled = tachiyomi.presentation.core.components.material.LocalGlassEnabled.current
+    val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
+    val fontScale = LocalDensity.current.fontScale
+    val surfaceColor = MaterialTheme.colorScheme.surface
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (glassEnabled) {
-                    Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.60f))
-                } else {
-                    Modifier
+                when {
+                    glassEnabled -> Modifier.background(surfaceColor.copy(alpha = if (bgActive) 0.78f else 0.65f))
+                    bgActive -> Modifier.background(surfaceColor.copy(alpha = 0.90f))
+                    else -> Modifier
                 },
             ),
     ) {
@@ -148,6 +163,68 @@ private fun NoxIntegratedMediaTabs(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
         ) {
+            val useFlowWrap = fontScale >= 1.15f || (items.size >= 4 && maxWidth < 360.dp)
+            if (useFlowWrap) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items.forEach { item ->
+                        val isSelected = item.key == selectedMedia
+                        val tint by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            label = "mediaFlowTabTint",
+                        )
+                        Column(
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .semantics { selected = isSelected }
+                                .clickable(role = Role.Tab, onClick = { onSelectMedia(item.key) })
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = item.labelText ?: stringResource(item.label),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = tint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                    .background(if (isSelected) MaterialTheme.colorScheme.active else Color.Transparent),
+                            )
+                        }
+                    }
+                }
+                return@BoxWithConstraints
+            }
             val isCompactWidth = maxWidth < 380.dp || items.size >= 4
             val narrowFiveTabs = items.size >= 5 && maxWidth < 430.dp
             val tabWidth = maxWidth / items.size

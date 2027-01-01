@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -158,7 +159,7 @@ private fun BackgroundSectionRow(
                 }
                 Column(
                     modifier = Modifier
-                        .width(104.dp)
+                        .width(114.dp)
                         .padding(top = 4.dp, bottom = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -215,8 +216,11 @@ private fun BackgroundSectionRow(
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         minLines = 2,
+                        softWrap = true,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            lineBreak = LineBreak.Heading,
+                        ),
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 }

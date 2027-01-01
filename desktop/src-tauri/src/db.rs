@@ -4932,4 +4932,56 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn r205_reset_app_settings_preserves_user_data_and_identity() {
+        let dir = std::env::temp_dir().join(format!("nox_r205_reset_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("nox.db");
+        let db = AppDb::open(&db_path).unwrap();
+        // Seed protected identity/onboarding settings + user UI settings
+        db.set_setting("storage.onboardingDone", "true").unwrap();
+        db.set_setting("app.installationId", "install-r205-fixed").unwrap();
+        db.set_setting("app.donationCampaignShown", "true").unwrap();
+        db.set_setting("ui.categoryCustomizationPopupShown", "true").unwrap();
+        db.set_setting("ui.hideNovels", "true").unwrap();
+        db.set_setting("ui.moveHistoryToMore", "true").unwrap();
+        db.set_setting("ui.theme", "nord").unwrap();
+        db.set_setting("ui.locale", "ja").unwrap();
+        db.set_setting("ui.ambientEffect", "5").unwrap();
+        // Seed library, history, category, tracker account
+        db.record_history(&HistoryEntryDto {
+            content_type: "novel".into(),
+            manga_title: "Preserved Novel".into(),
+            manga_url: "/novel/keep".into(),
+            chapter_name: "Vol 1".into(),
+            chapter_url: "/novel/keep/1".into(),
+            source_pkg: "pkg.novel.test".into(),
+            source_id: "99".into(),
+            cover_url: None,
+            page_index: 3,
+            position_sec: 0.0,
+            duration_sec: 0.0,
+            read_at: "2027-01-01T00:00:00Z".into(),
+        }).unwrap();
+        db.upsert_tracker_account("anilist", "AniList", "nox_lab", true).unwrap();
+        let removed = db.reset_app_settings_to_defaults().unwrap();
+        assert_eq!(removed, 5);
+        // Reload and verify UI prefs cleared while identity & user data remain intact
+        let reopened = AppDb::open(&db_path).unwrap();
+        let settings = reopened.get_all_settings().unwrap();
+        assert_eq!(settings.get("storage.onboardingDone").map(String::as_str), Some("true"));
+        assert_eq!(settings.get("app.installationId").map(String::as_str), Some("install-r205-fixed"));
+        assert_eq!(settings.get("app.donationCampaignShown").map(String::as_str), Some("true"));
+        assert_eq!(settings.get("ui.categoryCustomizationPopupShown").map(String::as_str), Some("true"));
+        assert!(!settings.contains_key("ui.hideNovels"));
+        assert!(!settings.contains_key("ui.moveHistoryToMore"));
+        assert!(!settings.contains_key("ui.theme"));
+        assert!(!settings.contains_key("ui.locale"));
+        assert!(!settings.contains_key("ui.ambientEffect"));
+        assert_eq!(reopened.list_all_history(None).unwrap().len(), 1);
+        assert_eq!(reopened.list_tracker_accounts().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

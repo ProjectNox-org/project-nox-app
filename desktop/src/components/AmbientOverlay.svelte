@@ -154,6 +154,16 @@
   $effect(() => {
     const nextPaused = paused || (!preview && systemReduceMotion);
     ambientIsPaused = nextPaused;
+    if (!preview && typeof window !== 'undefined') {
+      const w = window as any;
+      if (w.__noxAnimTelemetry) {
+        w.__noxAnimTelemetry = {
+          ...w.__noxAnimTelemetry,
+          ambientPaused: nextPaused,
+          ambientLastTs: performance.now(),
+        };
+      }
+    }
     if (nextPaused) ambientStopFn?.();
     else ambientResumeFn?.();
   });
@@ -163,6 +173,16 @@
     if (!el || effectId === 0 || effectId < 0) {
       ambientResumeFn = null;
       ambientStopFn = null;
+      if (!preview && typeof window !== 'undefined' && effectId <= 0) {
+        const w = window as any;
+        w.__noxAnimTelemetry = {
+          ...(w.__noxAnimTelemetry || {}),
+          ambientEffectId: 0,
+          ambientPaused: true,
+          ambientFps: 0,
+          ambientLastTs: performance.now(),
+        };
+      }
       return;
     }
 

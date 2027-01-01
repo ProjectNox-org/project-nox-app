@@ -105,12 +105,20 @@ internal fun resolveAmbientParticleCount(
     intensity: Int,
     preview: Boolean,
     reducedQuality: Boolean,
+    softwareRenderer: Boolean = false,
 ): Int {
     if (preview) return if (effect == 5) 22 else 20
     val lvl = intensity.coerceIn(1, 3)
     val base = if (effect == 5) 24 + 18 * lvl else 14 + 14 * lvl
-    val scaled = if (reducedQuality) (base * 0.65f).roundToInt() else base
-    return scaled.coerceIn(10, 60)
+    val qualityFactor = when {
+        softwareRenderer && reducedQuality -> 0.45f
+        softwareRenderer -> 0.55f
+        reducedQuality -> 0.65f
+        else -> 1f
+    }
+    val scaled = (base * qualityFactor).roundToInt()
+    val minCount = if (effect == 5 && softwareRenderer) 14 else 10
+    return scaled.coerceIn(minCount, 60)
 }
 
 @Composable
@@ -124,6 +132,7 @@ internal fun WithEffects(content: @Composable () -> Unit) {
         val profile by prefs.performanceProfile.collectAsState()
         val customMode by prefs.backgroundAnimationMode.collectAsState()
         val context = LocalContext.current
+        val softwareRenderer = remember { DevicePerformanceTier.isSoftwareRenderer() }
         val reducedQuality = remember(profile, customMode, animationsEnabled, context) {
             DevicePerformanceTier.resolveAnimationMode(
                 profile = profile,
@@ -132,9 +141,21 @@ internal fun WithEffects(content: @Composable () -> Unit) {
                 context = context,
             ) == BackgroundAnimationMode.REDUCED
         }
-        val clock = effectClock()
-        val draw: @Composable () -> Unit = remember(effect, intensity, reducedQuality, clock) {
-            { Particles(effect = effect, level = intensity, clock = clock, preview = false, reducedQuality = reducedQuality) }
+        val frameIntervalMs = remember(softwareRenderer, reducedQuality) {
+            DevicePerformanceTier.resolveAmbientFrameIntervalMs(softwareRenderer, reducedQuality)
+        }
+        val clock = effectClock(minIntervalMs = frameIntervalMs)
+        val draw: @Composable () -> Unit = remember(effect, intensity, reducedQuality, softwareRenderer, clock) {
+            {
+                Particles(
+                    effect = effect,
+                    level = intensity,
+                    clock = clock,
+                    preview = false,
+                    reducedQuality = reducedQuality,
+                    softwareRenderer = softwareRenderer,
+                )
+            }
         }
         draw
     } else {
@@ -161,22 +182,51 @@ internal fun powerSaving(): Boolean {
 }
 
 @Composable
-internal fun effectClock(saving: Boolean = powerSaving(), active: Boolean = true): State<Float> {
+internal fun effectClock(
+    saving: Boolean = powerSaving(),
+    active: Boolean = true,
+    minIntervalMs: Long = 0L,
+): State<Float> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val seconds = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(lifecycle, saving, active) {
+    LaunchedEffect(lifecycle, saving, active, minIntervalMs) {
         if (!saving && active) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                var last = 0L
+                var lastTickNanos = 0L
+                var lastFrameNanos = 0L
+                var emaFrameMs = 16.6f
                 while (isActive) {
                     if (!ValueAnimator.areAnimatorsEnabled()) {
-                        last = 0L
+                        lastTickNanos = 0L
+                        lastFrameNanos = 0L
                         kotlinx.coroutines.delay(500L)
                         continue
                     }
+                    // Adaptive frame pacing: prevent saturating software renderers / slow GPUs.
+                    val adaptiveIntervalMs = when {
+                        minIntervalMs >= 33L -> minIntervalMs
+                        emaFrameMs > 30f -> 40L
+                        emaFrameMs > 24f -> 33L
+                        else -> minIntervalMs
+                    }
+                    if (adaptiveIntervalMs > 0L && lastTickNanos > 0L) {
+                        val elapsedMs = (System.nanoTime() - lastTickNanos) / 1_000_000L
+                        val waitMs = adaptiveIntervalMs - elapsedMs - 2L
+                        if (waitMs > 4L) {
+                            kotlinx.coroutines.delay(waitMs)
+                        }
+                    }
                     val now = withFrameNanos { it }
-                    seconds.floatValue = advanceEffectClockSeconds(seconds.floatValue, last, now)
-                    last = now
+                    if (lastFrameNanos > 0L && now > lastFrameNanos) {
+                        val dtMs = ((now - lastFrameNanos) / 1_000_000f).coerceIn(1f, 200f)
+                        emaFrameMs = emaFrameMs * 0.85f + dtMs * 0.15f
+                    }
+                    lastFrameNanos = now
+                    val minNanos = adaptiveIntervalMs * 1_000_000L
+                    if (minNanos <= 0L || lastTickNanos == 0L || (now - lastTickNanos) >= minNanos) {
+                        seconds.floatValue = advanceEffectClockSeconds(seconds.floatValue, lastTickNanos, now)
+                        lastTickNanos = now
+                    }
                 }
             }
         }
@@ -322,6 +372,7 @@ private fun Particles(
     clock: State<Float>,
     preview: Boolean = false,
     reducedQuality: Boolean = false,
+    softwareRenderer: Boolean = false,
 ) {
     val seed = remember { Random(2027).let { r -> FloatArray(320) { r.nextFloat() } } }
     val buffers = remember { AmbientDrawBuffers() }
@@ -332,14 +383,18 @@ private fun Particles(
     val secondaryRgb = LocalNoxSecondaryAccent.current.toArgb() and 0x00FFFFFF
     val rainRgb = if (isDarkSurface) 0xBFD8FE else 0x475569
     val starRgb = if (isDarkSurface) 0xFFFFFF else accentRgb
-    val count = remember(effect, level, preview, reducedQuality) {
-        resolveAmbientParticleCount(effect, level, preview, reducedQuality)
+    val count = remember(effect, level, preview, reducedQuality, softwareRenderer) {
+        resolveAmbientParticleCount(effect, level, preview, reducedQuality, softwareRenderer)
     }
 
     Canvas(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer {},
+        if (softwareRenderer) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {}
+        },
     ) {
         if (size.minDimension <= 0f) return@Canvas
         val t = clock.value

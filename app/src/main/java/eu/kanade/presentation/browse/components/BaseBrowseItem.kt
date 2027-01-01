@@ -26,7 +26,7 @@ fun BaseBrowseItem(
         modifier = modifier
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f))
             .combinedClickable(
                 onClick = onClickItem,
                 onLongClick = onLongClickItem,

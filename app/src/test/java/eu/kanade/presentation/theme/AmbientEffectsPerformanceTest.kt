@@ -59,11 +59,24 @@ class AmbientEffectsPerformanceTest {
             for (intensity in 1..3) {
                 val full = resolveAmbientParticleCount(effect, intensity, preview = false, reducedQuality = false)
                 val reduced = resolveAmbientParticleCount(effect, intensity, preview = false, reducedQuality = true)
+                val sw = resolveAmbientParticleCount(effect, intensity, preview = false, reducedQuality = true, softwareRenderer = true)
                 val preview = resolveAmbientParticleCount(effect, intensity, preview = true, reducedQuality = false)
                 assertTrue(full in 10..60, "effect=$effect intensity=$intensity full=$full")
                 assertTrue(reduced in 10..full, "effect=$effect intensity=$intensity reduced=$reduced")
+                assertTrue(sw in 10..reduced, "effect=$effect intensity=$intensity sw=$sw")
                 assertTrue(preview in 18..24, "effect=$effect preview=$preview")
             }
         }
+    }
+
+    @Test
+    fun `software renderer detection and adaptive frame pacing reduce SwiftShader load without disabling rain`() {
+        assertTrue(eu.kanade.domain.ui.model.DevicePerformanceTier.isSoftwareRenderer("ranchu", "sdk_gphone64_x86_64", "google/emu", "Pixel", "swiftshader"))
+        assertTrue(!eu.kanade.domain.ui.model.DevicePerformanceTier.isSoftwareRenderer("qcom", "edge20", "motorola/release", "motorola edge 20", "adreno"))
+        assertEquals(33L, eu.kanade.domain.ui.model.DevicePerformanceTier.resolveAmbientFrameIntervalMs(true, false))
+        assertEquals(16L, eu.kanade.domain.ui.model.DevicePerformanceTier.resolveAmbientFrameIntervalMs(false, true))
+        assertEquals(0L, eu.kanade.domain.ui.model.DevicePerformanceTier.resolveAmbientFrameIntervalMs(false, false))
+        val swRainLow = resolveAmbientParticleCount(effect = 5, intensity = 1, preview = false, reducedQuality = true, softwareRenderer = true)
+        assertTrue(swRainLow >= 14, "Rain must remain clearly visible on software renderer: $swRainLow")
     }
 }
