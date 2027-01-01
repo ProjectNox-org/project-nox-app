@@ -405,6 +405,11 @@ fun resolveSyncChapterUpdatedAtMs(
 }
 
 /**
+ * `history.upsert` adds `time_read` to the stored total, so a sync may only pass the missing part.
+ */
+fun missingHistoryDurationMs(localMs: Long, remoteMs: Long): Long = (remoteMs - localMs).coerceAtLeast(0L)
+
+/**
  * Deterministic LWW revision comparison: updatedAtMs (normalized) -> lamport -> deviceId.
  */
 fun isRemoteRevisionNewer(

@@ -90,6 +90,7 @@ import eu.kanade.tachiyomi.data.sync.XpEventDto
 import eu.kanade.tachiyomi.data.sync.buildSelectionFromFlags
 import eu.kanade.tachiyomi.data.sync.formatSyncPeerLabel
 import eu.kanade.tachiyomi.data.sync.isRemoteRevisionNewer
+import eu.kanade.tachiyomi.data.sync.missingHistoryDurationMs
 import eu.kanade.tachiyomi.data.sync.normalizeCrossPlatformPath
 import eu.kanade.tachiyomi.data.sync.normalizeEpochMs
 import eu.kanade.tachiyomi.data.sync.normalizeSyncUrl
@@ -975,7 +976,7 @@ class NoxSyncScreen : Screen() {
                                             HistoryUpdate(
                                                 chapterId = localCh.id,
                                                 readAt = Date(maxOf(inc.seenAtMs, existingMs)),
-                                                sessionReadDuration = maxOf(inc.durationMs, existingDur),
+                                                sessionReadDuration = missingHistoryDurationMs(existingDur, inc.durationMs),
                                             ),
                                         )
                                         applied += 1L
