@@ -62,7 +62,7 @@ class PreferenceRestorer(
         isAppPreferences: Boolean = false,
     ) {
         val allCategories = if (backupCategories != null) getCategories.await() else emptyList()
-        val categoriesByName = allCategories.associateBy { it.name }
+        val categoriesByNameAndType = allCategories.associateBy { it.name to it.mediaType }
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
         val rawMap = if (isAppPreferences) {
@@ -111,7 +111,7 @@ class PreferenceRestorer(
                                 existingLocal = prefs[key],
                                 preferenceStore = preferenceStore,
                                 backupCategoriesById = backupCategoriesById,
-                                categoriesByName = categoriesByName,
+                                categoriesByNameAndType = categoriesByNameAndType,
                             )
                             return@forEach
                         }
@@ -134,7 +134,7 @@ class PreferenceRestorer(
                     existingLocal = prefs[key],
                     preferenceStore = preferenceStore,
                     backupCategoriesById = backupCategoriesById,
-                    categoriesByName = categoriesByName,
+                    categoriesByNameAndType = categoriesByNameAndType,
                 )
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to restore preference <$key>" }
@@ -150,7 +150,7 @@ class PreferenceRestorer(
         existingLocal: Any?,
         preferenceStore: PreferenceStore,
         backupCategoriesById: Map<String, BackupCategory>,
-        categoriesByName: Map<String, Category>,
+        categoriesByNameAndType: Map<Pair<String, Category.MediaType>, Category>,
     ) {
         when (originalValue) {
             is IntPreferenceValue -> {
@@ -158,7 +158,9 @@ class PreferenceRestorer(
                     val intVal = (effective as? Number)?.toInt() ?: originalValue.value
                     val newValue = if (key == LibraryPreferences.DEFAULT_CATEGORY_PREF_KEY) {
                         backupCategoriesById[intVal.toString()]
-                            ?.let { categoriesByName[it.name]?.id?.toInt() }
+                            ?.let { backupCategory ->
+                                categoriesByNameAndType[backupCategory.name to backupCategory.toCategory(0L).mediaType]?.id?.toInt()
+                            }
                     } else {
                         intVal
                     }
@@ -197,7 +199,7 @@ class PreferenceRestorer(
                         setVal,
                         preferenceStore,
                         backupCategoriesById,
-                        categoriesByName,
+                        categoriesByNameAndType,
                     )
                     if (!restored) preferenceStore.getStringSet(key).set(setVal)
                 }
@@ -210,14 +212,14 @@ class PreferenceRestorer(
         value: Set<String>,
         preferenceStore: PreferenceStore,
         backupCategoriesById: Map<String, BackupCategory>,
-        categoriesByName: Map<String, Category>,
+        categoriesByNameAndType: Map<Pair<String, Category.MediaType>, Category>,
     ): Boolean {
         val categoryPreferences = LibraryPreferences.categoryPreferenceKeys + DownloadPreferences.categoryPreferenceKeys
         if (key !in categoryPreferences) return false
 
         val ids = value.mapNotNull {
-            backupCategoriesById[it]?.name?.let { name ->
-                categoriesByName[name]?.id?.toString()
+            backupCategoriesById[it]?.let { backupCategory ->
+                categoriesByNameAndType[backupCategory.name to backupCategory.toCategory(0L).mediaType]?.id?.toString()
             }
         }
 

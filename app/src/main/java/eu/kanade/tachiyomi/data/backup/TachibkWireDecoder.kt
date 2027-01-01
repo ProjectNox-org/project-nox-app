@@ -405,11 +405,16 @@ internal class TachibkWireDecoder(
         }
 
         val normalizedMangaCategories = mangaCategories.map { cat ->
+            val flags = if ((cat.flags and Category.MediaType.MANGA.mask) == 0L) {
+                (cat.flags and Category.MediaType.MANGA.mask.inv()) or Category.MediaType.MANGA.flag
+            } else {
+                cat.flags
+            }
             BackupCategory(
                 name = cat.name,
                 order = cat.order,
                 id = cat.id,
-                flags = (cat.flags and Category.MediaType.MANGA.mask.inv()) or Category.MediaType.MANGA.flag,
+                flags = flags,
             )
         }
 
@@ -465,7 +470,8 @@ internal class TachibkWireDecoder(
 
         return Backup(
             backupManga = combinedEntries,
-            backupCategories = (normalizedMangaCategories + remappedAnimeCategories).distinctBy { it.order to it.name },
+            backupCategories = (normalizedMangaCategories + remappedAnimeCategories)
+                .distinctBy { Triple(it.order, it.name, it.toCategory(0L).mediaType) },
             backupSources = dedupedSources,
             backupPreferences = preferences,
             backupSourcePreferences = sourcePreferences,

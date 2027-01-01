@@ -328,7 +328,6 @@ class MangaRestorer(
         if (backupCategories.isEmpty()) return
 
         val dbCategories = getCategories.await()
-        val dbCategoriesByName = dbCategories.associateBy { it.name }
         val dbCategoriesByNameAndType = dbCategories.associateBy { it.name to it.mediaType }
 
         val backupCategoriesByOrder = backupCategories.associateBy { it.order }
@@ -337,12 +336,11 @@ class MangaRestorer(
             backupCategoriesByOrder[backupCategoryOrder]?.let { backupCategory ->
                 val targetMediaType = backupCategory.toCategory(0L).mediaType
                 val resolved = dbCategoriesByNameAndType[backupCategory.name to targetMediaType]
-                    ?: dbCategoriesByName[backupCategory.name]
                 resolved?.let { dbCategory ->
                     Pair(manga.id, dbCategory.id)
                 }
             }
-        }
+        }.distinct()
 
         // Always reset the local links first: a backup with only unresolvable categories must not
         // keep stale memberships, and the resolved set is the source of truth.

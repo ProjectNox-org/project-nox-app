@@ -71,6 +71,19 @@ pub struct TachibkCategory {
     pub name: String,
     pub order: i64,
     pub id: i64,
+    #[serde(default)]
+    pub flags: i64,
+}
+
+impl TachibkCategory {
+    pub fn media_type(&self) -> &'static str {
+        match self.flags & 0x0F00_0000 {
+            0x0200_0000 => "anime",
+            0x0400_0000 => "novel",
+            0x0800_0000 => "streaming",
+            _ => "manga",
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -236,6 +249,7 @@ fn decode_category(mut buf: &[u8]) -> Result<TachibkCategory, String> {
             (1, WireType::LengthDelimited) => c.name = read_utf8(&mut buf)?,
             (2, WireType::Varint) => c.order = read_varint(&mut buf)? as i64,
             (3, WireType::Varint) => c.id = read_varint(&mut buf)? as i64,
+            (100, WireType::Varint) => c.flags = read_varint(&mut buf)? as i64,
             _ => skip_field(wire, tag, &mut buf, ctx.clone())
                 .map_err(|e| format!("Category skip {tag}: {e}"))?,
         }
@@ -485,12 +499,23 @@ pub fn import_tachibk(db: &AppDb, bytes: &[u8], db_path: &Path) -> Result<Value,
         let _ = db.create_wal_safe_backup(db_path, &bak_path)?;
     }
 
-    let cat_by_id: HashMap<i64, String> = b
-        .categories
-        .iter()
-        .map(|c| (c.id, c.name.trim().to_string()))
-        .filter(|(_, n)| !n.is_empty())
-        .collect();
+    let mut cat_by_order_and_type: HashMap<(i64, &'static str), String> = HashMap::new();
+    let mut cat_by_id_and_type: HashMap<(i64, &'static str), String> = HashMap::new();
+    for c in &b.categories {
+        let name = c.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let mt = c.media_type();
+        cat_by_order_and_type
+            .entry((c.order, mt))
+            .or_insert_with(|| name.to_string());
+        if c.id > 0 {
+            cat_by_id_and_type
+                .entry((c.id, mt))
+                .or_insert_with(|| name.to_string());
+        }
+    }
     let source_name_by_id: HashMap<i64, String> = b
         .sources
         .iter()
@@ -510,7 +535,11 @@ pub fn import_tachibk(db: &AppDb, bytes: &[u8], db_path: &Path) -> Result<Value,
         let category = e
             .categories
             .first()
-            .and_then(|cid| cat_by_id.get(cid))
+            .and_then(|cat_ref| {
+                cat_by_order_and_type
+                    .get(&(*cat_ref, ct))
+                    .or_else(|| cat_by_id_and_type.get(&(*cat_ref, ct)))
+            })
             .cloned()
             .unwrap_or_else(|| "Default".into());
         let chapters_read = e.chapters.iter().filter(|c| c.read).count() as i64;
@@ -751,5 +780,111 @@ mod tests {
         assert!(prev["entriesTotal"].as_u64().unwrap() > 0);
         let missing: Vec<String> = serde_json::from_value(prev["missingSources"].clone()).unwrap();
         assert!(!missing.iter().any(|s| s.trim().is_empty() || s.trim() == "-"));
+    }
+
+    #[test]
+    fn tachibk_import_resolves_homonymous_categories_strictly_by_media_type() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("nox.db");
+        let db = AppDb::open(&db_path).unwrap();
+
+        let make_cat = |name: &str, order: u64, id: u64, flags: u64| {
+            let mut c = Vec::new();
+            pb_str(&mut c, 1, name);
+            pb_varint(&mut c, 2, order);
+            pb_varint(&mut c, 3, id);
+            if flags != 0 {
+                pb_varint(&mut c, 100, flags);
+            }
+            c
+        };
+        let make_entry = |source: u64, url: &str, title: &str, cat_ref: u64| {
+            let mut m = Vec::new();
+            pb_varint(&mut m, 1, source);
+            pb_str(&mut m, 2, url);
+            pb_str(&mut m, 3, title);
+            pb_varint(&mut m, 17, cat_ref);
+            pb_varint(&mut m, 100, 1);
+            m
+        };
+        let make_mt = |source: u64, url: &str, ct: u64| {
+            let mut mt = Vec::new();
+            pb_varint(&mut mt, 1, source);
+            pb_str(&mut mt, 2, url);
+            pb_varint(&mut mt, 3, ct);
+            mt
+        };
+
+        let mut root = Vec::new();
+        // Homonymous "Concluídos" across Anime (order 1, id 20) and Novel (order 1, id 30),
+        // plus a Manga "Concluídos" at order 2, id 10, and a legacy Manga category (flags=0) at order 4, id 40.
+        // Also an Anime-only category at order 5, id 50 and a legacy-id-only Anime category (order 0, id 77).
+        pb_msg(&mut root, 2, &make_cat("Concluídos", 1, 20, 0x0200_0000));
+        pb_msg(&mut root, 2, &make_cat("Concluídos", 1, 30, 0x0400_0000));
+        pb_msg(&mut root, 2, &make_cat("Concluídos", 2, 10, 0x0100_0000));
+        pb_msg(&mut root, 2, &make_cat("Legado", 4, 40, 0));
+        pb_msg(&mut root, 2, &make_cat("Só Anime", 5, 50, 0x0200_0000));
+        pb_msg(&mut root, 2, &make_cat("Só Anime Legacy ID", 0, 77, 0x0200_0000));
+
+        // Manga pointing to order 1 must NOT bind to Anime/Novel "Concluídos"
+        pb_msg(&mut root, 1, &make_entry(101, "/m/no-cross", "No Cross Manga", 1));
+        pb_msg(&mut root, 110, &make_mt(101, "/m/no-cross", 0));
+
+        // Manga pointing to order 2 resolves its own Manga "Concluídos"
+        pb_msg(&mut root, 1, &make_entry(102, "/m/done", "Done Manga", 2));
+        pb_msg(&mut root, 110, &make_mt(102, "/m/done", 0));
+
+        // Anime and Novel pointing to order 1 resolve their own homonymous "Concluídos"
+        pb_msg(&mut root, 1, &make_entry(201, "/a/done", "Done Anime", 1));
+        pb_msg(&mut root, 110, &make_mt(201, "/a/done", 2));
+        pb_msg(&mut root, 1, &make_entry(301, "/n/done", "Done Novel", 1));
+        pb_msg(&mut root, 110, &make_mt(301, "/n/done", 1));
+
+        // Legacy Manga category (flags=0) resolves for Manga, never for Anime
+        pb_msg(&mut root, 1, &make_entry(103, "/m/legacy", "Legacy Manga", 4));
+        pb_msg(&mut root, 110, &make_mt(103, "/m/legacy", 0));
+        pb_msg(&mut root, 1, &make_entry(202, "/a/legacy-miss", "Anime Legacy Miss", 4));
+        pb_msg(&mut root, 110, &make_mt(202, "/a/legacy-miss", 2));
+
+        // Manga pointing to Anime-only order 5 or id 77 must NOT bind across content_type
+        pb_msg(&mut root, 1, &make_entry(104, "/m/anime-only-order", "Manga Miss Order", 5));
+        pb_msg(&mut root, 110, &make_mt(104, "/m/anime-only-order", 0));
+        pb_msg(&mut root, 1, &make_entry(105, "/m/anime-only-id", "Manga Miss ID", 77));
+        pb_msg(&mut root, 110, &make_mt(105, "/m/anime-only-id", 0));
+        // Anime pointing to legacy id 77 resolves its own Anime category
+        pb_msg(&mut root, 1, &make_entry(203, "/a/legacy-id", "Anime Hit ID", 77));
+        pb_msg(&mut root, 110, &make_mt(203, "/a/legacy-id", 2));
+
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&root).unwrap();
+        let gz = enc.finish().unwrap();
+
+        let decoded = decode_tachibk_bytes(&gz).unwrap();
+        assert_eq!(decoded.categories.len(), 6);
+        assert_eq!(decoded.categories[0].flags, 0x0200_0000);
+        assert_eq!(decoded.categories[0].media_type(), "anime");
+        assert_eq!(decoded.categories[1].media_type(), "novel");
+        assert_eq!(decoded.categories[2].media_type(), "manga");
+        assert_eq!(decoded.categories[3].flags, 0);
+        assert_eq!(decoded.categories[3].media_type(), "manga");
+
+        let res = import_tachibk(&db, &gz, &db_path).unwrap();
+        assert_eq!(res["restoredLibrary"], 9);
+
+        let by_url: HashMap<String, String> = db
+            .list_library_items(None)
+            .unwrap()
+            .into_iter()
+            .map(|item| (item.url, item.category))
+            .collect();
+        assert_eq!(by_url["/m/no-cross"], "Default");
+        assert_eq!(by_url["/m/done"], "Concluídos");
+        assert_eq!(by_url["/a/done"], "Concluídos");
+        assert_eq!(by_url["/n/done"], "Concluídos");
+        assert_eq!(by_url["/m/legacy"], "Legado");
+        assert_eq!(by_url["/a/legacy-miss"], "Default");
+        assert_eq!(by_url["/m/anime-only-order"], "Default");
+        assert_eq!(by_url["/m/anime-only-id"], "Default");
+        assert_eq!(by_url["/a/legacy-id"], "Só Anime Legacy ID");
     }
 }
