@@ -144,4 +144,34 @@
         <item quantity="many">%1$d днів</item>
         <item quantity="other">%1$d днів</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="one">%d запис</item>
+        <item quantity="few">%d записи</item>
+        <item quantity="many">%d записів</item>
+        <item quantity="other">%d запису</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="one">%d джерело</item>
+        <item quantity="few">%d джерела</item>
+        <item quantity="many">%d джерел</item>
+        <item quantity="other">%d джерела</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="one">%d репозиторій</item>
+        <item quantity="few">%d репозиторії</item>
+        <item quantity="many">%d репозиторіїв</item>
+        <item quantity="other">%d репозиторію</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="one">%d приватне розширення</item>
+        <item quantity="few">%d приватні розширення</item>
+        <item quantity="many">%d приватних розширень</item>
+        <item quantity="other">%d приватного розширення</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="one">%d налаштування</item>
+        <item quantity="few">%d налаштування</item>
+        <item quantity="many">%d налаштувань</item>
+        <item quantity="other">%d налаштування</item>
+    </plurals>
 </resources>

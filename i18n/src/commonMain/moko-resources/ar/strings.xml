@@ -3164,4 +3164,5 @@
     <string name="filter_translated_all_langs">كل اللغات</string>
     <string name="pref_category_debrid">خدمات Debrid</string>
     <string name="pref_debrid_summary">TorBox و Real-Debrid و AllDebrid و Premiumize و Debrid-Link</string>
+    <string name="backup_summary_title">ملخص النسخة الاحتياطية</string>
 </resources>

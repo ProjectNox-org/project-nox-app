@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { formatCount } from '../lib/pluralize';
   import { renderQrSvg } from '../lib/qrcode';
   import type { SyncOverview } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -592,7 +593,7 @@
           {#if peerDiffPreview[peer.deviceId]}
             {@const pv = peerDiffPreview[peer.deviceId]}
             <div class="sync-muted" style="font-size:12px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,0.04)">
-              Local: {pv.localCounts?.library ?? 0} obras · {pv.localCounts?.progress ?? 0} progressos · {pv.localCounts?.repos ?? 0} repos ·
+              Local: {formatCount(pv.localCounts?.library ?? 0, 'obra', 'obras')} · {formatCount(pv.localCounts?.progress ?? 0, 'progresso', 'progressos')} · {formatCount(pv.localCounts?.repos ?? 0, 'repo', 'repos')} ·
               Dif. (só local / só cache): {pv.diff?.worksOnlyInLocal ?? 0}/{pv.diff?.worksOnlyInCachedStore ?? 0} ·
               Pendentes: {pv.pendingOutbox ?? 0} · Rollback disponível: {pv.hasPreSyncBackup ? 'sim' : 'não'}
             </div>

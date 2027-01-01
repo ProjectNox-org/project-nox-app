@@ -144,4 +144,34 @@
         <item quantity="many">%1$d dni</item>
         <item quantity="other">%1$d dnia</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="one">%d pozycja</item>
+        <item quantity="few">%d pozycje</item>
+        <item quantity="many">%d pozycji</item>
+        <item quantity="other">%d pozycji</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="one">%d źródło</item>
+        <item quantity="few">%d źródła</item>
+        <item quantity="many">%d źródeł</item>
+        <item quantity="other">%d źródła</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="one">%d repozytorium</item>
+        <item quantity="few">%d repozytoria</item>
+        <item quantity="many">%d repozytoriów</item>
+        <item quantity="other">%d repozytorium</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="one">%d prywatne rozszerzenie</item>
+        <item quantity="few">%d prywatne rozszerzenia</item>
+        <item quantity="many">%d prywatnych rozszerzeń</item>
+        <item quantity="other">%d prywatnego rozszerzenia</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="one">%d ustawienie</item>
+        <item quantity="few">%d ustawienia</item>
+        <item quantity="many">%d ustawień</item>
+        <item quantity="other">%d ustawienia</item>
+    </plurals>
 </resources>

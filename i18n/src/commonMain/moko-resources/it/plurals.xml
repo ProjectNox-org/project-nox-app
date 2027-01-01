@@ -120,4 +120,29 @@
         <item quantity="many">%1$d giorni</item>
         <item quantity="other">%1$d giorni</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="one">%d elemento</item>
+        <item quantity="many">%d elementi</item>
+        <item quantity="other">%d elementi</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="one">%d fonte</item>
+        <item quantity="many">%d fonti</item>
+        <item quantity="other">%d fonti</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="one">%d repository</item>
+        <item quantity="many">%d repository</item>
+        <item quantity="other">%d repository</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="one">%d estensione privata</item>
+        <item quantity="many">%d estensioni private</item>
+        <item quantity="other">%d estensioni private</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="one">%d preferenza</item>
+        <item quantity="many">%d preferenze</item>
+        <item quantity="other">%d preferenze</item>
+    </plurals>
 </resources>

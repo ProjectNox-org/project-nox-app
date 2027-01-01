@@ -72,4 +72,19 @@
     <plurals name="streak_days_count">
         <item quantity="other">%1$d ngày</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="other">%d mục</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="other">%d nguồn</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="other">%d kho lưu trữ</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="other">%d tiện ích riêng tư</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="other">%d tùy chọn</item>
+    </plurals>
 </resources>

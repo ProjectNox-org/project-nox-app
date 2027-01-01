@@ -118,4 +118,24 @@
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="one">%d entry</item>
+        <item quantity="other">%d entries</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="one">%d source</item>
+        <item quantity="other">%d sources</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="one">%d repository</item>
+        <item quantity="other">%d repositories</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="one">%d private extension</item>
+        <item quantity="other">%d private extensions</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="one">%d preference</item>
+        <item quantity="other">%d preferences</item>
+    </plurals>
 </resources>

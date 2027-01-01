@@ -96,4 +96,24 @@
         <item quantity="one">%1$d gün</item>
         <item quantity="other">%1$d gün</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="one">%d kayıt</item>
+        <item quantity="other">%d kayıt</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="one">%d kaynak</item>
+        <item quantity="other">%d kaynak</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="one">%d depo</item>
+        <item quantity="other">%d depo</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="one">%d özel eklenti</item>
+        <item quantity="other">%d özel eklenti</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="one">%d tercih</item>
+        <item quantity="other">%d tercih</item>
+    </plurals>
 </resources>

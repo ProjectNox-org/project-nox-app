@@ -72,4 +72,19 @@
     <plurals name="streak_days_count">
         <item quantity="other">%1$d 日</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="other">%d件の作品</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="other">%d個のソース</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="other">%d個のリポジトリ</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="other">%d個の非公開拡張機能</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="other">%d件の設定</item>
+    </plurals>
 </resources>

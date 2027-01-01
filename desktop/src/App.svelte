@@ -7,6 +7,7 @@
   import SyncPanel from './components/SyncPanel.svelte';
   import StreamingFeedView from './components/StreamingFeedView.svelte';
   import { LOCALES, LOCALE_LIST } from './lib/i18n';
+  import { formatCount, selectPluralCategory } from './lib/pluralize';
   import {
     canonicalizeLang,
     defaultEnabledExtLangs,
@@ -6678,11 +6679,11 @@
                 <Icon name="filter" size={16} />
                 <span>
                   {#if filterHidden > 0 && hiddenSourcesByRatingCount > 0}
-                    Há fontes instaladas ocultas ({hiddenSourcesByLangCount > 0 ? `${hiddenSourcesByLangCount} por idioma` : ''}{hiddenSourcesByLangCount > 0 && hiddenSourcesManualCount > 0 ? ', ' : ''}{hiddenSourcesManualCount > 0 ? `${hiddenSourcesManualCount} desativada(s)` : ''}, outras pelas preferências de conteúdo).
+                    Há fontes instaladas ocultas ({hiddenSourcesByLangCount > 0 ? `${hiddenSourcesByLangCount} por idioma` : ''}{hiddenSourcesByLangCount > 0 && hiddenSourcesManualCount > 0 ? ', ' : ''}{hiddenSourcesManualCount > 0 ? formatCount(hiddenSourcesManualCount, 'desativada', 'desativadas', locale) : ''}, outras pelas preferências de conteúdo).
                   {:else if filterHidden === 1}
                     Existe 1 fonte instalada oculta pelos filtros ({hiddenSourcesByLangCount === 1 ? 'idioma' : 'desativada'}).
                   {:else if filterHidden > 1}
-                    Existem {filterHidden} fontes instaladas ocultas pelos filtros ({hiddenSourcesByLangCount > 0 ? `${hiddenSourcesByLangCount} por idioma` : ''}{hiddenSourcesByLangCount > 0 && hiddenSourcesManualCount > 0 ? ', ' : ''}{hiddenSourcesManualCount > 0 ? `${hiddenSourcesManualCount} desativada(s)` : ''}).
+                    Existem {filterHidden} fontes instaladas ocultas pelos filtros ({hiddenSourcesByLangCount > 0 ? `${hiddenSourcesByLangCount} por idioma` : ''}{hiddenSourcesByLangCount > 0 && hiddenSourcesManualCount > 0 ? ', ' : ''}{hiddenSourcesManualCount > 0 ? formatCount(hiddenSourcesManualCount, 'desativada', 'desativadas', locale) : ''}).
                   {:else}
                     Há fontes instaladas ocultas pelas preferências de conteúdo.
                   {/if}
@@ -6712,7 +6713,7 @@
                 {#if filterHiddenEmpty > 0 && hiddenSourcesByRatingCount > 0}
                   Há fontes instaladas ocultas pelos filtros ({filterHiddenEmpty}) e pelas preferências de conteúdo.
                 {:else if filterHiddenEmpty > 0}
-                  {filterHiddenEmpty} fonte(s) instalada(s) estão ocultas pelos filtros de idioma ou desativadas.
+                  {filterHiddenEmpty === 1 ? '1 fonte instalada está oculta pelos filtros de idioma ou desativada.' : `${filterHiddenEmpty} fontes instaladas estão ocultas pelos filtros de idioma ou desativadas.`}
                 {:else}
                   Há fontes instaladas ocultas pelas preferências de conteúdo.
                 {/if}
@@ -6952,12 +6953,12 @@
               {/each}
               {#if hiddenNsfwCount > 0}
                 <div style="text-align:center;margin-top:20px;font-size:0.86rem;color:var(--text-dim)">
-                  {hiddenNsfwCount} extensão(ões) +18 ocultas pelo filtro de conteúdo adulto.
+                  {selectPluralCategory(hiddenNsfwCount, locale) === 'one' ? `${hiddenNsfwCount} extensão +18 oculta pelo filtro de conteúdo adulto.` : `${hiddenNsfwCount} extensões +18 ocultas pelo filtro de conteúdo adulto.`}
                 </div>
               {/if}
               {#if hiddenNsfwOtherLangsCount > 0}
                 <div style="text-align:center;margin-top:14px;font-size:0.86rem;color:var(--accent)">
-                  {hiddenNsfwOtherLangsCount} extensão(ões) +18 disponíveis em outros idiomas —
+                  {selectPluralCategory(hiddenNsfwOtherLangsCount, locale) === 'one' ? `${hiddenNsfwOtherLangsCount} extensão +18 disponível em outros idiomas —` : `${hiddenNsfwOtherLangsCount} extensões +18 disponíveis em outros idiomas —`}
                   <button class="btn btn-ghost btn-sm" onclick={() => (showLangFilterModal = true)}>ajustar idiomas</button>
                 </div>
               {/if}
@@ -7522,7 +7523,7 @@
                   try {
                     lastBackupInfo = await invoke<any>('export_full_backup', { destPath: null });
                     backupPathInput = lastBackupInfo.path || '';
-                    notify(`Backup salvo (${lastBackupInfo.libraryCount} obras, ${lastBackupInfo.historyCount} histórico).`);
+                    notify(`Backup salvo (${formatCount(lastBackupInfo.libraryCount, 'obra', 'obras', locale)}, ${formatCount(lastBackupInfo.historyCount, 'registro de histórico', 'registros de histórico', locale)}).`);
                   } catch (e) { notify(typeof e === 'string' ? e : 'Erro no backup.', 'err'); }
                   finally { backupBusy = false; }
                 }}>{backupBusy ? 'Exportando...' : 'Exportar backup agora'}</button>
@@ -7543,7 +7544,7 @@
                     const res = await invoke<any>('import_full_backup', { path: backupPathInput.trim() });
                     lastBackupInfo = res;
                     backupPreview = null;
-                    notify(res?.kind === 'tachibk_validated' ? res.message : `Backup restaurado (${res.restoredLibrary} obras).`);
+                    notify(res?.kind === 'tachibk_validated' ? res.message : `Backup restaurado (${formatCount(res.restoredLibrary, 'obra', 'obras', locale)}).`);
                   } catch (e) { notify(typeof e === 'string' ? e : 'Falha restaurando backup.', 'err'); }
                   finally { backupBusy = false; }
                 }}>Importar / Validar</button>
@@ -7551,7 +7552,7 @@
               {#if backupPreview}
                 <div class="surface-card" style="padding:10px;font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:4px">
                   <strong>Pré-visualização (sem alterar o banco)</strong>
-                  <span>Obras: {backupPreview.library?.new ?? 0} novas / {backupPreview.library?.updated ?? 0} atualizadas · Histórico: {backupPreview.history?.new ?? 0} novas · Progresso: {backupPreview.chapterProgress?.new ?? 0} novas · Repos: {backupPreview.repos?.new ?? 0} novos · Ext. fila: {backupPreview.installedExtensions?.queuedForReinstall ?? 0}</span>
+                  <span>Obras: {formatCount(backupPreview.library?.new ?? 0, 'nova', 'novas', locale)} / {formatCount(backupPreview.library?.updated ?? 0, 'atualizada', 'atualizadas', locale)} · Histórico: {formatCount(backupPreview.history?.new ?? 0, 'novo', 'novos', locale)} · Progresso: {formatCount(backupPreview.chapterProgress?.new ?? 0, 'novo', 'novos', locale)} · Repos: {formatCount(backupPreview.repos?.new ?? 0, 'novo', 'novos', locale)} · Ext. fila: {backupPreview.installedExtensions?.queuedForReinstall ?? 0}</span>
                   <span>Segredos ignorados: {backupPreview.skippedSecrets ?? 0} · Caminhos estrangeiros ignorados: {backupPreview.skippedForeignPaths ?? 0} · URLs inválidas: {backupPreview.skippedInvalidUrls ?? 0}</span>
                 </div>
               {/if}
@@ -7584,7 +7585,7 @@
                         const count = await invoke<number>('import_encrypted_cred_bundle', { bundleJson: credBundleJson.trim(), passphrase: credPassphrase });
                         credPassphrase = '';
                         credBundleJson = '';
-                        notify(`${count} credencial(is) importada(s) para o cofre local.`);
+                        notify(selectPluralCategory(count, locale) === 'one' ? `${count} credencial importada para o cofre local.` : `${count} credenciais importadas para o cofre local.`);
                       } catch (e) { notify(typeof e === 'string' ? e : 'Falha importando credenciais.', 'err'); }
                       finally { credBusy = false; }
                     }}>Importar pacote</button>

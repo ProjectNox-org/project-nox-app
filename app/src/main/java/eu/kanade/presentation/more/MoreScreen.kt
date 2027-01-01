@@ -136,16 +136,18 @@ fun MoreScreen(
         containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
         val layoutDirection = LocalLayoutDirection.current
+        val topInset = contentPadding.calculateTopPadding()
         val bottomNavInset = contentPadding.calculateBottomPadding()
         val effectiveBottomPadding = maxOf(homeBottomBarPadding, bottomNavInset)
+        val bottomClearance = if (homeBottomBarPadding > 0.dp) effectiveBottomPadding + 8.dp else effectiveBottomPadding
         ScrollbarLazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = effectiveBottomPadding)
+                .padding(top = topInset, bottom = bottomClearance)
                 .clipToBounds(),
             contentPadding = PaddingValues(
                 start = contentPadding.calculateStartPadding(layoutDirection),
-                top = contentPadding.calculateTopPadding(),
+                top = 0.dp,
                 end = contentPadding.calculateEndPadding(layoutDirection),
                 bottom = 16.dp,
             ),
@@ -368,20 +370,20 @@ private fun NoxMoreLogoHeader(compact: Boolean = false) {
             .fillMaxWidth()
             .padding(
                 top = when {
-                    isShortScreen -> 12.dp
+                    isShortScreen -> 6.dp
                     compact -> 16.dp
                     else -> 24.dp
                 },
-                bottom = if (isShortScreen) 8.dp else 14.dp,
+                bottom = if (isShortScreen) 4.dp else 14.dp,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 6.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 4.dp else 8.dp),
     ) {
         Box(
             modifier = Modifier
                 .size(
                     when {
-                        isShortScreen -> 64.dp
+                        isShortScreen -> 52.dp
                         compact -> 68.dp
                         else -> 80.dp
                     },
@@ -431,7 +433,7 @@ private fun NoxMoreLogoHeader(compact: Boolean = false) {
             )
         }
         HorizontalDivider(
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = if (isShortScreen) 2.dp else 6.dp),
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         )
     }

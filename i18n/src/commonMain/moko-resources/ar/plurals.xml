@@ -192,4 +192,44 @@
         <item quantity="many">%1$d يوماً</item>
         <item quantity="other">%1$d يوم</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="zero">%d عمل</item>
+        <item quantity="one">%d عمل</item>
+        <item quantity="two">عملان (%d)</item>
+        <item quantity="few">%d أعمال</item>
+        <item quantity="many">%d عملًا</item>
+        <item quantity="other">%d عمل</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="zero">%d مصدر</item>
+        <item quantity="one">%d مصدر</item>
+        <item quantity="two">مصدران (%d)</item>
+        <item quantity="few">%d مصادر</item>
+        <item quantity="many">%d مصدرًا</item>
+        <item quantity="other">%d مصدر</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="zero">%d مستودع</item>
+        <item quantity="one">%d مستودع</item>
+        <item quantity="two">مستودعان (%d)</item>
+        <item quantity="few">%d مستودعات</item>
+        <item quantity="many">%d مستودعًا</item>
+        <item quantity="other">%d مستودع</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="zero">%d إضافة خاصة</item>
+        <item quantity="one">%d إضافة خاصة</item>
+        <item quantity="two">إضافتان خاصتان (%d)</item>
+        <item quantity="few">%d إضافات خاصة</item>
+        <item quantity="many">%d إضافة خاصة</item>
+        <item quantity="other">%d إضافة خاصة</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="zero">%d تفضيل</item>
+        <item quantity="one">%d تفضيل</item>
+        <item quantity="two">تفضيلان (%d)</item>
+        <item quantity="few">%d تفضيلات</item>
+        <item quantity="many">%d تفضيلًا</item>
+        <item quantity="other">%d تفضيل</item>
+    </plurals>
 </resources>

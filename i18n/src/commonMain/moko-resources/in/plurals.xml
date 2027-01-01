@@ -72,4 +72,19 @@
     <plurals name="streak_days_count">
         <item quantity="other">%1$d hari</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="other">%d entri</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="other">%d sumber</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="other">%d repositori</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="other">%d ekstensi privat</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="other">%d preferensi</item>
+    </plurals>
 </resources>

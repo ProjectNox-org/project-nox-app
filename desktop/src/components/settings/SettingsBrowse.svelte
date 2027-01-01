@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { formatCount } from '../../lib/pluralize';
   import type { InstalledExt } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import NoxSelect from '../ui/NoxSelect.svelte';
@@ -315,7 +316,7 @@
     <div class="pref-row" style="flex-wrap:wrap;gap:8px">
       <div class="pref-copy">
         <span class="pref-title">Atualizações pendentes registradas</span>
-        <span class="pref-sub">{prefs['browse.extensionUpdatesCount'] || 0} extensão(ões)</span>
+        <span class="pref-sub">{formatCount(Number(prefs['browse.extensionUpdatesCount'] || 0), 'extensão', 'extensões')}</span>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         {#if Number(prefs['browse.extensionUpdatesCount'] || 0) > 0}

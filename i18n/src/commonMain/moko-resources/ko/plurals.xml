@@ -72,4 +72,19 @@
     <plurals name="streak_days_count">
         <item quantity="other">%1$d일</item>
     </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="other">항목 %d개</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="other">소스 %d개</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="other">저장소 %d개</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="other">비공개 확장 프로그램 %d개</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="other">설정 %d개</item>
+    </plurals>
 </resources>

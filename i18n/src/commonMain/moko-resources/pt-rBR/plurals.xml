@@ -76,7 +76,7 @@
         <item quantity="other">Faltando %1$s capítulos</item>
     </plurals>
     <plurals name="day">
-        <item quantity="one">%d dia(s)</item>
+        <item quantity="one">%d dia</item>
         <item quantity="many">%d dias</item>
         <item quantity="other">%d dias</item>
     </plurals>
@@ -119,5 +119,30 @@
         <item quantity="one">%1$d dia</item>
         <item quantity="many">%1$d dias</item>
         <item quantity="other">%1$d dias</item>
+    </plurals>
+    <plurals name="backup_summary_entries">
+        <item quantity="one">%d obra</item>
+        <item quantity="many">%d obras</item>
+        <item quantity="other">%d obras</item>
+    </plurals>
+    <plurals name="backup_summary_sources">
+        <item quantity="one">%d fonte</item>
+        <item quantity="many">%d fontes</item>
+        <item quantity="other">%d fontes</item>
+    </plurals>
+    <plurals name="backup_summary_repos">
+        <item quantity="one">%d repositório</item>
+        <item quantity="many">%d repositórios</item>
+        <item quantity="other">%d repositórios</item>
+    </plurals>
+    <plurals name="backup_summary_private_extensions">
+        <item quantity="one">%d extensão privada</item>
+        <item quantity="many">%d extensões privadas</item>
+        <item quantity="other">%d extensões privadas</item>
+    </plurals>
+    <plurals name="backup_summary_preferences">
+        <item quantity="one">%d preferência</item>
+        <item quantity="many">%d preferências</item>
+        <item quantity="other">%d preferências</item>
     </plurals>
 </resources>

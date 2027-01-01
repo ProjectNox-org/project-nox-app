@@ -3191,4 +3191,5 @@
     <string name="filter_translated_all_langs">Todos idiomas</string>
     <string name="pref_category_debrid">Serviços Debrid</string>
     <string name="pref_debrid_summary">TorBox, Real-Debrid, AllDebrid, Premiumize e Debrid-Link</string>
+    <string name="backup_summary_title">Resumo do backup</string>
 </resources>

@@ -53,10 +53,17 @@ import tachiyomi.i18n.action_restore
 import tachiyomi.i18n.backup_restore_content_full
 import tachiyomi.i18n.backup_restore_missing_sources
 import tachiyomi.i18n.backup_restore_missing_trackers
+import tachiyomi.i18n.backup_summary_entries
+import tachiyomi.i18n.backup_summary_preferences
+import tachiyomi.i18n.backup_summary_private_extensions
+import tachiyomi.i18n.backup_summary_repos
+import tachiyomi.i18n.backup_summary_sources
+import tachiyomi.i18n.backup_summary_title
 import tachiyomi.i18n.import_open_in_other_formats
 import tachiyomi.i18n.import_scenario_b_external
 import tachiyomi.i18n.invalid_backup_file
 import tachiyomi.i18n.invalid_backup_file_error
+import tachiyomi.i18n.num_categories
 import tachiyomi.i18n.pref_restore_backup
 import tachiyomi.i18n.restore_miui_warning
 import tachiyomi.presentation.core.components.LabeledCheckbox
@@ -64,6 +71,7 @@ import tachiyomi.presentation.core.components.LazyColumnWithAction
 import tachiyomi.presentation.core.components.SectionCard
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -159,17 +167,25 @@ class RestoreBackupScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = "Resumo do backup",
+                                    text = stringResource(MR.strings.backup_summary_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "${summary.totalEntries} obras · ${summary.categoriesCount} categorias · ${summary.sources.size} fontes",
+                                    text = listOf(
+                                        pluralStringResource(MR.plurals.backup_summary_entries, summary.totalEntries.toInt(), summary.totalEntries),
+                                        pluralStringResource(MR.plurals.num_categories, summary.categoriesCount.toInt(), summary.categoriesCount),
+                                        pluralStringResource(MR.plurals.backup_summary_sources, summary.sources.size, summary.sources.size),
+                                    ).joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "${summary.extensionStoresCount} repositório(s) · ${summary.privateExtensionsCount} extensão(ões) privada(s) · ${summary.preferencesCount} preferências",
+                                    text = listOf(
+                                        pluralStringResource(MR.plurals.backup_summary_repos, summary.extensionStoresCount.toInt(), summary.extensionStoresCount),
+                                        pluralStringResource(MR.plurals.backup_summary_private_extensions, summary.privateExtensionsCount.toInt(), summary.privateExtensionsCount),
+                                        pluralStringResource(MR.plurals.backup_summary_preferences, summary.preferencesCount.toInt(), summary.preferencesCount),
+                                    ).joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
