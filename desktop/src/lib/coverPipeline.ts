@@ -1,7 +1,30 @@
 // R21: Cover resolution selection & finite fallback state machine (zero infinite retries).
 // Handles both Linux (noxcover://localhost/<k>) and Windows WebView2 (http://noxcover.localhost/<k>) URIs.
 
-export const FULL_RES_PIXEL_THRESHOLD = 680;
+export const FULL_RES_PIXEL_THRESHOLD = 360;
+
+export function stripCoverQuery(url: string): string {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  const q = s.indexOf('?');
+  const h = s.indexOf('#');
+  let cut = s.length;
+  if (q >= 0 && q < cut) cut = q;
+  if (h >= 0 && h < cut) cut = h;
+  return s.slice(0, cut);
+}
+
+/**
+ * Picks the canonical cover source for WorkDetail & Lightbox:
+ * - User custom cover ALWAYS wins when `hasCustomCover` is true.
+ * - Otherwise prefer the latest `thumbnailUrl` (possibly upgraded from detail fetch),
+ *   then `coverUrl`, and fall back to `originalCoverUrl` only when newer fields are absent.
+ */
+export function selectWorkDetailCoverSource(work: any): string {
+  if (!work) return '';
+  if (work.hasCustomCover && work.coverUrl) return String(work.coverUrl);
+  return String(work.thumbnailUrl || work.coverUrl || work.originalCoverUrl || '');
+}
 
 export function rewriteThumbToCoverUrl(url: string): string {
   return String(url || '')

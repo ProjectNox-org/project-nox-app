@@ -608,6 +608,7 @@ impl AppDb {
             let _ = conn.execute("ALTER TABLE installed_external_plugins ADD COLUMN supported_types_json TEXT NOT NULL DEFAULT '[]'", []);
             let _ = conn.execute("ALTER TABLE installed_external_plugins ADD COLUMN main_pages_json TEXT NOT NULL DEFAULT '[]'", []);
             let _ = conn.execute("ALTER TABLE library_items ADD COLUMN original_cover_url TEXT", []);
+            let _ = conn.execute("ALTER TABLE library_items ADD COLUMN has_custom_cover INTEGER NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE extension_repos ADD COLUMN media_type TEXT NOT NULL DEFAULT 'manga'", []);
             let _ = conn.execute("ALTER TABLE extension_repos ADD COLUMN extension_count INTEGER NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN icon_url TEXT NOT NULL DEFAULT ''", []);
@@ -2117,8 +2118,9 @@ impl AppDb {
                 category, favorite, chapters_read, chapters_total, updated_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT(stable_id) DO UPDATE SET
-                title=?5, author=?6, cover_url=?7,
-                original_cover_url=COALESCE(NULLIF(?8, ''), library_items.original_cover_url),
+                title=?5, author=?6,
+                cover_url=CASE WHEN library_items.has_custom_cover = 1 THEN library_items.cover_url ELSE ?7 END,
+                original_cover_url=CASE WHEN library_items.has_custom_cover = 1 THEN library_items.original_cover_url ELSE COALESCE(NULLIF(?8, ''), library_items.original_cover_url) END,
                 category=?9, favorite=?10, chapters_read=?11, chapters_total=?12, updated_at=?13",
             params![
                 item.stable_id,
@@ -2232,7 +2234,7 @@ impl AppDb {
             .filter(|s| !s.trim().is_empty())
             .or_else(|| current.cover_url.clone().filter(|s| !s.trim().is_empty()));
         conn.execute(
-            "UPDATE library_items SET cover_url=?1, original_cover_url=COALESCE(NULLIF(original_cover_url, ''), ?2), updated_at=?3 WHERE stable_id=?4",
+            "UPDATE library_items SET cover_url=?1, original_cover_url=COALESCE(NULLIF(original_cover_url, ''), ?2), has_custom_cover=1, updated_at=?3 WHERE stable_id=?4",
             params![new_cover_url, preserved_original, now, stable_id],
         )
         .map_err(|e| format!("Erro atualizando capa da obra: {e}"))?;
@@ -2276,7 +2278,7 @@ impl AppDb {
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| "Esta obra não possui capa original salva para restaurar.".to_string())?;
         conn.execute(
-            "UPDATE library_items SET cover_url=?1, updated_at=?2 WHERE stable_id=?3",
+            "UPDATE library_items SET cover_url=?1, has_custom_cover=0, updated_at=?2 WHERE stable_id=?3",
             params![restored, now, stable_id],
         )
         .map_err(|e| format!("Erro restaurando capa original: {e}"))?;
@@ -2285,6 +2287,93 @@ impl AppDb {
             updated_at: now,
             ..current
         })
+    }
+
+    /// Upgrades a library item's source cover ONLY when it exists and does NOT have a user custom cover.
+    pub fn upgrade_library_item_source_cover(
+        &self,
+        stable_id: &str,
+        new_cover_url: &str,
+        new_original_url: Option<&str>,
+    ) -> Result<Option<LibraryItemDto>, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let row_res = conn.query_row(
+            "SELECT stable_id, content_type, source_id, url, title, author, cover_url, category, favorite, chapters_read, chapters_total, updated_at, original_cover_url, COALESCE(has_custom_cover, 0) FROM library_items WHERE stable_id=?1",
+            params![stable_id],
+            |r| {
+                Ok((
+                    LibraryItemDto {
+                        stable_id: r.get(0)?,
+                        content_type: r.get(1)?,
+                        source_id: r.get(2)?,
+                        url: r.get(3)?,
+                        title: r.get(4)?,
+                        author: r.get(5)?,
+                        cover_url: r.get(6)?,
+                        original_cover_url: r.get(12)?,
+                        category: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0,
+                        chapters_read: r.get(9)?,
+                        chapters_total: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    },
+                    r.get::<_, i64>(13)? != 0,
+                ))
+            },
+        );
+        let (current, has_custom) = match row_res {
+            Ok(v) => v,
+            Err(_) => return Ok(None),
+        };
+        if has_custom {
+            return Ok(None);
+        }
+        let next_orig = new_original_url
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::to_string)
+            .or_else(|| current.original_cover_url.clone());
+        conn.execute(
+            "UPDATE library_items SET cover_url=?1, original_cover_url=?2, updated_at=?3 WHERE stable_id=?4 AND COALESCE(has_custom_cover, 0) = 0",
+            params![new_cover_url, next_orig, now, stable_id],
+        )
+        .map_err(|e| format!("Erro atualizando capa de maior resolução: {e}"))?;
+        Ok(Some(LibraryItemDto {
+            cover_url: Some(new_cover_url.to_string()),
+            original_cover_url: next_orig,
+            updated_at: now,
+            ..current
+        }))
+    }
+
+    pub fn list_custom_cover_ids(&self) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let mut stmt = conn
+            .prepare("SELECT stable_id FROM library_items WHERE COALESCE(has_custom_cover, 0) = 1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        let mut out = std::collections::HashSet::new();
+        for r in rows {
+            out.insert(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn is_custom_cover(&self, stable_id: &str) -> bool {
+        self.conn
+            .lock()
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(has_custom_cover, 0) FROM library_items WHERE stable_id=?1",
+                    params![stable_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .ok()
+            })
+            .map(|v| v != 0)
+            .unwrap_or(false)
     }
 
     pub fn list_library_items(&self, content_type: Option<&str>) -> Result<Vec<LibraryItemDto>, String> {
@@ -6188,6 +6277,65 @@ mod tests {
         assert!(p_search.total >= 11);
         let removed = db.delete_history_item_all("manga", "pkg.m", "/w/0").unwrap();
         assert_eq!(removed, 1);
+    }
+
+    #[test]
+    fn r23_1_has_custom_cover_protects_custom_and_clears_on_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("r23_1_cover.db");
+        let db = AppDb::open(&db_path).unwrap();
+        let base = LibraryItemDto {
+            stable_id: "manga:1:/m/solo".into(),
+            content_type: "manga".into(),
+            source_id: 1,
+            url: "/m/solo".into(),
+            title: "Solo".into(),
+            author: None,
+            cover_url: Some("https://cdn.example/cat_small.jpg".into()),
+            original_cover_url: Some("https://cdn.example/cat_small.jpg".into()),
+            category: "Default".into(),
+            favorite: true,
+            chapters_read: 0,
+            chapters_total: 10,
+            updated_at: "2027-01-01T00:00:00Z".into(),
+        };
+        db.upsert_library_item(&base).unwrap();
+        assert!(!db.is_custom_cover(&base.stable_id));
+
+        // Source upgrade works when has_custom_cover == 0
+        let up = db
+            .upgrade_library_item_source_cover(&base.stable_id, "noxcover://abcd", Some("https://cdn.example/det_hd.jpg"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(up.cover_url.as_deref(), Some("noxcover://abcd"));
+        assert_eq!(up.original_cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
+
+        // Setting custom cover marks has_custom_cover = 1
+        db.update_library_item_cover(&base.stable_id, "noxcover://deadbeef").unwrap();
+        assert!(db.is_custom_cover(&base.stable_id));
+        assert!(db.list_custom_cover_ids().unwrap().contains(&base.stable_id));
+
+        // upsert_library_item & upgrade_library_item_source_cover must NOT overwrite custom cover
+        let mut stale = base.clone();
+        stale.cover_url = Some("https://cdn.example/other.jpg".into());
+        db.upsert_library_item(&stale).unwrap();
+        assert!(db
+            .upgrade_library_item_source_cover(&base.stable_id, "noxcover://9999", Some("https://cdn.example/new.jpg"))
+            .unwrap()
+            .is_none());
+        drop(db);
+
+        // Reopen preserves has_custom_cover & custom cover_url
+        let reopened = AppDb::open(&db_path).unwrap();
+        assert!(reopened.is_custom_cover(&base.stable_id));
+        let item = reopened.list_library_items(Some("manga")).unwrap().remove(0);
+        assert_eq!(item.cover_url.as_deref(), Some("noxcover://deadbeef"));
+        assert_eq!(item.original_cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
+
+        // Reset restores original_cover_url and clears has_custom_cover
+        let reset = reopened.reset_library_item_cover(&base.stable_id).unwrap();
+        assert_eq!(reset.cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
+        assert!(!reopened.is_custom_cover(&base.stable_id));
     }
 }
 

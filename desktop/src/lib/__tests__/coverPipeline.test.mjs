@@ -21,11 +21,39 @@ async function loadCoverPipeline() {
 
 test('shouldUseFullResCover respects DPR and UI scale threshold', async () => {
   const { FULL_RES_PIXEL_THRESHOLD, shouldUseFullResCover } = await loadCoverPipeline();
-  assert.equal(FULL_RES_PIXEL_THRESHOLD, 680);
+  assert.equal(FULL_RES_PIXEL_THRESHOLD, 360);
   assert.equal(shouldUseFullResCover(180, 1, 1), false);
+  assert.equal(shouldUseFullResCover(180, 2, 1), false);
+  assert.equal(shouldUseFullResCover(181, 2, 1), true);
   assert.equal(shouldUseFullResCover(360, 2, 1), true);
-  assert.equal(shouldUseFullResCover(420, 1, 1.75), true);
-  assert.equal(shouldUseFullResCover(240, 2, 1.25), false);
+  assert.equal(shouldUseFullResCover(240, 2, 1.25), true);
+});
+
+test('stripCoverQuery and selectWorkDetailCoverSource prioritize custom and upgraded covers cleanly', async () => {
+  const { stripCoverQuery, selectWorkDetailCoverSource } = await loadCoverPipeline();
+  assert.equal(stripCoverQuery('noxcover://localhost/abcdef?v=12345#frag'), 'noxcover://localhost/abcdef');
+  assert.equal(stripCoverQuery('https://cdn.example/cover.jpg?size=hd'), 'https://cdn.example/cover.jpg');
+
+  // Upgraded detail thumbnailUrl MUST beat older originalCoverUrl
+  assert.equal(
+    selectWorkDetailCoverSource({
+      originalCoverUrl: 'https://cdn.example/catalog_240.jpg',
+      thumbnailUrl: 'https://cdn.example/detail_1600.jpg',
+      coverUrl: 'noxcover://old',
+      hasCustomCover: false,
+    }),
+    'https://cdn.example/detail_1600.jpg',
+  );
+  // Custom cover MUST beat everything when hasCustomCover is true
+  assert.equal(
+    selectWorkDetailCoverSource({
+      originalCoverUrl: 'https://cdn.example/catalog_240.jpg',
+      thumbnailUrl: 'https://cdn.example/detail_1600.jpg',
+      coverUrl: 'noxcover://custom123',
+      hasCustomCover: true,
+    }),
+    'noxcover://custom123',
+  );
 });
 
 test('rewriteThumbToCoverUrl supports Linux and Windows WebView2 schemes', async () => {

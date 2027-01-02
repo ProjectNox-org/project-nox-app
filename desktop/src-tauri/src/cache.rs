@@ -21,12 +21,12 @@ const MAX_THUMB_RAM_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PAGE_RAM_BYTES: usize = 128 * 1024 * 1024;
 const MAX_ITEM_BYTES: usize = 20 * 1024 * 1024;
 const MAX_CONCURRENT_FETCHES: usize = 12;
-const THUMB_MAX_WIDTH: u32 = 720;
-const THUMB_JPEG_QUALITY: u8 = 94;
-const THUMB_SKIP_REENCODE_MAX_WIDTH: u32 = 960;
+const THUMB_MAX_WIDTH: u32 = 960;
+const THUMB_JPEG_QUALITY: u8 = 95;
+const THUMB_SKIP_REENCODE_MAX_WIDTH: u32 = 1280;
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 const NEG_CACHE_TTL_SECS: u64 = 300;
-const THUMBS_DIR_NAME: &str = "thumbs_v2";
+const THUMBS_DIR_NAME: &str = "thumbs_v3";
 
 pub const SWR_CATEGORIES: [&str; 17] = [
     "covers",
@@ -226,6 +226,13 @@ impl GlobalCacheManager {
         for sub in ["covers", THUMBS_DIR_NAME, "icons", "pages", "translations", "temp"] {
             let _ = std::fs::create_dir_all(root.join(sub));
         }
+        // R23.1: Safely clean obsolete downscaled/ICC-stripped thumbnail caches without touching covers/ or DB.
+        for legacy in ["thumbs", "thumbs_v2"] {
+            let lp = root.join(legacy);
+            if lp.is_dir() {
+                let _ = std::fs::remove_dir_all(&lp);
+            }
+        }
         let mut by_category = BTreeMap::new();
         for cat in SWR_CATEGORIES {
             by_category.insert(cat.to_string(), CategoryCacheStats::default());
@@ -284,6 +291,17 @@ impl GlobalCacheManager {
     pub fn cover_dimensions(&self, key: &str) -> Option<(u32, u32)> {
         let blob = self.get_sync("covers", key)?;
         Self::image_dimensions_header(&blob.bytes)
+    }
+
+    pub fn cover_pixel_area(&self, key: &str) -> Option<u64> {
+        let (w, h) = self.cover_dimensions(key)?;
+        Some((w as u64) * (h as u64))
+    }
+
+    pub fn cover_metadata(&self, bucket: &str, key: &str) -> Option<(u32, u32, usize, String)> {
+        let blob = self.get_sync(bucket, key)?;
+        let (w, h) = Self::image_dimensions_header(&blob.bytes).unwrap_or((0, 0));
+        Some((w, h, blob.bytes.len(), blob.mime))
     }
 
     /// Saves `bytes` as the original cover ONLY if no higher-resolution cover already exists.
@@ -697,6 +715,12 @@ impl GlobalCacheManager {
                     g.clear();
                 }
             } else if sub == "thumbs" {
+                for legacy in ["thumbs", "thumbs_v2"] {
+                    let lp = self.root.join(legacy);
+                    if lp.is_dir() {
+                        let _ = std::fs::remove_dir_all(&lp);
+                    }
+                }
                 if let Ok(mut g) = self.thumbs_lru.lock() {
                     g.clear();
                 }
@@ -1062,20 +1086,22 @@ pub fn has_embedded_icc_profile(bytes: &[u8]) -> bool {
             if seg_len < 2 || pos + 2 + seg_len > bytes.len() {
                 break;
             }
-            if marker == 0xE2 && seg_len >= 14 && &bytes[pos + 4..pos + 16] == b"ICC_PROFILE\0" {
+            if (marker == 0xE2 && seg_len >= 14 && &bytes[pos + 4..pos + 16] == b"ICC_PROFILE\0")
+                || (marker == 0xEE && seg_len >= 7 && &bytes[pos + 4..pos + 9] == b"Adobe")
+            {
                 return true;
             }
             pos += 2 + seg_len;
         }
         return false;
     }
-    // PNG iCCP chunk
+    // PNG color-management chunks (iCCP, cICP, cHRM, gAMA, sRGB)
     if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
         let mut pos = 8usize;
         while pos + 8 <= bytes.len() {
             let chunk_len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
             let ctype = &bytes[pos + 4..pos + 8];
-            if ctype == b"iCCP" {
+            if matches!(ctype, b"iCCP" | b"cICP" | b"cHRM" | b"gAMA" | b"sRGB") {
                 return true;
             }
             if ctype == b"IDAT" || ctype == b"IEND" {
@@ -1175,12 +1201,10 @@ fn make_thumbnail(bytes: &[u8], fallback_mime: &str, max_width: u32) -> (String,
     if (dims.0 as u64) * (dims.1 as u64) > MAX_IMAGE_PIXELS || dims.0 <= THUMB_SKIP_REENCODE_MAX_WIDTH.max(max_width) {
         return (resolved_fallback, bytes.to_vec());
     }
-    // R21: Preserve embedded ICC color profiles and non-default EXIF orientation verbatim
-    // for reasonably sized covers so the browser applies exact color management and rotation.
+    // R23.1: Always preserve embedded color profiles (ICC/cICP/cHRM/gAMA/sRGB/Adobe APP14) and non-default
+    // EXIF orientation verbatim so wide-gamut covers (>2.5 MB or >2400px) never lose ICC and oversaturate.
     if (has_embedded_icc_profile(bytes) || has_non_default_exif_orientation(bytes))
-        && bytes.len() <= 2_500_000
-        && dims.0 <= 2400
-        && dims.1 <= 2400
+        && bytes.len() <= MAX_ITEM_BYTES
     {
         return (resolved_fallback, bytes.to_vec());
     }
@@ -1192,7 +1216,8 @@ fn make_thumbnail(bytes: &[u8], fallback_mime: &str, max_width: u32) -> (String,
     }
     let has_alpha = img.color().has_alpha();
     // Preserve exact original sRGB pixels with high-order Lanczos3 resampling (no color/saturation filter).
-    let resized = img.resize(max_width, (max_width * 2).max(1), FilterType::Lanczos3);
+    // Height cap 4096 keeps tall webtoon/book covers at full `max_width` (up to 1:4.26 ratio) instead of shrinking width.
+    let resized = img.resize(max_width, 4096, FilterType::Lanczos3);
     if has_alpha {
         let mut out = Cursor::new(Vec::new());
         if resized.write_to(&mut out, ImageFormat::Png).is_ok() {
@@ -1551,5 +1576,68 @@ mod tests {
 
         // 5. Corrupted/HTML payload is not falsely identified as an image MIME.
         assert_eq!(detect_image_mime(b"<html>403 Forbidden</html>"), "application/octet-stream");
+    }
+
+    #[test]
+    fn r23_1_large_icc_and_png_color_chunks_and_tall_covers_and_legacy_thumb_cleanup() {
+        // 1. Large (>2400px) JPEG with APP2 ICC_PROFILE must keep exact bytes (no oversaturation stripping).
+        let big = RgbImage::from_fn(2600, 3900, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 120]));
+        let mut big_jpg = Vec::new();
+        JpegEncoder::new_with_quality(&mut big_jpg, 92)
+            .encode(big.as_raw(), 2600, 3900, ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut big_icc = Vec::new();
+        big_icc.extend_from_slice(&big_jpg[0..2]);
+        let icc_payload = b"ICC_PROFILE\0\x01\x01DisplayP3Dummy";
+        big_icc.extend_from_slice(&[0xFF, 0xE2]);
+        big_icc.extend_from_slice(&((icc_payload.len() + 2) as u16).to_be_bytes());
+        big_icc.extend_from_slice(icc_payload);
+        big_icc.extend_from_slice(&big_jpg[2..]);
+        let (bm, bb) = make_thumbnail(&big_icc, "image/jpeg", THUMB_MAX_WIDTH);
+        assert_eq!(bm, "image/jpeg");
+        assert_eq!(bb, big_icc);
+
+        // 2. PNG with cHRM chunk must be detected and preserved verbatim.
+        let mut png_chrm = Vec::new();
+        let small = RgbImage::from_fn(1400, 2100, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 40]));
+        image::DynamicImage::ImageRgb8(small).write_to(&mut Cursor::new(&mut png_chrm), ImageFormat::Png).unwrap();
+        let ihdr_end = 8 + 12 + 13; // sig + IHDR chunk
+        let mut with_chrm = Vec::new();
+        with_chrm.extend_from_slice(&png_chrm[..ihdr_end]);
+        with_chrm.extend_from_slice(&4u32.to_be_bytes());
+        with_chrm.extend_from_slice(b"cICP");
+        with_chrm.extend_from_slice(&[9, 16, 0, 1]); // Rec.2020 PQ example bytes
+        with_chrm.extend_from_slice(&0u32.to_be_bytes());
+        with_chrm.extend_from_slice(&png_chrm[ihdr_end..]);
+        assert!(has_embedded_icc_profile(&with_chrm));
+        let (pm, pb) = make_thumbnail(&with_chrm, "image/png", THUMB_MAX_WIDTH);
+        assert_eq!(pm, "image/png");
+        assert_eq!(pb, with_chrm);
+
+        // 3. Tall 1200x3000 cover (no ICC) must resize to width 960 (NOT shrink width to 576 or 480).
+        let tall = RgbImage::from_fn(1400, 3500, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 180]));
+        let mut tall_jpg = Vec::new();
+        JpegEncoder::new_with_quality(&mut tall_jpg, 90)
+            .encode(tall.as_raw(), 1400, 3500, ExtendedColorType::Rgb8)
+            .unwrap();
+        let (_, tall_thumb) = make_thumbnail(&tall_jpg, "image/jpeg", THUMB_MAX_WIDTH);
+        let (tw, th) = GlobalCacheManager::image_dimensions_header(&tall_thumb).unwrap();
+        assert_eq!(tw, THUMB_MAX_WIDTH);
+        assert_eq!(th, 2400);
+
+        // 4. Legacy thumbs/ and thumbs_v2/ are cleaned automatically on init while covers/ stays intact.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let croot = tmp.path().join("cache");
+        std::fs::create_dir_all(croot.join("thumbs")).unwrap();
+        std::fs::create_dir_all(croot.join("thumbs_v2")).unwrap();
+        std::fs::create_dir_all(croot.join("covers")).unwrap();
+        std::fs::write(croot.join("thumbs").join("old.bin"), b"old").unwrap();
+        std::fs::write(croot.join("thumbs_v2").join("old2.bin"), b"old2").unwrap();
+        std::fs::write(croot.join("covers").join("keep.bin"), b"keep").unwrap();
+        let _mgr = GlobalCacheManager::new(tmp.path());
+        assert!(!croot.join("thumbs").exists());
+        assert!(!croot.join("thumbs_v2").exists());
+        assert!(croot.join("thumbs_v3").exists());
+        assert!(croot.join("covers").join("keep.bin").exists());
     }
 }

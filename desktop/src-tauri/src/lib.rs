@@ -151,7 +151,11 @@ fn extract_cover_hash(raw: &str) -> Option<&str> {
         "noxthumb://",
     ] {
         if let Some(rest) = t.strip_prefix(prefix) {
-            let k = rest.split('/').next().unwrap_or(rest).trim();
+            let k = rest
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or(rest)
+                .trim();
             if !k.is_empty() && k.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Some(k);
             }
@@ -1531,8 +1535,34 @@ fn set_work_fetch_interval(state: State<'_, AppState>, work_key: String, days: O
     state.db.set_setting(&format!("work.fetchInterval.{work_key}"), &val)
 }
 
+fn validate_cover_bytes(bytes: &[u8]) -> Result<&'static str, String> {
+    if bytes.len() < 32 || bytes.len() > 20 * 1024 * 1024 {
+        return Err(format!("Tamanho inválido para capa ({} bytes)", bytes.len()));
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(96)]).to_ascii_lowercase();
+    if head.contains("<!doctype") || head.contains("<html") {
+        return Err("Servidor retornou HTML em vez de imagem".into());
+    }
+    let detected = crate::cache::detect_image_mime(bytes);
+    if detected == "application/octet-stream" {
+        return Err("Bytes recebidos não correspondem a uma imagem suportada".into());
+    }
+    if detected != "image/avif" && GlobalCacheManager::image_dimensions_header(bytes).is_none() {
+        return Err("Imagem corrompida ou truncada".into());
+    }
+    Ok(detected)
+}
+
+fn library_item_to_json(item: LibraryItemDto, has_custom_cover: bool) -> Value {
+    let mut v = serde_json::to_value(item).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("hasCustomCover".to_string(), Value::Bool(has_custom_cover));
+    }
+    v
+}
+
 #[tauri::command]
-fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, suggested_name: String) -> Result<String, String> {
+async fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, suggested_name: String) -> Result<String, String> {
     let clean_name: String = suggested_name
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
@@ -1543,32 +1573,41 @@ fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, sugges
     let out_dir = crate::storage::effective_downloads_root(&cfg).join("covers");
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("Falha ao criar pasta de capas: {e}"))?;
     let trimmed = cover_url.trim();
-    if let Some(key) = trimmed
-        .strip_prefix("noxcover://localhost/")
-        .or_else(|| trimmed.strip_prefix("http://noxcover.localhost/"))
-        .or_else(|| trimmed.strip_prefix("noxcover://"))
-        .or_else(|| trimmed.strip_prefix("noxthumb://localhost/"))
-        .or_else(|| trimmed.strip_prefix("http://noxthumb.localhost/"))
-        .or_else(|| trimmed.strip_prefix("noxthumb://"))
-    {
-        if let Some(blob) = state
-            .cache
-            .get_sync("covers", key)
-            .or_else(|| state.cache.get_sync("thumbs", key))
-        {
-            let ext = match blob.mime.as_str() {
-                "image/png" => "png",
-                "image/webp" => "webp",
-                "image/gif" => "gif",
-                "image/avif" => "avif",
-                _ => "jpg",
-            };
-            let dest = out_dir.join(format!("{stem}.{ext}"));
-            std::fs::write(&dest, &blob.bytes).map_err(|e| format!("Erro salvando capa: {e}"))?;
-            return Ok(dest.to_string_lossy().to_string());
+    // R23.1: Always strip ?v=/# fragments and save ONLY full-resolution bytes from `covers/` (never silently downgrade to `thumbs`).
+    let blob_opt: Option<CachedBlob> = if let Some(key) = extract_cover_hash(trimmed) {
+        state.cache.get_sync("covers", key)
+    } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let resp = state
+            .http_client
+            .get(trimmed)
+            .timeout(std::time::Duration::from_secs(12))
+            .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .header("Accept", "image/avif,image/webp,image/png,image/*,*/*;q=0.8")
+            .send()
+            .await
+            .map_err(|e| format!("Falha ao baixar capa original: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Falha ao baixar capa original: HTTP {}", resp.status()));
         }
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let mime = validate_cover_bytes(&bytes)?.to_string();
+        Some(CachedBlob { mime, bytes })
+    } else {
+        None
+    };
+    if let Some(blob) = blob_opt {
+        let ext = match blob.mime.as_str() {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            "image/avif" => "avif",
+            _ => "jpg",
+        };
+        let dest = out_dir.join(format!("{stem}.{ext}"));
+        std::fs::write(&dest, &blob.bytes).map_err(|e| format!("Erro salvando capa: {e}"))?;
+        return Ok(dest.to_string_lossy().to_string());
     }
-    Err("Não foi possível localizar os bytes desta capa em cache para salvar.".into())
+    Err("Não foi possível localizar os bytes originais em resolução integral desta capa para salvar.".into())
 }
 
 #[tauri::command]
@@ -3655,22 +3694,7 @@ async fn resolve_cover_url(
             }
         }
         let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-        if bytes.len() < 32 || bytes.len() > 20 * 1024 * 1024 {
-            return Err(format!("Tamanho inválido para capa ({} bytes)", bytes.len()));
-        }
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(96)]).to_ascii_lowercase();
-        if head.contains("<!doctype") || head.contains("<html") {
-            return Err("Servidor retornou HTML em vez de imagem".into());
-        }
-        let detected = crate::cache::detect_image_mime(&bytes);
-        if detected == "application/octet-stream" {
-            return Err("Bytes recebidos não correspondem a uma imagem suportada".into());
-        }
-        // R21: Validate image header integrity (AVIF is validated by magic bytes since image crate lacks AVIF decoder).
-        if detected != "image/avif" && GlobalCacheManager::image_dimensions_header(&bytes).is_none() {
-            return Err("Imagem corrompida ou truncada".into());
-        }
-        let mime = detected.to_string();
+        let mime = validate_cover_bytes(&bytes)?.to_string();
         Ok::<CachedBlob, String>(CachedBlob { mime, bytes })
     };
 
@@ -3693,10 +3717,10 @@ async fn resolve_cover_url(
                     None
                 } else {
                     call_ext(&state, &pkg_name, "fetch_cover", json!({ "sourceId": source_id, "url": clean_url, "mediaType": ext_mt })).await.ok().and_then(|val| {
-                        let mime = val.get("mime").and_then(|v| v.as_str()).unwrap_or("image/jpeg").to_string();
                         let b64 = val.get("dataBase64").and_then(|v| v.as_str()).unwrap_or("");
                         let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-                        if bytes.len() >= 32 { Some((mime, bytes)) } else { None }
+                        let mime = validate_cover_bytes(&bytes).ok()?.to_string();
+                        Some((mime, bytes))
                     })
                 }
             }
@@ -3731,14 +3755,11 @@ async fn resolve_cover_url(
             async move {
                 let try_bridge_cover = || async {
                     let val = call_ext(st, &pkg, "fetch_cover", json!({ "sourceId": sid, "url": u, "mediaType": mt })).await?;
-                    let mime = val.get("mime").and_then(|v| v.as_str()).unwrap_or("image/jpeg").to_string();
                     let b64 = val.get("dataBase64").and_then(|v| v.as_str()).unwrap_or("");
                     let bytes = base64::engine::general_purpose::STANDARD
                         .decode(b64)
                         .map_err(|e| format!("Capa inválida: {e}"))?;
-                    if bytes.is_empty() {
-                        return Err("Capa retornada vazia pelo bridge".into());
-                    }
+                    let mime = validate_cover_bytes(&bytes)?.to_string();
                     Ok::<CachedBlob, String>(CachedBlob { mime, bytes })
                 };
 
@@ -5107,14 +5128,29 @@ fn list_library_inner(state: &AppState, content_type: Option<&str>) -> Result<Ve
 }
 
 #[tauri::command]
-fn list_library(state: State<'_, AppState>, content_type: Option<String>) -> Result<Vec<LibraryItemDto>, String> {
-    list_library_inner(&state, content_type.as_deref())
+fn list_library(state: State<'_, AppState>, content_type: Option<String>) -> Result<Vec<Value>, String> {
+    let custom_ids = state.db.list_custom_cover_ids().unwrap_or_default();
+    let items = list_library_inner(&state, content_type.as_deref())?;
+    Ok(items
+        .into_iter()
+        .map(|it| {
+            let hc = custom_ids.contains(&it.stable_id);
+            library_item_to_json(it, hc)
+        })
+        .collect())
 }
 
 #[tauri::command]
 fn bootstrap_app_state(state: State<'_, AppState>) -> Result<Value, String> {
     let settings = state.db.get_all_settings()?;
-    let library = list_library_inner(&state, None)?;
+    let custom_ids = state.db.list_custom_cover_ids().unwrap_or_default();
+    let library: Vec<Value> = list_library_inner(&state, None)?
+        .into_iter()
+        .map(|it| {
+            let hc = custom_ids.contains(&it.stable_id);
+            library_item_to_json(it, hc)
+        })
+        .collect();
     let extensions = state.db.list_extensions_by_media(None)?;
     let repos = state.db.list_repos(None)?;
     Ok(json!({
@@ -5152,15 +5188,16 @@ fn edit_library_item_metadata(
     title: String,
     author: Option<String>,
     category: Option<String>,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     let mut updated = state.db.edit_library_item_metadata(
         &stable_id,
         &title,
         author.as_deref(),
         category.as_deref(),
     )?;
+    let has_custom = state.db.is_custom_cover(&updated.stable_id);
     updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    Ok(library_item_to_json(updated, has_custom))
 }
 
 #[tauri::command]
@@ -5168,7 +5205,7 @@ fn set_library_custom_cover(
     state: State<'_, AppState>,
     stable_id: String,
     file_path: String,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let clean_path = file_path.trim();
     if clean_path.is_empty() {
@@ -5179,15 +5216,12 @@ fn set_library_custom_cover(
         return Err("Arquivo de capa inválido ou excede 20 MB.".into());
     }
     let bytes = std::fs::read(clean_path).map_err(|e| format!("Erro lendo imagem: {e}"))?;
-    let mime = crate::cache::detect_image_mime(&bytes);
-    if mime == "application/octet-stream" {
-        return Err("Formato de imagem não suportado.".into());
-    }
+    let mime = validate_cover_bytes(&bytes)?;
     if mime != "image/avif" {
-        let (w, h) = GlobalCacheManager::image_dimensions_header(&bytes)
-            .ok_or_else(|| "Imagem corrompida ou ilegível.".to_string())?;
-        if (w as u64) * (h as u64) > 40_000_000 {
-            return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+        if let Some((w, h)) = GlobalCacheManager::image_dimensions_header(&bytes) {
+            if (w as u64) * (h as u64) > 40_000_000 {
+                return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+            }
         }
     }
     // Content-addressed key automatically busts WebKit/WebView2 caches on cover replacement.
@@ -5195,8 +5229,8 @@ fn set_library_custom_cover(
     state.cache.put_cover_with_thumb(&key, mime, &bytes)?;
     let nox_uri = format!("noxcover://{key}");
     let mut updated = state.db.update_library_item_cover(&stable_id, &nox_uri)?;
-    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), false);
+    Ok(library_item_to_json(updated, true))
 }
 
 #[tauri::command]
@@ -5204,7 +5238,7 @@ fn set_library_custom_cover_data_url(
     state: State<'_, AppState>,
     stable_id: String,
     data_url: String,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     use base64::Engine as _;
     use sha2::{Digest, Sha256};
     let trimmed = data_url.trim();
@@ -5215,36 +5249,132 @@ fn set_library_custom_cover_data_url(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64_part.trim())
         .map_err(|e| format!("Falha ao decodificar imagem: {e}"))?;
-    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
-        return Err("Arquivo de capa inválido ou excede 20 MB.".into());
-    }
-    let mime = crate::cache::detect_image_mime(&bytes);
-    if mime == "application/octet-stream" {
-        return Err("Formato de imagem não suportado.".into());
-    }
+    let mime = validate_cover_bytes(&bytes)?;
     if mime != "image/avif" {
-        let (w, h) = GlobalCacheManager::image_dimensions_header(&bytes)
-            .ok_or_else(|| "Imagem corrompida ou ilegível.".to_string())?;
-        if (w as u64) * (h as u64) > 40_000_000 {
-            return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+        if let Some((w, h)) = GlobalCacheManager::image_dimensions_header(&bytes) {
+            if (w as u64) * (h as u64) > 40_000_000 {
+                return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+            }
         }
     }
     let key = hex::encode(Sha256::digest(&bytes));
     state.cache.put_cover_with_thumb(&key, mime, &bytes)?;
     let nox_uri = format!("noxcover://{key}");
     let mut updated = state.db.update_library_item_cover(&stable_id, &nox_uri)?;
-    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), false);
+    Ok(library_item_to_json(updated, true))
 }
 
 #[tauri::command]
 fn reset_library_custom_cover(
     state: State<'_, AppState>,
     stable_id: String,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     let mut updated = state.db.reset_library_item_cover(&stable_id)?;
-    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), false);
+    Ok(library_item_to_json(updated, false))
+}
+
+#[tauri::command]
+async fn upgrade_work_cover_if_better(
+    state: State<'_, AppState>,
+    stable_id: Option<String>,
+    pkg_name: String,
+    source_id: String,
+    current_cover_url: Option<String>,
+    candidate_cover_url: String,
+    referer: Option<String>,
+) -> Result<Value, String> {
+    let cand = candidate_cover_url.trim().to_string();
+    if cand.is_empty() {
+        return Ok(json!({ "upgraded": false }));
+    }
+    if let Some(ref sid_key) = stable_id {
+        if !sid_key.is_empty() && state.db.is_custom_cover(sid_key) {
+            return Ok(json!({ "upgraded": false, "skippedCustom": true }));
+        }
+    }
+    let prev_key = current_cover_url.as_deref().and_then(|u| {
+        extract_cover_hash(u)
+            .map(str::to_string)
+            .or_else(|| {
+                let t = u.trim();
+                if t.is_empty() { None } else { Some(GlobalCacheManager::hash_key(&source_id, t)) }
+            })
+    });
+    let prev_dims = prev_key.as_deref().and_then(|k| state.cache.cover_dimensions(k));
+    let prev_area = prev_dims.map(|(w, h)| (w as u64) * (h as u64)).unwrap_or(0);
+
+    let resolved_url = resolve_cover_url(
+        state.clone(),
+        pkg_name,
+        source_id.clone(),
+        cand.clone(),
+        Some(false),
+        Some(true),
+        referer,
+    )
+    .await?;
+    let cand_key = extract_cover_hash(&resolved_url).map(str::to_string);
+    let cand_dims = cand_key.as_deref().and_then(|k| state.cache.cover_dimensions(k));
+    let cand_area = cand_dims.map(|(w, h)| (w as u64) * (h as u64)).unwrap_or(0);
+    let is_upgrade = cand_area > prev_area || (prev_area == 0 && cand_key.is_some());
+
+    let mut updated_item_json = Value::Null;
+    if is_upgrade {
+        if let (Some(ref sid_key), Some(ref ck)) = (&stable_id, &cand_key) {
+            if !sid_key.is_empty() {
+                let db_cover = format!("noxcover://{ck}");
+                let orig_http = if cand.starts_with("http://") || cand.starts_with("https://") {
+                    Some(cand.as_str())
+                } else {
+                    None
+                };
+                if let Ok(Some(mut dto)) = state.db.upgrade_library_item_source_cover(sid_key, &db_cover, orig_http) {
+                    dto.cover_url = hydrate_cover_for_ui(dto.cover_url.take(), false);
+                    updated_item_json = library_item_to_json(dto, false);
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "upgraded": is_upgrade,
+        "coverUrl": resolved_url,
+        "width": cand_dims.map(|d| d.0),
+        "height": cand_dims.map(|d| d.1),
+        "prevWidth": prev_dims.map(|d| d.0),
+        "prevHeight": prev_dims.map(|d| d.1),
+        "updatedItem": updated_item_json,
+    }))
+}
+
+#[tauri::command]
+fn get_cover_info(state: State<'_, AppState>, cover_url: String) -> Result<Value, String> {
+    let trimmed = cover_url.trim();
+    let Some(key) = extract_cover_hash(trimmed) else {
+        return Ok(json!({ "found": false, "raw": trimmed }));
+    };
+    let full = state.cache.cover_metadata("covers", key);
+    let thumb = state.cache.cover_metadata("thumbs", key);
+    let is_thumb_req = trimmed.contains("noxthumb");
+    let chosen = if is_thumb_req { thumb.as_ref().or(full.as_ref()) } else { full.as_ref().or(thumb.as_ref()) };
+    Ok(json!({
+        "found": chosen.is_some(),
+        "key": key,
+        "requestedBucket": if is_thumb_req { "thumbs" } else { "covers" },
+        "width": chosen.map(|x| x.0),
+        "height": chosen.map(|x| x.1),
+        "bytes": chosen.map(|x| x.2),
+        "mime": chosen.map(|x| x.3.clone()),
+        "hasFull": full.is_some(),
+        "fullWidth": full.as_ref().map(|x| x.0),
+        "fullHeight": full.as_ref().map(|x| x.1),
+        "fullBytes": full.as_ref().map(|x| x.2),
+        "hasThumb": thumb.is_some(),
+        "thumbWidth": thumb.as_ref().map(|x| x.0),
+        "thumbHeight": thumb.as_ref().map(|x| x.1),
+        "thumbBytes": thumb.as_ref().map(|x| x.2),
+    }))
 }
 
 #[tauri::command]
@@ -10177,6 +10307,8 @@ pub fn run() {
             set_library_custom_cover,
             set_library_custom_cover_data_url,
             reset_library_custom_cover,
+            upgrade_work_cover_if_better,
+            get_cover_info,
             remove_library_item,
             find_library_duplicates,
             migrate_library_work,
@@ -10727,12 +10859,23 @@ mod tests {
         assert_eq!(extract_cover_hash(&format!("http://noxthumb.localhost/{hash}")), Some(hash));
         assert_eq!(extract_cover_hash(&format!("  noxcover://{hash}/extra  ")), Some(hash));
         assert_eq!(extract_cover_hash(&format!("noxthumb://{hash}")), Some(hash));
+        assert_eq!(extract_cover_hash(&format!("noxcover://localhost/{hash}?v=98765")), Some(hash));
+        assert_eq!(extract_cover_hash(&format!("http://noxcover.localhost/{hash}?v=42#top")), Some(hash));
 
         assert_eq!(extract_cover_hash("noxcover://localhost/"), None);
         assert_eq!(extract_cover_hash("noxcover://not-hex"), None);
         assert_eq!(extract_cover_hash("https://example.com/cover.jpg"), None);
         assert_eq!(extract_cover_hash("data:image/png;base64,AAAA"), None);
         assert_eq!(extract_cover_hash(""), None);
+    }
+
+    #[test]
+    fn validate_cover_bytes_rejects_html_and_corrupt_and_accepts_png() {
+        assert!(validate_cover_bytes(b"<!doctype html><html><body>blocked</body></html>").is_err());
+        assert!(validate_cover_bytes(b"tiny").is_err());
+        assert!(validate_cover_bytes(&vec![0xFFu8; 64]).is_err());
+        let valid_png = make_test_png(100, 150, [147, 51, 234]);
+        assert_eq!(validate_cover_bytes(&valid_png).unwrap(), "image/png");
     }
 
     #[test]

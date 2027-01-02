@@ -175,6 +175,7 @@ export interface LibraryItem {
   chaptersTotal: number;
   updatedAt?: string;
   originalCoverUrl?: string | null;
+  hasCustomCover?: boolean;
 }
 
 export interface HistoryEntry {

@@ -57,3 +57,23 @@ test('Rust backend preserves ChapterProgressDto compatibility, explicit unread, 
   assert.ok(ext.includes('pub season: Option<i32>'), 'StremioVideoEpisode.season must be Option<i32>');
   assert.ok(ext.includes('pub episode: Option<i32>'), 'StremioVideoEpisode.episode must be Option<i32>');
 });
+
+test('R23.1 cover quality contracts: no transform scale lightbox, dock-aware left pane, has_custom_cover, thumbs_v3, ICC passthrough', () => {
+  const cache = read('desktop/src-tauri/src/cache.rs');
+  const db = read('desktop/src-tauri/src/db.rs');
+  const lib = read('desktop/src-tauri/src/lib.rs');
+  const modal = read('desktop/src/components/WorkDetailCoverModal.svelte');
+  const wd = read('desktop/src/components/WorkDetail.svelte');
+
+  assert.ok(cache.includes('THUMBS_DIR_NAME: &str = "thumbs_v3"'), 'cache.rs must bump thumbnail dir to thumbs_v3');
+  assert.ok(cache.includes('b"cICP"'), 'cache.rs must detect PNG cICP/cHRM color chunks');
+  assert.ok(!cache.includes('bytes.len() <= 2_500_000'), 'cache.rs must not drop ICC profiles above 2.5 MB');
+  assert.ok(db.includes('has_custom_cover INTEGER NOT NULL DEFAULT 0'), 'db.rs must migrate has_custom_cover');
+  assert.ok(db.includes('pub fn upgrade_library_item_source_cover('), 'db.rs must expose upgrade_library_item_source_cover');
+  assert.ok(lib.includes('upgrade_work_cover_if_better,'), 'lib.rs must register upgrade_work_cover_if_better');
+  assert.ok(lib.includes('get_cover_info,'), 'lib.rs must register get_cover_info');
+  assert.ok(lib.includes('validate_cover_bytes(&bytes)'), 'lib.rs must validate bridge cover bytes too');
+  assert.ok(modal.includes('data-testid="wd-cover-modal"'), 'WorkDetailCoverModal must expose wd-cover-modal testid');
+  assert.ok(!modal.includes('transform: scale(${zoom})'), 'WorkDetailCoverModal must scale layout dims, not blurry transform');
+  assert.ok(wd.includes('scroll-padding-bottom: var(--nox-nav-clearance'), 'WorkDetail must set dock-aware scroll-padding-bottom');
+});

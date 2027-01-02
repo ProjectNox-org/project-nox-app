@@ -61,6 +61,9 @@
     sourceBaseUrl: string;
     sourceLang?: string;
     coverSrc: string;
+    originalCoverUrl?: string;
+    hasCustomCover?: boolean;
+    onCoverError?: () => void;
     inLibrary: boolean;
     stableId?: string;
     categories?: string[];
@@ -109,7 +112,7 @@
     onFilterChange: (v: string) => void;
     onToggleSort: () => void;
     onSelectRecommendation?: (item: any) => void;
-    onCoverChanged?: (newCoverUrl: string | null) => void;
+    onCoverChanged?: (payload: any) => void;
     onNotify: (msg: string, kind?: 'ok' | 'err' | 'info') => void;
   }
 
@@ -122,6 +125,9 @@
     sourceBaseUrl,
     sourceLang = '',
     coverSrc,
+    originalCoverUrl = '',
+    hasCustomCover = false,
+    onCoverError,
     inLibrary,
     stableId = '',
     categories = [],
@@ -1272,9 +1278,11 @@
                   coverAspectClass = ratio > 1.25 ? 'landscape' : ratio > 0.88 ? 'square' : 'portrait';
                 }}
                 onerror={() => {
-                  if (!coverFallbackFull && effectiveCoverSrc.includes('noxthumb')) {
-                    coverFallbackFull = effectiveCoverSrc.replace('noxthumb', 'noxcover');
+                  if (!coverFallbackFull && originalCoverUrl && /^https?:\/\//i.test(originalCoverUrl) && originalCoverUrl !== effectiveCoverSrc) {
+                    coverFallbackFull = originalCoverUrl;
+                    onCoverError?.();
                   } else {
+                    onCoverError?.();
                     coverBroken = true;
                   }
                 }}
@@ -2142,9 +2150,9 @@
   coverSrc={effectiveCoverSrc}
   {inLibrary}
   {stableId}
-  isCustomCover={Boolean(work?.originalCoverUrl && work?.coverUrl && work.originalCoverUrl !== work.coverUrl)}
+  isCustomCover={Boolean(hasCustomCover)}
   onClose={() => (coverLightboxOpen = false)}
-  onCoverChanged={(url) => onCoverChanged?.(url)}
+  onCoverChanged={(payload) => onCoverChanged?.(payload)}
   {onNotify}
 />
 
@@ -2157,7 +2165,7 @@
 />
 
 <style>
-  .wd-shell { width: 100%; max-width: 1520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 184px; }
+  .wd-shell { width: 100%; max-width: 1520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; }
   .wd-topbar { display: flex; justify-content: flex-end; align-items: center; }
   .wd-topbar-actions { display: flex; gap: 6px; align-items: center; }
   .wd-menu-anchor, .wd-tag-anchor { position: relative; }
@@ -2199,7 +2207,11 @@
   .wd-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
   @media (min-width: 1120px) {
     .wd-layout { grid-template-columns: minmax(340px, 410px) minmax(0, 1fr); gap: 24px; }
-    .wd-left-pane { position: sticky; top: 8px; max-height: calc(100vh - 224px); overflow-y: auto; padding-bottom: 14px; scrollbar-width: thin; }
+    .wd-left-pane { position: sticky; top: 8px; max-height: calc(100dvh - 176px); overflow-y: auto; padding-bottom: 20px; scroll-padding-bottom: 20px; scrollbar-width: thin; }
+    :global(.app.navpos-bottom_floating.nav-visible:not(.short-viewport)) .wd-left-pane {
+      max-height: calc(100dvh - 156px - var(--nox-nav-float-height, 76px) - var(--nox-nav-float-bottom, 16px) - 20px);
+      padding-bottom: 24px;
+    }
     .wd-hero-inner { flex-direction: column; flex-wrap: nowrap; align-items: center; text-align: center; padding: 14px 16px; gap: 10px; }
     .wd-cover-zoom-btn { align-self: center; margin-inline: auto; }
     .wd-info { align-items: center; width: 100%; gap: 7px; }
@@ -2432,9 +2444,10 @@
   :global(.app.theme-light) .wd-rec-cover { background: linear-gradient(145deg, var(--primary-container), var(--surface)); color: var(--primary); }
   :global(.app[data-glass-enabled="false"]) .wd-hero { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--surface-high); }
 
+  :global(.app.navpos-bottom_floating.nav-visible .content-scroll) { scroll-padding-bottom: var(--nox-nav-clearance, 128px); }
+
   /* Placed after base rules so CSS cascade wins on short desktop viewports (e.g. 1200x700 / 1280x720)! */
   @media (min-width: 1120px) and (max-height: 780px) {
-    .wd-left-pane { max-height: calc(100vh - 196px); padding-bottom: 10px; }
     .wd-hero-inner { padding: 10px 14px; gap: 6px; }
     .wd-hero.style-cinematic .wd-cine-banner { max-height: 82px; border-bottom: 1px solid rgba(var(--accent-rgb, 251, 191, 36), 0.32); }
     .wd-hero.style-cinematic .wd-hero-inner { padding-top: 18px; }
