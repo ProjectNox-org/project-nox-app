@@ -398,7 +398,8 @@
     -webkit-backdrop-filter: blur(12px);
     display: flex;
     flex-direction: column;
-    padding: 16px 16px 84px;
+    gap: 10px;
+    padding: 14px 16px;
     outline: none;
   }
   /* Non-clipping scrollable stage: margin:auto centers small images and keeps top/left reachable when zoomed! */
@@ -441,10 +442,9 @@
   }
   .wd-lb-status.err { color: #fca5a5; background: rgba(239, 68, 68, 0.16); }
   .wd-lb-bar {
-    position: fixed;
-    bottom: 18px;
-    left: 50%;
-    transform: translateX(-50%);
+    position: relative;
+    flex-shrink: 0;
+    align-self: center;
     display: flex;
     align-items: center;
     gap: 5px;
