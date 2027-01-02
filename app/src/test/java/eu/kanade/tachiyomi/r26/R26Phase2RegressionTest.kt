@@ -133,4 +133,157 @@ class R26Phase2RegressionTest {
         }
         NuvioPluginSafety.validateScriptSource("const ok = 'é';")
     }
+
+    @Test
+    fun externalSourceIdComputeMatchesDesktopRustMd5GoldenVectors() {
+        assertEquals(
+            -8907140697994967451L,
+            eu.kanade.tachiyomi.extension.external.ExternalSourceId.compute(
+                eu.kanade.tachiyomi.extension.external.ExternalRepoFormat.STREMIO,
+                "com.linvo.cinemeta",
+            ),
+        )
+        assertEquals(
+            -1313600164203261613L,
+            eu.kanade.tachiyomi.extension.external.ExternalSourceId.compute(
+                eu.kanade.tachiyomi.extension.external.ExternalRepoFormat.NUVIO_JS,
+                "https://example.invalid/nuvio.json:MyProvider",
+            ),
+        )
+        assertEquals(
+            -6566717433220500805L,
+            eu.kanade.tachiyomi.extension.external.ExternalSourceId.compute(
+                eu.kanade.tachiyomi.extension.external.ExternalRepoFormat.CLOUDSTREAM,
+                "https://example.invalid/cs3.json:MyCs3",
+            ),
+        )
+    }
+
+    @Test
+    fun securityUrlGuardsAndAsyncOkHttpNetworkInterceptorsDeliverIOException() {
+        // Control chars, whitespace, embedded creds, invalid ports must be rejected
+        val invalidUrls = listOf(
+            "",
+            "https://user:pass@example.invalid/a.apk",
+            "https://example.invalid/a\tb.apk",
+            "https://example.invalid/a\nb.apk",
+            "https://example.invalid/a\rb.apk",
+            "https://example.invalid/a\u0000b.apk",
+            "https://example.invalid/a\u007Fb.apk",
+            "https://example.invalid/has space.apk",
+            "http://remote.example.invalid/a.apk",
+            "javascript:alert(1)",
+        )
+        for (bad in invalidUrls) {
+            assertFalse(ExtensionInstaller.isAllowedDownloadUrl(bad), "Expected rejected: $bad")
+            assertThrows(IllegalArgumentException::class.java) {
+                eu.kanade.tachiyomi.extension.external.ExternalUrlGuard.normalizeAndValidate(bad)
+            }
+        }
+        assertTrue(ExtensionInstaller.isAllowedDownloadUrl("https://example.invalid/caf%C3%A9/a.apk"))
+        assertTrue(ExtensionInstaller.isAllowedDownloadUrl("http://127.0.0.1:8080/a.apk"))
+        assertEquals(
+            "https://example.invalid/manifest.json",
+            eu.kanade.tachiyomi.extension.external.ExternalUrlGuard.normalizeAndValidate("stremio://example.invalid/manifest.json"),
+        )
+
+        // Real local ServerSocket test: valid, allowed redirect, rejected redirect (remote HTTP & creds),
+        // async enqueue() delivering IOException (NOT uncaught crash), cancel, timeout, HTML payload
+        val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = Thread {
+            while (running.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                Thread {
+                    sock.use { s ->
+                        val reader = s.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine().orEmpty()
+                        while (true) {
+                            val line = reader.readLine()
+                            if (line.isNullOrEmpty()) break
+                        }
+                        val path = reqLine.split(" ").getOrElse(1) { "/" }
+                        val out = s.getOutputStream()
+                        when (path) {
+                            "/ok" -> out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".toByteArray())
+                            "/html" -> out.write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>".toByteArray())
+                            "/redir-ok" -> out.write("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$port/ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            "/redir-bad-http" -> out.write("HTTP/1.1 302 Found\r\nLocation: http://remote.example.invalid/evil.apk\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            "/redir-bad-creds" -> out.write("HTTP/1.1 302 Found\r\nLocation: http://user:pass@127.0.0.1:$port/ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            "/slow" -> {
+                                Thread.sleep(2500)
+                                runCatching { out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".toByteArray()) }
+                            }
+                            else -> out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        }
+                        out.flush()
+                    }
+                }.start()
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(java.time.Duration.ofSeconds(3))
+                .readTimeout(java.time.Duration.ofMillis(400))
+                .followRedirects(true)
+                .followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    try {
+                        eu.kanade.tachiyomi.extension.external.ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+                    } catch (e: IllegalArgumentException) {
+                        throw java.io.IOException(e.message ?: "Redirect URL rejected", e)
+                    }
+                    chain.proceed(chain.request())
+                }
+                .build()
+
+            // Valid 200
+            client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:$port/ok").build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            // Allowed loopback redirect
+            client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:$port/redir-ok").build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            // Rejected redirect to remote HTTP via async enqueue() must invoke onFailure with IOException
+            for (badPath in listOf("/redir-bad-http", "/redir-bad-creds")) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var failure: java.io.IOException? = null
+                client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:$port$badPath").build()).enqueue(
+                    object : okhttp3.Callback {
+                        override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                            failure = e
+                            latch.countDown()
+                        }
+                        override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                            response.close()
+                            latch.countDown()
+                        }
+                    },
+                )
+                assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS), "enqueue timed out for $badPath")
+                assertTrue(failure != null, "Expected IOException in onFailure for $badPath")
+            }
+            // Invalid HTML detected
+            client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:$port/html").build()).execute().use {
+                assertTrue(eu.kanade.tachiyomi.extension.external.ExternalUrlGuard.isHtmlOrXmlPayload(it.body.bytes()))
+            }
+            // Timeout handled cleanly
+            assertThrows(java.io.IOException::class.java) {
+                client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:$port/slow").build()).execute().use { }
+            }
+            // Cancel handled cleanly
+            val cancelCall = client.newCall(okhttp3.Request.Builder().url("http://127.0.0.1:$port/slow").build())
+            Thread { Thread.sleep(100); cancelCall.cancel() }.start()
+            assertThrows(java.io.IOException::class.java) {
+                cancelCall.execute().use { }
+            }
+        } finally {
+            running.set(false)
+            runCatching { server.close() }
+            serverThread.interrupt()
+        }
+    }
 }

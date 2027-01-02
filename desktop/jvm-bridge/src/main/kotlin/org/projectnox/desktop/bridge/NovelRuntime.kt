@@ -1867,7 +1867,7 @@ object NovelRuntime {
 
     // === Public RPC endpoints ===
 
-    private fun buildMergedNovelFiltersJs(filterPatches: JsonArray?): String {
+    internal fun buildMergedNovelFiltersJs(filterPatches: JsonArray?): String {
         if (filterPatches == null || filterPatches.isEmpty()) {
             return "(__noxPlugin().filters || {})"
         }

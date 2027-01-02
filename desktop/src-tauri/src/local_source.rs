@@ -666,4 +666,46 @@ mod tests {
             assert!(ensure_canonical_under_any_root(&[root.clone()], &link).is_err());
         }
     }
+
+    #[test]
+    fn preserves_details_json_unknown_fields_and_creates_no_noxml() {
+        use sha2::{Digest, Sha256};
+        let tmp = TempDir::new().unwrap();
+        let work_dir = tmp.path().join("local/Obra Coração 日本語");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let details_path = work_dir.join("details.json");
+        let raw_details = r#"{
+  "title": "Obra Customizada",
+  "author": "Autor Teste",
+  "description": "Descrição com acentuação e emoji 🔥",
+  "r26_1_custom_meta": "keep-verbatim",
+  "extra_nested": { "flag": true, "count": 42 }
+}"#;
+        let cover_path = work_dir.join("cover.png");
+        let ch_path = work_dir.join("Cap 1.cbz");
+        std::fs::write(&details_path, raw_details.as_bytes()).unwrap();
+        std::fs::write(&cover_path, b"\x89PNG\r\n\x1a\nFAKECOVER").unwrap();
+        std::fs::write(&ch_path, b"PK\x03\x04FAKECBZ").unwrap();
+
+        let hash_file = |p: &Path| -> String {
+            let bytes = std::fs::read(p).unwrap();
+            hex::encode(Sha256::digest(&bytes))
+        };
+        let h_details_before = hash_file(&details_path);
+        let h_cover_before = hash_file(&cover_path);
+        let h_ch_before = hash_file(&ch_path);
+
+        // Multiple consecutive scans must never rewrite, delete, or create `.noxml`
+        for _ in 0..3 {
+            let items = scan_unified_local_folder(&tmp.path().join("local")).unwrap();
+            assert_eq!(items.len(), 1);
+            assert!(items[0].cover_path.is_some());
+            assert!(!items.iter().any(|i| i.path.ends_with("details.json")));
+        }
+
+        assert!(!work_dir.join(".noxml").exists(), ".noxml must never be created");
+        assert_eq!(hash_file(&details_path), h_details_before);
+        assert_eq!(hash_file(&cover_path), h_cover_before);
+        assert_eq!(hash_file(&ch_path), h_ch_before);
+    }
 }

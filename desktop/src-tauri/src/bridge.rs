@@ -1375,10 +1375,25 @@ mod tests {
         assert!(rx_ping.try_recv().is_err());
         assert!(rx_page.try_recv().is_err());
 
+        // Reteste 11: cancelling tag="global_search" must NEVER cancel an active tag="browse" waiter
+        let (tx_browse, mut rx_browse) = oneshot::channel();
+        let (tx_global, mut rx_global) = oneshot::channel();
+        {
+            let mut map = pending.lock().unwrap();
+            map.insert(10, PendingRpc { method: "search_manga".into(), tag: Some("browse".into()), tx: tx_browse });
+            map.insert(11, PendingRpc { method: "search_manga".into(), tag: Some("global_search".into()), tx: tx_global });
+        }
+        let cancelled_gs = cancel_pending_matching_with_tag(&pending, Some("search_manga"), Some("global_search"), "cancelled-gs");
+        assert_eq!(cancelled_gs, vec![11]);
+        assert!(matches!(rx_global.try_recv().unwrap(), RpcOutcome::Cancelled(m) if m == "cancelled-gs"));
+        assert!(rx_browse.try_recv().is_err(), "global_search cancel must never drop browse request");
+
         // None cancels all remaining non-control methods while preserving ping
         let rest = cancel_pending_matching(&pending, None, "cancelled-all");
-        assert_eq!(rest, vec![3]);
+        assert_eq!(rest.len(), 2);
+        assert!(rest.contains(&3) && rest.contains(&10));
         assert!(matches!(rx_page.try_recv().unwrap(), RpcOutcome::Cancelled(m) if m == "cancelled-all"));
+        assert!(matches!(rx_browse.try_recv().unwrap(), RpcOutcome::Cancelled(m) if m == "cancelled-all"));
         assert!(rx_ping.try_recv().is_err());
         assert_eq!(pending.lock().unwrap().len(), 1);
     }
