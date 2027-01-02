@@ -112,4 +112,9 @@
         <item quantity="one">%1$d sumber terpasang disembunyikan filter (%2$s).</item>
         <item quantity="other">%1$d sumber terpasang disembunyikan filter (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Kurang %1$s episode</item>
+        <item quantity="other">Kurang %1$s episode</item>
+    </plurals>
 </resources>

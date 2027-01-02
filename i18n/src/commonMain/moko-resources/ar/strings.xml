@@ -3303,4 +3303,9 @@
     <string name="gs_partial_failed_banner">فشل %1$d من %2$d مصدر — يتم عرض النتائج المتاحة.</string>
     <string name="ext_store_unknown_error">تعذر إضافة هذا المستودع. تحقق من الرابط واتصالك.</string>
     <string name="ext_store_invalid_url">أدخل رابط مستودع HTTPS صالحًا.</string>
+
+    <string name="action_select_translated">تحديد المترجمة</string>
+    <string name="action_export_epub">تصدير EPUB</string>
+    <string name="action_delete_translations">حذف الترجمات</string>
+    <string name="label_filler">حشو</string>
 </resources>

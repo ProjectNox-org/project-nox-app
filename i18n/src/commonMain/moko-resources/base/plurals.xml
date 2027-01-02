@@ -167,4 +167,9 @@
         <item quantity="one">%1$d installed source is hidden by filters (%2$s).</item>
         <item quantity="other">%1$d installed sources are hidden by filters (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Missing %1$s episode</item>
+        <item quantity="other">Missing %1$s episodes</item>
+    </plurals>
 </resources>

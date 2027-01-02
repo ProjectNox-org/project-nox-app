@@ -9,6 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import tachiyomi.i18n.action_delete_translations
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -130,114 +134,146 @@ fun MangaBottomActionMenu(
                     if (isActive) confirm[toConfirmIndex] = false
                 }
             }
-            Row(
-                modifier = Modifier
-                    .padding(
-                        WindowInsets.navigationBars
-                            .only(WindowInsetsSides.Bottom)
-                            .asPaddingValues(),
-                    )
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
-            ) {
+            val hasManyActions = listOfNotNull(
+                onBookmarkClicked,
+                onRemoveBookmarkClicked,
+                onMarkAsReadClicked,
+                onMarkAsUnreadClicked,
+                onMarkPreviousAsReadClicked,
+                onDownloadClicked,
+                onNovelQueue,
+                onTranslateClicked,
+                onExportTranslatedCbzClicked,
+                onDeleteTranslationsClicked,
+                onDeleteClicked,
+            ).size > 5
+            val navPadding = WindowInsets.navigationBars
+                .only(WindowInsetsSides.Bottom)
+                .asPaddingValues()
+            val actionItems: @Composable RowScope.(Boolean) -> Unit = { scrollable ->
+                @Composable
+                fun RowScope.itemBtn(
+                    title: String,
+                    icon: ImageVector,
+                    idx: Int,
+                    onClick: () -> Unit,
+                ) {
+                    if (scrollable) {
+                        ScrollableButton(
+                            title = title,
+                            icon = icon,
+                            toConfirm = confirm[idx],
+                            onLongClick = { onLongClickItem(idx) },
+                            onClick = onClick,
+                        )
+                    } else {
+                        Button(
+                            title = title,
+                            icon = icon,
+                            toConfirm = confirm[idx],
+                            onLongClick = { onLongClickItem(idx) },
+                            onClick = onClick,
+                        )
+                    }
+                }
                 if (onBookmarkClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_bookmark),
-                        icon = Icons.Outlined.BookmarkAdd,
-                        toConfirm = confirm[0],
-                        onLongClick = { onLongClickItem(0) },
-                        onClick = onBookmarkClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_bookmark), Icons.Outlined.BookmarkAdd, 0, onBookmarkClicked)
                 }
                 if (onRemoveBookmarkClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_remove_bookmark),
-                        icon = Icons.Outlined.BookmarkRemove,
-                        toConfirm = confirm[1],
-                        onLongClick = { onLongClickItem(1) },
-                        onClick = onRemoveBookmarkClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_remove_bookmark), Icons.Outlined.BookmarkRemove, 1, onRemoveBookmarkClicked)
                 }
                 if (onMarkAsReadClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_mark_as_read),
-                        icon = Icons.Outlined.DoneAll,
-                        toConfirm = confirm[2],
-                        onLongClick = { onLongClickItem(2) },
-                        onClick = onMarkAsReadClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_mark_as_read), Icons.Outlined.DoneAll, 2, onMarkAsReadClicked)
                 }
                 if (onMarkAsUnreadClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_mark_as_unread),
-                        icon = Icons.Outlined.RemoveDone,
-                        toConfirm = confirm[3],
-                        onLongClick = { onLongClickItem(3) },
-                        onClick = onMarkAsUnreadClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_mark_as_unread), Icons.Outlined.RemoveDone, 3, onMarkAsUnreadClicked)
                 }
                 if (onMarkPreviousAsReadClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_mark_previous_as_read),
-                        icon = ImageVector.vectorResource(R.drawable.ic_done_prev_24dp),
-                        toConfirm = confirm[4],
-                        onLongClick = { onLongClickItem(4) },
-                        onClick = onMarkPreviousAsReadClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_mark_previous_as_read), ImageVector.vectorResource(R.drawable.ic_done_prev_24dp), 4, onMarkPreviousAsReadClicked)
                 }
                 if (onDownloadClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_download),
-                        icon = Icons.Outlined.Download,
-                        toConfirm = confirm[5],
-                        onLongClick = { onLongClickItem(5) },
-                        onClick = onDownloadClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_download), Icons.Outlined.Download, 5, onDownloadClicked)
                 }
                 if (onNovelQueue != null) {
-                    Button(
-                        title = stringResource(MR.strings.novel_dl_queue),
-                        icon = Icons.Outlined.FormatListBulleted,
-                        toConfirm = confirm[9],
-                        onLongClick = { onLongClickItem(9) },
-                        onClick = onNovelQueue,
-                    )
+                    itemBtn(stringResource(MR.strings.novel_dl_queue), Icons.Outlined.FormatListBulleted, 9, onNovelQueue)
                 }
                 if (onTranslateClicked != null) {
-                    Button(
-                        title = stringResource(ATMR.strings.manga_translate),
-                        icon = Icons.Outlined.Translate,
-                        toConfirm = confirm[6],
-                        onLongClick = { onLongClickItem(6) },
-                        onClick = onTranslateClicked,
-                    )
+                    itemBtn(stringResource(ATMR.strings.manga_translate), Icons.Outlined.Translate, 6, onTranslateClicked)
                 }
                 if (onExportTranslatedCbzClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_export_translated_cbz),
-                        icon = Icons.Outlined.Archive,
-                        toConfirm = confirm[8],
-                        onLongClick = { onLongClickItem(8) },
-                        onClick = onExportTranslatedCbzClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_export_translated_cbz), Icons.Outlined.Archive, 8, onExportTranslatedCbzClicked)
                 }
                 if (onDeleteTranslationsClicked != null) {
-                    Button(
-                        title = "Excluir traduções",
-                        icon = Icons.Outlined.DeleteSweep,
-                        toConfirm = confirm[10],
-                        onLongClick = { onLongClickItem(10) },
-                        onClick = onDeleteTranslationsClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_delete_translations), Icons.Outlined.DeleteSweep, 10, onDeleteTranslationsClicked)
                 }
                 if (onDeleteClicked != null) {
-                    Button(
-                        title = stringResource(MR.strings.action_delete),
-                        icon = Icons.Outlined.Delete,
-                        toConfirm = confirm[7],
-                        onLongClick = { onLongClickItem(7) },
-                        onClick = onDeleteClicked,
-                    )
+                    itemBtn(stringResource(MR.strings.action_delete), Icons.Outlined.Delete, 7, onDeleteClicked)
                 }
+            }
+            if (hasManyActions) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(navPadding)
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    actionItems(true)
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .padding(navPadding)
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                ) {
+                    actionItems(false)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScrollableButton(
+    title: String,
+    icon: ImageVector,
+    toConfirm: Boolean,
+    onLongClick: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .widthIn(min = 52.dp)
+            .size(width = 56.dp, height = 48.dp)
+            .combinedClickable(
+                interactionSource = null,
+                indication = ripple(bounded = false),
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = if (toConfirm) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+            )
+            AnimatedVisibility(
+                visible = toConfirm,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                Text(
+                    text = title,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
         }
     }

@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">%2$d개 중 %1$d개 소스가 실패했습니다 — 가능한 결과를 표시합니다.</string>
     <string name="ext_store_unknown_error">이 저장소를 추가할 수 없습니다. URL과 연결을 확인하세요.</string>
     <string name="ext_store_invalid_url">유효한 HTTPS 저장소 URL을 입력하세요.</string>
+
+    <string name="action_select_translated">번역됨 선택</string>
+    <string name="action_export_epub">EPUB 내보내기</string>
+    <string name="action_delete_translations">번역 삭제</string>
+    <string name="label_filler">필러</string>
 </resources>

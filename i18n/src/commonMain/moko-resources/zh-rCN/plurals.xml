@@ -112,4 +112,9 @@
         <item quantity="one">%1$d 个已安装图源被筛选隐藏（%2$s）。</item>
         <item quantity="other">%1$d 个已安装图源被筛选隐藏（%2$s）。</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">缺少 %1$s 集</item>
+        <item quantity="other">缺少 %1$s 集</item>
+    </plurals>
 </resources>

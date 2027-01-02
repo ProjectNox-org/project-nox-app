@@ -3308,4 +3308,9 @@
     <string name="gs_partial_failed_banner">%2$d 個來源中有 %1$d 個失敗 — 顯示可用結果。</string>
     <string name="ext_store_unknown_error">無法新增此儲存庫，請檢查網址與網路連線。</string>
     <string name="ext_store_invalid_url">請輸入有效的 HTTPS 儲存庫網址。</string>
+
+    <string name="action_select_translated">選擇已翻譯</string>
+    <string name="action_export_epub">匯出 EPUB</string>
+    <string name="action_delete_translations">刪除翻譯</string>
+    <string name="label_filler">原創</string>
 </resources>

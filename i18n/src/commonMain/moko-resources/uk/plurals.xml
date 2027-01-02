@@ -211,4 +211,9 @@
         <item quantity="one">%1$d встановлене джерело приховано фільтрами (%2$s).</item>
         <item quantity="other">%1$d встановлених джерел приховано фільтрами (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Пропущено %1$s епізод</item>
+        <item quantity="other">Пропущено епізодів: %1$s</item>
+    </plurals>
 </resources>

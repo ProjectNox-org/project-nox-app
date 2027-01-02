@@ -41,6 +41,7 @@ import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.action_delete
 import tachiyomi.i18n.action_start_downloading_now
 import tachiyomi.i18n.chapter_error
+import tachiyomi.i18n.label_downloaded
 import tachiyomi.i18n.manga_download
 import tachiyomi.presentation.core.components.material.IconButtonTokens
 import tachiyomi.presentation.core.i18n.stringResource
@@ -213,7 +214,7 @@ private fun DownloadedIndicator(
     ) {
         Icon(
             imageVector = Icons.Filled.CheckCircle,
-            contentDescription = null,
+            contentDescription = stringResource(MR.strings.label_downloaded),
             modifier = Modifier.size(IndicatorSize),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

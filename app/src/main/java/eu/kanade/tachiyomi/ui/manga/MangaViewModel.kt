@@ -95,6 +95,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.service.calculateChapterGap
+import tachiyomi.domain.chapter.service.missingChaptersCount
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
@@ -189,6 +190,7 @@ class MangaViewModel(
         eu.kanade.tachiyomi.data.recommendations.RecommendationsRepository()
     }
     private var recommendationsJob: Job? = null
+    private var refreshJob: Job? = null
 
     private data class MergeSnapshot(
         val mangasById: Map<Long, Manga> = emptyMap(),
@@ -471,7 +473,14 @@ class MangaViewModel(
         }
 
         observeDownloads()
-        observeTranslations()
+
+        viewModelScope.launchIO {
+            libraryPreferences.hideMissingChapters.changes()
+                .distinctUntilChanged()
+                .collectLatest { hide ->
+                    updateSuccessState { it.copy(hideMissingChapters = hide) }
+                }
+        }
 
         viewModelScope.launchIO {
             val manga = getMangaAndChapters.awaitManga(mangaId)
@@ -501,6 +510,11 @@ class MangaViewModel(
                     autoTranslateEnabled = autoTranslationPreference.get(),
                     isMergeRankingOverridden = mergeManager.isRankingOverridden(mangaId),
                 )
+            }
+
+            // Defer translation collector until Success state is set so anime works never leak a collector.
+            if (!isAnime) {
+                observeTranslations()
             }
 
             // Reconcile on-disk translation badges asynchronously after first paint
@@ -798,14 +812,18 @@ class MangaViewModel(
     }
 
     fun fetchAllFromSource(manualFetch: Boolean = true) {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
             updateSuccessState { it.copy(isRefreshingData = true) }
-            fetchAllFromSource(
-                manualFetch = manualFetch,
-                fetchDetails = true,
-                fetchChapters = true,
-            )
-            updateSuccessState { it.copy(isRefreshingData = false) }
+            try {
+                fetchAllFromSource(
+                    manualFetch = manualFetch,
+                    fetchDetails = true,
+                    fetchChapters = true,
+                )
+            } finally {
+                updateSuccessState { it.copy(isRefreshingData = false) }
+            }
         }
     }
 
@@ -1034,6 +1052,9 @@ class MangaViewModel(
             targetManga.source,
         ),
     ): Boolean {
+        if (targetSource is eu.kanade.tachiyomi.source.INovelSource || targetSource is eu.kanade.tachiyomi.novelsource.NovelSource) {
+            return eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager.getDownloadCount(targetManga.id) > 0
+        }
         if (targetSource is eu.kanade.tachiyomi.animesource.AnimeSource || isAnime) {
             return animeDownloadManager.getDownloadCount(targetManga) > 0
         }
@@ -1054,7 +1075,9 @@ class MangaViewModel(
             targetManga.source,
         ),
     ) {
-        if (targetSource is eu.kanade.tachiyomi.animesource.AnimeSource || isAnime) {
+        if (targetSource is eu.kanade.tachiyomi.source.INovelSource || targetSource is eu.kanade.tachiyomi.novelsource.NovelSource) {
+            eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager.deleteManga(targetManga.id)
+        } else if (targetSource is eu.kanade.tachiyomi.animesource.AnimeSource || isAnime) {
             animeDownloadManager.deleteManga(targetManga, targetSource)
         } else {
             downloadManager.deleteManga(targetManga, targetSource)
@@ -1452,7 +1475,7 @@ class MangaViewModel(
                 enqueueChaptersDownload(chapters)
             } else if (successState.source is eu.kanade.tachiyomi.animesource.AnimeSource || isAnime) {
                 if (startNow) {
-                    val chapterId = chapters.single().id
+                    val chapterId = chapters.firstOrNull()?.id ?: return@launchNonCancellable
                     animeDownloadManager.startDownloadNow(chapterId)
                 } else {
                     enqueueChaptersDownload(chapters)
@@ -2204,6 +2227,7 @@ class MangaViewModel(
             mangaChapterSettings.change(manga.id, mergeGroup.relatedIds.toList()) {
                 setMangaDefaultChapterFlags.await(manga)
             }
+            updateSuccessState { it.copy(translationFilter = TriState.DISABLED) }
         }
     }
 
@@ -2213,58 +2237,69 @@ class MangaViewModel(
         fromLongPress: Boolean = false,
     ) {
         updateSuccessState { successState ->
-            val newChapters = successState.processedChapters.toMutableList().apply {
-                val selectedIndex = successState.processedChapters.indexOfFirst { it.id == item.chapter.id }
-                if (selectedIndex < 0) return@apply
+            val visible = successState.processedChapters
+            val selectedIndex = visible.indexOfFirst { it.id == item.chapter.id }
+            if (selectedIndex < 0) return@updateSuccessState successState
 
-                val selectedItem = get(selectedIndex)
-                if ((selectedItem.selected && selected) || (!selectedItem.selected && !selected)) return@apply
+            val selectedItem = visible[selectedIndex]
+            if ((selectedItem.selected && selected) || (!selectedItem.selected && !selected)) {
+                return@updateSuccessState successState
+            }
 
-                val firstSelection = none { it.selected }
-                set(selectedIndex, selectedItem.copy(selected = selected))
-                selectedChapterIds.addOrRemove(item.id, selected)
+            val firstSelection = visible.none { it.selected }
+            val updatedVisibleFlags = HashMap<Long, Boolean>()
+            updatedVisibleFlags[selectedItem.id] = selected
+            selectedChapterIds.addOrRemove(item.id, selected)
 
-                if (selected && fromLongPress) {
-                    if (firstSelection) {
+            if (selected && fromLongPress) {
+                if (firstSelection) {
+                    selectedPositions[0] = selectedIndex
+                    selectedPositions[1] = selectedIndex
+                } else {
+                    val range = if (selectedIndex < selectedPositions[0]) {
+                        val r = selectedIndex + 1..<selectedPositions[0]
                         selectedPositions[0] = selectedIndex
+                        r
+                    } else if (selectedIndex > selectedPositions[1]) {
+                        val r = (selectedPositions[1] + 1)..<selectedIndex
                         selectedPositions[1] = selectedIndex
+                        r
                     } else {
-                        // Try to select the items in-between when possible
-                        val range: IntRange
-                        if (selectedIndex < selectedPositions[0]) {
-                            range = selectedIndex + 1..<selectedPositions[0]
-                            selectedPositions[0] = selectedIndex
-                        } else if (selectedIndex > selectedPositions[1]) {
-                            range = (selectedPositions[1] + 1)..<selectedIndex
-                            selectedPositions[1] = selectedIndex
-                        } else {
-                            // Just select itself
-                            range = IntRange.EMPTY
-                        }
-
-                        range.forEach {
-                            val inbetweenItem = get(it)
-                            if (!inbetweenItem.selected) {
-                                selectedChapterIds.add(inbetweenItem.id)
-                                set(it, inbetweenItem.copy(selected = true))
-                            }
-                        }
+                        IntRange.EMPTY
                     }
-                } else if (!fromLongPress) {
-                    if (!selected) {
-                        if (selectedIndex == selectedPositions[0]) {
-                            selectedPositions[0] = indexOfFirst { it.selected }
-                        } else if (selectedIndex == selectedPositions[1]) {
-                            selectedPositions[1] = indexOfLast { it.selected }
-                        }
-                    } else {
-                        if (selectedIndex < selectedPositions[0]) {
-                            selectedPositions[0] = selectedIndex
-                        } else if (selectedIndex > selectedPositions[1]) {
-                            selectedPositions[1] = selectedIndex
+
+                    range.forEach { idx ->
+                        val inbetweenItem = visible.getOrNull(idx) ?: return@forEach
+                        if (!inbetweenItem.selected) {
+                            selectedChapterIds.add(inbetweenItem.id)
+                            updatedVisibleFlags[inbetweenItem.id] = true
                         }
                     }
                 }
+            } else if (!fromLongPress) {
+                if (!selected) {
+                    if (selectedIndex == selectedPositions[0]) {
+                        selectedPositions[0] = visible.indexOfFirst {
+                            (updatedVisibleFlags[it.id] ?: it.selected)
+                        }
+                    } else if (selectedIndex == selectedPositions[1]) {
+                        selectedPositions[1] = visible.indexOfLast {
+                            (updatedVisibleFlags[it.id] ?: it.selected)
+                        }
+                    }
+                } else {
+                    if (selectedIndex < selectedPositions[0]) {
+                        selectedPositions[0] = selectedIndex
+                    } else if (selectedIndex > selectedPositions[1]) {
+                        selectedPositions[1] = selectedIndex
+                    }
+                }
+            }
+
+            // Apply selection changes to the FULL chapter list so filtered-out chapters are never dropped.
+            val newChapters = successState.chapters.map { chItem ->
+                val next = updatedVisibleFlags[chItem.id]
+                if (next != null && next != chItem.selected) chItem.copy(selected = next) else chItem
             }
             successState.copy(chapters = newChapters)
         }
@@ -2272,9 +2307,15 @@ class MangaViewModel(
 
     fun toggleAllSelection(selected: Boolean) {
         updateSuccessState { successState ->
+            val visibleIds = if (selected) {
+                successState.processedChapters.mapTo(HashSet()) { it.id }
+            } else {
+                null
+            }
             val newChapters = successState.chapters.map {
-                selectedChapterIds.addOrRemove(it.id, selected)
-                it.copy(selected = selected)
+                val targetSelected = if (visibleIds == null) false else it.id in visibleIds
+                selectedChapterIds.addOrRemove(it.id, targetSelected)
+                if (it.selected != targetSelected) it.copy(selected = targetSelected) else it
             }
             selectedPositions[0] = -1
             selectedPositions[1] = -1
@@ -2284,9 +2325,15 @@ class MangaViewModel(
 
     fun invertSelection() {
         updateSuccessState { successState ->
+            val visibleIds = successState.processedChapters.mapTo(HashSet()) { it.id }
             val newChapters = successState.chapters.map {
-                selectedChapterIds.addOrRemove(it.id, !it.selected)
-                it.copy(selected = !it.selected)
+                if (it.id !in visibleIds) {
+                    it
+                } else {
+                    val next = !it.selected
+                    selectedChapterIds.addOrRemove(it.id, next)
+                    it.copy(selected = next)
+                }
             }
             selectedPositions[0] = -1
             selectedPositions[1] = -1
@@ -2299,14 +2346,15 @@ class MangaViewModel(
         val isNovelSrc = state.source is eu.kanade.tachiyomi.source.INovelSource ||
             state.source is eu.kanade.tachiyomi.novelsource.NovelSource
         updateSuccessState { current ->
+            val visibleIds = current.processedChapters.mapTo(HashSet()) { it.id }
             val newChapters = current.chapters.map { item ->
-                val hasTr = if (isNovelSrc) {
+                val hasTr = item.id in visibleIds && if (isNovelSrc) {
                     eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.hasCached(item.chapter.id)
                 } else {
                     item.translationState == Translation.State.TRANSLATED
                 }
                 selectedChapterIds.addOrRemove(item.id, hasTr)
-                item.copy(selected = hasTr)
+                if (item.selected != hasTr) item.copy(selected = hasTr) else item
             }
             selectedPositions[0] = -1
             selectedPositions[1] = -1
@@ -2324,9 +2372,10 @@ class MangaViewModel(
                 if (isNovelSrc) {
                     eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.hasCached(ch.id)
                 } else {
+                    val targetManga = resolveMangaFor(ch.mangaId) ?: state.manga
                     val item = state.chapters.firstOrNull { it.id == ch.id }
                     item?.translationState == Translation.State.TRANSLATED ||
-                        translationManager.isChapterTranslated(ch.name, ch.scanlator, state.manga.title, state.manga.source)
+                        translationManager.isChapterTranslated(ch.name, ch.scanlator, targetManga.title, targetManga.source)
                 }
             }
             if (eligible.isEmpty()) return@launchIO
@@ -2631,7 +2680,10 @@ class MangaViewModel(
             }
 
             val chapterListItems by lazy {
-                if (hideMissingChapters) {
+                val isNumberOrSourceSort =
+                    manga.sorting == Manga.CHAPTER_SORTING_SOURCE ||
+                        manga.sorting == Manga.CHAPTER_SORTING_NUMBER
+                if (hideMissingChapters || filterActive || !isNumberOrSourceSort) {
                     return@lazy processedChapters
                 }
 
@@ -2661,6 +2713,10 @@ class MangaViewModel(
                 }
             }
 
+            val missingChapterCount by lazy {
+                if (hideMissingChapters) 0 else chapters.map { it.chapter.chapterNumber }.missingChaptersCount()
+            }
+
             val scanlatorFilterActive: Boolean
                 get() = excludedScanlators.intersect(availableScanlators).isNotEmpty()
 
@@ -2668,8 +2724,7 @@ class MangaViewModel(
                 get() = scanlatorFilterActive || manga.chaptersFiltered() || translationFilter != TriState.DISABLED
 
             val isAnime: Boolean
-                get() = (source is eu.kanade.tachiyomi.animesource.AnimeSource) ||
-                    source.javaClass.name.contains("anime", ignoreCase = true)
+                get() = source is eu.kanade.tachiyomi.animesource.AnimeSource
 
             val hasDownloadedChaptersToTranslate: Boolean
                 get() = !manga.isLocal() && !isAnime && chapters.any { item ->

@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..', '..', '..', '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+test('WorkDetail.svelte has no undefined mediaType bug, no raw @html, and keeps required testids', () => {
+  const src = read('desktop/src/components/WorkDetail.svelte');
+  assert.ok(!/\{#if\s+mediaType\b/.test(src), 'WorkDetail.svelte must use mediaTab, not undefined mediaType');
+  assert.ok(!/\{@html\b/.test(src), 'WorkDetail.svelte must never render unsanitized HTML via {@html}');
+  assert.ok(!/background-image:\s*var\(--glass-sheen/.test(src), 'Do not override wd-hero ambient gradient with --glass-sheen');
+  for (const id of [
+    'wd-hero',
+    'wd-library-btn',
+    'wd-interval-btn',
+    'wd-tracker-btn',
+    'wd-webview-btn',
+    'wd-edit-meta-btn',
+    'wd-primary-start-btn',
+    'wd-chapter-filter-btn',
+    'wd-chapter-filter-modal',
+    'wd-toggle-dup-chapters',
+    'wd-chapter-search',
+    'wd-movie-no-episodes',
+    'wd-selection-bar',
+  ]) {
+    assert.ok(src.includes(id), `Missing data-testid="${id}" in WorkDetail.svelte`);
+  }
+  assert.ok(src.includes('VirtualChapterList'), 'WorkDetail must use VirtualChapterList');
+  assert.ok(src.includes('WorkDetailCoverModal'), 'WorkDetail must use WorkDetailCoverModal');
+  assert.ok(src.includes('WorkDetailNotesModal'), 'WorkDetail must use WorkDetailNotesModal');
+  assert.ok(src.includes('export function dismissOverlay'), 'WorkDetail must export dismissOverlay for Escape handling');
+});
+
+test('App.svelte integrates WorkDetail overlay dismissal, streaming isolation, and Ctrl+F chapter search', () => {
+  const app = read('desktop/src/App.svelte');
+  assert.ok(app.includes('workDetailRef?.dismissOverlay?.()'), 'dismissTopOverlay must check WorkDetail overlays');
+  assert.ok(app.includes('[data-testid="wd-chapter-search"]'), 'Ctrl+F must prioritize WorkDetail chapter search');
+  assert.ok(app.includes('openStreamingLibraryWork'), 'App.svelte must route streaming items to streaming details');
+  assert.ok(app.includes('openStreamingChapter'), 'App.svelte must launch streaming episodes cleanly');
+  assert.ok(app.includes('favoriteBusy'), 'toggleFavorite must guard against double clicks');
+});
+
+test('Rust backend preserves ChapterProgressDto compatibility, explicit unread, and Stremio Option<i32> season/episode', () => {
+  const db = read('desktop/src-tauri/src/db.rs');
+  const lib = read('desktop/src-tauri/src/lib.rs');
+  const ext = read('desktop/crates/core-external/src/lib.rs');
+
+  assert.ok(!db.includes('pub force_completed: bool'), 'ChapterProgressDto must stay backwards compatible without force_completed');
+  assert.ok(db.includes('pub fn set_chapter_progress_explicit('), 'db.rs must define set_chapter_progress_explicit');
+  assert.ok(db.includes('pub fn batch_set_chapters_read('), 'db.rs must define batch_set_chapters_read');
+  assert.ok(lib.includes('set_chapter_read_state,'), 'lib.rs must register set_chapter_read_state');
+  assert.ok(lib.includes('batch_set_chapters_read,'), 'lib.rs must register batch_set_chapters_read');
+  assert.ok(lib.includes('get_work_detail_state_bundle,'), 'lib.rs must register get_work_detail_state_bundle');
+  assert.ok(ext.includes('pub season: Option<i32>'), 'StremioVideoEpisode.season must be Option<i32>');
+  assert.ok(ext.includes('pub episode: Option<i32>'), 'StremioVideoEpisode.episode must be Option<i32>');
+});

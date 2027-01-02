@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">Ошибка в %1$d из %2$d источников — показаны доступные результаты.</string>
     <string name="ext_store_unknown_error">Не удалось добавить репозиторий. Проверьте URL и соединение.</string>
     <string name="ext_store_invalid_url">Введите корректный HTTPS-URL репозитория.</string>
+
+    <string name="action_select_translated">Выбрать переведённые</string>
+    <string name="action_export_epub">Экспорт EPUB</string>
+    <string name="action_delete_translations">Удалить переводы</string>
+    <string name="label_filler">ФИЛЛЕР</string>
 </resources>

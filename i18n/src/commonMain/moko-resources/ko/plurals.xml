@@ -112,4 +112,9 @@
         <item quantity="one">필터로 인해 %1$d개 소스가 숨겨져 있습니다 (%2$s).</item>
         <item quantity="other">필터로 인해 %1$d개 소스가 숨겨져 있습니다 (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s화 누락</item>
+        <item quantity="other">%1$s화 누락</item>
+    </plurals>
 </resources>

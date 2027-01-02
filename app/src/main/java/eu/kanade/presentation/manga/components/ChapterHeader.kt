@@ -18,6 +18,7 @@ import tachiyomi.i18n.aniyomi.episodes
 import tachiyomi.i18n.chapters
 import tachiyomi.i18n.manga_num_chapters
 import tachiyomi.i18n.missing_chapters
+import tachiyomi.i18n.missing_episodes
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -56,18 +57,22 @@ fun ChapterHeader(
             color = MaterialTheme.colorScheme.onBackground,
         )
 
-        MissingChaptersWarning(missingChapterCount)
+        MissingChaptersWarning(missingChapterCount, isAnime = isAnime)
     }
 }
 
 @Composable
-private fun MissingChaptersWarning(count: Int) {
+private fun MissingChaptersWarning(count: Int, isAnime: Boolean = false) {
     if (count == 0) {
         return
     }
 
     Text(
-        text = pluralStringResource(MR.plurals.missing_chapters, count = count, count),
+        text = pluralStringResource(
+            if (isAnime) MR.plurals.missing_episodes else MR.plurals.missing_chapters,
+            count = count,
+            count,
+        ),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodySmall,

@@ -112,4 +112,9 @@
         <item quantity="one">%1$d nguồn đã cài đặt bị ẩn bởi bộ lọc (%2$s).</item>
         <item quantity="other">%1$d nguồn đã cài đặt bị ẩn bởi bộ lọc (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Thiếu %1$s tập</item>
+        <item quantity="other">Thiếu %1$s tập</item>
+    </plurals>
 </resources>

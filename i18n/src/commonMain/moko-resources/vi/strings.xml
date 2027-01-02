@@ -3306,4 +3306,9 @@
     <string name="gs_partial_failed_banner">%1$d/%2$d nguồn bị lỗi — hiển thị kết quả khả dụng.</string>
     <string name="ext_store_unknown_error">Không thể thêm kho này. Kiểm tra URL và kết nối.</string>
     <string name="ext_store_invalid_url">Nhập URL kho HTTPS hợp lệ.</string>
+
+    <string name="action_select_translated">Chọn đã dịch</string>
+    <string name="action_export_epub">Xuất EPUB</string>
+    <string name="action_delete_translations">Xóa bản dịch</string>
+    <string name="label_filler">FILLER</string>
 </resources>

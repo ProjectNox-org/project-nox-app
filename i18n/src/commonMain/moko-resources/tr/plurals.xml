@@ -145,4 +145,9 @@
         <item quantity="one">%1$d yüklü kaynak filtrelerle gizleniyor (%2$s).</item>
         <item quantity="other">%1$d yüklü kaynak filtrelerle gizleniyor (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s bölüm eksik</item>
+        <item quantity="other">%1$s bölüm eksik</item>
+    </plurals>
 </resources>

@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">%1$d di %2$d fonte/i fallite — risultati disponibili mostrati.</string>
     <string name="ext_store_unknown_error">Impossibile aggiungere il repository. Controlla URL e connessione.</string>
     <string name="ext_store_invalid_url">Inserisci un URL HTTPS valido per il repository.</string>
+
+    <string name="action_select_translated">Seleziona tradotti</string>
+    <string name="action_export_epub">Esporta EPUB</string>
+    <string name="action_delete_translations">Elimina traduzioni</string>
+    <string name="label_filler">FILLER</string>
 </resources>

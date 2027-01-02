@@ -42,6 +42,7 @@ import coil3.asDrawable
 import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.size.Size
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
@@ -156,6 +157,34 @@ fun MangaCoverDialog(
         ) { contentPadding ->
             val statusBarPaddingPx = with(LocalDensity.current) { contentPadding.calculateTopPadding().roundToPx() }
             val bottomPaddingPx = with(LocalDensity.current) { contentPadding.calculateBottomPadding().roundToPx() }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var loadedDrawable by remember(manga.id, manga.thumbnailUrl, manga.coverLastModified) {
+                mutableStateOf<android.graphics.drawable.Drawable?>(null)
+            }
+            androidx.compose.runtime.LaunchedEffect(manga.id, manga.thumbnailUrl, manga.coverLastModified) {
+                val request = ImageRequest.Builder(context)
+                    .data(manga)
+                    .size(Size.ORIGINAL)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .allowHardware(false)
+                    .target { image ->
+                        val drawable = image.asDrawable(context.resources)
+                        val copy = (drawable as? BitmapDrawable)
+                            ?.bitmap
+                            ?.let { bmp ->
+                                if (bmp.config != Bitmap.Config.HARDWARE) {
+                                    bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                        ?.toDrawable(context.resources)
+                                } else {
+                                    drawable
+                                }
+                            }
+                            ?: drawable
+                        loadedDrawable = copy
+                    }
+                    .build()
+                context.imageLoader.execute(request)
+            }
 
             Box(
                 modifier = Modifier
@@ -171,25 +200,12 @@ fun MangaCoverDialog(
                         }
                     },
                     update = { view ->
-                        val request = ImageRequest.Builder(view.context)
-                            .data(manga)
-                            .size(Size.ORIGINAL)
-                            .memoryCachePolicy(CachePolicy.DISABLED)
-                            .target { image ->
-                                val drawable = image.asDrawable(view.context.resources)
-                                // Copy bitmap in case it came from memory cache
-                                // Because SSIV needs to thoroughly read the image
-                                val copy = (drawable as? BitmapDrawable)
-                                    ?.bitmap
-                                    ?.copy(Bitmap.Config.HARDWARE, false)
-                                    ?.toDrawable(view.context.resources)
-                                    ?: drawable
-                                view.setImage(copy, ReaderPageImageView.Config(zoomDuration = 500))
-                            }
-                            .build()
-                        view.context.imageLoader.enqueue(request)
-
                         view.updatePadding(top = statusBarPaddingPx, bottom = bottomPaddingPx)
+                        val current = loadedDrawable
+                        if (current != null && view.tag !== current) {
+                            view.tag = current
+                            view.setImage(current, ReaderPageImageView.Config(zoomDuration = 500))
+                        }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

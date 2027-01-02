@@ -38,12 +38,19 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_edit_info
 import tachiyomi.i18n.action_fill_from_tracker
 import tachiyomi.i18n.action_save
+import tachiyomi.i18n.cancelled
+import tachiyomi.i18n.completed
+import tachiyomi.i18n.licensed
 import tachiyomi.i18n.manga_artist
 import tachiyomi.i18n.manga_author
 import tachiyomi.i18n.manga_description
 import tachiyomi.i18n.manga_genre
 import tachiyomi.i18n.manga_status
 import tachiyomi.i18n.manga_title
+import tachiyomi.i18n.on_hiatus
+import tachiyomi.i18n.ongoing
+import tachiyomi.i18n.publishing_finished
+import tachiyomi.i18n.unknown
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -173,13 +180,13 @@ private fun InfoField(
 @Composable
 private fun StatusPicker(status: Int, onSelect: (Int) -> Unit) {
     val labels = listOf(
-        1 to "Em andamento",
-        2 to "Concluído",
-        3 to "Licenciado",
-        4 to "Publicação finalizada",
-        5 to "Cancelado",
-        6 to "Em hiato",
-        0 to "Desconhecido",
+        1 to stringResource(tachiyomi.i18n.MR.strings.ongoing),
+        2 to stringResource(tachiyomi.i18n.MR.strings.completed),
+        3 to stringResource(tachiyomi.i18n.MR.strings.licensed),
+        4 to stringResource(tachiyomi.i18n.MR.strings.publishing_finished),
+        5 to stringResource(tachiyomi.i18n.MR.strings.cancelled),
+        6 to stringResource(tachiyomi.i18n.MR.strings.on_hiatus),
+        0 to stringResource(tachiyomi.i18n.MR.strings.unknown),
     )
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
