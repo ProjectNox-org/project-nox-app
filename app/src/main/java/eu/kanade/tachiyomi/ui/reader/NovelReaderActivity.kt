@@ -1401,8 +1401,16 @@ class NovelReaderActivity : ComponentActivity() {
                         } else {
                             lastItem.originalBlocks.size
                         }
-                        val hasRenderedBlocks = lastChapterBlocks > 0 &&
-                            entries.any { it is NovelRenderEntry.Block && it.chapterState.chapter.id == lastItem.chapter.id }
+                        var hasRenderedBlocks = false
+                        if (lastChapterBlocks > 0) {
+                            for (idx in entries.lastIndex downTo 0) {
+                                val entry = entries[idx]
+                                if (entry is NovelRenderEntry.Block && entry.chapterState.chapter.id == lastItem.chapter.id) {
+                                    hasRenderedBlocks = true
+                                    break
+                                }
+                            }
+                        }
 
                         if (!hasRenderedBlocks || total <= 0 || lastVisibleItem == null) {
                             null

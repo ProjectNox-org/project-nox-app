@@ -134,8 +134,10 @@
   let retryNonces = new SvelteMap<number, number>();
   // ADENDO 01 §06: reading telemetry EMA, adaptive prefetch, focus mode, next-chapter prewarm
   let telemetry = $state(DEFAULT_TELEMETRY);
-  let pageEnteredAt = Date.now();
   let lastTimedIdx = -1;
+  let pageEnteredAt = Date.now();
+  let pendingTelemetry: typeof DEFAULT_TELEMETRY | null = null;
+  let telemetrySaveTimer: ReturnType<typeof setTimeout> | null = null;
   let prewarmedNext = false;
   let focusMode = $state(false);
   const etaMinutes = $derived(estimateMangaRemainingMin(Math.max(0, pages.length - currentIndex - 1), telemetry.mangaSecPerPage));
@@ -152,6 +154,18 @@
       .catch(() => {});
   });
 
+  function flushTelemetry() {
+    if (telemetrySaveTimer) {
+      clearTimeout(telemetrySaveTimer);
+      telemetrySaveTimer = null;
+    }
+    if (pendingTelemetry) {
+      const toSave = pendingTelemetry;
+      pendingTelemetry = null;
+      invoke('set_app_setting', { key: 'reader.telemetry.v1', valueJson: JSON.stringify(toSave) }).catch(() => {});
+    }
+  }
+
   $effect(() => {
     const idx = currentIndex;
     const now = Date.now();
@@ -161,7 +175,10 @@
       const next = recordMangaPageDuration(currentTel, sec);
       if (next !== currentTel) {
         telemetry = next;
-        invoke('set_app_setting', { key: 'reader.telemetry.v1', valueJson: JSON.stringify(next) }).catch(() => {});
+        pendingTelemetry = next;
+        if (!telemetrySaveTimer) {
+          telemetrySaveTimer = setTimeout(flushTelemetry, 2500);
+        }
       }
     }
     lastTimedIdx = idx;
@@ -191,11 +208,7 @@
   function cropStyleFor(url: string | undefined): string {
     if (!cropBorders || !url) return '';
     const m = cropMarginsCache.get(url);
-    if (!m) {
-      requestCropMargins(url);
-      return '';
-    }
-    if (!m.hasCrop) return '';
+    if (!m || !m.hasCrop) return '';
     const remainW = Math.max(0.64, 1 - (m.leftPct + m.rightPct) / 100);
     const scale = Math.min(1.32, 1 / remainW);
     return `clip-path: inset(${m.topPct}% ${m.rightPct}% ${m.bottomPct}% ${m.leftPct}%); transform: scale(${scale.toFixed(3)}); transform-origin: center;`;
@@ -443,9 +456,11 @@
   let lastStackWidth = 0;
   let ownedBlobUrls = new Set<string>();
   let inFlight = new Set<number>();
-  let decodedUrls = new Set<string>();
+  const decodedImages = new Map<string, HTMLImageElement>();
+  let readerRootEl: HTMLElement | undefined = $state();
   let scrollEl: HTMLElement | undefined = $state();
   let scrollingActive = $state(false);
+  let cropFetchTimer: ReturnType<typeof setTimeout> | null = null;
   let scrollRafId = 0;
   let scrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingScrollTop = 0;
@@ -470,6 +485,7 @@
   let navOverlayEvaluated = false;
 
   function flushPageChange() {
+    flushTelemetry();
     if (pageChangeTimer) {
       clearTimeout(pageChangeTimer);
       pageChangeTimer = null;
@@ -500,16 +516,30 @@
   }
 
   function preDecodeUrl(url: string, urgent = false) {
-    if (!url || decodedUrls.has(url) || url.startsWith('data:')) return;
+    if (!url || url.startsWith('data:')) return;
+    if (decodedImages.has(url)) {
+      const existing = decodedImages.get(url)!;
+      decodedImages.delete(url);
+      decodedImages.set(url, existing);
+      return;
+    }
     if (scrollingActive && !urgent) return;
-    if (decodedUrls.size > 32) decodedUrls.clear();
-    decodedUrls.add(url);
+    const isLite = typeof document !== 'undefined' && document.documentElement.dataset.noxPerfLite === 'true';
+    const maxDecoded = reducedImageCache || isLite ? 8 : 10;
+    while (decodedImages.size >= maxDecoded) {
+      const oldestKey = decodedImages.keys().next().value;
+      if (oldestKey === undefined) break;
+      decodedImages.delete(oldestKey);
+    }
     try {
       const im = new Image();
       im.decoding = 'async';
       im.src = url;
+      decodedImages.set(url, im);
       if (typeof im.decode === 'function') {
-        im.decode().catch(() => {});
+        im.decode().catch(() => {
+          decodedImages.delete(url);
+        });
       }
     } catch {}
   }
@@ -600,6 +630,8 @@
       if (longTapTimer) clearTimeout(longTapTimer);
       if (navOverlayTimer) clearTimeout(navOverlayTimer);
       if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+      if (cropFetchTimer) clearTimeout(cropFetchTimer);
+      if (telemetrySaveTimer) clearTimeout(telemetrySaveTimer);
       if (pageChangeTimer) clearTimeout(pageChangeTimer);
       if (scrollRafId) cancelAnimationFrame(scrollRafId);
       if (autoScrollRaf) cancelAnimationFrame(autoScrollRaf);
@@ -609,7 +641,8 @@
       pageHeights.clear();
       pageSlices.clear();
       pageDims.clear();
-      decodedUrls.clear();
+      cropMarginsCache.clear();
+      decodedImages.clear();
       ownedBlobUrls.clear();
       invoke('trim_reader_ram_cache').catch(() => {});
     };
@@ -816,16 +849,6 @@
     inFlight.delete(idx);
     void loadPage(idx, true);
   }
-
-  $effect(() => () => {
-    for (const url of Array.from(ownedBlobUrls)) {
-      try { URL.revokeObjectURL(url); } catch {}
-    }
-    ownedBlobUrls.clear();
-    imgCache.clear();
-    cropMarginsCache.clear();
-    invoke('trim_reader_ram_cache').catch(() => {});
-  });
 
   function saveReaderPref(key: string, value: any) {
     applyReaderPref(key, value);
@@ -1050,7 +1073,11 @@
           }
           if (pref.slices?.length) {
             pageSlices.set(idx, pref.slices);
-            for (const s of pref.slices) preDecodeUrl(s.url);
+            if (idx >= currentIndex && idx <= currentIndex + 1) {
+              for (let si = 0; si < Math.min(2, pref.slices.length); si++) {
+                preDecodeUrl(pref.slices[si].url, idx === currentIndex && si === 0);
+              }
+            }
           }
         } catch {
           src = await invoke<string>('resolve_page_url', {
@@ -1391,19 +1418,83 @@
     }
   }
 
+  $effect(() => {
+    const root = readerRootEl;
+    if (!root) return;
+    let wheelAttached = false;
+    const attach = () => {
+      if (wheelAttached) return;
+      wheelAttached = true;
+      root.addEventListener('wheel', onWheel, { passive: false });
+    };
+    const detach = () => {
+      if (!wheelAttached) return;
+      wheelAttached = false;
+      root.removeEventListener('wheel', onWheel);
+    };
+    const onModDown = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta' || e.ctrlKey || e.metaKey) attach();
+    };
+    const onModUp = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey) detach();
+    };
+    const onWinBlur = () => detach();
+    window.addEventListener('keydown', onModDown);
+    window.addEventListener('keyup', onModUp);
+    window.addEventListener('blur', onWinBlur);
+    return () => {
+      detach();
+      window.removeEventListener('keydown', onModDown);
+      window.removeEventListener('keyup', onModUp);
+      window.removeEventListener('blur', onWinBlur);
+    };
+  });
+
+  $effect(() => {
+    if (!cropBorders || scrollingActive) {
+      if (cropFetchTimer) {
+        clearTimeout(cropFetchTimer);
+        cropFetchTimer = null;
+      }
+      return;
+    }
+    const start = winStart;
+    const end = winEnd;
+    cropFetchTimer = setTimeout(() => {
+      cropFetchTimer = null;
+      for (let i = start; i <= end; i++) {
+        const sl = pageSlices.get(i);
+        if (sl?.length) {
+          for (const s of sl) requestCropMargins(s.url);
+        } else {
+          const u = imgCache.get(i);
+          if (u) requestCropMargins(u);
+        }
+      }
+    }, 180);
+    return () => {
+      if (cropFetchTimer) {
+        clearTimeout(cropFetchTimer);
+        cropFetchTimer = null;
+      }
+    };
+  });
+
   const hasTransform = $derived(zoom !== 1 || panX !== 0 || panY !== 0);
+  const imgFilterStyle = $derived(activeFilter ? ` filter: ${activeFilter};` : '');
   const stackStyle = $derived(
     `width: ${widthPct}%; max-width: ${mode === 'webtoon' ? '1120px' : '100%'};`
       + (webtoonSidePad > 0 ? ` padding-inline: ${webtoonSidePad}%;` : '')
       + (hasTransform ? ` transform: scale(${zoom}) translate(${panX / zoom}px, ${panY / zoom}px); transform-origin: top center;` : '')
-      + (activeFilter ? ` filter: ${activeFilter};` : '')
   );
   const pagedStyle = $derived(
     (hasTransform ? `transform: scale(${zoom}) translate(${panX / zoom}px, ${panY / zoom}px);` : '')
-      + (activeFilter ? ` filter: ${activeFilter};` : '')
   );
-  const winStart = $derived(Math.max(0, currentIndex - (mode === 'webtoon' ? 1 : KEEP_BEHIND)));
-  const winEnd = $derived(Math.min(pages.length - 1, currentIndex + (mode === 'webtoon' ? 2 : 3)));
+  const isLiteMode = $derived(typeof document !== 'undefined' && document.documentElement.dataset.noxPerfLite === 'true');
+  const winBehind = $derived(mode === 'webtoon' ? (reducedImageCache || isLiteMode ? 1 : 2) : KEEP_BEHIND);
+  const winAhead = $derived(mode === 'webtoon' ? (reducedImageCache || isLiteMode ? 2 : 3) : 3);
+  const winStart = $derived(Math.max(0, currentIndex - winBehind));
+  const winEnd = $derived(Math.min(pages.length - 1, currentIndex + winAhead));
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -1415,7 +1506,7 @@
   class:is-scrolling={scrollingActive}
   data-adaptive-ahead={adaptiveAhead}
   style={`background:${readerStageBg}`}
-  onwheel={onWheel}
+  bind:this={readerRootEl}
   role="region"
   aria-label={`Leitor: ${title} - ${chapterName}`}
 >
@@ -1749,7 +1840,7 @@
                   height={sl.height}
                   alt={`Página ${idx + 1} (${si + 1}/${slices.length})`}
                   class="webtoon-img gapless"
-                  style={cropStyleFor(sl.url)}
+                  style={`${cropStyleFor(sl.url)}${imgFilterStyle}`}
                   decoding="async"
                 />
               {/each}
@@ -1761,7 +1852,7 @@
                 alt={`Página ${idx + 1}`}
                 class="webtoon-img"
                 class:gapless={mode === 'webtoon'}
-                style={cropStyleFor(pageSrc)}
+                style={`${cropStyleFor(pageSrc)}${imgFilterStyle}`}
                 decoding="async"
                 onload={(e) => recordImgLoad(idx, e)}
               />
@@ -1791,7 +1882,7 @@
               alt={`Página ${idx + 1}`}
               class="paged-img fit-{ef}"
               class:split-spread={splitActive}
-              style={`${cropStyleFor(pageSrc)}${ef === 'width' ? `width: ${widthPct}%; max-width: 100%; height: auto;` : ''}${splitActive ? `object-fit: cover; object-position: ${posX} center; width: min(92vw, 920px); max-width: 100%;` : ''}`}
+              style={`${cropStyleFor(pageSrc)}${imgFilterStyle}${ef === 'width' ? `width: ${widthPct}%; max-width: 100%; height: auto;` : ''}${splitActive ? `object-fit: cover; object-position: ${posX} center; width: min(92vw, 920px); max-width: 100%;` : ''}`}
               onload={(e) => recordImgLoad(idx, e)}
               ondblclick={() => {
                 if (clickToggleTimer) { clearTimeout(clickToggleTimer); clickToggleTimer = null; }
@@ -1927,8 +2018,6 @@
   .reader-root.hud-hidden .reader-hud.top { transform: translateY(-100%); opacity: 0; pointer-events: none; }
   .reader-root.hud-hidden .reader-hud.bottom { transform: translateY(100%); opacity: 0; pointer-events: none; }
   .reader-root.is-scrolling .reader-hud { transition: none; }
-  .reader-root.is-scrolling .reader-hud,
-  .reader-root.is-scrolling .vertical-nav-rail { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 
   .hud-left, .hud-right { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .hud-titles { min-width: 0; }
@@ -1972,6 +2061,7 @@
   .reader-stage.continuous {
     align-items: flex-start;
     padding: 62px 0 76px;
+    overflow-anchor: auto;
   }
   .webtoon-stack {
     display: flex;

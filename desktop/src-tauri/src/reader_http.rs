@@ -7,21 +7,67 @@
 use crate::cache::{CachedBlob, GlobalCacheManager};
 use rand::RngCore;
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 pub const DEFAULT_SLICE_THRESHOLD_PX: u32 = 8192;
 pub const DEFAULT_SLICE_CHUNK_PX: u32 = 4096;
-const RAM_LRU_MAX_BYTES: usize = 48 * 1024 * 1024;
+const RAM_LRU_MAX_BYTES: usize = 96 * 1024 * 1024;
 const HEADER_PROBE_INITIAL_BYTES: usize = 64 * 1024;
 const HEADER_PROBE_MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OFFLINE_REGISTRY_ENTRIES: usize = 2048;
+const MAX_OPEN_CBZ_HANDLES: usize = 4;
+const MAX_CROP_CACHE_ENTRIES: usize = 256;
 
 type SliceLocks = Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>;
+type CbzCacheKey = (PathBuf, Option<SystemTime>);
+
+struct CachedZipHandle {
+    key: CbzCacheKey,
+    archive: zip::ZipArchive<std::fs::File>,
+}
+
+#[derive(Default)]
+struct CbzHandlePool {
+    entries: VecDeque<CachedZipHandle>,
+}
+
+impl CbzHandlePool {
+    fn read_entry(&mut self, path: &PathBuf, entry_name: &str) -> Option<Vec<u8>> {
+        let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+        let key = (path.clone(), mtime);
+        if let Some(pos) = self.entries.iter().position(|e| e.key == key) {
+            if let Some(mut handle) = self.entries.remove(pos) {
+                let mut entry = handle.archive.by_name(entry_name).ok()?;
+                let mut bytes = Vec::with_capacity(entry.size().min(48 * 1024 * 1024) as usize);
+                let ok = entry.read_to_end(&mut bytes).is_ok();
+                drop(entry);
+                self.entries.push_back(handle);
+                return if ok { Some(bytes) } else { None };
+            }
+        }
+        let f = std::fs::File::open(path).ok()?;
+        let mut archive = zip::ZipArchive::new(f).ok()?;
+        let mut entry = archive.by_name(entry_name).ok()?;
+        let mut bytes = Vec::with_capacity(entry.size().min(48 * 1024 * 1024) as usize);
+        entry.read_to_end(&mut bytes).ok()?;
+        drop(entry);
+        while self.entries.len() >= MAX_OPEN_CBZ_HANDLES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(CachedZipHandle { key, archive });
+        Some(bytes)
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum OfflinePageSource {
@@ -38,8 +84,9 @@ pub enum OfflinePageSource {
 
 #[derive(Default)]
 struct RamBlobCache {
-    map: HashMap<String, CachedBlob>,
-    order: VecDeque<String>,
+    map: HashMap<String, (CachedBlob, u64)>,
+    order: BTreeMap<u64, String>,
+    seq: u64,
     total_bytes: usize,
     max_bytes: usize,
 }
@@ -48,19 +95,26 @@ impl RamBlobCache {
     fn new(max_bytes: usize) -> Self {
         Self {
             map: HashMap::new(),
-            order: VecDeque::new(),
+            order: BTreeMap::new(),
+            seq: 0,
             total_bytes: 0,
             max_bytes,
         }
     }
 
+    fn next_seq(&mut self) -> u64 {
+        self.seq = self.seq.wrapping_add(1);
+        self.seq
+    }
+
     fn get(&mut self, key: &str) -> Option<CachedBlob> {
-        let val = self.map.get(key)?.clone();
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
-        }
-        self.order.push_back(key.to_string());
-        Some(val)
+        let old_seq = self.map.get(key)?.1;
+        let new_seq = self.next_seq();
+        self.order.remove(&old_seq);
+        self.order.insert(new_seq, key.to_string());
+        let entry = self.map.get_mut(key)?;
+        entry.1 = new_seq;
+        Some(entry.0.clone())
     }
 
     fn put(&mut self, key: String, blob: CachedBlob) {
@@ -68,23 +122,22 @@ impl RamBlobCache {
         if add > self.max_bytes / 2 {
             return;
         }
-        if let Some(prev) = self.map.remove(&key) {
+        if let Some((prev, prev_seq)) = self.map.remove(&key) {
             self.total_bytes = self.total_bytes.saturating_sub(prev.bytes.len());
-            if let Some(pos) = self.order.iter().position(|k| k == &key) {
-                self.order.remove(pos);
-            }
+            self.order.remove(&prev_seq);
         }
         while self.total_bytes + add > self.max_bytes {
-            let Some(oldest) = self.order.pop_front() else {
+            let Some((_, oldest)) = self.order.pop_first() else {
                 break;
             };
-            if let Some(ev) = self.map.remove(&oldest) {
+            if let Some((ev, _)) = self.map.remove(&oldest) {
                 self.total_bytes = self.total_bytes.saturating_sub(ev.bytes.len());
             }
         }
+        let seq = self.next_seq();
         self.total_bytes += add;
-        self.order.push_back(key.clone());
-        self.map.insert(key, blob);
+        self.order.insert(seq, key.clone());
+        self.map.insert(key, (blob, seq));
     }
 }
 
@@ -140,6 +193,8 @@ pub struct ReaderHttpServer {
     cache: Arc<GlobalCacheManager>,
     ram: Arc<Mutex<RamBlobCache>>,
     offline: Arc<Mutex<OfflineRegistry>>,
+    cbz_pool: Arc<Mutex<CbzHandlePool>>,
+    crop_cache: Arc<Mutex<HashMap<String, PageCropMarginsDto>>>,
     slice_locks: SliceLocks,
     pre_slice_sem: Arc<tokio::sync::Semaphore>,
     started: Arc<OnceLock<()>>,
@@ -167,6 +222,8 @@ impl ReaderHttpServer {
             cache,
             ram: Arc::new(Mutex::new(RamBlobCache::new(RAM_LRU_MAX_BYTES))),
             offline: Arc::new(Mutex::new(OfflineRegistry::default())),
+            cbz_pool: Arc::new(Mutex::new(CbzHandlePool::default())),
+            crop_cache: Arc::new(Mutex::new(HashMap::new())),
             slice_locks: Arc::new(Mutex::new(HashMap::new())),
             pre_slice_sem: Arc::new(tokio::sync::Semaphore::new(2)),
             started: Arc::new(OnceLock::new()),
@@ -203,12 +260,15 @@ impl ReaderHttpServer {
         format!("{}/slice/{key}/{slice_idx}", self.base_url())
     }
 
-    /// Clears RAM LRU blobs when a reader session closes to free memory promptly.
+    /// Clears RAM LRU blobs and open CBZ handles when a reader session closes to free memory promptly.
     pub fn trim_ram_cache(&self) {
         if let Ok(mut ram) = self.ram.lock() {
             ram.map.clear();
             ram.order.clear();
             ram.total_bytes = 0;
+        }
+        if let Ok(mut pool) = self.cbz_pool.lock() {
+            pool.clear();
         }
     }
 
@@ -346,7 +406,7 @@ impl ReaderHttpServer {
         }
         let offline_src = self.offline.lock().ok().and_then(|r| r.sources.get(key).cloned());
         if let Some(src) = offline_src {
-            let blob = read_offline_source(&src)?;
+            let blob = self.read_offline_source_pooled(&src)?;
             if let Ok(mut ram) = self.ram.lock() {
                 ram.put(key.to_string(), blob.clone());
             }
@@ -379,30 +439,57 @@ impl ReaderHttpServer {
         None
     }
 
+    fn read_offline_source_pooled(&self, src: &OfflinePageSource) -> Option<CachedBlob> {
+        match src {
+            OfflinePageSource::File { path, mime } => {
+                let bytes = std::fs::read(path).ok()?;
+                Some(CachedBlob {
+                    mime: mime.clone(),
+                    bytes,
+                })
+            }
+            OfflinePageSource::CbzEntry {
+                path,
+                entry_name,
+                mime,
+            } => {
+                let bytes = if let Ok(mut pool) = self.cbz_pool.lock() {
+                    pool.read_entry(path, entry_name)?
+                } else {
+                    return read_offline_source(src);
+                };
+                Some(CachedBlob {
+                    mime: mime.clone(),
+                    bytes,
+                })
+            }
+        }
+    }
+
     fn ensure_target_slice_and_warm_siblings(
         &self,
         parent_key: &str,
         target_idx: usize,
         chunk_h: u32,
-    ) -> Option<(CachedBlob, usize)> {
+    ) -> Option<(CachedBlob, usize, Option<Arc<image::DynamicImage>>)> {
         if let Some(hit) = self.get_cached_slice(parent_key, target_idx) {
-            return Some((hit, 0));
+            return Some((hit, 0, None));
         }
 
         let key_lock = {
             let mut map = self.slice_locks.lock().unwrap_or_else(|e| e.into_inner());
-            map.entry(parent_key.to_string())
+            map.entry(format!("{parent_key}:{target_idx}"))
                 .or_insert_with(|| Arc::new(Mutex::new(())))
                 .clone()
         };
         let _guard = key_lock.lock().unwrap_or_else(|e| e.into_inner());
 
         if let Some(hit) = self.get_cached_slice(parent_key, target_idx) {
-            return Some((hit, 0));
+            return Some((hit, 0, None));
         }
 
         let parent_blob = self.load_page_blob(parent_key)?;
-        let decoded = image::load_from_memory(&parent_blob.bytes).ok()?;
+        let decoded = Arc::new(image::load_from_memory(&parent_blob.bytes).ok()?);
         let w = decoded.width();
         let h = decoded.height();
         if w == 0 || h == 0 {
@@ -414,21 +501,24 @@ impl ReaderHttpServer {
             return None;
         }
 
-        // Encode the requested slice FIRST so HTTP response returns immediately without
-        // blocking on sibling slices.
+        // Encode the requested slice FIRST and hand the shared Arc<DynamicImage> to the
+        // background warmer so ultra-tall strips are decoded only ONCE.
         let target_blob = encode_slice_zero_copy(&decoded, &heights, target_idx)?;
         let target_skey = Self::slice_cache_key(parent_key, target_idx);
         if let Ok(mut ram) = self.ram.lock() {
             ram.put(target_skey, target_blob.clone());
         }
 
-        // Pre-encode sibling slices in the same pass only in RAM? No, return target now and
-        // let caller spawn a bounded background warmer using the already-decoded image!
-        let _ = heights;
-        Some((target_blob, total_slices))
+        let shared = if total_slices > 1 { Some(decoded) } else { None };
+        Some((target_blob, total_slices, shared))
     }
 
-    fn warm_all_slices_bg(&self, parent_key: String, chunk_h: u32) {
+    fn warm_all_slices_bg(
+        &self,
+        parent_key: String,
+        chunk_h: u32,
+        pre_decoded: Option<Arc<image::DynamicImage>>,
+    ) {
         let srv = self.clone();
         let sem = self.pre_slice_sem.clone();
         tokio::spawn(async move {
@@ -436,21 +526,32 @@ impl ReaderHttpServer {
                 return;
             };
             let _ = tokio::task::spawn_blocking(move || {
-                let key_lock = {
-                    let mut map = srv.slice_locks.lock().unwrap_or_else(|e| e.into_inner());
-                    map.entry(parent_key.clone())
-                        .or_insert_with(|| Arc::new(Mutex::new(())))
-                        .clone()
-                };
-                let _guard = key_lock.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(parent_blob) = srv.load_page_blob(&parent_key) else {
-                    return;
-                };
-                let Ok(decoded) = image::load_from_memory(&parent_blob.bytes) else {
-                    return;
+                let decoded = match pre_decoded {
+                    Some(d) => d,
+                    None => {
+                        let Some(parent_blob) = srv.load_page_blob(&parent_key) else {
+                            return;
+                        };
+                        match image::load_from_memory(&parent_blob.bytes) {
+                            Ok(img) => Arc::new(img),
+                            Err(_) => return,
+                        }
+                    }
                 };
                 let heights = compute_slice_heights(decoded.height(), chunk_h);
                 for idx in 0..heights.len() {
+                    if srv.get_cached_slice(&parent_key, idx).is_some() {
+                        continue;
+                    }
+                    let slice_lock = {
+                        let mut map = srv.slice_locks.lock().unwrap_or_else(|e| e.into_inner());
+                        map.entry(format!("{parent_key}:{idx}"))
+                            .or_insert_with(|| Arc::new(Mutex::new(())))
+                            .clone()
+                    };
+                    let Ok(_guard) = slice_lock.try_lock() else {
+                        continue;
+                    };
                     if srv.get_cached_slice(&parent_key, idx).is_some() {
                         continue;
                     }
@@ -535,6 +636,22 @@ fn probe_dimensions_streaming<R: Read>(mut reader: R) -> Option<(u32, u32)> {
         .and_then(|r| r.into_dimensions().ok())
 }
 
+fn slice_has_transparent_pixel(decoded: &image::DynamicImage, y: u32, sh: u32) -> bool {
+    if !decoded.color().has_alpha() {
+        return false;
+    }
+    if let Some(rgba) = decoded.as_rgba8() {
+        let w = decoded.width() as usize;
+        let start = (y as usize).saturating_mul(w).saturating_mul(4);
+        let end = start
+            .saturating_add((sh as usize).saturating_mul(w).saturating_mul(4))
+            .min(rgba.as_raw().len());
+        return rgba.as_raw()[start..end].chunks_exact(4).any(|px| px[3] < 255);
+    }
+    let sub = decoded.crop_imm(0, y, decoded.width(), sh).to_rgba8();
+    sub.as_raw().chunks_exact(4).any(|px| px[3] < 255)
+}
+
 fn encode_slice_zero_copy(
     decoded: &image::DynamicImage,
     heights: &[u32],
@@ -544,13 +661,14 @@ fn encode_slice_zero_copy(
     let y: u32 = heights[..target_idx].iter().copied().sum();
     let sh = heights[target_idx];
     let mut out = Vec::with_capacity((w as usize).saturating_mul(sh as usize) / 6);
-    if !decoded.color().has_alpha() {
+    let has_transparency = slice_has_transparent_pixel(decoded, y, sh);
+    if !has_transparency {
         if let Some(rgb) = decoded.as_rgb8() {
             let row_bytes = (w as usize) * 3;
             let start = (y as usize) * row_bytes;
             let end = start + (sh as usize) * row_bytes;
             if end <= rgb.as_raw().len() {
-                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
                 enc.encode(&rgb.as_raw()[start..end], w, sh, image::ExtendedColorType::Rgb8)
                     .ok()?;
                 return Some(CachedBlob {
@@ -560,15 +678,21 @@ fn encode_slice_zero_copy(
             }
         }
         let sub = decoded.crop_imm(0, y, w, sh);
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
         enc.encode_image(&sub.to_rgb8()).ok()?;
         Some(CachedBlob {
             mime: "image/jpeg".to_string(),
             bytes: out,
         })
     } else {
-        let sub = decoded.crop_imm(0, y, w, sh);
-        sub.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        use image::ImageEncoder;
+        let sub = decoded.crop_imm(0, y, w, sh).to_rgba8();
+        let enc = image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::NoFilter,
+        );
+        enc.write_image(sub.as_raw(), w, sh, image::ExtendedColorType::Rgba8)
             .ok()?;
         Some(CachedBlob {
             mime: "image/png".to_string(),
@@ -809,7 +933,7 @@ async fn handle_conn(stream: TcpStream, srv: ReaderHttpServer) -> std::io::Resul
         };
 
         let srv_b = srv.clone();
-        let (blob_opt, warm_parent): (Option<CachedBlob>, Option<String>) =
+        let (blob_opt, warm_parent): (Option<CachedBlob>, Option<(String, Option<Arc<image::DynamicImage>>)>) =
             tokio::task::spawn_blocking(move || match target {
                 ReqTarget::Page(key) => (srv_b.load_page_blob(&key), None),
                 ReqTarget::Slice(parent_key, idx) => {
@@ -818,8 +942,8 @@ async fn handle_conn(stream: TcpStream, srv: ReaderHttpServer) -> std::io::Resul
                         idx,
                         DEFAULT_SLICE_CHUNK_PX,
                     ) {
-                        Some((b, total)) if total > 1 => (Some(b), Some(parent_key)),
-                        Some((b, _)) => (Some(b), None),
+                        Some((b, total, shared)) if total > 1 => (Some(b), Some((parent_key, shared))),
+                        Some((b, _, _)) => (Some(b), None),
                         None => (None, None),
                     }
                 }
@@ -847,8 +971,8 @@ async fn handle_conn(stream: TcpStream, srv: ReaderHttpServer) -> std::io::Resul
             wr.write_all(&blob.bytes).await?;
         }
         wr.flush().await?;
-        if let Some(pk) = warm_parent {
-            srv.warm_all_slices_bg(pk, DEFAULT_SLICE_CHUNK_PX);
+        if let Some((pk, shared)) = warm_parent {
+            srv.warm_all_slices_bg(pk, DEFAULT_SLICE_CHUNK_PX, shared);
         }
         if !keep_alive {
             break;
@@ -1050,12 +1174,26 @@ pub fn compute_crop_margins_from_image(img: &image::DynamicImage) -> PageCropMar
 
 impl ReaderHttpServer {
     pub fn detect_crop_margins_for_key(&self, key: &str) -> Result<PageCropMarginsDto, String> {
+        if let Ok(cache) = self.crop_cache.lock() {
+            if let Some(hit) = cache.get(key) {
+                return Ok(hit.clone());
+            }
+        }
         let blob = self
             .load_page_blob(key)
             .ok_or_else(|| "Imagem da página não encontrada no cache/leitor.".to_string())?;
         let decoded = image::load_from_memory(&blob.bytes)
             .map_err(|e| format!("Falha ao decodificar página para detecção de bordas: {e}"))?;
-        Ok(compute_crop_margins_from_image(&decoded))
+        let res = compute_crop_margins_from_image(&decoded);
+        if let Ok(mut cache) = self.crop_cache.lock() {
+            if cache.len() >= MAX_CROP_CACHE_ENTRIES {
+                if let Some(evict) = cache.keys().next().cloned() {
+                    cache.remove(&evict);
+                }
+            }
+            cache.insert(key.to_string(), res.clone());
+        }
+        Ok(res)
     }
 }
 
@@ -1246,5 +1384,93 @@ mod tests {
         assert_eq!(r2.slices.as_ref().unwrap().len(), 3);
         srv.trim_ram_cache();
         task.abort();
+    }
+
+    #[test]
+    fn r21_1_cbz_pool_crop_cache_alpha_encoding_and_ram_lru_eviction() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Arc::new(GlobalCacheManager::new(dir.path()));
+        let cbz_path = dir.path().join("multi.cbz");
+        let opaque_rgba = image::RgbaImage::from_fn(120, 160, |x, y| {
+            image::Rgba([(x % 255) as u8, (y % 255) as u8, 110, 255])
+        });
+        let alpha_rgba = image::RgbaImage::from_fn(120, 160, |x, y| {
+            if x < 16 && y < 16 {
+                image::Rgba([0, 0, 0, 0])
+            } else {
+                image::Rgba([100, 180, 220, 255])
+            }
+        });
+        let mut opaque_png = Vec::new();
+        image::DynamicImage::ImageRgba8(opaque_rgba.clone())
+            .write_to(&mut Cursor::new(&mut opaque_png), image::ImageFormat::Png)
+            .unwrap();
+        let mut alpha_png = Vec::new();
+        image::DynamicImage::ImageRgba8(alpha_rgba.clone())
+            .write_to(&mut Cursor::new(&mut alpha_png), image::ImageFormat::Png)
+            .unwrap();
+        {
+            use std::io::Write;
+            let f = std::fs::File::create(&cbz_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            z.start_file("001.png", opts).unwrap();
+            z.write_all(&opaque_png).unwrap();
+            z.start_file("002.png", opts).unwrap();
+            z.write_all(&alpha_png).unwrap();
+            z.finish().unwrap();
+        }
+
+        // Opaque RGBA encodes as JPEG Q90; real transparency encodes as fast PNG.
+        let opaque_dyn = image::DynamicImage::ImageRgba8(opaque_rgba);
+        let alpha_dyn = image::DynamicImage::ImageRgba8(alpha_rgba);
+        let b_opaque = encode_slice_zero_copy(&opaque_dyn, &[160], 0).unwrap();
+        assert_eq!(b_opaque.mime, "image/jpeg");
+        let b_alpha = encode_slice_zero_copy(&alpha_dyn, &[160], 0).unwrap();
+        assert_eq!(b_alpha.mime, "image/png");
+
+        // CbzHandlePool serves multiple entries without re-opening archive on each page.
+        let (srv, _l) = ReaderHttpServer::bind_sync(cache).unwrap();
+        let k1 = GlobalCacheManager::hash_key("offline_cbz", "r21_1_p1");
+        let k2 = GlobalCacheManager::hash_key("offline_cbz", "r21_1_p2");
+        srv.register_offline_page(
+            0,
+            "001.png".into(),
+            &k1,
+            OfflinePageSource::CbzEntry { path: cbz_path.clone(), entry_name: "001.png".into(), mime: "image/png".into() },
+            None,
+            || None::<Cursor<Vec<u8>>>,
+        );
+        srv.register_offline_page(
+            1,
+            "002.png".into(),
+            &k2,
+            OfflinePageSource::CbzEntry { path: cbz_path.clone(), entry_name: "002.png".into(), mime: "image/png".into() },
+            None,
+            || None::<Cursor<Vec<u8>>>,
+        );
+        assert_eq!(srv.load_page_blob(&k1).unwrap().bytes, opaque_png);
+        assert_eq!(srv.load_page_blob(&k2).unwrap().bytes, alpha_png);
+        assert_eq!(srv.cbz_pool.lock().unwrap().entries.len(), 1);
+
+        // Crop margins memoized by key.
+        let m1 = srv.detect_crop_margins_for_key(&k1).unwrap();
+        let m2 = srv.detect_crop_margins_for_key(&k1).unwrap();
+        assert_eq!(m1.width, m2.width);
+        assert!(srv.crop_cache.lock().unwrap().contains_key(&k1));
+
+        // BTreeMap RAM LRU evicts oldest entries cleanly under 96 MiB budget.
+        assert_eq!(RAM_LRU_MAX_BYTES, 96 * 1024 * 1024);
+        let mut lru = RamBlobCache::new(1024);
+        lru.put("a".into(), CachedBlob { mime: "image/png".into(), bytes: vec![1; 400] });
+        lru.put("b".into(), CachedBlob { mime: "image/png".into(), bytes: vec![2; 400] });
+        assert!(lru.get("a").is_some()); // promotes "a"
+        lru.put("c".into(), CachedBlob { mime: "image/png".into(), bytes: vec![3; 400] });
+        assert!(lru.get("b").is_none(), "oldest unaccessed entry must be evicted");
+        assert!(lru.get("a").is_some());
+        assert!(lru.get("c").is_some());
+
+        srv.trim_ram_cache();
+        assert_eq!(srv.cbz_pool.lock().unwrap().entries.len(), 0);
     }
 }
