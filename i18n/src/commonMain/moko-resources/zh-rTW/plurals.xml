@@ -87,4 +87,16 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d 項偏好設定</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="other">%1$d 個新章節</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="other">%1$d 部作品 · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="other">%1$d 章</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="other">%1$d 集</item>
+    </plurals>
 </resources>

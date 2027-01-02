@@ -87,4 +87,16 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d preferensi</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="other">%1$d bab baru</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="other">%1$d judul · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="other">%1$d bab</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="other">%1$d episode</item>
+    </plurals>
 </resources>

@@ -145,4 +145,20 @@
         <item quantity="many">%d préférences</item>
         <item quantity="other">%d préférences</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="one">%1$d nouveau chapitre</item>
+        <item quantity="other">%1$d nouveaux chapitres</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="one">%1$d œuvre · %2$s</item>
+        <item quantity="other">%1$d œuvres · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="one">%1$d chapitre</item>
+        <item quantity="other">%1$d chapitres</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="one">%1$d épisode</item>
+        <item quantity="other">%1$d épisodes</item>
+    </plurals>
 </resources>

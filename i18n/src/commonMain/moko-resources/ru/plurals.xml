@@ -174,4 +174,28 @@
         <item quantity="many">%d настроек</item>
         <item quantity="other">%d настройки</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="one">%1$d новая глава</item>
+        <item quantity="few">%1$d новые главы</item>
+        <item quantity="many">%1$d новых глав</item>
+        <item quantity="other">%1$d новой главы</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="one">%1$d тайтл · %2$s</item>
+        <item quantity="few">%1$d тайтла · %2$s</item>
+        <item quantity="many">%1$d тайтлов · %2$s</item>
+        <item quantity="other">%1$d тайтла · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="one">%1$d глава</item>
+        <item quantity="few">%1$d главы</item>
+        <item quantity="many">%1$d глав</item>
+        <item quantity="other">%1$d главы</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="one">%1$d серия</item>
+        <item quantity="few">%1$d серии</item>
+        <item quantity="many">%1$d серий</item>
+        <item quantity="other">%1$d серии</item>
+    </plurals>
 </resources>

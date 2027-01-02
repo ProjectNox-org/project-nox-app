@@ -116,4 +116,20 @@
         <item quantity="one">%d tercih</item>
         <item quantity="other">%d tercih</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="one">%1$d yeni bölüm</item>
+        <item quantity="other">%1$d yeni bölüm</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="one">%1$d eser · %2$s</item>
+        <item quantity="other">%1$d eser · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="one">%1$d bölüm</item>
+        <item quantity="other">%1$d bölüm</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="one">%1$d bölüm</item>
+        <item quantity="other">%1$d bölüm</item>
+    </plurals>
 </resources>
