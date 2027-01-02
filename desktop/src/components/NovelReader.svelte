@@ -440,6 +440,27 @@
       const imgPath = isImageToken(p);
       if (imgPath && !imgDataUrls.has(imgPath) && !imgLoadingSet.has(imgPath)) {
         imgLoadingSet.add(imgPath);
+        if (/^https?:\/\//i.test(imgPath)) {
+          invoke<string>('resolve_cover_url', {
+            pkgName: '',
+            sourceId: 'local',
+            url: imgPath,
+            thumb: false,
+            upgradeIfBetter: false,
+          })
+            .catch(() => '')
+            .then((protoUrl) => {
+              if (protoUrl) {
+                imgDataUrls.set(imgPath, protoUrl);
+              } else if (/^https:\/\//i.test(imgPath)) {
+                imgDataUrls.set(imgPath, imgPath);
+              }
+            })
+            .finally(() => {
+              imgLoadingSet.delete(imgPath);
+            });
+          continue;
+        }
         const normalized = normalizeLocalImgPath(imgPath);
         invoke<string>('resolve_local_image_http', { path: normalized })
           .catch(() => '')
@@ -523,11 +544,18 @@
   }
 
   function escapeHtmlText(str: string): string {
-    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
+  const SAFE_ANCHOR_HREF_RE = /^#[A-Za-z0-9_.:-]+$/;
+
   function hasInlineNovelHtml(raw: string): boolean {
-    return /<\/?(p|b|i|em|strong|u|s|br|span|blockquote|h[1-6])\b/i.test(raw);
+    return /<\/?(p|b|i|em|strong|u|s|br|span|small|sup|sub|blockquote|h[1-6]|a)\b/i.test(raw);
   }
 
   function sanitizeNovelParagraphHtml(raw: string): string {
@@ -554,7 +582,7 @@
           if (tag === 'br') return '<br>';
           if (tag === 'a') {
             const href = (el.getAttribute('href') || '').trim();
-            if (href.startsWith('#')) {
+            if (SAFE_ANCHOR_HREF_RE.test(href)) {
               return `<a href="${escapeHtmlText(href)}" class="nr-anchor">${inner}</a>`;
             }
             return inner;

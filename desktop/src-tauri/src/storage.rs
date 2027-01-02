@@ -1832,22 +1832,404 @@ mod tests {
 
     #[test]
     fn novel_document_marker_parses_sanitizes_and_validates_magic() {
-        let html = r#"<div data-nox-document="epub" data-url="https://drivedepobre.download/dl?sig=1&amp;exp=2" data-filename="../../bad:book?.epub" data-referer="https://drivedepobre.com/"><p>Fallback</p></div>"#;
+        let html = r#"<div data-nox-document="epub" data-url="https://drivedepobre.download/dl?sig=1&amp;exp=2&amp;uid=anon%3A1" data-filename="../../bad:book?.epub" data-referer="https://drivedepobre.com/page&#x2F;1?a=1&amp;b=2"><p>Fallback</p></div>"#;
         let m = parse_novel_document_marker(html).expect("valid marker");
         assert_eq!(m.kind, "epub");
-        assert_eq!(m.url, "https://drivedepobre.download/dl?sig=1&exp=2");
+        assert_eq!(m.url, "https://drivedepobre.download/dl?sig=1&exp=2&uid=anon%3A1");
         assert_eq!(m.filename, "bad_book_.epub");
-        assert_eq!(m.referer.as_deref(), Some("https://drivedepobre.com/"));
+        assert_eq!(
+            m.referer.as_deref(),
+            Some("https://drivedepobre.com/page/1?a=1&b=2")
+        );
 
+        // Single quotes, unquoted attrs, whitespace around '=', and entity decoding without double-decode
+        let sq = r#"<div data-nox-document = 'pdf' data-url = 'https://example.com/a.pdf?q=it&#x27;s&amp;x=1&#39;2&amp;quot;ok' data-filename = '../../evil/dir/test:1?.pdf' data-referer='https://ref.example/&#X27;ok&#x27;'></div>"#;
+        let m_sq = parse_novel_document_marker(sq).expect("single quoted marker");
+        assert_eq!(m_sq.kind, "pdf");
+        assert!(m_sq.url.contains("q=it") && m_sq.url.contains("&x=1") && m_sq.url.contains("&quot;ok"));
+        assert!(!m_sq.url.contains("&#x27;") && !m_sq.url.contains("&#39;"));
+        assert_eq!(m_sq.filename, "test_1_.pdf");
+        assert!(m_sq.referer.as_deref().unwrap_or("").starts_with("https://ref.example/"));
+
+        let uq = r#"<DIV data-nox-document=epub data-url=https://example.com/files/vol1.epub data-referer=https://example.com/>"#;
+        let m_uq = parse_novel_document_marker(uq).expect("unquoted marker");
+        assert_eq!(m_uq.kind, "epub");
+        assert_eq!(m_uq.url, "https://example.com/files/vol1.epub");
+        assert_eq!(m_uq.filename, "vol1.epub");
+        assert_eq!(m_uq.referer.as_deref(), Some("https://example.com/"));
+
+        // Attribute name appearing inside another quoted attribute value must not spoof
+        let spoof = r#"<div data-nox-document="epub" data-url="https://example.com/real.epub?data-filename=spoof.epub"></div>"#;
+        let m_spoof = parse_novel_document_marker(spoof).expect("spoof-safe marker");
+        assert_eq!(m_spoof.filename, "real.epub");
+
+        // Invalid referer scheme is dropped while valid marker is preserved
+        let bad_ref = r#"<div data-nox-document="epub" data-url="https://example.com/book.epub" data-referer="file:///etc/passwd"></div>"#;
+        let m_bad_ref = parse_novel_document_marker(bad_ref).expect("marker kept on bad referer");
+        assert!(m_bad_ref.referer.is_none());
+
+        // Entity decoding unit assertions (no double decode, named + decimal + hex)
+        assert_eq!(decode_html_entities_simple("&amp;lt;"), "&lt;");
+        assert_eq!(
+            decode_html_entities_simple("&quot;&apos;&#39;&#x27;&#X27;&lt;&gt;&#47;&#x2F;"),
+            "\"''''<>//"
+        );
+
+        // Filename sanitization fallback & extension handling
+        assert_eq!(sanitize_novel_doc_filename("Meu Livro", "epub"), "Meu Livro.epub");
+        assert_eq!(sanitize_novel_doc_filename("Meu Livro.txt", "pdf"), "Meu Livro.pdf");
+        assert_eq!(sanitize_novel_doc_filename("../../..", "epub"), "document.epub");
+
+        // Invalid schemes, credentials, control chars, unsupported kinds, normal HTML
         assert!(parse_novel_document_marker(r#"<div data-nox-document="epub" data-url="file:///etc/passwd"></div>"#).is_none());
         assert!(parse_novel_document_marker(r#"<div data-nox-document="pdf" data-url="javascript:alert(1)"></div>"#).is_none());
+        assert!(parse_novel_document_marker(r#"<div data-nox-document="epub" data-url="https://user:pass@example.com/a.epub"></div>"#).is_none());
+        assert!(parse_novel_document_marker(r#"<div data-nox-document="epub" data-url="https://example.com/a&#10;.epub"></div>"#).is_none());
         assert!(parse_novel_document_marker(r#"<div data-nox-document="mobi" data-url="https://ex.com/a.mobi"></div>"#).is_none());
         assert!(parse_novel_document_marker("<p>Normal chapter</p>").is_none());
 
         assert!(is_valid_novel_doc_magic(&[0x50, 0x4B, 0x03, 0x04, 0x00], "epub"));
+        assert!(!is_valid_novel_doc_magic(&[0x50, 0x4B, 0x03], "epub"));
         assert!(!is_valid_novel_doc_magic(b"<!DOCTYPE html>", "epub"));
         assert!(is_valid_novel_doc_magic(b"%PDF-1.7\n", "pdf"));
+        assert!(!is_valid_novel_doc_magic(b"%PDF", "pdf"));
         assert!(!is_valid_novel_doc_magic(&[0x50, 0x4B, 0x03, 0x04], "pdf"));
+    }
+
+    #[test]
+    fn novel_document_lru_pruning_keeps_newest_and_touched_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("cache").join("novel_documents");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for i in 0..25u64 {
+            let dir = root.join(format!("entry_{i:02}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("book.epub");
+            std::fs::write(&file, b"PK\x03\x04\x14\x00\x00\x00payload").unwrap();
+            let ts = base + std::time::Duration::from_secs(i * 60);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(ts)
+                .unwrap();
+            #[cfg(unix)]
+            std::fs::File::open(&dir).unwrap().set_modified(ts).unwrap();
+        }
+
+        // Simulate cache hit on oldest entry so it becomes newest and survives pruning.
+        let touched_dir = root.join("entry_00");
+        touch_novel_doc_access(&touched_dir, &touched_dir.join("book.epub"));
+        let keep_dir = root.join("entry_24");
+
+        prune_old_novel_doc_dirs(&root, &keep_dir, MAX_NOVEL_DOCUMENT_CACHE_DIRS);
+
+        let remaining: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(remaining.len(), MAX_NOVEL_DOCUMENT_CACHE_DIRS);
+        assert!(remaining.contains(&"entry_00".to_string()), "touched entry must survive LRU pruning");
+        assert!(remaining.contains(&"entry_24".to_string()), "keep_dir must survive LRU pruning");
+        assert!(remaining.contains(&"entry_06".to_string()), "entry_06 should remain (20th entry)");
+        for evicted in 1..=5 {
+            assert!(
+                !remaining.contains(&format!("entry_{evicted:02}")),
+                "entry_{evicted:02} should have been evicted"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn novel_document_streaming_download_cache_hit_cap_and_cleanup() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn spawn_chunked_server(
+            status_line: &'static str,
+            headers: &'static str,
+            chunks: Vec<Vec<u8>>,
+        ) -> (String, tokio::task::JoinHandle<()>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = tokio::spawn(async move {
+                if let Ok((mut sock, _)) = listener.accept().await {
+                    let mut req_buf = [0u8; 2048];
+                    let _ = sock.read(&mut req_buf).await;
+                    let head = format!("{status_line}\r\n{headers}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    if sock.write_all(head.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    for chunk in chunks {
+                        let prefix = format!("{:x}\r\n", chunk.len());
+                        if sock.write_all(prefix.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        if sock.write_all(&chunk).await.is_err() {
+                            return;
+                        }
+                        if sock.write_all(b"\r\n").await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = sock.write_all(b"0\r\n\r\n").await;
+                    let _ = sock.flush().await;
+                }
+            });
+            (format!("http://127.0.0.1:{}", addr.port()), handle)
+        }
+
+        fn has_part_files(root: &Path) -> bool {
+            WalkDir::new(root)
+                .into_iter()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".part"))
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data_root = tmp.path();
+
+        // 1. Valid EPUB chunked download + cache hit (no Content-Length)
+        let (base_epub, srv_epub) = spawn_chunked_server(
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/epub+zip\r\n",
+            vec![b"PK\x03\x04\x14\x00".to_vec(), b"epub-body-bytes".to_vec()],
+        )
+        .await;
+        let epub_marker = NovelDocumentMarker {
+            kind: "epub".into(),
+            url: format!("{base_epub}/vol1.epub"),
+            filename: "vol1.epub".into(),
+            referer: None,
+        };
+        let epub_path = download_novel_document_cached_with_limit(
+            data_root,
+            &epub_marker,
+            None,
+            None,
+            1024,
+        )
+        .await
+        .expect("valid EPUB download");
+        let _ = srv_epub.await;
+        assert_eq!(
+            std::fs::read(&epub_path).unwrap(),
+            b"PK\x03\x04\x14\x00epub-body-bytes"
+        );
+        assert!(!has_part_files(data_root));
+
+        // Server is now closed; second call must hit cache cleanly.
+        let cached_path = download_novel_document_cached_with_limit(
+            data_root,
+            &epub_marker,
+            None,
+            None,
+            1024,
+        )
+        .await
+        .expect("cached EPUB hit");
+        assert_eq!(cached_path, epub_path);
+
+        // 2. Valid PDF download
+        let (base_pdf, srv_pdf) = spawn_chunked_server(
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/pdf\r\n",
+            vec![b"%PDF-1.7\n".to_vec(), b"%%EOF\n".to_vec()],
+        )
+        .await;
+        let pdf_marker = NovelDocumentMarker {
+            kind: "pdf".into(),
+            url: format!("{base_pdf}/doc.pdf"),
+            filename: "doc.pdf".into(),
+            referer: None,
+        };
+        let pdf_path = download_novel_document_cached_with_limit(
+            data_root,
+            &pdf_marker,
+            None,
+            None,
+            1024,
+        )
+        .await
+        .expect("valid PDF download");
+        let _ = srv_pdf.await;
+        assert_eq!(std::fs::read(&pdf_path).unwrap(), b"%PDF-1.7\n%%EOF\n");
+        assert!(!has_part_files(data_root));
+
+        // 3. Streaming cap enforced on chunked response without Content-Length + .part removed
+        let (base_big, srv_big) = spawn_chunked_server(
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/octet-stream\r\n",
+            vec![b"PK\x03\x04".to_vec(), vec![b'A'; 20], vec![b'B'; 20]],
+        )
+        .await;
+        let big_marker = NovelDocumentMarker {
+            kind: "epub".into(),
+            url: format!("{base_big}/huge.epub"),
+            filename: "huge.epub".into(),
+            referer: None,
+        };
+        let big_err = download_novel_document_cached_with_limit(
+            data_root,
+            &big_marker,
+            None,
+            None,
+            32,
+        )
+        .await
+        .expect_err("chunked overflow must fail");
+        let _ = srv_big.await;
+        assert!(big_err.contains("limite máximo"), "unexpected error: {big_err}");
+        assert!(!has_part_files(data_root));
+
+        // 4. Invalid magic bytes (HTML disguised as octet-stream) rejected + .part removed
+        let (base_bad, srv_bad) = spawn_chunked_server(
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/octet-stream\r\n",
+            vec![b"<!DOCTYPE html><html>blocked</html>".to_vec()],
+        )
+        .await;
+        let bad_marker = NovelDocumentMarker {
+            kind: "epub".into(),
+            url: format!("{base_bad}/fake.epub"),
+            filename: "fake.epub".into(),
+            referer: None,
+        };
+        let bad_err = download_novel_document_cached_with_limit(
+            data_root,
+            &bad_marker,
+            None,
+            None,
+            1024,
+        )
+        .await
+        .expect_err("invalid magic must fail");
+        let _ = srv_bad.await;
+        assert!(bad_err.contains("não é um EPUB válido"), "unexpected error: {bad_err}");
+        assert!(!has_part_files(data_root));
+
+        // 5. Empty body rejected + .part removed
+        let (base_empty, srv_empty) = spawn_chunked_server(
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/pdf\r\n",
+            vec![],
+        )
+        .await;
+        let empty_marker = NovelDocumentMarker {
+            kind: "pdf".into(),
+            url: format!("{base_empty}/empty.pdf"),
+            filename: "empty.pdf".into(),
+            referer: None,
+        };
+        let empty_err = download_novel_document_cached_with_limit(
+            data_root,
+            &empty_marker,
+            None,
+            None,
+            1024,
+        )
+        .await
+        .expect_err("empty body must fail");
+        let _ = srv_empty.await;
+        assert!(empty_err.contains("não é um PDF válido"), "unexpected error: {empty_err}");
+        assert!(!has_part_files(data_root));
+    }
+
+    #[test]
+    fn r28_22_validate_novel_doc_url_blocks_private_and_remote_http() {
+        for bad in [
+            "http://169.254.169.254/latest/meta-data/",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/doc.pdf",
+            "https://192.168.1.1/doc.epub",
+            "https://172.16.0.5/doc.pdf",
+            "https://100.64.0.1/doc.pdf",
+            "https://0.0.0.0/doc.pdf",
+            "https://[fe80::1]/doc.pdf",
+            "https://[fc00::1]/doc.pdf",
+            "https://[::ffff:169.254.169.254]/doc.pdf",
+            "http://example.com/doc.epub",
+        ] {
+            let u = reqwest::Url::parse(bad).unwrap();
+            assert!(validate_novel_doc_url(&u).is_err(), "must reject {bad}");
+        }
+        for ok in [
+            "http://127.0.0.1:49288/doc.epub",
+            "http://[::1]:49288/doc.pdf",
+            "http://localhost:8080/doc.epub",
+            "https://example.com/doc.epub",
+        ] {
+            let u = reqwest::Url::parse(ok).unwrap();
+            assert!(validate_novel_doc_url(&u).is_ok(), "must allow {ok}");
+        }
+    }
+
+    #[tokio::test]
+    async fn r28_22_cross_origin_redirect_strips_cookie_and_referer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n".to_vec();
+        let pdf_clone = pdf_bytes.clone();
+        let target_srv = tokio::spawn(async move {
+            let (mut sock, _) = target_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                pdf_clone.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.write_all(&pdf_clone).await;
+            let _ = sock.shutdown().await;
+            req_text
+        });
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_port = origin_listener.local_addr().unwrap().port();
+        let origin_srv = tokio::spawn(async move {
+            let (mut sock, _) = origin_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/final.pdf\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+            req_text
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = NovelDocumentMarker {
+            kind: "pdf".into(),
+            url: format!("http://127.0.0.1:{origin_port}/start.pdf"),
+            filename: "redir.pdf".into(),
+            referer: Some(format!("http://127.0.0.1:{origin_port}/page")),
+        };
+        let saved = download_novel_document_cached_with_limit(
+            tmp.path(),
+            &marker,
+            Some("session=TOP_SECRET_R28"),
+            Some("R28TestUA/1.0"),
+            65536,
+        )
+        .await
+        .expect("redirect download must succeed");
+        assert!(saved.is_file());
+
+        let origin_req = origin_srv.await.unwrap().to_ascii_lowercase();
+        let target_req = target_srv.await.unwrap().to_ascii_lowercase();
+        assert!(origin_req.contains("cookie: session=top_secret_r28"), "origin must receive Cookie");
+        assert!(origin_req.contains("referer:"), "origin must receive Referer");
+        assert!(!target_req.contains("cookie:"), "cross-origin redirect must strip Cookie: {target_req}");
+        assert!(!target_req.contains("referer:"), "cross-origin redirect must strip Referer: {target_req}");
     }
 }
 
@@ -1860,18 +2242,57 @@ pub struct NovelDocumentMarker {
 }
 
 const MAX_NOVEL_DOCUMENT_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_NOVEL_DOCUMENT_CACHE_DIRS: usize = 20;
 
 fn decode_html_entities_simple(input: &str) -> String {
     if !input.contains('&') {
         return input.to_string();
     }
-    input
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if let Some(semi_rel) = input[i..].find(';') {
+                if semi_rel <= 12 {
+                    let entity = &input[i + 1..i + semi_rel];
+                    let decoded = match entity {
+                        "amp" => Some('&'),
+                        "quot" => Some('"'),
+                        "apos" => Some('\''),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        e if e.starts_with("#x") || e.starts_with("#X") => {
+                            let hex_digits = &e[2..];
+                            if !hex_digits.is_empty() && hex_digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                u32::from_str_radix(hex_digits, 16).ok().and_then(char::from_u32)
+                            } else {
+                                None
+                            }
+                        }
+                        e if e.starts_with('#') => {
+                            let dec_digits = &e[1..];
+                            if !dec_digits.is_empty() && dec_digits.bytes().all(|b| b.is_ascii_digit()) {
+                                dec_digits.parse::<u32>().ok().and_then(char::from_u32)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(ch) = decoded {
+                        out.push(ch);
+                        i += semi_rel + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn sanitize_novel_doc_filename(raw: &str, kind: &str) -> String {
@@ -1904,6 +2325,14 @@ fn sanitize_novel_doc_filename(raw: &str, kind: &str) -> String {
     }
 }
 
+fn novel_doc_magic_len(kind: &str) -> Option<usize> {
+    match kind {
+        "epub" => Some(4),
+        "pdf" => Some(5),
+        _ => None,
+    }
+}
+
 pub fn is_valid_novel_doc_magic(header: &[u8], kind: &str) -> bool {
     match kind {
         "epub" => header.len() >= 4 && header[..4] == [0x50, 0x4B, 0x03, 0x04],
@@ -1912,29 +2341,176 @@ pub fn is_valid_novel_doc_magic(header: &[u8], kind: &str) -> bool {
     }
 }
 
-fn extract_html_attr(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let needle = format!("{name}=");
-    let mut search_from = 0usize;
-    while let Some(rel) = lower[search_from..].find(&needle) {
-        let pos = search_from + rel;
-        let prev_ok = pos == 0 || tag.as_bytes()[pos - 1].is_ascii_whitespace();
-        if prev_ok {
-            let rest = tag[pos + needle.len()..].trim_start();
-            let val = if let Some(after_q) = rest.strip_prefix('"') {
-                after_q.split_once('"').map(|(v, _)| v)
-            } else if let Some(after_q) = rest.strip_prefix('\'') {
-                after_q.split_once('\'').map(|(v, _)| v)
-            } else {
-                rest.split(|c: char| c.is_ascii_whitespace() || c == '>').next()
-            };
-            if let Some(v) = val {
-                return Some(decode_html_entities_simple(v).trim().to_string());
-            }
+fn is_disallowed_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    if ip.is_loopback() {
+        return false;
+    }
+    let oct = ip.octets();
+    let is_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
+    oct[0] == 0
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || is_cgnat
+}
+
+fn is_disallowed_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if ip.is_loopback() {
+        return false;
+    }
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_disallowed_ipv4(v4);
+    }
+    let seg0 = ip.segments()[0];
+    let is_ula = (seg0 & 0xfe00) == 0xfc00;
+    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+    ip.is_unspecified() || ip.is_multicast() || is_ula || is_link_local
+}
+
+fn is_loopback_host(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare == "localhost" {
+        return true;
+    }
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return ip.is_loopback();
+    }
+    false
+}
+
+fn origin_tuple(url: &reqwest::Url) -> (String, String, Option<u16>) {
+    (
+        url.scheme().to_ascii_lowercase(),
+        url.host_str().unwrap_or("").to_ascii_lowercase(),
+        url.port_or_known_default(),
+    )
+}
+
+fn validate_novel_doc_url(url: &reqwest::Url) -> Result<(), String> {
+    if url.as_str().chars().any(|c| c.is_control()) {
+        return Err("URL de documento inválida: caracteres de controle não são permitidos.".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("URL de documento inválida: credenciais embutidas não são permitidas.".into());
+    }
+    let host = url.host_str().unwrap_or("");
+    if host.is_empty() {
+        return Err("URL de documento inválida: host vazio.".into());
+    }
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => is_disallowed_ipv4(v4),
+            std::net::IpAddr::V6(v6) => is_disallowed_ipv6(v6),
+        };
+        if blocked {
+            return Err("URL de documento bloqueada: endereço IP privado ou reservado.".into());
         }
-        search_from = pos + needle.len();
+    }
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if is_loopback_host(url) => Ok(()),
+        "http" => Err("Esquema HTTP remoto bloqueado para documento: use HTTPS.".into()),
+        other => Err(format!("Esquema de URL não suportado para documento: {other}")),
+    }
+}
+
+fn find_html_tag_end(raw: &str, start: usize) -> Option<usize> {
+    let bytes = raw.as_bytes();
+    let mut i = start;
+    let mut in_quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if b == q {
+                in_quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+        } else if b == b'>' {
+            return Some(i);
+        }
+        i += 1;
     }
     None
+}
+
+fn parse_html_attrs(tag: &str) -> std::collections::HashMap<String, String> {
+    let mut attrs = std::collections::HashMap::new();
+    let bytes = tag.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+
+    if i < len && bytes[i] == b'<' {
+        i += 1;
+        while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/' {
+            i += 1;
+        }
+    }
+
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len || bytes[i] == b'>' {
+            break;
+        }
+        if bytes[i] == b'/' {
+            i += 1;
+            continue;
+        }
+        let name_start = i;
+        while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_') {
+            i += 1;
+        }
+        if i == name_start {
+            let ch = tag[i..].chars().next().unwrap();
+            i += ch.len_utf8();
+            continue;
+        }
+        let name = tag[name_start..i].to_ascii_lowercase();
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len || bytes[i] == b'>' {
+            attrs.entry(name).or_insert_with(String::new);
+            break;
+        }
+        let raw_val = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            i += 1;
+            let val_start = i;
+            while i < len && bytes[i] != quote {
+                i += 1;
+            }
+            let v = &tag[val_start..i];
+            if i < len && bytes[i] == quote {
+                i += 1;
+            }
+            v
+        } else {
+            let val_start = i;
+            while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                i += 1;
+            }
+            &tag[val_start..i]
+        };
+        attrs
+            .entry(name)
+            .or_insert_with(|| decode_html_entities_simple(raw_val).trim().to_string());
+    }
+    attrs
 }
 
 pub fn parse_novel_document_marker(raw_html: &str) -> Option<NovelDocumentMarker> {
@@ -1942,38 +2518,196 @@ pub fn parse_novel_document_marker(raw_html: &str) -> Option<NovelDocumentMarker
         return None;
     }
     let lower = raw_html.to_ascii_lowercase();
-    let marker_pos = lower.find("data-nox-document")?;
-    let div_start = lower[..marker_pos].rfind("<div")?;
-    let div_end_rel = raw_html[div_start..].find('>')?;
-    let tag = &raw_html[div_start..=div_start + div_end_rel];
+    if !lower.contains("data-nox-document") {
+        return None;
+    }
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("<div") {
+        let div_start = search_from + rel;
+        let after_div = div_start + 4;
+        if !lower
+            .as_bytes()
+            .get(after_div)
+            .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            search_from = after_div;
+            continue;
+        }
+        let Some(div_end) = find_html_tag_end(raw_html, div_start) else {
+            break;
+        };
+        let tag = &raw_html[div_start..=div_end];
+        if tag.to_ascii_lowercase().contains("data-nox-document") {
+            let attrs = parse_html_attrs(tag);
+            if let Some(kind_raw) = attrs.get("data-nox-document") {
+                let kind = kind_raw.to_ascii_lowercase();
+                if kind != "epub" && kind != "pdf" {
+                    return None;
+                }
+                let url_str = attrs.get("data-url")?;
+                if url_str.chars().any(|c| c.is_control()) {
+                    return None;
+                }
+                let parsed_url = reqwest::Url::parse(url_str).ok()?;
+                if validate_novel_doc_url(&parsed_url).is_err() {
+                    return None;
+                }
+                let fallback_name = parsed_url
+                    .path_segments()
+                    .and_then(|mut s| s.rfind(|seg| !seg.is_empty()))
+                    .unwrap_or("document");
+                let raw_name = attrs
+                    .get("data-filename")
+                    .filter(|s| !s.is_empty())
+                    .map(String::as_str)
+                    .unwrap_or(fallback_name);
+                let filename = sanitize_novel_doc_filename(raw_name, &kind);
+                let referer = attrs
+                    .get("data-referer")
+                    .filter(|s| !s.is_empty())
+                    .and_then(|r| reqwest::Url::parse(r).ok())
+                    .filter(|u| validate_novel_doc_url(u).is_ok())
+                    .map(|u| u.to_string());
+                return Some(NovelDocumentMarker {
+                    kind,
+                    url: parsed_url.to_string(),
+                    filename,
+                    referer,
+                });
+            }
+        }
+        search_from = div_end + 1;
+    }
+    None
+}
 
-    let kind = extract_html_attr(tag, "data-nox-document")?.to_ascii_lowercase();
-    if kind != "epub" && kind != "pdf" {
-        return None;
+fn is_valid_cached_novel_doc(target: &Path, kind: &str) -> bool {
+    let Ok(meta) = std::fs::metadata(target) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() < 8 {
+        return false;
     }
-    let url_str = extract_html_attr(tag, "data-url")?;
-    let parsed_url = reqwest::Url::parse(&url_str).ok()?;
-    if !matches!(parsed_url.scheme(), "http" | "https") {
-        return None;
+    let Ok(mut f) = std::fs::File::open(target) else {
+        return false;
+    };
+    let mut hdr = [0u8; 8];
+    match f.read(&mut hdr) {
+        Ok(n) if n > 0 => is_valid_novel_doc_magic(&hdr[..n], kind),
+        _ => false,
     }
-    let fallback_name = parsed_url
-        .path_segments()
-        .and_then(|mut s| s.rfind(|seg| !seg.is_empty()))
-        .unwrap_or("document");
-    let raw_name = extract_html_attr(tag, "data-filename")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| fallback_name.to_string());
-    let filename = sanitize_novel_doc_filename(&raw_name, &kind);
-    let referer = extract_html_attr(tag, "data-referer")
-        .and_then(|r| reqwest::Url::parse(&r).ok())
-        .filter(|u| matches!(u.scheme(), "http" | "https"))
-        .map(|u| u.to_string());
-    Some(NovelDocumentMarker {
-        kind,
-        url: parsed_url.to_string(),
-        filename,
-        referer,
-    })
+}
+
+fn novel_doc_dir_mtime(dir: &Path) -> std::time::SystemTime {
+    let mut latest = std::fs::metadata(dir)
+        .and_then(|m| m.modified())
+        .unwrap_or(std::time::UNIX_EPOCH);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if let Ok(m) = e.metadata().and_then(|meta| meta.modified()) {
+                if m > latest {
+                    latest = m;
+                }
+            }
+        }
+    }
+    latest
+}
+
+fn touch_novel_doc_access(entry_dir: &Path, target: &Path) {
+    let now = std::time::SystemTime::now();
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(target) {
+        let _ = f.set_modified(now);
+    }
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(entry_dir) {
+        let _ = d.set_modified(now);
+    }
+    #[cfg(not(unix))]
+    let _ = entry_dir;
+}
+
+fn prune_old_novel_doc_dirs(root: &Path, keep_dir: &Path, max_dirs: usize) {
+    if max_dirs == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p != keep_dir)
+        .map(|p| (novel_doc_dir_mtime(&p), p))
+        .collect();
+    if dirs.len() < max_dirs {
+        return;
+    }
+    dirs.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let remove_count = dirs.len().saturating_sub(max_dirs.saturating_sub(1));
+    for (_, dir) in dirs.into_iter().take(remove_count) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+async fn stream_novel_response_to_file(
+    mut resp: reqwest::Response,
+    tmp_path: &Path,
+    kind: &str,
+    max_bytes: u64,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    let min_magic = novel_doc_magic_len(kind)
+        .ok_or_else(|| format!("Tipo de documento não suportado: {kind}"))?;
+    let mut file = tokio::fs::File::create(tmp_path)
+        .await
+        .map_err(|e| format!("Erro criando arquivo temporário: {e}"))?;
+
+    let mut header = [0u8; 8];
+    let mut header_len = 0usize;
+    let mut total_read = 0u64;
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Erro lendo documento: {e}"))?
+    {
+        if chunk.is_empty() {
+            continue;
+        }
+        if header_len < header.len() {
+            let to_copy = (header.len() - header_len).min(chunk.len());
+            header[header_len..header_len + to_copy].copy_from_slice(&chunk[..to_copy]);
+            header_len += to_copy;
+            if header_len >= min_magic && !is_valid_novel_doc_magic(&header[..header_len], kind) {
+                return Err(format!(
+                    "O arquivo baixado não é um {} válido.",
+                    kind.to_ascii_uppercase()
+                ));
+            }
+        }
+        total_read = total_read.saturating_add(chunk.len() as u64);
+        if total_read > max_bytes {
+            return Err("Documento excede o limite máximo permitido (150 MB).".into());
+        }
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Erro gravando documento: {e}"))?;
+    }
+
+    if total_read == 0 || !is_valid_novel_doc_magic(&header[..header_len], kind) {
+        return Err(format!(
+            "O arquivo baixado não é um {} válido.",
+            kind.to_ascii_uppercase()
+        ));
+    }
+
+    file.flush()
+        .await
+        .map_err(|e| format!("Erro finalizando gravação do documento: {e}"))?;
+    drop(file);
+    Ok(())
 }
 
 pub async fn download_novel_document_cached(
@@ -1982,50 +2716,107 @@ pub async fn download_novel_document_cached(
     cookie_header: Option<&str>,
     user_agent: Option<&str>,
 ) -> Result<PathBuf, String> {
+    download_novel_document_cached_with_limit(
+        data_root,
+        marker,
+        cookie_header,
+        user_agent,
+        MAX_NOVEL_DOCUMENT_BYTES,
+    )
+    .await
+}
+
+async fn download_novel_document_cached_with_limit(
+    data_root: &Path,
+    marker: &NovelDocumentMarker,
+    cookie_header: Option<&str>,
+    user_agent: Option<&str>,
+    max_bytes: u64,
+) -> Result<PathBuf, String> {
+    let kind = marker.kind.trim().to_ascii_lowercase();
+    if novel_doc_magic_len(&kind).is_none() {
+        return Err(format!("Tipo de documento não suportado: {}", marker.kind));
+    }
+    let parsed_url = reqwest::Url::parse(&marker.url)
+        .map_err(|e| format!("URL de documento inválida: {e}"))?;
+    validate_novel_doc_url(&parsed_url)?;
+    let safe_referer = marker
+        .referer
+        .as_deref()
+        .and_then(|r| reqwest::Url::parse(r).ok())
+        .filter(|u| validate_novel_doc_url(u).is_ok());
+    let safe_filename = sanitize_novel_doc_filename(&marker.filename, &kind);
+
     let root = data_root.join("cache").join("novel_documents");
-    let _ = std::fs::create_dir_all(&root);
+    std::fs::create_dir_all(&root).map_err(|e| format!("Falha criando diretório de cache: {e}"))?;
     let mut hasher = Sha256::new();
-    hasher.update(format!("{}:{}", marker.url, marker.kind).as_bytes());
+    hasher.update(format!("{}:{}", parsed_url, kind).as_bytes());
     let key = hex::encode(hasher.finalize());
     let entry_dir = root.join(&key[..24]);
-    let _ = std::fs::create_dir_all(&entry_dir);
-    let target = entry_dir.join(&marker.filename);
+    std::fs::create_dir_all(&entry_dir)
+        .map_err(|e| format!("Falha criando diretório de documento: {e}"))?;
+    let target = entry_dir.join(&safe_filename);
 
-    if target.is_file() {
-        if let Ok(mut f) = std::fs::File::open(&target) {
-            let mut hdr = [0u8; 8];
-            if let Ok(n) = f.read(&mut hdr) {
-                if is_valid_novel_doc_magic(&hdr[..n], &marker.kind) {
-                    return Ok(target);
-                }
-            }
-        }
+    if is_valid_cached_novel_doc(&target, &kind) {
+        touch_novel_doc_access(&entry_dir, &target);
+        return Ok(target);
     }
 
-    let tmp = entry_dir.join(format!("{}.part", marker.filename));
     let client = reqwest::Client::builder()
         .dns_resolver(std::sync::Arc::new(crate::dns_resolver::NoxDnsResolver))
         .timeout(std::time::Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Falha criando cliente HTTP: {e}"))?;
-    let accept = if marker.kind == "epub" {
+    let accept = if kind == "epub" {
         "application/epub+zip,application/octet-stream;q=0.9,*/*;q=0.5"
     } else {
         "application/pdf,application/octet-stream;q=0.9,*/*;q=0.5"
     };
-    let mut req = client.get(&marker.url).header("Accept", accept);
-    if let Some(r) = marker.referer.as_deref() {
-        req = req.header("Referer", r);
-    }
-    if let Some(c) = cookie_header.filter(|s| !s.trim().is_empty()) {
-        req = req.header("Cookie", c);
-    }
-    if let Some(ua) = user_agent.filter(|s| !s.trim().is_empty()) {
-        req = req.header("User-Agent", ua);
-    }
+    let orig_origin = origin_tuple(&parsed_url);
+    let safe_cookie = cookie_header.filter(|s| !s.trim().is_empty() && !s.contains(['\r', '\n', '\0']));
+    let safe_ua = user_agent.filter(|s| !s.trim().is_empty() && !s.contains(['\r', '\n', '\0']));
 
-    let resp = req.send().await.map_err(|e| format!("Falha baixando documento: {e}"))?;
+    let mut current_url = parsed_url;
+    let mut saw_https = current_url.scheme() == "https";
+    let mut hops = 0usize;
+    let resp = loop {
+        let same_origin = origin_tuple(&current_url) == orig_origin;
+        let mut req = client.get(current_url.clone()).header("Accept", accept);
+        if same_origin {
+            if let Some(ref r) = safe_referer {
+                req = req.header("Referer", r.as_str());
+            }
+            if let Some(c) = safe_cookie {
+                req = req.header("Cookie", c);
+            }
+        }
+        if let Some(ua) = safe_ua {
+            req = req.header("User-Agent", ua);
+        }
+
+        let r = req.send().await.map_err(|e| format!("Falha baixando documento: {e}"))?;
+        if r.status().is_redirection() {
+            if hops >= 10 {
+                return Err("Muitos redirecionamentos (máximo 10).".into());
+            }
+            let Some(loc) = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
+                break r;
+            };
+            let next_url = current_url
+                .join(loc.trim())
+                .map_err(|e| format!("Redirecionamento inválido: {e}"))?;
+            validate_novel_doc_url(&next_url)?;
+            if saw_https && next_url.scheme() == "http" && !is_loopback_host(&next_url) {
+                return Err("Redirecionamento bloqueado: downgrade HTTPS para HTTP não é permitido.".into());
+            }
+            saw_https = saw_https || next_url.scheme() == "https";
+            current_url = next_url;
+            hops += 1;
+            continue;
+        }
+        break r;
+    };
     let code = resp.status().as_u16();
     if code == 403 && (resp.headers().contains_key("x-antibot") || resp.headers().contains_key("cf-mitigated")) {
         return Err("Verificação anti-bot/Cloudflare necessária. Abra a fonte no WebView, conclua a verificação e tente novamente.".into());
@@ -2040,7 +2831,7 @@ pub async fn download_novel_document_cached(
         return Err(format!("Falha ao baixar documento (HTTP {code})."));
     }
     if let Some(len) = resp.content_length() {
-        if len > MAX_NOVEL_DOCUMENT_BYTES {
+        if len > max_bytes {
             return Err("Documento excede o limite máximo permitido (150 MB).".into());
         }
     }
@@ -2053,27 +2844,26 @@ pub async fn download_novel_document_cached(
     if ct.contains("text/html") {
         return Err(format!(
             "O servidor retornou uma página HTML em vez do arquivo {}. Abra a fonte no WebView e tente novamente.",
-            marker.kind.to_ascii_uppercase()
+            kind.to_ascii_uppercase()
         ));
     }
 
-    let bytes = resp.bytes().await.map_err(|e| format!("Erro lendo documento: {e}"))?;
-    if bytes.len() as u64 > MAX_NOVEL_DOCUMENT_BYTES {
-        return Err("Documento excede o limite máximo permitido (150 MB).".into());
-    }
-    if !is_valid_novel_doc_magic(&bytes, &marker.kind) {
-        return Err(format!(
-            "O arquivo baixado não é um {} válido.",
-            marker.kind.to_ascii_uppercase()
-        ));
-    }
-    std::fs::write(&tmp, &bytes).map_err(|e| format!("Erro gravando documento: {e}"))?;
+    let nonce = TEMP_NONCE.fetch_add(1, Ordering::Relaxed);
+    let tmp = entry_dir.join(format!("{safe_filename}.{nonce}.part"));
+    let mut tmp_guard = TempCleanupGuard {
+        path: tmp.clone(),
+        active: true,
+    };
+
+    stream_novel_response_to_file(resp, &tmp, &kind, max_bytes).await?;
+
+    #[cfg(windows)]
     if target.exists() {
         let _ = std::fs::remove_file(&target);
     }
-    std::fs::rename(&tmp, &target).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Erro finalizando documento: {e}")
-    })?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("Erro finalizando documento: {e}"))?;
+    tmp_guard.active = false;
+    touch_novel_doc_access(&entry_dir, &target);
+    prune_old_novel_doc_dirs(&root, &entry_dir, MAX_NOVEL_DOCUMENT_CACHE_DIRS);
     Ok(target)
 }

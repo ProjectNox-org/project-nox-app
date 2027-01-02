@@ -16,7 +16,7 @@ use crate::cache::{CachedBlob, GlobalCacheManager};
 use crate::db::{AppDb, DownloadQueueRowDto};
 use crate::storage::{self, DownloadSidecarMeta};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1394,31 +1394,35 @@ impl DownloadManager {
         cancel: Arc<AtomicBool>,
         _pause: Arc<AtomicBool>,
     ) -> Result<String, String> {
-        let plugin_url = if row.pkg_name.starts_with("http") {
-            row.pkg_name.clone()
+        let (plugin_url, js_path) = if row.pkg_name.starts_with("http") {
+            (row.pkg_name.clone(), String::new())
         } else if let Ok(ext) = self.db.get_extension(&row.pkg_name) {
-            ext.repo_url
+            (ext.repo_url, ext.jar_path)
         } else {
-            String::new()
+            (String::new(), String::new())
         };
+        let safe_plugin_url = crate::sanitize_novel_plugin_url(&plugin_url);
+        let worker_js_path = crate::stage_novel_js_for_worker(&self.bridge, &js_path);
+        let mut rpc_params = json!({ "pluginUrl": safe_plugin_url, "url": row.item_url });
+        if !worker_js_path.is_empty() {
+            rpc_params["jsPath"] = json!(worker_js_path);
+        }
         let res = self
             .bridge
-            .call_rpc(
-                "__novel_rhino__",
-                "novel_chapter_content",
-                json!({ "pluginUrl": plugin_url, "url": row.item_url }),
-            )
+            .call_rpc("__novel_rhino__", "novel_chapter_content", rpc_params)
             .await?;
         if cancel.load(Ordering::SeqCst) { return Err("__CANCELED__".into()); }
-        let text = res
-            .get("text")
-            .or_else(|| res.get("html"))
+        let raw_content = res
+            .get("html")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if text.trim().is_empty() {
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| res.get("text").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        if raw_content.trim().is_empty() {
             return Err("Capítulo de Light Novel vazio.".into());
         }
+        let sanitized = crate::local_source::sanitize_novel_html(raw_content);
+        let text = expand_novel_img_tokens(&sanitized);
         let cfg = storage::load_config(&self.data_root);
         let root = storage::media_root_dir(&cfg, "novel");
         let work_dir = root
@@ -1594,4 +1598,40 @@ mod tests {
         assert!(!DownloadManager::should_block_for_wifi_policy(true, false));
         assert!(DownloadManager::should_block_for_wifi_policy(true, true));
     }
+}
+
+fn expand_novel_img_tokens(input: &str) -> String {
+    const PREFIX: &str = "[[IMG:";
+    const SUFFIX: &str = "]]";
+    if !input.contains(PREFIX) {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = input[cursor..].find(PREFIX) {
+        let start = cursor + rel;
+        out.push_str(&input[cursor..start]);
+        let url_start = start + PREFIX.len();
+        let Some(rel_end) = input[url_start..].find(SUFFIX) else {
+            out.push_str(&input[start..]);
+            return out;
+        };
+        let raw_url = input[url_start..url_start + rel_end].trim();
+        let lower = raw_url.to_ascii_lowercase();
+        let safe = (lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("//"))
+            && !raw_url.chars().any(|c| c.is_control() || c.is_whitespace());
+        if safe {
+            let escaped = raw_url
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            out.push_str(&format!("<img src=\"{escaped}\" alt=\"\" loading=\"lazy\" />"));
+        } else {
+            out.push_str(&input[start..url_start + rel_end + SUFFIX.len()]);
+        }
+        cursor = url_start + rel_end + SUFFIX.len();
+    }
+    out.push_str(&input[cursor..]);
+    out
 }

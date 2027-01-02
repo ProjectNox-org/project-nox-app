@@ -306,7 +306,7 @@ pub fn infer_extension_media_type(pkg_name: &str, repo_url: &str, ext_class: &st
         "streaming".to_string()
     } else if pkg.contains("animeextension") || repo.contains("anime-extensoes") || cls.contains("animeextension") || h == "anime" {
         "anime".to_string()
-    } else if repo.contains("novel-extensoes") || repo.contains("lnreader") || cls == "novel-js" || h == "novel" {
+    } else if repo.contains("novel-extensoes") || repo.contains("novel-fonte-extensoes") || repo.contains("lnreader") || cls == "novel-js" || h == "novel" {
         "novel".to_string()
     } else if cls == "streaming"
         || cls == "stremio"
@@ -637,6 +637,7 @@ impl AppDb {
                 "UPDATE installed_extensions SET media_type = 'novel'
                  WHERE media_type != 'novel' AND (
                      lower(repo_url) LIKE '%novel-extensoes%' OR
+                     lower(repo_url) LIKE '%novel-fonte-extensoes%' OR
                      lower(repo_url) LIKE '%lnreader%' OR
                      lower(ext_class) = 'novel-js'
                  )",
@@ -647,7 +648,7 @@ impl AppDb {
                 [],
             );
             let _ = conn.execute(
-                "UPDATE extension_repos SET media_type = 'novel' WHERE lower(url) LIKE '%novel-extensoes%' OR lower(url) LIKE '%lnreader%'",
+                "UPDATE extension_repos SET media_type = 'novel' WHERE lower(url) LIKE '%novel-extensoes%' OR lower(url) LIKE '%novel-fonte-extensoes%' OR lower(url) LIKE '%lnreader%'",
                 [],
             );
             let _ = conn.execute(
@@ -655,7 +656,7 @@ impl AppDb {
                 [],
             );
             let _ = conn.execute(
-                "UPDATE repo_catalog_cache SET media_type = 'novel' WHERE lower(repo_url) LIKE '%novel-extensoes%' OR lower(repo_url) LIKE '%lnreader%'",
+                "UPDATE repo_catalog_cache SET media_type = 'novel' WHERE lower(repo_url) LIKE '%novel-extensoes%' OR lower(repo_url) LIKE '%novel-fonte-extensoes%' OR lower(repo_url) LIKE '%lnreader%'",
                 [],
             );
             // R10-01: Reconcile legacy repo-installed Light Novel extensions whose repo_url pointed
@@ -715,6 +716,7 @@ impl AppDb {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         };
         let _ = db.migrate_external_source_ids_sha256_to_md5();
+        let _ = db.migrate_legacy_novel_source_ids();
         Ok(db)
     }
 
@@ -2993,6 +2995,118 @@ impl AppDb {
         Ok(report)
     }
 
+    /// Idempotently converts legacy `"novel:<slug>"` source IDs stored in
+    /// `installed_extensions.sources_json` into numeric MD5 IDs matching Android
+    /// `NovelSourceWrapper.generateId` (preferring cached raw-language IDs from `repo_catalog_cache`).
+    pub fn migrate_legacy_novel_source_ids(&self) -> Result<usize, String> {
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("Erro iniciando transação de migração novel source_id: {e}"))?;
+
+        let mut pkg_to_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut slug_to_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        {
+            let mut cstmt = tx
+                .prepare("SELECT catalog_json FROM repo_catalog_cache WHERE media_type = 'novel' ORDER BY updated_at DESC")
+                .map_err(|e| e.to_string())?;
+            let caches: Vec<String> = cstmt
+                .query_map([], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(|x| x.ok())
+                .collect();
+            for cat_json in caches {
+                let Ok(cat_val) = serde_json::from_str::<serde_json::Value>(&cat_json) else {
+                    continue;
+                };
+                let Some(exts) = cat_val.get("extensions").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                for ext in exts {
+                    let pkg = ext.get("pkgName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let Some(srcs) = ext.get("sources").and_then(|v| v.as_array()) else {
+                        continue;
+                    };
+                    let Some(sid) = srcs
+                        .first()
+                        .and_then(|s| s.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+                    else {
+                        continue;
+                    };
+                    if !pkg.is_empty() {
+                        pkg_to_id.entry(pkg.to_string()).or_insert_with(|| sid.to_string());
+                        if let Some(slug) = pkg.strip_prefix("novel.") {
+                            slug_to_id.entry(slug.to_string()).or_insert_with(|| sid.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        let rows: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT pkg_name, sources_json FROM installed_extensions WHERE media_type = 'novel' AND sources_json LIKE '%novel:%'")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let mut updated = 0usize;
+        let mut lib_remaps: Vec<(i64, i64)> = Vec::new();
+        for (pkg, json_str) in rows {
+            let Ok(mut sources) = serde_json::from_str::<Vec<RepoSource>>(&json_str) else {
+                continue;
+            };
+            let mut changed = false;
+            for src in &mut sources {
+                if let Some(slug) = src.id.strip_prefix("novel:") {
+                    if !slug.is_empty() {
+                        let resolved = pkg_to_id
+                            .get(&pkg)
+                            .or_else(|| slug_to_id.get(slug))
+                            .cloned()
+                            .unwrap_or_else(|| crate::repo::compute_novel_source_id(slug, &src.lang).to_string());
+                        if let Ok(canon_num) = resolved.parse::<i64>() {
+                            let empty_hash = crate::repo::compute_novel_source_id(slug, "");
+                            let canon_lang_hash = crate::repo::compute_novel_source_id(slug, &src.lang);
+                            if empty_hash != canon_num {
+                                lib_remaps.push((empty_hash, canon_num));
+                            }
+                            if canon_lang_hash != canon_num {
+                                lib_remaps.push((canon_lang_hash, canon_num));
+                            }
+                        }
+                        src.id = resolved;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                if let Ok(new_json) = serde_json::to_string(&sources) {
+                    tx.execute(
+                        "UPDATE installed_extensions SET sources_json = ?1 WHERE pkg_name = ?2",
+                        params![new_json, pkg],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    updated += 1;
+                }
+            }
+        }
+        for (old_id, new_id) in lib_remaps {
+            tx.execute(
+                "UPDATE library_items SET source_id = ?2 WHERE content_type = 'novel' AND source_id = ?1",
+                params![old_id, new_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
     pub fn replace_external_repo_cache(
         &self,
         repo_id: &str,
@@ -4397,19 +4511,27 @@ enum I64OrString {
     Str(String),
 }
 
+fn parse_source_id_str(raw: &str) -> Result<i64, String> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("local") || trimmed.eq_ignore_ascii_case("offline") || trimmed.is_empty() {
+        Ok(0)
+    } else if let Some(slug) = trimmed.strip_prefix("novel:") {
+        if slug.trim().is_empty() {
+            Ok(0)
+        } else {
+            Ok(crate::repo::compute_novel_source_id(slug.trim(), ""))
+        }
+    } else {
+        trimmed.parse::<i64>().map_err(|_| format!("sourceId inválido: '{raw}'"))
+    }
+}
+
 impl I64OrString {
     fn into_i64(self) -> Result<i64, String> {
         match self {
             I64OrString::Int(v) => Ok(v),
             I64OrString::Uint(v) => i64::try_from(v).map_err(|_| format!("sourceId fora do intervalo i64: {v}")),
-            I64OrString::Str(s) => {
-                let trimmed = s.trim();
-                if trimmed.eq_ignore_ascii_case("local") || trimmed.eq_ignore_ascii_case("offline") || trimmed.is_empty() {
-                    Ok(0)
-                } else {
-                    trimmed.parse::<i64>().map_err(|_| format!("sourceId inválido: '{s}'"))
-                }
-            }
+            I64OrString::Str(s) => parse_source_id_str(&s),
         }
     }
 }
@@ -4474,11 +4596,7 @@ impl<'de> Deserialize<'de> for LibraryItemDto {
         }
         let wire = LibraryItemDtoWire::deserialize(deserializer)?;
         let source_id = if let Some(s) = wire.source_id_str.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if s.eq_ignore_ascii_case("local") || s.eq_ignore_ascii_case("offline") {
-                0
-            } else {
-                s.parse::<i64>().map_err(serde::de::Error::custom)?
-            }
+            parse_source_id_str(s).map_err(serde::de::Error::custom)?
         } else if let Some(raw) = wire.source_id {
             raw.into_i64().map_err(serde::de::Error::custom)?
         } else {
@@ -6854,6 +6972,70 @@ mod tests {
         let reset = reopened.reset_library_item_cover(&base.stable_id).unwrap();
         assert_eq!(reset.cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
         assert!(!reopened.is_custom_cover(&base.stable_id));
+    }
+
+    #[test]
+    fn r28_21_migrate_legacy_novel_source_ids_prefers_repo_catalog_cache_and_remaps_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = AppDb::open(&dir.path().join("r28_21.db")).unwrap();
+        let raw_pt_id = crate::repo::compute_novel_source_id("novelmania", "Português");
+        let wrong_canon_id = crate::repo::compute_novel_source_id("novelmania", "pt-BR");
+        assert_ne!(raw_pt_id, wrong_canon_id);
+
+        let cat_json = serde_json::json!({
+            "extensions": [{
+                "pkgName": "novel.novelmania",
+                "sources": [{ "id": raw_pt_id.to_string(), "lang": "pt-BR" }]
+            }]
+        })
+        .to_string();
+        db.save_repo_catalog_cache("https://example.org/index.pb", "novel", &cat_json)
+            .unwrap();
+
+        let legacy_sources = serde_json::json!([{
+            "id": "novel:novelmania",
+            "name": "Novel Mania",
+            "lang": "pt-BR",
+            "baseUrl": "https://novelmania.com.br"
+        }])
+        .to_string();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO installed_extensions (pkg_name, name, version_name, version_code, apk_sha256, trust_origin, jar_path, ext_class, repo_url, sources_json, installed_at, media_type)
+                 VALUES ('novel.novelmania', 'Novel Mania', '1.0.0', 1, 'deadbeef', 'official', '', 'novel-js', 'https://example.org/index.pb', ?1, '2027-01-01T00:00:00Z', 'novel')",
+                params![legacy_sources],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at)
+                 VALUES ('novel:legacy:1', 'novel', ?1, '/novels/1', 'Obra Teste', 'Default', 1, 0, 5, '2027-01-01T00:00:00Z')",
+                params![wrong_canon_id],
+            )
+            .unwrap();
+        }
+
+        let updated = db.migrate_legacy_novel_source_ids().unwrap();
+        assert_eq!(updated, 1);
+
+        let conn = db.conn.lock().unwrap();
+        let new_json: String = conn
+            .query_row(
+                "SELECT sources_json FROM installed_extensions WHERE pkg_name = 'novel.novelmania'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let parsed: Vec<RepoSource> = serde_json::from_str(&new_json).unwrap();
+        assert_eq!(parsed[0].id, raw_pt_id.to_string());
+        let lib_sid: i64 = conn
+            .query_row(
+                "SELECT source_id FROM library_items WHERE stable_id = 'novel:legacy:1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(lib_sid, raw_pt_id);
     }
 }
 

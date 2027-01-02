@@ -2348,7 +2348,7 @@ async fn import_local_extension(
             is_debuggable: true,
             install_origin: "manual_local".into(),
             sources: vec![RepoSource {
-                id: format!("novel:{ext_id}"),
+                id: crate::repo::compute_novel_source_id(&ext_id, &ext_lang).to_string(),
                 name: ext_name,
                 lang: ext_lang,
                 base_url: ext_site,
@@ -2773,6 +2773,12 @@ async fn call_ext_with_timeout(
     params: Value,
     custom_timeout_sec: Option<u64>,
 ) -> Result<Value, String> {
+    if pkg_name == "__novel_rhino__" {
+        return state
+            .bridge
+            .call_rpc_with_timeout("__novel_rhino__", method, params, custom_timeout_sec)
+            .await;
+    }
     let ext = state.db.get_extension(pkg_name)?;
     let ext = maybe_auto_reconvert_extension(state, ext).await;
     let jar_name = BridgeManager::jar_filename(std::path::Path::new(&ext.jar_path))?;
@@ -4507,6 +4513,113 @@ fn resolve_novel_js_path(
     String::new()
 }
 
+pub(crate) fn sanitize_novel_plugin_url(purl: &str) -> String {
+    let trimmed = purl.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let clean = trimmed
+        .split('#')
+        .next()
+        .unwrap_or(trimmed)
+        .split('?')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    if clean.ends_with(".pb") || clean.ends_with(".pb.gz") || clean.ends_with(".json") {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn stage_novel_js_for_worker(bridge: &BridgeManager, host_js_path: &str) -> String {
+    const MAX_NOVEL_JS_BYTES: u64 = 8 * 1024 * 1024;
+    let p_str = host_js_path.trim();
+    if p_str.is_empty() {
+        return String::new();
+    }
+    let src = std::path::Path::new(p_str);
+    let is_js = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("js"))
+        .unwrap_or(false);
+    if !is_js || !src.is_file() {
+        return String::new();
+    }
+    let Ok(src_canon) = std::fs::canonicalize(src) else {
+        return String::new();
+    };
+    let Ok(data_root_canon) = std::fs::canonicalize(&bridge.data_root) else {
+        return String::new();
+    };
+    if !src_canon.starts_with(&data_root_canon) {
+        return String::new();
+    }
+    let Ok(meta) = std::fs::metadata(&src_canon) else {
+        return String::new();
+    };
+    if meta.len() == 0 || meta.len() > MAX_NOVEL_JS_BYTES {
+        return String::new();
+    }
+    let Ok(bytes) = std::fs::read(&src_canon) else {
+        return String::new();
+    };
+    use sha2::{Digest, Sha256};
+    let hash_hex = hex::encode(Sha256::digest(&bytes));
+    let sha16 = &hash_hex[..16];
+    let stem_raw = src.file_stem().and_then(|s| s.to_str()).unwrap_or("plugin");
+    let stem: String = stem_raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .take(64)
+        .collect();
+    let stem = if stem.is_empty() { "plugin".to_string() } else { stem };
+    let staged_name = format!("{stem}_{sha16}.js");
+    let rhino_dir = bridge.ext_jars_dir(&BridgeManager::origin_hash("__novel_rhino__"));
+    if std::fs::create_dir_all(&rhino_dir).is_err() {
+        return String::new();
+    }
+    let staged_path = rhino_dir.join(&staged_name);
+    let needs_write = std::fs::metadata(&staged_path)
+        .map(|m| m.len() != bytes.len() as u64)
+        .unwrap_or(true);
+    if needs_write {
+        let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let tmp_path = rhino_dir.join(format!("{stem}_{sha16}.staging.{nonce}.js"));
+        if std::fs::write(&tmp_path, &bytes).is_err() {
+            return String::new();
+        }
+        #[cfg(windows)]
+        if staged_path.exists() {
+            let _ = std::fs::remove_file(&staged_path);
+        }
+        if std::fs::rename(&tmp_path, &staged_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            return String::new();
+        }
+    }
+    let stale_prefix = format!("{stem}_");
+    if let Ok(entries) = std::fs::read_dir(&rhino_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname != staged_name && fname.starts_with(&stale_prefix) && fname.ends_with(".js") && !fname.contains(".staging.") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        format!("/ext/{staged_name}")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        staged_path.to_string_lossy().to_string()
+    }
+}
+
 #[tauri::command]
 async fn novel_popular(
     state: State<'_, AppState>,
@@ -4519,6 +4632,7 @@ async fn novel_popular(
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
+    let safe_purl = sanitize_novel_plugin_url(&purl);
     let site_str = site.unwrap_or_default();
     let resolved_js = resolve_novel_js_path(
         &state.db,
@@ -4527,9 +4641,10 @@ async fn novel_popular(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let worker_js = stage_novel_js_for_worker(&state.bridge, &resolved_js);
     let mut params = json!({
-        "jsPath": resolved_js,
-        "pluginUrl": purl,
+        "jsPath": worker_js,
+        "pluginUrl": safe_purl,
         "site": site_str,
         "page": page.unwrap_or(1)
     });
@@ -4561,6 +4676,7 @@ async fn novel_latest(
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
+    let safe_purl = sanitize_novel_plugin_url(&purl);
     let site_str = site.unwrap_or_default();
     let resolved_js = resolve_novel_js_path(
         &state.db,
@@ -4569,9 +4685,10 @@ async fn novel_latest(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let worker_js = stage_novel_js_for_worker(&state.bridge, &resolved_js);
     let mut params = json!({
-        "jsPath": resolved_js,
-        "pluginUrl": purl,
+        "jsPath": worker_js,
+        "pluginUrl": safe_purl,
         "site": site_str,
         "page": page.unwrap_or(1)
     });
@@ -4600,6 +4717,7 @@ async fn novel_filters(
     site: Option<String>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
+    let safe_purl = sanitize_novel_plugin_url(&purl);
     let site_str = site.unwrap_or_default();
     let resolved_js = resolve_novel_js_path(
         &state.db,
@@ -4608,14 +4726,15 @@ async fn novel_filters(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let worker_js = stage_novel_js_for_worker(&state.bridge, &resolved_js);
     state
         .bridge
         .call_rpc_with_timeout(
             "__novel_rhino__",
             "novel_filters",
             json!({
-                "jsPath": resolved_js,
-                "pluginUrl": purl,
+                "jsPath": worker_js,
+                "pluginUrl": safe_purl,
                 "site": site_str,
             }),
             Some(15),
@@ -4636,6 +4755,7 @@ async fn novel_search(
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
+    let safe_purl = sanitize_novel_plugin_url(&purl);
     let site_str = site.unwrap_or_default();
     let resolved_js = resolve_novel_js_path(
         &state.db,
@@ -4644,9 +4764,10 @@ async fn novel_search(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let worker_js = stage_novel_js_for_worker(&state.bridge, &resolved_js);
     let mut params = json!({
-        "jsPath": resolved_js,
-        "pluginUrl": purl,
+        "jsPath": worker_js,
+        "pluginUrl": safe_purl,
         "site": site_str,
         "query": query,
         "page": page.unwrap_or(1)
@@ -4679,6 +4800,7 @@ async fn novel_details(
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
+    let safe_purl = sanitize_novel_plugin_url(&purl);
     let path_str = path.unwrap_or_default();
     let resolved_js = resolve_novel_js_path(
         &state.db,
@@ -4687,9 +4809,10 @@ async fn novel_details(
         pkg_name.as_deref(),
         Some(&url),
     );
+    let worker_js = stage_novel_js_for_worker(&state.bridge, &resolved_js);
     let cache_key = GlobalCacheManager::hash_key(
         "novel_details",
-        &format!("{resolved_js}\n{purl}\n{url}\n{path_str}"),
+        &format!("{worker_js}\n{safe_purl}\n{url}\n{path_str}"),
     );
     call_with_metadata_cache_swr(
         &app,
@@ -4701,7 +4824,7 @@ async fn novel_details(
         force_refresh.unwrap_or(false),
         "__novel_rhino__".to_string(),
         "novel_details",
-        json!({ "jsPath": resolved_js, "pluginUrl": purl, "url": url, "path": path_str }),
+        json!({ "jsPath": worker_js, "pluginUrl": safe_purl, "url": url, "path": path_str }),
     )
     .await
 }
@@ -4716,6 +4839,7 @@ async fn novel_chapter_content(
     path: Option<String>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
+    let safe_purl = sanitize_novel_plugin_url(&purl);
     let resolved_js = resolve_novel_js_path(
         &state.db,
         js_path.as_deref(),
@@ -4723,12 +4847,13 @@ async fn novel_chapter_content(
         pkg_name.as_deref(),
         Some(&url),
     );
+    let worker_js = stage_novel_js_for_worker(&state.bridge, &resolved_js);
     let mut res = state
         .bridge
         .call_rpc(
             "__novel_rhino__",
             "novel_chapter_content",
-            json!({ "jsPath": resolved_js, "pluginUrl": purl, "url": url, "path": path.unwrap_or_default() }),
+            json!({ "jsPath": worker_js, "pluginUrl": safe_purl, "url": url, "path": path.unwrap_or_default() }),
         )
         .await?;
     // AD6-02 / Desktop parity: handle <div data-nox-document="epub|pdf" ...> markers from LNReader plugins.
@@ -10998,5 +11123,68 @@ mod tests {
         let dir = data_root.join("translation_staging").join("job-r15_01");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn sanitize_novel_plugin_url_blocks_catalog_indexes() {
+        assert_eq!(
+            sanitize_novel_plugin_url("https://raw.githubusercontent.com/ProjectNox-org/novel-extensoes/repo/index.pb"),
+            ""
+        );
+        assert_eq!(
+            sanitize_novel_plugin_url("https://example.org/repo/index.pb.gz?v=1#top"),
+            ""
+        );
+        assert_eq!(
+            sanitize_novel_plugin_url("https://example.org/plugins.min.json?rev=2"),
+            ""
+        );
+        assert_eq!(
+            sanitize_novel_plugin_url("https://example.org/plugins/pt-br/novelmania.js?v=2"),
+            "https://example.org/plugins/pt-br/novelmania.js?v=2"
+        );
+    }
+
+    #[test]
+    fn stage_novel_js_for_worker_copies_into_rhino_sandbox_dir() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let outside_tmp = tempfile::TempDir::new().unwrap();
+        let ext_dir = tmp.path().join("extensions").join("test");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let src = ext_dir.join("CentralNovel[lightnovelwp].js");
+        let body = b"exports.default = { id: 'centralnovel', name: 'Central Novel' };";
+        std::fs::write(&src, body).unwrap();
+        let bridge = BridgeManager::new(tmp.path().to_path_buf(), None);
+        let staged = stage_novel_js_for_worker(&bridge, &src.to_string_lossy());
+        assert!(staged.ends_with(".js"), "expected .js path, got {staged}");
+        assert!(staged.contains("CentralNovel_lightnovelwp_"), "expected sanitized stem, got {staged}");
+        #[cfg(target_os = "linux")]
+        assert!(staged.starts_with("/ext/"), "expected /ext/ path inside bwrap, got {staged}");
+        let rhino_dir = bridge.ext_jars_dir(&BridgeManager::origin_hash("__novel_rhino__"));
+        let filename = staged.rsplit('/').next().unwrap();
+        let host_staged = rhino_dir.join(filename);
+        assert!(host_staged.is_file(), "staged file missing on host: {}", host_staged.display());
+        assert_eq!(std::fs::read(&host_staged).unwrap(), body);
+
+        // Updating plugin content replaces staged hash and prunes stale file
+        let body2 = b"exports.default = { id: 'centralnovel', name: 'Central Novel v2' };";
+        std::fs::write(&src, body2).unwrap();
+        let staged2 = stage_novel_js_for_worker(&bridge, &src.to_string_lossy());
+        assert_ne!(staged, staged2, "updated content must produce a new staged hash");
+        assert!(!host_staged.exists(), "stale staged file should be pruned");
+        let filename2 = staged2.rsplit('/').next().unwrap();
+        assert_eq!(std::fs::read(rhino_dir.join(filename2)).unwrap(), body2);
+
+        // Rejects JS outside data_root and non-.js files inside data_root
+        let outside_js = outside_tmp.path().join("evil.js");
+        std::fs::write(&outside_js, b"exports.default = {};").unwrap();
+        assert_eq!(stage_novel_js_for_worker(&bridge, &outside_js.to_string_lossy()), "");
+
+        let non_js = ext_dir.join("secret.txt");
+        std::fs::write(&non_js, b"not js").unwrap();
+        assert_eq!(stage_novel_js_for_worker(&bridge, &non_js.to_string_lossy()), "");
+
+        assert_eq!(stage_novel_js_for_worker(&bridge, ""), "");
+        assert_eq!(stage_novel_js_for_worker(&bridge, "/nonexistent/plugin.js"), "");
     }
 }

@@ -845,7 +845,7 @@
     const sb = String(b ?? '').trim();
     if (!sa || !sb) return false;
     if (sa === sb) return true;
-    if (contentType === 'anime') {
+    if (contentType === 'anime' || contentType === 'novel') {
       try {
         const mask = 0x7fffffffffffffffn;
         return (BigInt(sa) & mask) === (BigInt(sb) & mask);
@@ -5962,9 +5962,9 @@
     favoriteBusy = true;
     try {
       const ct = work.contentType || mediaTab;
-      const sid = work.sourceIdStr || String(work.sourceId ?? activeSourceId);
+      const sid = String(work.sourceIdStr || work.sourceId || activeSourceId || '');
       const existing = libraryItems.find(
-        (it) => it.contentType === ct && (it.sourceIdStr || String(it.sourceId)) === sid && it.url === work.url
+        (it) => it.contentType === ct && matchesSourceIdForMedia(it.sourceIdStr || String(it.sourceId), sid, ct) && it.url === work.url
       );
       if (existing) {
         await invoke('remove_library_item', { stableId: existing.stableId });

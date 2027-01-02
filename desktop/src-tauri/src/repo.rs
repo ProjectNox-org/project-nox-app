@@ -59,23 +59,165 @@ fn default_media_type() -> String {
 }
 
 pub fn canonicalize_lang(raw: &str) -> String {
-    let clean = raw.trim().replace('_', "-");
+    let stripped: String = raw
+        .chars()
+        .filter(|&c| c != '\u{200e}' && c != '\u{200f}')
+        .collect();
+    let clean = stripped.trim().replace('_', "-");
     if clean.is_empty() {
         return "all".to_string();
     }
-    match clean.to_ascii_lowercase().as_str() {
-        "pt-br" | "pt-brasil" | "ptbr" => "pt-BR".to_string(),
+    match clean.to_lowercase().as_str() {
+        "português" | "portugues" | "portuguese" | "pt-br" | "pt-brasil" | "ptbr" => "pt-BR".to_string(),
         "pt-pt" => "pt-PT".to_string(),
         "pt" => "pt".to_string(),
+        "english" | "en-us" | "en-gb" | "en" => "en".to_string(),
+        "español" | "espanol" | "spanish" | "es-es" => "es".to_string(),
+        "es-419" | "es-la" => "es-419".to_string(),
+        "français" | "francais" | "french" | "fr" => "fr".to_string(),
+        "русский" | "russian" => "ru".to_string(),
+        "bahasa indonesia" | "indonesian" | "in" => "id".to_string(),
+        "日本語" | "japanese" => "ja".to_string(),
+        "조선말, 한국어" | "한국어" | "korean" => "ko".to_string(),
+        "中文, 汉语, 漢語" | "中文" | "chinese" => "zh".to_string(),
         "zh-cn" | "zh-hans" | "zh-sg" => "zh-CN".to_string(),
         "zh-tw" | "zh-hant" | "zh-hk" => "zh-TW".to_string(),
-        "en-us" | "en-gb" | "en" => "en".to_string(),
-        "es-419" | "es-la" => "es-419".to_string(),
-        "es-es" => "es".to_string(),
-        "in" => "id".to_string(),
+        "tiếng việt" | "vietnamese" => "vi".to_string(),
+        "türkçe" | "turkish" => "tr".to_string(),
+        "polski" | "polish" => "pl".to_string(),
+        "українська" | "ukrainian" => "uk".to_string(),
+        "ไทย" | "thai" => "th".to_string(),
+        "বাংলা" | "bengali" => "bn".to_string(),
+        "العربية" | "arabic" => "ar".to_string(),
         "multi" | "all" | "other" => "all".to_string(),
         other => other.to_string(),
     }
+}
+
+/// Pure-Rust RFC 1321 MD5 digest for deterministic non-cryptographic novel source ID parity
+/// with Android `NovelSourceWrapper.generateId`. Never used for security or signing.
+fn md5_digest(input: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ];
+
+    let mut msg = input.to_vec();
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+
+    for chunk in msg.chunks_exact(64) {
+        let mut m = [0u32; 16];
+        for i in 0..16 {
+            m[i] = u32::from_le_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | (!d)), (7 * i) % 16),
+            };
+            let f = f.wrapping_add(a).wrapping_add(K[i]).wrapping_add(m[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(f.rotate_left(S[i]));
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+
+    let mut out = [0u8; 16];
+    out[0..4].copy_from_slice(&a0.to_le_bytes());
+    out[4..8].copy_from_slice(&b0.to_le_bytes());
+    out[8..12].copy_from_slice(&c0.to_le_bytes());
+    out[12..16].copy_from_slice(&d0.to_le_bytes());
+    out
+}
+
+/// Deterministic 64-bit positive source ID matching Android `NovelSourceWrapper.generateId`:
+/// MD5 of verbatim `"novel:{plugin_id}:{raw_lang}"` (first 8 bytes big-endian & `i64::MAX`).
+pub fn compute_novel_source_id(plugin_id: &str, raw_lang: &str) -> i64 {
+    let key = format!("novel:{plugin_id}:{raw_lang}");
+    let digest = md5_digest(key.as_bytes());
+    let mut acc: u64 = 0;
+    for b in &digest[..8] {
+        acc = (acc << 8) | (*b as u64);
+    }
+    (acc & 0x7fff_ffff_ffff_ffff) as i64
+}
+
+fn is_safe_http_url(url: &str) -> bool {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+fn is_novel_semver(version: &str) -> bool {
+    let v = version.trim();
+    if v.is_empty() {
+        return false;
+    }
+    let body = v.strip_prefix('v').unwrap_or(v);
+    let core = body
+        .split_once(['+', '-'])
+        .map(|(c, rest)| {
+            if rest.is_empty()
+                || !rest
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+            {
+                return None;
+            }
+            Some(c)
+        })
+        .unwrap_or(Some(body));
+    let Some(core) = core else { return false };
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 2 && parts.len() != 3 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| !p.is_empty() && p.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+fn is_novel_repo_url(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    u.contains("novel-extensoes")
+        || u.contains("novel-fonte-extensoes")
+        || u.contains("lnreader")
+        || u.contains("plugins.min.json")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +374,47 @@ struct AniyomiPbSource {
     message: Option<String>,
 }
 
+// Protobuf definitions matching projectnox.novels.catalog.v1 (NetworkNovelCatalog.kt)
+#[derive(Clone, PartialEq, Message)]
+struct NovelPbIndex {
+    #[prost(string, tag = "1")]
+    name: String,
+    #[prost(string, tag = "2")]
+    short_name: String,
+    #[prost(string, tag = "3")]
+    website: String,
+    #[prost(string, tag = "4")]
+    schema_version: String,
+    #[prost(string, tag = "5")]
+    source_commit: String,
+    #[prost(int32, tag = "6")]
+    plugin_count: i32,
+    #[prost(message, repeated, tag = "10")]
+    plugins: Vec<NovelPbPlugin>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct NovelPbPlugin {
+    #[prost(string, tag = "1")]
+    id: String,
+    #[prost(string, tag = "2")]
+    name: String,
+    #[prost(string, tag = "3")]
+    version: String,
+    #[prost(string, tag = "4")]
+    lang: String,
+    #[prost(string, tag = "5")]
+    site: String,
+    #[prost(string, tag = "6")]
+    script_url: String,
+    #[prost(string, tag = "7")]
+    icon_url: String,
+    #[prost(string, optional, tag = "8")]
+    custom_js_url: Option<String>,
+    #[prost(string, optional, tag = "9")]
+    custom_css_url: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct NovelPluginJson {
     #[serde(default)]
@@ -248,6 +431,12 @@ struct NovelPluginJson {
     url: String,
     #[serde(rename = "iconUrl", default)]
     icon_url: String,
+    #[serde(rename = "customJS", default)]
+    #[allow(dead_code)]
+    custom_js: Option<String>,
+    #[serde(rename = "customCSS", default)]
+    #[allow(dead_code)]
+    custom_css: Option<String>,
     #[serde(default)]
     nsfw: i32,
 }
@@ -605,6 +794,7 @@ fn infer_repo_media(
         return "anime".into();
     }
     if u.contains("novel-extensoes")
+        || u.contains("novel-fonte-extensoes")
         || u.contains("lnreader")
         || u.contains("plugins.min.json")
         || b.contains("novel")
@@ -691,6 +881,149 @@ fn aniyomi_pb_to_extensions(
     (pb.name, pb.badge_label, pb.signing_key, exts, pb.extension_list_url)
 }
 
+fn try_decode_novel_pb(
+    payload: &[u8],
+    repo_url: &str,
+    is_gz: bool,
+) -> Option<Result<RepoCatalog, String>> {
+    let decoded = NovelPbIndex::decode(payload).ok()?;
+    let version = decoded.schema_version.trim();
+    let has_semver = is_novel_semver(version);
+    // Distinguish NovelPbIndex (field 4 = semver string, field 10 = repeated plugins)
+    // from Mihon/Aniyomi PbStore (field 4 = Contact message).
+    let looks_like_novel = has_semver
+        || (!decoded.plugins.is_empty()
+            && decoded
+                .plugins
+                .iter()
+                .all(|p| !p.id.trim().is_empty() && !p.script_url.trim().is_empty()));
+    if !looks_like_novel {
+        return None;
+    }
+
+    let res = (|| -> Result<RepoCatalog, String> {
+        if version.is_empty() {
+            return Err("Missing schema_version in novel Protobuf catalog".into());
+        }
+        if !has_semver {
+            return Err(format!(
+                "Invalid schema_version '{version}' in novel Protobuf catalog"
+            ));
+        }
+        let major = version
+            .strip_prefix('v')
+            .unwrap_or(version)
+            .split('.')
+            .next()
+            .and_then(|s| s.parse::<u32>().ok());
+        if major != Some(1) {
+            return Err(format!(
+                "Unsupported novel catalog schema version: {version} (expected v1.x)"
+            ));
+        }
+        if decoded.name.trim().is_empty() && decoded.short_name.trim().is_empty() {
+            return Err("Novel catalog missing catalog name".into());
+        }
+        if decoded.plugin_count < 0 {
+            return Err(format!(
+                "Invalid negative plugin_count: {}",
+                decoded.plugin_count
+            ));
+        }
+        if decoded.plugin_count > 0 && decoded.plugins.is_empty() {
+            return Err(format!(
+                "Novel catalog truncated: expected {} plugins but found 0",
+                decoded.plugin_count
+            ));
+        }
+        if decoded.plugin_count > 0 && decoded.plugins.len() != decoded.plugin_count as usize {
+            return Err(format!(
+                "Novel catalog plugin_count mismatch: header={}, decoded={}",
+                decoded.plugin_count,
+                decoded.plugins.len()
+            ));
+        }
+
+        let repo_name = if !decoded.name.trim().is_empty() {
+            decoded.name.trim().to_string()
+        } else {
+            decoded.short_name.trim().to_string()
+        };
+
+        let mut extensions = Vec::with_capacity(decoded.plugins.len());
+        for p in decoded.plugins {
+            let id = p.id.trim();
+            let name = p.name.trim();
+            let script_url = p.script_url.trim();
+            if id.is_empty() || name.is_empty() || script_url.is_empty() {
+                continue;
+            }
+            if !is_safe_http_url(script_url) {
+                continue;
+            }
+            let icon_url = {
+                let raw_icon = p.icon_url.trim();
+                if raw_icon.is_empty() || is_safe_http_url(raw_icon) {
+                    raw_icon.to_string()
+                } else {
+                    String::new()
+                }
+            };
+            // Preserve raw `p.lang` (Kotlin String.trim semantics: strip ASCII <= ' ', keep BiDi marks)
+            let raw_lang = p.lang.trim_matches(|c: char| c <= ' ');
+            let source_id = compute_novel_source_id(id, raw_lang).to_string();
+            let canon_lang = canonicalize_lang(&p.lang);
+            let pkg = format!("novel.{}", id.replace('/', "."));
+            let ver = if p.version.trim().is_empty() {
+                "1.0.0".to_string()
+            } else {
+                p.version.trim().to_string()
+            };
+            let vc = parse_novel_version_code(&ver);
+            extensions.push(RepoExtension {
+                name: name.to_string(),
+                pkg_name: pkg,
+                apk_url: script_url.to_string(),
+                icon_url,
+                version_name: ver,
+                version_code: vc.max(1),
+                lang: canon_lang.clone(),
+                is_nsfw: false,
+                is_private: false,
+                repo_url: repo_url.to_string(),
+                repo_name: repo_name.clone(),
+                media_type: "novel".to_string(),
+                sources: vec![RepoSource {
+                    id: source_id,
+                    name: name.to_string(),
+                    lang: canon_lang,
+                    base_url: p.site.trim().to_string(),
+                    supports_latest: Some(true),
+                }],
+            });
+        }
+        let extensions = dedup_extensions(extensions);
+        if extensions.is_empty() {
+            return Err("Novel Protobuf catalog contains no valid plugins".into());
+        }
+        let count = extensions.len();
+        Ok(RepoCatalog {
+            repo_url: repo_url.to_string(),
+            name: repo_name,
+            format: if is_gz {
+                "index.pb (Light Novel Protobuf GZIP v1)".into()
+            } else {
+                "index.pb (Light Novel Protobuf v1)".into()
+            },
+            signing_key: "NOVEL_REPO".into(),
+            media_type: "novel".into(),
+            extension_count: count,
+            extensions,
+        })
+    })();
+    Some(res)
+}
+
 pub async fn fetch_catalog(raw_url: &str, timeout_sec: u64) -> Result<RepoCatalog, String> {
     fetch_catalog_for_media(raw_url, "manga", timeout_sec).await
 }
@@ -733,8 +1066,19 @@ async fn fetch_catalog_for_media_inner(
         ));
     }
     let raw = read_bounded(resp, MAX_CATALOG_BYTES).await?;
+    let is_gz = raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b;
     let payload_owned = maybe_decompress_gzip(&raw)?;
     let payload = strip_utf8_bom(&payload_owned);
+
+    // Protobuf field 1 (string name) starts with tag byte 0x0A, which equals ASCII '\n'.
+    // A name length of 60 (0x3C '<'), 91 (0x5B '['), or 123 (0x7B '{') would otherwise be
+    // misclassified as HTML/JSON when skipping leading whitespace.
+    if payload.first() == Some(&0x0a) {
+        if let Some(novel_res) = try_decode_novel_pb(payload, parsed.as_str(), is_gz) {
+            return novel_res;
+        }
+    }
+
     let first = first_non_ws(payload).ok_or("Catálogo vazio.")?;
 
     if first == b'<' {
@@ -743,7 +1087,10 @@ async fn fetch_catalog_for_media_inner(
 
     if first == b'[' {
         // Check if this is an LNReader / Project Nox Light Novel plugin index (has `site` + `url` instead of `pkg` + `apk`)
-        if let Ok(novels) = serde_json::from_slice::<Vec<NovelPluginJson>>(&payload) {
+        if let Ok(novels) = serde_json::from_slice::<Vec<NovelPluginJson>>(payload) {
+            if novels.is_empty() && (media_type == "novel" || is_novel_repo_url(parsed.as_str())) {
+                return Err("Catálogo de Light Novels vazio (nenhum plugin listado); cache anterior preservado.".into());
+            }
             let looks_novel = novels.iter().any(|n| !n.id.is_empty() && !n.url.is_empty() && !n.site.is_empty());
             if looks_novel {
                 let repo_name = if parsed.as_str().contains("ProjectNox-org") {
@@ -753,17 +1100,39 @@ async fn fetch_catalog_for_media_inner(
                 };
                 let extensions: Vec<RepoExtension> = novels
                     .into_iter()
-                    .filter(|n| !n.id.is_empty() && !n.url.is_empty())
+                    .filter(|n| {
+                        !n.id.trim().is_empty()
+                            && !n.name.trim().is_empty()
+                            && is_safe_http_url(&n.url)
+                    })
                     .map(|n| {
+                        let id = n.id.trim().to_string();
+                        let name = n.name.trim().to_string();
+                        let url = n.url.trim().to_string();
+                        let icon_url = {
+                            let raw_icon = n.icon_url.trim();
+                            if raw_icon.is_empty() || is_safe_http_url(raw_icon) {
+                                raw_icon.to_string()
+                            } else {
+                                String::new()
+                            }
+                        };
+                        let raw_lang = n.lang.trim_matches(|c: char| c <= ' ');
+                        let source_id = compute_novel_source_id(&id, raw_lang).to_string();
                         let lang = canonicalize_lang(&n.lang);
-                        let pkg = format!("novel.{}", n.id.trim().replace('/', "."));
-                        let vc = parse_novel_version_code(&n.version);
+                        let pkg = format!("novel.{}", id.replace('/', "."));
+                        let ver = if n.version.trim().is_empty() {
+                            "1.0.0".into()
+                        } else {
+                            n.version.trim().to_string()
+                        };
+                        let vc = parse_novel_version_code(&ver);
                         RepoExtension {
-                            name: if n.name.is_empty() { n.id.clone() } else { n.name.clone() },
-                            pkg_name: pkg.clone(),
-                            apk_url: n.url.clone(),
-                            icon_url: n.icon_url,
-                            version_name: if n.version.is_empty() { "1.0.0".into() } else { n.version },
+                            name: name.clone(),
+                            pkg_name: pkg,
+                            apk_url: url,
+                            icon_url,
+                            version_name: ver,
                             version_code: vc.max(1),
                             lang: lang.clone(),
                             is_nsfw: n.nsfw != 0,
@@ -772,16 +1141,19 @@ async fn fetch_catalog_for_media_inner(
                             repo_name: repo_name.clone(),
                             media_type: "novel".to_string(),
                             sources: vec![RepoSource {
-                                id: format!("novel:{}", n.id),
-                                name: if n.name.is_empty() { n.id } else { n.name },
+                                id: source_id,
+                                name,
                                 lang,
-                                base_url: n.site,
+                                base_url: n.site.trim().to_string(),
                                 supports_latest: Some(true),
                             }],
                         }
                     })
                     .collect();
                 let extensions = dedup_extensions(extensions);
+                if extensions.is_empty() {
+                    return Err("Catálogo de Light Novels não contém plugins válidos.".into());
+                }
                 let count = extensions.len();
                 return Ok(RepoCatalog {
                     repo_url: parsed.to_string(),
@@ -817,7 +1189,7 @@ async fn fetch_catalog_for_media_inner(
             if let Ok(r_resp) = client.get(r_url).send().await {
                 if r_resp.status().is_success() {
                     if let Ok(r_bytes) = read_bounded(r_resp, 1024 * 1024).await {
-                        if let Ok(rj) = serde_json::from_slice::<LegacyRepoJson>(&r_bytes) {
+                        if let Ok(rj) = serde_json::from_slice::<LegacyRepoJson>(strip_utf8_bom(&r_bytes)) {
                             repo_name = rj.meta.name;
                             signing_key = if !rj.meta.signing_key_fingerprint_camel.is_empty() {
                                 rj.meta.signing_key_fingerprint_camel
@@ -981,7 +1353,10 @@ async fn fetch_catalog_for_media_inner(
     let hint_anime = media_type == "anime"
         || parsed.as_str().to_ascii_lowercase().contains("anime-extensoes")
         || parsed.as_str().to_ascii_lowercase().contains("aniyomi");
-    let is_gz = raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b;
+
+    if let Some(novel_res) = try_decode_novel_pb(payload, parsed.as_str(), is_gz) {
+        return novel_res;
+    }
 
     let try_aniyomi = |bytes: &[u8]| -> Option<(String, String, String, Vec<RepoExtension>, Option<String>)> {
         AniyomiPbStore::decode(bytes)
@@ -2072,5 +2447,175 @@ mod tests {
             "expected redirect policy rejection, got: {msg}"
         );
         let _ = handle.join();
+    }
+
+    #[test]
+    fn compute_novel_source_id_matches_android_md5_parity() {
+        // Verify pure-Rust RFC 1321 MD5 golden vectors
+        assert_eq!(hex::encode(md5_digest(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hex::encode(md5_digest(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+
+        // Exact parity with Android NovelSourceWrapper.generateId(pluginId, lang):
+        // MD5("novel:{pluginId}:{lang}") first 8 bytes big-endian & Long.MAX_VALUE
+        let id_pt = compute_novel_source_id("centralnovel", "Português");
+        assert!(id_pt > 0);
+        let digest = md5_digest("novel:centralnovel:Português".as_bytes());
+        let expected = i64::from_be_bytes(digest[..8].try_into().unwrap()) & i64::MAX;
+        assert_eq!(id_pt, expected);
+
+        // Must NOT trim or strip bidi marks before hashing so Arabic matches Android verbatim
+        let raw_ar = "\u{200e}العربية";
+        let id_ar_raw = compute_novel_source_id("ar_site", raw_ar);
+        let id_ar_clean = compute_novel_source_id("ar_site", "العربية");
+        assert_ne!(id_ar_raw, id_ar_clean);
+        let ar_digest = md5_digest(format!("novel:ar_site:{raw_ar}").as_bytes());
+        assert_eq!(
+            id_ar_raw,
+            i64::from_be_bytes(ar_digest[..8].try_into().unwrap()) & i64::MAX
+        );
+    }
+
+    #[test]
+    fn canonicalize_lang_handles_novel_display_names_and_bidi() {
+        assert_eq!(canonicalize_lang("Português"), "pt-BR");
+        assert_eq!(canonicalize_lang("portugues"), "pt-BR");
+        assert_eq!(canonicalize_lang("Portuguese"), "pt-BR");
+        assert_eq!(canonicalize_lang("pt-brasil"), "pt-BR");
+        assert_eq!(canonicalize_lang("English"), "en");
+        assert_eq!(canonicalize_lang("Español"), "es");
+        assert_eq!(canonicalize_lang("Français"), "fr");
+        assert_eq!(canonicalize_lang("Русский"), "ru");
+        assert_eq!(canonicalize_lang("Bahasa Indonesia"), "id");
+        assert_eq!(canonicalize_lang("日本語"), "ja");
+        assert_eq!(canonicalize_lang("조선말, 한국어"), "ko");
+        assert_eq!(canonicalize_lang("한국어"), "ko");
+        assert_eq!(canonicalize_lang("中文, 汉语, 漢語"), "zh");
+        assert_eq!(canonicalize_lang("中文"), "zh");
+        assert_eq!(canonicalize_lang("Tiếng Việt"), "vi");
+        assert_eq!(canonicalize_lang("Türkçe"), "tr");
+        assert_eq!(canonicalize_lang("Polski"), "pl");
+        assert_eq!(canonicalize_lang("Українська"), "uk");
+        assert_eq!(canonicalize_lang("ไทย"), "th");
+        assert_eq!(canonicalize_lang("বাংলা"), "bn");
+        assert_eq!(canonicalize_lang("\u{200e}العربية"), "ar");
+        assert_eq!(canonicalize_lang("\u{200f}العربية"), "ar");
+        assert_eq!(canonicalize_lang("zh-CN"), "zh-CN");
+        assert_eq!(canonicalize_lang("pt-PT"), "pt-PT");
+        assert_eq!(canonicalize_lang("in"), "id");
+        assert_eq!(canonicalize_lang("multi"), "all");
+    }
+
+    #[test]
+    fn novel_pb_index_decodes_raw_gzip_and_edge_case_name_lengths() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+
+        let make_index = |name: String, schema: &str, count: i32| NovelPbIndex {
+            name,
+            short_name: "NoxNovels".into(),
+            website: "https://example.com".into(),
+            schema_version: schema.into(),
+            source_commit: "abc123".into(),
+            plugin_count: count,
+            plugins: vec![
+                NovelPbPlugin {
+                    id: "centralnovel".into(),
+                    name: "Central Novel".into(),
+                    version: "1.0.9".into(),
+                    lang: "Português".into(),
+                    site: "https://centralnovel.com".into(),
+                    script_url: "https://cdn.example.com/centralnovel-old.js".into(),
+                    icon_url: "https://cdn.example.com/centralnovel.png".into(),
+                    custom_js_url: Some("https://cdn.example.com/extra.js".into()),
+                    custom_css_url: Some("https://cdn.example.com/extra.css".into()),
+                },
+                NovelPbPlugin {
+                    id: "centralnovel".into(),
+                    name: "Central Novel".into(),
+                    version: "1.0.10".into(),
+                    lang: "Português".into(),
+                    site: "https://centralnovel.com".into(),
+                    script_url: "https://cdn.example.com/centralnovel.js".into(),
+                    icon_url: "javascript:alert(1)".into(),
+                    custom_js_url: None,
+                    custom_css_url: None,
+                },
+                NovelPbPlugin {
+                    id: "ar_site".into(),
+                    name: "Arabic Site".into(),
+                    version: "2.0.0".into(),
+                    lang: "\u{200e}العربية".into(),
+                    site: "https://ar.example.com".into(),
+                    script_url: "https://cdn.example.com/ar.js".into(),
+                    icon_url: String::new(),
+                    custom_js_url: None,
+                    custom_css_url: None,
+                },
+            ],
+        };
+
+        // Raw decode + dedup keeping highest semver + raw_lang MD5 parity
+        let raw_bytes = make_index("Nox Novels".into(), "1.0.0", 3).encode_to_vec();
+        let cat = try_decode_novel_pb(&raw_bytes, "https://example.com/index.pb", false)
+            .expect("must detect novel pb")
+            .expect("must decode cleanly");
+        assert_eq!(cat.media_type, "novel");
+        assert_eq!(cat.signing_key, "NOVEL_REPO");
+        assert_eq!(cat.format, "index.pb (Light Novel Protobuf v1)");
+        assert_eq!(cat.extension_count, 2);
+        let cn = cat.extensions.iter().find(|e| e.pkg_name == "novel.centralnovel").unwrap();
+        assert_eq!(cn.version_name, "1.0.10");
+        assert_eq!(cn.lang, "pt-BR");
+        assert_eq!(cn.icon_url, ""); // unsafe javascript: stripped
+        assert_eq!(cn.sources[0].id, compute_novel_source_id("centralnovel", "Português").to_string());
+        let ar = cat.extensions.iter().find(|e| e.pkg_name == "novel.ar_site").unwrap();
+        assert_eq!(ar.lang, "ar");
+        assert_eq!(ar.sources[0].id, compute_novel_source_id("ar_site", "\u{200e}العربية").to_string());
+
+        // GZIP flag reported in format
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&raw_bytes).unwrap();
+        let gz_bytes = enc.finish().unwrap();
+        let dec = maybe_decompress_gzip(&gz_bytes).unwrap();
+        let gz_cat = try_decode_novel_pb(&dec, "https://example.com/index.pb", true)
+            .expect("must detect")
+            .expect("must decode");
+        assert_eq!(gz_cat.format, "index.pb (Light Novel Protobuf GZIP v1)");
+
+        // name.len() == 60 (byte[1] = 0x3C = '<') and name.len() == 91 (byte[1] = 0x5B = '[')
+        for len in [60usize, 91usize] {
+            let pb = make_index("A".repeat(len), "1.0.0", 3).encode_to_vec();
+            assert_eq!(pb[0], 0x0a);
+            assert_eq!(pb[1], len as u8);
+            assert!(try_decode_novel_pb(&pb, "https://example.com/index.pb", false)
+                .expect("must detect despite leading 0x0a + '<'/'['")
+                .is_ok());
+        }
+
+        // Truncated plugin_count mismatch rejected
+        let bad_count = make_index("Nox".into(), "1.0.0", 10).encode_to_vec();
+        let err = try_decode_novel_pb(&bad_count, "https://example.com/index.pb", false)
+            .expect("must detect")
+            .unwrap_err();
+        assert!(err.contains("mismatch"), "unexpected error: {err}");
+
+        // Unsupported schema version 2.0.0 rejected
+        let bad_schema = make_index("Nox".into(), "2.0.0", 3).encode_to_vec();
+        let err = try_decode_novel_pb(&bad_schema, "https://example.com/index.pb", false)
+            .expect("must detect")
+            .unwrap_err();
+        assert!(err.contains("Unsupported"), "unexpected error: {err}");
+
+        // HTML error page is NOT mistaken for NovelPbIndex
+        let html = b"<!DOCTYPE html><html><body>404</body></html>";
+        assert!(try_decode_novel_pb(html, "https://example.com/index.pb", false).is_none());
+
+        // NovelPluginJson accepts optional customJS/customCSS and handles empty catalog detection
+        let json = br#"[{"id":"demo","name":"Demo","site":"https://demo.example","lang":"Portugu\u00eas","version":"1.2.3","url":"https://cdn.example/demo.js","iconUrl":"","customJS":"https://cdn.example/c.js","customCSS":"https://cdn.example/c.css"}]"#;
+        let parsed: Vec<NovelPluginJson> = serde_json::from_slice(json).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].custom_js.as_deref(), Some("https://cdn.example/c.js"));
+        assert_eq!(parsed[0].custom_css.as_deref(), Some("https://cdn.example/c.css"));
+        assert!(is_novel_repo_url("https://raw.githubusercontent.com/ProjectNox-org/novel-fonte-extensoes/main/index.pb"));
     }
 }

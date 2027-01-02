@@ -6,13 +6,25 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Comment
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
+import org.jsoup.parser.Parser
 import org.jsoup.select.Elements
 import org.mozilla.javascript.*
 import java.io.File
 import java.net.URI
+import java.nio.charset.Charset
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.Base64
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,6 +36,103 @@ import java.util.concurrent.TimeUnit
  * callers and reports stay 100% honest.
  */
 object NovelRuntime {
+    private const val MAX_BODY_BASE64_BYTES = 8 * 1024 * 1024
+    private const val SCRIPT_CACHE_MAX = 16
+
+    private val PT_BR_LOCALE = Locale("pt", "BR")
+    private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
+    private val RELEASE_DATE_PATTERNS = listOf(
+        "yyyy-MM-dd HH:mm:ss" to Locale.US,
+        "yyyy/MM/dd HH:mm:ss" to Locale.US,
+        "yyyy/MM/dd" to Locale.US,
+        "yyyy-M-d" to Locale.US,
+        "dd-MM-yyyy" to PT_BR_LOCALE,
+        "dd/MM/yyyy HH:mm:ss" to PT_BR_LOCALE,
+        "dd/MM/yyyy HH:mm" to PT_BR_LOCALE,
+        "dd/MM/yyyy" to PT_BR_LOCALE,
+        "dd 'de' MMMM 'de' yyyy" to PT_BR_LOCALE,
+        "d 'de' MMMM 'de' yyyy" to PT_BR_LOCALE,
+        "dd 'de' MMM 'de' yyyy" to PT_BR_LOCALE,
+        "d 'de' MMM 'de' yyyy" to PT_BR_LOCALE,
+        "dd 'de' MMMM, yyyy" to PT_BR_LOCALE,
+        "MMM dd, yyyy" to Locale.US,
+        "MMMM dd, yyyy" to Locale.US,
+        "dd MMM yyyy" to Locale.US,
+        "dd MMM yyyy" to PT_BR_LOCALE,
+    )
+
+    private val NOX_CLASS_SHUTTER = ClassShutter { className ->
+        className == "org.projectnox.desktop.bridge.NovelRuntime\$NovelHostBridge" ||
+            className.startsWith("org.jsoup.nodes.") ||
+            className.startsWith("org.jsoup.select.") ||
+            className == "java.lang.String" ||
+            className == "java.lang.CharSequence" ||
+            className == "java.util.Iterator" ||
+            className == "java.util.List" ||
+            className == "java.util.Collection" ||
+            className == "java.util.ArrayList" ||
+            className == "java.util.AbstractList\$Itr" ||
+            className == "java.util.Collections\$EmptyIterator" ||
+            className == "java.util.Collections\$EmptyList" ||
+            className == "java.util.Collections\$UnmodifiableRandomAccessList" ||
+            className == "java.util.LinkedHashMap\$LinkedEntryIterator" ||
+            className == "java.util.Map\$Entry"
+    }
+
+    /**
+     * Scoped host facade exposed to Rhino JS as `__noxJava`.
+     * Hardcodes `boundPluginId` on the Kotlin side so JS cannot read/wipe other plugins' storage
+     * or reach internal `NovelRuntime` RPC/cache/file methods.
+     */
+    class NovelHostBridge internal constructor(private val boundPluginId: String) {
+        fun decodeUriSafe(s: String): String = NovelRuntime.decodeUriSafe(s)
+        fun encodeUriSafe(s: String): String = NovelRuntime.encodeUriSafe(s)
+        fun resolveUrlRfc(raw: String, base: String?): String = NovelRuntime.resolveUrlRfc(raw, base)
+        fun base64Decode(s: String): String = NovelRuntime.base64Decode(s)
+        fun base64Encode(s: String): String = NovelRuntime.base64Encode(s)
+        fun decodeBytesBase64(b64: String, label: String?): String = NovelRuntime.decodeBytesBase64(b64, label)
+        fun httpFetchWithOptions(url: String, optionsJson: String?): String = NovelRuntime.httpFetchWithOptions(url, optionsJson)
+        fun jsoupParse(html: String?, baseUrl: String?): Document = NovelRuntime.jsoupParse(html, baseUrl)
+        fun jsoupParseXml(html: String?): Document = NovelRuntime.jsoupParseXml(html)
+        fun aesEncrypt(plain: String, key: String, iv: String?, mode: String?): String = NovelRuntime.aesEncrypt(plain, key, iv, mode)
+        fun aesDecrypt(cipherB64: String, key: String, iv: String?, mode: String?): String = NovelRuntime.aesDecrypt(cipherB64, key, iv, mode)
+        fun storageKeys(): String = NovelRuntime.storageKeys(boundPluginId)
+        fun storageGet(key: String): String? = NovelRuntime.storageGet(boundPluginId, key)
+        fun storageSet(key: String, value: String) = NovelRuntime.storageSet(boundPluginId, key, value)
+        fun storageDelete(key: String) = NovelRuntime.storageDelete(boundPluginId, key)
+        fun storageClear() = NovelRuntime.storageClear(boundPluginId)
+        fun localStorageGet(key: String): String? = NovelRuntime.localStorageGet(boundPluginId, key)
+        fun localStorageSet(key: String, value: String) = NovelRuntime.localStorageSet(boundPluginId, key, value)
+        fun localStorageDelete(key: String) = NovelRuntime.localStorageDelete(boundPluginId, key)
+        fun localStorageClear() = NovelRuntime.localStorageClear(boundPluginId)
+        fun sessionStorageGet(key: String): String? = NovelRuntime.sessionStorageGet(boundPluginId, key)
+        fun sessionStorageSet(key: String, value: String) = NovelRuntime.sessionStorageSet(boundPluginId, key, value)
+        fun sessionStorageDelete(key: String) = NovelRuntime.sessionStorageDelete(boundPluginId, key)
+        fun sessionStorageClear() = NovelRuntime.sessionStorageClear(boundPluginId)
+    }
+
+    private data class ScriptCacheKey(val path: String, val lastModified: Long, val length: Long)
+
+    private val compiledScriptCache: MutableMap<ScriptCacheKey, Script> =
+        java.util.Collections.synchronizedMap(
+            object : java.util.LinkedHashMap<ScriptCacheKey, Script>(SCRIPT_CACHE_MAX, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ScriptCacheKey, Script>?): Boolean =
+                    size > SCRIPT_CACHE_MAX
+            },
+        )
+
+    private val compiledBootstrapScript: Script by lazy {
+        val cx = Context.enter()
+        cx.languageVersion = Context.VERSION_ES6
+        cx.isInterpretedMode = true
+        cx.optimizationLevel = -1
+        try {
+            cx.compileString(bootstrapLnReaderJs(), "nox-lnreader-host.js", 1, null)
+        } finally {
+            Context.exit()
+        }
+    }
+
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(eu.kanade.tachiyomi.network.NoxDns)
@@ -149,8 +258,27 @@ object NovelRuntime {
     private fun isChallengeHtml(html: String): Boolean =
         html.contains("ddp-desafio-form", ignoreCase = true) ||
             html.contains("cf-turnstile", ignoreCase = true) ||
+            html.contains("cf-browser-verification", ignoreCase = true) ||
+            html.contains("cf_chl_", ignoreCase = true) ||
+            html.contains("attention required! | cloudflare", ignoreCase = true) ||
+            html.contains("ddos-guard", ignoreCase = true) ||
             html.contains("Só um instante", ignoreCase = true) ||
             html.contains("Just a moment", ignoreCase = true)
+
+    internal fun isChapterChallengeHtml(html: String): Boolean {
+        if (html.isBlank()) return false
+        val strongSignal =
+            html.contains("ddp-desafio-form", ignoreCase = true) ||
+                html.contains("cf-turnstile", ignoreCase = true) ||
+                html.contains("cf-browser-verification", ignoreCase = true) ||
+                html.contains("cf_chl_", ignoreCase = true) ||
+                html.contains("attention required! | cloudflare", ignoreCase = true) ||
+                html.contains("ddos-guard", ignoreCase = true) ||
+                html.contains("checking your browser before accessing", ignoreCase = true) ||
+                Regex("<title[^>]*>\\s*(?:just a moment|s[oó] um instante)", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        if (strongSignal) return true
+        return isChallengeHtml(html) && html.length < 8_000 && !html.contains("<p", ignoreCase = true)
+    }
 
     private fun isAntibotOrHttpError(err: String?): Boolean {
         if (err.isNullOrBlank()) return false
@@ -450,12 +578,16 @@ object NovelRuntime {
             }
 
             if (!needsInPageFetch) {
+                val pageBytes = pageHtml.toByteArray(Charsets.UTF_8)
                 return buildJsonObject {
                     put("ok", true)
                     put("status", 200)
                     put("statusText", "OK")
                     put("url", pageUrl)
                     put("body", pageHtml)
+                    if (pageBytes.size <= MAX_BODY_BASE64_BYTES) {
+                        put("bodyBase64", Base64.getEncoder().encodeToString(pageBytes))
+                    }
                     put("contentType", "text/html; charset=utf-8")
                     put("headers", buildJsonObject {
                         put("content-type", "text/html; charset=utf-8")
@@ -506,12 +638,16 @@ object NovelRuntime {
                         val body = jObj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val hdrObj = jObj["headers"] as? JsonObject ?: buildJsonObject {}
                         val ct = hdrObj["content-type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val bodyBytes = body.toByteArray(Charsets.UTF_8)
                         return buildJsonObject {
                             put("ok", st in 200..299)
                             put("status", st)
                             put("statusText", if (st in 200..299) "OK" else "Error")
                             put("url", fUrl)
                             put("body", body)
+                            if (bodyBytes.size <= MAX_BODY_BASE64_BYTES) {
+                                put("bodyBase64", Base64.getEncoder().encodeToString(bodyBytes))
+                            }
                             put("contentType", ct)
                             put("headers", hdrObj)
                         }.toString()
@@ -563,6 +699,9 @@ object NovelRuntime {
                     put("statusText", resp.message)
                     put("url", finalUrl)
                     put("body", text)
+                    if (bytes.size <= MAX_BODY_BASE64_BYTES) {
+                        put("bodyBase64", Base64.getEncoder().encodeToString(bytes))
+                    }
                     put("contentType", resp.header("Content-Type") ?: "")
                     put("headers", buildJsonObject {
                         resp.headers.names().forEach { name ->
@@ -587,6 +726,80 @@ object NovelRuntime {
     @JvmStatic
     fun jsoupParse(html: String?, baseUrl: String?): Document =
         if (!baseUrl.isNullOrBlank()) Jsoup.parse(html.orEmpty(), baseUrl) else Jsoup.parse(html.orEmpty())
+
+    @JvmStatic
+    fun jsoupParseXml(html: String?): Document =
+        Jsoup.parse(html.orEmpty(), "", Parser.xmlParser())
+
+    @JvmStatic
+    fun decodeBytesBase64(b64: String, label: String?): String {
+        if (b64.isBlank()) return ""
+        val cleanB64 = b64.replace(Regex("\\s+"), "")
+        val bytes = runCatching { Base64.getDecoder().decode(cleanB64) }.getOrNull() ?: return ""
+        val norm = label?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val charset: Charset = when (norm) {
+            "", "utf-8", "utf8", "unicode-1-1-utf-8" -> Charsets.UTF_8
+            "iso-8859-1", "iso8859-1", "iso88591", "latin1", "latin-1", "l1",
+            "cp819", "ibm819", "windows-1252", "cp1252", "x-cp1252", "ascii", "us-ascii",
+            -> runCatching { Charset.forName("windows-1252") }.getOrDefault(Charsets.ISO_8859_1)
+            "utf-16le", "utf-16", "utf16le", "ucs-2", "ucs2" -> Charsets.UTF_16LE
+            "utf-16be", "utf16be" -> Charsets.UTF_16BE
+            else -> runCatching { Charset.forName(norm) }.getOrDefault(Charsets.UTF_8)
+        }
+        return String(bytes, charset)
+    }
+
+    @JvmStatic
+    fun resolveUrlRfc(raw: String, base: String?): String {
+        val r = raw.trim()
+        val b = base?.trim().orEmpty()
+        if (r.isEmpty()) return b
+        if (r.startsWith("http://", ignoreCase = true) || r.startsWith("https://", ignoreCase = true)) {
+            return runCatching { URI(r).normalize().toString() }.getOrDefault(r)
+        }
+        if (r.startsWith("//")) {
+            val scheme = if (b.startsWith("http://", ignoreCase = true)) "http:" else "https:"
+            val candidate = "$scheme$r"
+            return runCatching { URI(candidate).normalize().toString() }.getOrDefault(candidate)
+        }
+        if (b.isNotEmpty()) {
+            // Handle RFC 3986 fragment-only and query-only references directly because JDK URI.resolve drops path on "?query"
+            if (r.startsWith("#")) {
+                val baseNoHash = b.substringBefore('#')
+                return "$baseNoHash$r"
+            }
+            if (r.startsWith("?")) {
+                val baseNoQueryOrHash = b.substringBefore('#').substringBefore('?')
+                val normalized = if (runCatching { URI(baseNoQueryOrHash).rawPath.isNullOrEmpty() }.getOrDefault(false)) {
+                    "$baseNoQueryOrHash/"
+                } else {
+                    baseNoQueryOrHash
+                }
+                return "$normalized$r"
+            }
+            runCatching {
+                val baseUri = URI(b)
+                val normalizedBase = if (baseUri.rawPath.isNullOrEmpty() && !r.startsWith("/")) {
+                    URI(baseUri.scheme, baseUri.rawAuthority, "/", baseUri.rawQuery, baseUri.rawFragment)
+                } else {
+                    baseUri
+                }
+                var resolved = normalizedBase.resolve(r).toString()
+                if (resolved.contains("/../") || resolved.contains("/./")) {
+                    // RFC 3986 §5.2.4: strip leading dot-segments from absolute path
+                    val u = URI(resolved)
+                    var cleanPath = u.rawPath ?: ""
+                    while (cleanPath.startsWith("/../")) cleanPath = cleanPath.removePrefix("/..")
+                    while (cleanPath.startsWith("/./")) cleanPath = cleanPath.removePrefix("/.")
+                    resolved = URI(u.scheme, u.rawAuthority, cleanPath, u.rawQuery, u.rawFragment).normalize().toString()
+                }
+                return resolved
+            }
+            val fallback = runCatching { java.net.URL(java.net.URL(b), r).toString() }.getOrNull()
+            if (!fallback.isNullOrBlank()) return fallback
+        }
+        return r
+    }
 
     @JvmStatic
     fun base64Encode(s: String): String = Base64.getEncoder().encodeToString(s.toByteArray(Charsets.UTF_8))
@@ -660,54 +873,105 @@ object NovelRuntime {
         )
     }
 
-    private fun loadPluginScript(params: JsonObject): Pair<String, String> {
+    private data class LoadedPlugin(
+        val script: String,
+        val scriptUrl: String,
+        val lastModified: Long = 0L,
+        val length: Long = 0L,
+    )
+
+    private fun isNonJsCatalogUrl(rawUrl: String): Boolean {
+        val clean = rawUrl.substringBefore('#').substringBefore('?').trim().lowercase()
+        return clean.endsWith(".pb") || clean.endsWith(".pb.gz") || clean.endsWith(".json")
+    }
+
+    private fun isBinaryOrCompressedScript(text: String): Boolean {
+        return text.startsWith("\u001f\u008b") ||
+            text.startsWith("PK\u0003\u0004") ||
+            text.indexOf('\u0000') >= 0
+    }
+
+    private fun loadPluginScript(params: JsonObject): LoadedPlugin {
         val jsPath = params["jsPath"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-        val jsUrl = (params["jsUrl"]?.jsonPrimitive?.contentOrNull
+        val rawJsUrl = (params["jsUrl"]?.jsonPrimitive?.contentOrNull
             ?: params["pluginUrl"]?.jsonPrimitive?.contentOrNull)?.trim().orEmpty()
-        if (jsPath.isNotEmpty() && File(jsPath).isFile) {
-            return File(jsPath).readText(Charsets.UTF_8) to jsPath
+        val jsUrl = if (rawJsUrl.isNotEmpty() && isNonJsCatalogUrl(rawJsUrl)) "" else rawJsUrl
+        if (jsPath.isNotEmpty()) {
+            val f = File(jsPath)
+            if (f.isFile) {
+                val scriptText = f.readText(Charsets.UTF_8)
+                if (isBinaryOrCompressedScript(scriptText)) {
+                    throw IllegalStateException("Arquivo de plugin JS inválido (conteúdo binário/compactado): $jsPath")
+                }
+                return LoadedPlugin(
+                    script = scriptText,
+                    scriptUrl = jsPath,
+                    lastModified = f.lastModified(),
+                    length = f.length(),
+                )
+            }
+            if (jsUrl.isEmpty()) {
+                throw IllegalStateException("Arquivo de plugin JS inacessível no sandbox: $jsPath")
+            }
         }
         if (jsUrl.isNotEmpty()) {
-            pluginCache[jsUrl]?.let { return it }
+            pluginCache[jsUrl]?.let { (cachedScript, cachedUrl) ->
+                if (!isBinaryOrCompressedScript(cachedScript)) {
+                    return LoadedPlugin(
+                        script = cachedScript,
+                        scriptUrl = cachedUrl,
+                        lastModified = cachedScript.hashCode().toLong(),
+                        length = cachedScript.length.toLong(),
+                    )
+                }
+            }
             val (code, text, _) = fetchUrl(jsUrl)
             if (code in 200..299 && text.isNotBlank()) {
-                val pair = text to jsUrl
-                pluginCache[jsUrl] = pair
-                return pair
+                if (isBinaryOrCompressedScript(text)) {
+                    throw IllegalStateException("Resposta binária/compactada rejeitada como plugin JS: $jsUrl")
+                }
+                pluginCache[jsUrl] = text to jsUrl
+                return LoadedPlugin(
+                    script = text,
+                    scriptUrl = jsUrl,
+                    lastModified = text.hashCode().toLong(),
+                    length = text.length.toLong(),
+                )
             }
             throw IllegalStateException("Falha baixando plugin JS (HTTP $code): $jsUrl")
+        }
+        if (rawJsUrl.isNotEmpty() && isNonJsCatalogUrl(rawJsUrl)) {
+            throw IllegalArgumentException("URL de índice de catálogo não é um plugin JS válido: $rawJsUrl")
         }
         throw IllegalArgumentException("Missing jsPath or jsUrl/pluginUrl")
     }
 
-    private fun resolveUrl(base: String, rel: String): String {
-        val r = rel.trim()
-        if (r.isEmpty()) return ""
-        if (r.startsWith("http://") || r.startsWith("https://")) return r
-        if (r.startsWith("//")) return "https:$r"
-        return runCatching { URI(base).resolve(r).toString() }.getOrElse {
-            val b = base.trimEnd('/')
-            if (r.startsWith("/")) "$b$r" else "$b/$r"
-        }
+    private fun resolveUrl(base: String, rel: String): String = resolveUrlRfc(rel, base)
+
+    private fun compilePluginScript(cx: Context, plugin: LoadedPlugin): Script {
+        val key = ScriptCacheKey(plugin.scriptUrl, plugin.lastModified, plugin.length)
+        compiledScriptCache[key]?.let { return it }
+        val safeScript = plugin.script.replace("globalThis", "this")
+        val compiled = cx.compileString(safeScript, plugin.scriptUrl, 1, null)
+        compiledScriptCache[key] = compiled
+        return compiled
     }
 
     /**
      * Evaluates an LNReader CommonJS plugin in Rhino 1.8.0 and invokes a named plugin method.
      */
-    private fun evalPluginCall(script: String, scriptUrl: String, callExpr: String, pluginId: String = "default"): JsonObject {
+    private fun evalPluginCall(plugin: LoadedPlugin, callExpr: String, pluginId: String = "default"): JsonObject {
         val cx = Context.enter()
         cx.languageVersion = Context.VERSION_ES6
         cx.isInterpretedMode = true
         cx.optimizationLevel = -1
         try {
-            val scope = cx.initStandardObjects()
-            ScriptableObject.putProperty(scope, "__noxJava", Context.javaToJS(this, scope))
+            cx.setClassShutter(NOX_CLASS_SHUTTER)
+            val scope = cx.initSafeStandardObjects()
+            ScriptableObject.putProperty(scope, "__noxJava", Context.javaToJS(NovelHostBridge(pluginId), scope))
             ScriptableObject.putProperty(scope, "__noxPluginId", pluginId)
-            cx.evaluateString(scope, bootstrapLnReaderJs(), "nox-lnreader-host.js", 1, null)
-            // Patch minor unsupported syntax if present in transpiled bundles (e.g. nullish/global)
-            val safeScript = script
-                .replace("globalThis", "this")
-            cx.evaluateString(scope, safeScript, scriptUrl, 1, null)
+            compiledBootstrapScript.exec(cx, scope)
+            compilePluginScript(cx, plugin).exec(cx, scope)
             val raw = cx.evaluateString(scope, callExpr, "nox-lnreader-call.js", 1, null)
             val jsonStr = Context.toString(raw)
             return Json.parseToJsonElement(jsonStr).jsonObject
@@ -715,6 +979,18 @@ object NovelRuntime {
             Context.exit()
         }
     }
+
+    internal fun evalPluginCall(script: String, scriptUrl: String, callExpr: String, pluginId: String = "default"): JsonObject =
+        evalPluginCall(
+            LoadedPlugin(
+                script = script,
+                scriptUrl = scriptUrl,
+                lastModified = script.hashCode().toLong(),
+                length = script.length.toLong(),
+            ),
+            callExpr,
+            pluginId,
+        )
 
     private fun bootstrapLnReaderJs(): String = """
         var exports = {};
@@ -784,13 +1060,30 @@ object NovelRuntime {
         };
         __NoxPromise.reject = function(e) { return new __NoxPromise(function(_, rej){ rej(e); }); };
         __NoxPromise.all = function(arr) {
-          var out = [];
-          var err = null;
-          for (var i = 0; i < arr.length; i++) {
-            var p = __NoxPromise.resolve(arr[i]);
-            p.then(function(v){ out.push(v); }, function(e){ err = e; });
-          }
-          return err ? __NoxPromise.reject(err) : __NoxPromise.resolve(out);
+          var list = Array.isArray(arr) ? arr : (arr && typeof Array.from === 'function' ? Array.from(arr) : []);
+          if (list.length === 0) return __NoxPromise.resolve([]);
+          return new __NoxPromise(function(resolve, reject) {
+            var out = new Array(list.length);
+            var remaining = list.length;
+            var settled = false;
+            for (var i = 0; i < list.length; i++) {
+              (function(idx) {
+                __NoxPromise.resolve(list[idx]).then(function(v) {
+                  if (settled) return;
+                  out[idx] = v;
+                  remaining--;
+                  if (remaining === 0) {
+                    settled = true;
+                    resolve(out);
+                  }
+                }, function(e) {
+                  if (settled) return;
+                  settled = true;
+                  reject(e);
+                });
+              })(i);
+            }
+          });
         };
         var Promise = __NoxPromise;
 
@@ -830,34 +1123,146 @@ object NovelRuntime {
           return out.join('&');
         };
 
-        function URL(u, base) {
-          var s = String(u || '');
-          if (s.indexOf('//') === 0) {
-            var bp = base && String(base).match(/^(https?:)/i);
-            s = (bp ? bp[1] : 'https:') + s;
-          } else if (base && !/^https?:\/\//i.test(s)) {
-            var b = String(base).replace(/\/$/, '');
-            s = s.charAt(0) === '/' ? b.replace(/^(https?:\/\/[^\/]+).*$/, '$1') + s : b + '/' + s;
+        function __parseUrlFields(self, resolved) {
+          var str = String(resolved || '');
+          var qi = str.indexOf('?');
+          var hi = str.indexOf('#');
+          var qValid = qi >= 0 && (hi < 0 || qi < hi);
+          var query = '';
+          if (qValid) {
+            self._baseUrl = str.substring(0, qi);
+            var qEnd = hi >= 0 ? hi : str.length;
+            query = str.substring(qi + 1, qEnd);
+            self._fragment = hi >= 0 ? str.substring(hi) : '';
+          } else if (hi >= 0) {
+            self._baseUrl = str.substring(0, hi);
+            self._fragment = str.substring(hi);
+          } else {
+            self._baseUrl = str;
+            self._fragment = '';
           }
-          this.href = s;
-          var m = s.match(/^(https?:)\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/i);
-          this.protocol = m ? m[1] : 'https:';
-          this.host = m ? m[2] : '';
-          this.hostname = this.host.split(':')[0];
-          this.port = this.host.indexOf(':') !== -1 ? this.host.split(':')[1] : '';
-          this.origin = m ? (m[1] + '//' + m[2]) : '';
-          this.pathname = m ? (m[3] || '/') : '/';
-          this.search = m ? (m[4] || '') : '';
-          this.hash = m ? (m[5] || '') : '';
-          this.searchParams = new URLSearchParams(this.search);
-          this.toString = function() {
-            var qs = this.searchParams.toString();
-            return this.origin + this.pathname + (qs ? '?' + qs : '') + this.hash;
-          };
+          self.searchParams = new URLSearchParams(query);
+          var m = self._baseUrl.match(/^([a-z][a-z0-9+.-]*:)\/\/([^\/?#]*)(.*)$/i);
+          if (m) {
+            self.protocol = m[1].toLowerCase();
+            var authority = m[2] || '';
+            var atIdx = authority.lastIndexOf('@');
+            var userinfo = atIdx >= 0 ? authority.substring(0, atIdx) : '';
+            var hostPart = atIdx >= 0 ? authority.substring(atIdx + 1) : authority;
+            if (userinfo) {
+              var colonU = userinfo.indexOf(':');
+              self.username = colonU >= 0 ? userinfo.substring(0, colonU) : userinfo;
+              self.password = colonU >= 0 ? userinfo.substring(colonU + 1) : '';
+            } else {
+              self.username = '';
+              self.password = '';
+            }
+            if (hostPart.charAt(0) === '[') {
+              var closeB = hostPart.indexOf(']');
+              if (closeB >= 0) {
+                var ipv6 = hostPart.substring(0, closeB + 1).toLowerCase();
+                var rest = hostPart.substring(closeB + 1);
+                self.hostname = ipv6;
+                self.port = rest.charAt(0) === ':' ? rest.substring(1) : '';
+                self.host = self.port ? (ipv6 + ':' + self.port) : ipv6;
+              } else {
+                self.hostname = hostPart.toLowerCase();
+                self.port = '';
+                self.host = self.hostname;
+              }
+            } else {
+              var colonP = hostPart.lastIndexOf(':');
+              if (colonP >= 0) {
+                self.hostname = hostPart.substring(0, colonP).toLowerCase();
+                self.port = hostPart.substring(colonP + 1);
+                self.host = self.port ? (self.hostname + ':' + self.port) : self.hostname;
+              } else {
+                self.hostname = hostPart.toLowerCase();
+                self.port = '';
+                self.host = self.hostname;
+              }
+            }
+            self.origin = self.host ? (self.protocol + '//' + self.host) : 'null';
+            self.pathname = m[3] || '/';
+          } else {
+            var sm = self._baseUrl.match(/^([a-z][a-z0-9+.-]*:)(.*)$/i);
+            self.protocol = sm ? sm[1].toLowerCase() : '';
+            self.username = '';
+            self.password = '';
+            self.hostname = '';
+            self.port = '';
+            self.host = '';
+            self.origin = 'null';
+            self.pathname = sm ? (sm[2] || '/') : (self._baseUrl || '/');
+          }
         }
+        function URL(u, base) {
+          var rawU = u == null ? '' : String(u);
+          var rawBase = base == null ? '' : String(base);
+          var s = String(__noxJava.resolveUrlRfc(rawU, rawBase));
+          if (!/^https?:\/\//i.test(s) && rawU && !rawBase) {
+            throw new TypeError('Invalid URL: ' + rawU);
+          }
+          __parseUrlFields(this, s);
+        }
+        URL.prototype.toString = function() {
+          var qs = this.searchParams.toString();
+          return this._baseUrl + (qs ? '?' + qs : '') + this._fragment;
+        };
+        URL.prototype.valueOf = function() {
+          return this.toString();
+        };
+        URL.prototype.toJSON = function() {
+          return this.toString();
+        };
+        Object.defineProperty(URL.prototype, 'search', {
+          get: function() {
+            var qs = this.searchParams.toString();
+            return qs ? '?' + qs : '';
+          },
+          set: function(v) {
+            var raw = String(v == null ? '' : v);
+            this.searchParams = new URLSearchParams(raw.charAt(0) === '?' ? raw.substring(1) : raw);
+          },
+          configurable: true,
+          enumerable: true
+        });
+        Object.defineProperty(URL.prototype, 'hash', {
+          get: function() { return this._fragment || ''; },
+          set: function(v) {
+            var s = String(v == null ? '' : v);
+            this._fragment = s ? (s.charAt(0) === '#' ? s : '#' + s) : '';
+          },
+          configurable: true,
+          enumerable: true
+        });
+        Object.defineProperty(URL.prototype, 'href', {
+          get: function() { return this.toString(); },
+          set: function(v) { __parseUrlFields(this, String(__noxJava.resolveUrlRfc(String(v == null ? '' : v), ''))); },
+          configurable: true,
+          enumerable: true
+        });
 
         function atob(s) { return String(__noxJava.base64Decode(String(s || ''))); }
         function btoa(s) { return String(__noxJava.base64Encode(String(s || ''))); }
+        function __noxBytesToBase64(bytes) {
+          var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          var out = '';
+          var len = bytes ? bytes.length : 0;
+          for (var i = 0; i < len; i += 3) {
+            var b1 = bytes[i] & 0xff;
+            var has2 = (i + 1) < len;
+            var has3 = (i + 2) < len;
+            var b2 = has2 ? (bytes[i + 1] & 0xff) : 0;
+            var b3 = has3 ? (bytes[i + 2] & 0xff) : 0;
+            var triplet = (b1 << 16) | (b2 << 8) | b3;
+            out += chars.charAt((triplet >> 18) & 63);
+            out += chars.charAt((triplet >> 12) & 63);
+            out += has2 ? chars.charAt((triplet >> 6) & 63) : '=';
+            out += has3 ? chars.charAt(triplet & 63) : '=';
+          }
+          return out;
+        }
         function TextEncoder() {}
         TextEncoder.prototype.encode = function(str) {
           var utf8 = unescape(encodeURIComponent(String(str == null ? '' : str)));
@@ -865,12 +1270,30 @@ object NovelRuntime {
           for (var i = 0; i < utf8.length; i++) bytes[i] = utf8.charCodeAt(i);
           return bytes;
         };
-        function TextDecoder() {}
+        function TextDecoder(label, options) {
+          this.encoding = String(label || 'utf-8').trim().toLowerCase();
+          this.ignoreBOM = Boolean(options && options.ignoreBOM);
+          this.fatal = Boolean(options && options.fatal);
+        }
         TextDecoder.prototype.decode = function(arr) {
           if (!arr) return '';
-          var s = '';
-          for (var i = 0; i < arr.length; i++) s += String.fromCharCode(arr[i] & 0xff);
-          try { return decodeURIComponent(escape(s)); } catch (_e) { return s; }
+          var u8;
+          if (typeof ArrayBuffer !== 'undefined' && arr instanceof ArrayBuffer) {
+            u8 = new Uint8Array(arr);
+          } else if (typeof ArrayBuffer !== 'undefined' && arr.buffer instanceof ArrayBuffer && typeof arr.byteOffset === 'number' && typeof arr.byteLength === 'number') {
+            u8 = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+          } else if (typeof arr.byteLength === 'number' && arr.length === undefined) {
+            u8 = new Uint8Array(arr);
+          } else {
+            u8 = arr;
+          }
+          var b64 = __noxBytesToBase64(u8);
+          var decoded = String(__noxJava.decodeBytesBase64(b64, this.encoding));
+          if (!this.ignoreBOM && decoded.length > 0 && decoded.charCodeAt(0) === 0xFEFF &&
+              (this.encoding === 'utf-8' || this.encoding === 'utf8' || this.encoding === 'utf-16le' || this.encoding === 'utf-16be' || this.encoding === 'utf-16')) {
+            decoded = decoded.slice(1);
+          }
+          return decoded;
         };
 
         function __noxDecodeBase64ToArrayBuffer(base64) {
@@ -1000,6 +1423,8 @@ object NovelRuntime {
           }
           if (!hdrs['content-type'] && raw.contentType) hdrs['content-type'] = String(raw.contentType);
           var cachedAb = null;
+          var cachedB64 = typeof raw.bodyBase64 === 'string' ? raw.bodyBase64 : null;
+          if (raw.bodyBase64 !== undefined) { try { delete raw.bodyBase64; } catch (_e) {} }
           return __NoxPromise.resolve({
             ok: (typeof raw.ok === 'boolean') ? raw.ok : (raw.status >= 200 && raw.status < 300),
             status: raw.status || 0,
@@ -1010,14 +1435,31 @@ object NovelRuntime {
                 var key = String(n || '').toLowerCase();
                 return Object.prototype.hasOwnProperty.call(hdrs, key) ? hdrs[key] : null;
               },
-              has: function(n) { return Object.prototype.hasOwnProperty.call(hdrs, String(n || '').toLowerCase()); }
+              has: function(n) { return Object.prototype.hasOwnProperty.call(hdrs, String(n || '').toLowerCase()); },
+              forEach: function(cb, thisArg) {
+                for (var hk in hdrs) {
+                  if (Object.prototype.hasOwnProperty.call(hdrs, hk)) cb.call(thisArg, hdrs[hk], hk, this);
+                }
+              },
+              entries: function() {
+                var list = [];
+                for (var hk in hdrs) {
+                  if (Object.prototype.hasOwnProperty.call(hdrs, hk)) list.push([hk, hdrs[hk]]);
+                }
+                return list;
+              }
             },
             text: function(){ return __NoxPromise.resolve(raw.body || ''); },
             json: function(){ return __NoxPromise.resolve(raw.body ? JSON.parse(raw.body) : null); },
             arrayBuffer: function(){
               if (cachedAb !== null) return __NoxPromise.resolve(cachedAb);
-              var b64 = String(__noxJava.httpFetchBinary(requestUrl, payload));
-              cachedAb = __noxDecodeBase64ToArrayBuffer(b64);
+              if (cachedB64 !== null) {
+                cachedAb = __noxDecodeBase64ToArrayBuffer(cachedB64);
+                cachedB64 = null;
+                return __NoxPromise.resolve(cachedAb);
+              }
+              var enc = new TextEncoder().encode(raw.body || '');
+              cachedAb = enc.buffer;
               return __NoxPromise.resolve(cachedAb);
             }
           });
@@ -1054,7 +1496,27 @@ object NovelRuntime {
         var FormData = function() { this.__formDataEntries = []; };
         FormData.prototype.append = function(k, v) { this.__formDataEntries.push({ key: String(k), value: String(v) }); };
 
-        // Proper JS DOM node wrapper so .attribs / .name / .type work without NativeJavaObject errors
+        function __noxNodeToHtml(content) {
+          if (content === null || content === undefined) return '';
+          if (typeof content === 'string') return content;
+          if (content._els) {
+            var out = '';
+            for (var i = 0; i < content._els.length; i++) {
+              var n = content._els[i];
+              if (!n) continue;
+              out += String(n.outerHtml ? n.outerHtml() : (n.getWholeText ? n.getWholeText() : (n.getData ? n.getData() : n.toString())));
+            }
+            return out;
+          }
+          if (content._el) {
+            var single = content._el;
+            return String(single.outerHtml ? single.outerHtml() : (single.getWholeText ? single.getWholeText() : (single.getData ? single.getData() : single.toString())));
+          }
+          if (typeof content.outerHtml === 'function') return String(content.outerHtml());
+          return String(content);
+        }
+
+        // Proper JS DOM node wrapper so .attribs / .name / .type / .children / .data / .parent / .next / .prev work without NativeJavaObject errors
         function __noxWrapDomNode(el) {
           if (!el) return null;
           if (el._noxWrapped) return el;
@@ -1074,56 +1536,149 @@ object NovelRuntime {
           if (tagName === '#text') nodeType = 'text';
           else if (tagName === '#comment') nodeType = 'comment';
           else if (tagName === '#document' || tagName === '#root') nodeType = 'root';
-          return {
+          else if (tagName === 'script') nodeType = 'script';
+          else if (tagName === 'style') nodeType = 'style';
+          var nodeData = '';
+          if (nodeType === 'text') {
+            try { nodeData = String(el.getWholeText ? el.getWholeText() : (el.text ? el.text() : '')); } catch (_e) {}
+          } else if (nodeType === 'comment') {
+            try { nodeData = String(el.getData ? el.getData() : ''); } catch (_e) {}
+          }
+          var wrapped = {
             _noxWrapped: true,
             _el: el,
             type: nodeType,
             name: tagName,
             tagName: tagName,
             attribs: at,
-            data: (nodeType === 'text' || nodeType === 'comment') ? String(el.text ? el.text() : '') : '',
-            select: function(s){ return el.select(s); },
-            text: function(){ return el.text ? String(el.text()) : ''; },
+            data: nodeData,
+            select: function(s){ return el.select ? el.select(s) : null; },
+            text: function(){
+              if (nodeType === 'text') return nodeData;
+              if (nodeType === 'comment') return '';
+              if (nodeType === 'script' || nodeType === 'style') return el.data ? String(el.data()) : '';
+              return el.text ? String(el.text()) : '';
+            },
             html: function(){ return el.html ? String(el.html()) : ''; },
-            outerHtml: function(){ return el.outerHtml ? String(el.outerHtml()) : ''; },
-            attr: function(n, v){ return v !== undefined ? el.attr(String(n), String(v)) : (el.hasAttr && el.hasAttr(String(n)) ? String(el.attr(String(n))) : undefined); },
+            outerHtml: function(){ return el.outerHtml ? String(el.outerHtml()) : nodeData; },
+            attr: function(n, v){ return v !== undefined ? (el.attr ? el.attr(String(n), String(v)) : undefined) : (el.hasAttr && el.hasAttr(String(n)) ? String(el.attr(String(n))) : undefined); },
             hasAttr: function(n){ return el.hasAttr ? !!el.hasAttr(String(n)) : false; },
             removeAttr: function(n){ if (el.removeAttr) el.removeAttr(String(n)); },
             hasClass: function(c){ return el.hasClass ? !!el.hasClass(String(c)) : false; },
             is: function(s){ return el.is ? !!el.is(String(s)) : false; },
             remove: function(){ try { if (el.remove && el.parentNode && el.parentNode() !== null) el.remove(); } catch (_e) {} },
             empty: function(){ try { if (el.empty) el.empty(); } catch (_e) {} },
-            before: function(h){ try { if (el.before && el.parentNode && el.parentNode() !== null) el.before(h); } catch (_e) {} },
-            after: function(h){ try { if (el.after && el.parentNode && el.parentNode() !== null) el.after(h); } catch (_e) {} },
-            append: function(h){ try { if (el.append) el.append(h); } catch (_e) {} },
-            prepend: function(h){ try { if (el.prepend) el.prepend(h); } catch (_e) {} },
+            before: function(h){ try { if (el.before && el.parentNode && el.parentNode() !== null) el.before(__noxNodeToHtml(h)); } catch (_e) {} },
+            after: function(h){ try { if (el.after && el.parentNode && el.parentNode() !== null) el.after(__noxNodeToHtml(h)); } catch (_e) {} },
+            append: function(h){ try { if (el.append) el.append(__noxNodeToHtml(h)); } catch (_e) {} },
+            prepend: function(h){ try { if (el.prepend) el.prepend(__noxNodeToHtml(h)); } catch (_e) {} },
             closest: function(s){ return el.closest ? el.closest(String(s)) : null; },
             siblingElements: function(){ return el.siblingElements ? el.siblingElements() : null; },
             nextElementSibling: function(){ return el.nextElementSibling ? el.nextElementSibling() : null; },
-            previousElementSibling: function(){ return el.previousElementSibling ? el.previousElementSibling() : null; },
-            children: function(){ return el.children ? el.children() : null; },
-            parent: function(){ return el.parent ? el.parent() : null; }
+            previousElementSibling: function(){ return el.previousElementSibling ? el.previousElementSibling() : null; }
           };
+          Object.defineProperty(wrapped, 'children', {
+            enumerable: true,
+            configurable: true,
+            get: function() {
+              var out = [];
+              try {
+                if (el.childNodes) {
+                  var cns = el.childNodes();
+                  for (var ci = 0; ci < cns.size(); ci++) {
+                    out.push(__noxWrapDomNode(cns.get(ci)));
+                  }
+                }
+              } catch (_e) {}
+              return out;
+            }
+          });
+          Object.defineProperty(wrapped, 'parent', {
+            enumerable: true,
+            configurable: true,
+            get: function() {
+              try {
+                var p = el.parentNode ? el.parentNode() : (el.parent ? el.parent() : null);
+                return p ? __noxWrapDomNode(p) : null;
+              } catch (_e) { return null; }
+            }
+          });
+          Object.defineProperty(wrapped, 'next', {
+            enumerable: true,
+            configurable: true,
+            get: function() {
+              try {
+                var n = el.nextSibling ? el.nextSibling() : null;
+                return n ? __noxWrapDomNode(n) : null;
+              } catch (_e) { return null; }
+            }
+          });
+          Object.defineProperty(wrapped, 'prev', {
+            enumerable: true,
+            configurable: true,
+            get: function() {
+              try {
+                var pv = el.previousSibling ? el.previousSibling() : null;
+                return pv ? __noxWrapDomNode(pv) : null;
+              } catch (_e) { return null; }
+            }
+          });
+          return wrapped;
         }
         var __pid = (typeof __noxPluginId === 'string' && __noxPluginId) ? __noxPluginId : 'default';
+        function __noxParseStorageVal(v) {
+          if (v === null || v === undefined) return undefined;
+          var s = String(v);
+          try { return JSON.parse(s); } catch (_e) { return s; }
+        }
         var __noxStorage = {
-          get: function(k) { var v = __noxJava.storageGet(__pid, String(k)); return v === null || v === undefined ? undefined : String(v); },
-          set: function(k, v) { __noxJava.storageSet(__pid, String(k), String(v)); },
-          delete: function(k) { __noxJava.storageDelete(__pid, String(k)); },
-          clearAll: function() { __noxJava.storageClear(__pid); },
-          getAllKeys: function() { return JSON.parse(String(__noxJava.storageKeys(__pid) || '[]')); }
+          get: function(k, raw) {
+            if (k === undefined) {
+              var all = {};
+              var ks = JSON.parse(String(__noxJava.storageKeys() || '[]'));
+              for (var i = 0; i < ks.length; i++) {
+                var rv = __noxJava.storageGet(String(ks[i]));
+                if (rv !== null && rv !== undefined) all[ks[i]] = String(rv);
+              }
+              return all;
+            }
+            var v = __noxJava.storageGet(String(k));
+            if (v === null || v === undefined) return undefined;
+            return raw ? String(v) : __noxParseStorageVal(v);
+          },
+          getItem: function(k) { return __noxStorage.get(k); },
+          set: function(k, v) {
+            if (v === undefined) {
+              __noxJava.storageDelete(String(k));
+              return;
+            }
+            var serialized;
+            try { serialized = JSON.stringify(v); } catch (_e) { serialized = String(v); }
+            if (serialized === undefined) {
+              __noxJava.storageDelete(String(k));
+              return;
+            }
+            __noxJava.storageSet(String(k), serialized);
+          },
+          setItem: function(k, v) { __noxStorage.set(k, v); },
+          delete: function(k) { __noxJava.storageDelete(String(k)); },
+          remove: function(k) { __noxJava.storageDelete(String(k)); },
+          removeItem: function(k) { __noxJava.storageDelete(String(k)); },
+          clearAll: function() { __noxJava.storageClear(); },
+          clear: function() { __noxJava.storageClear(); },
+          getAllKeys: function() { return JSON.parse(String(__noxJava.storageKeys() || '[]')); }
         };
         var localStorage = {
-          getItem: function(k) { var v = __noxJava.localStorageGet(__pid, String(k)); return v === null || v === undefined ? null : String(v); },
-          setItem: function(k, v) { __noxJava.localStorageSet(__pid, String(k), String(v)); },
-          removeItem: function(k) { __noxJava.localStorageDelete(__pid, String(k)); },
-          clear: function() { __noxJava.localStorageClear(__pid); }
+          getItem: function(k) { var v = __noxJava.localStorageGet(String(k)); return v === null || v === undefined ? null : String(v); },
+          setItem: function(k, v) { __noxJava.localStorageSet(String(k), String(v)); },
+          removeItem: function(k) { __noxJava.localStorageDelete(String(k)); },
+          clear: function() { __noxJava.localStorageClear(); }
         };
         var sessionStorage = {
-          getItem: function(k) { var v = __noxJava.sessionStorageGet(__pid, String(k)); return v === null || v === undefined ? null : String(v); },
-          setItem: function(k, v) { __noxJava.sessionStorageSet(__pid, String(k), String(v)); },
-          removeItem: function(k) { __noxJava.sessionStorageDelete(__pid, String(k)); },
-          clear: function() { __noxJava.sessionStorageClear(__pid); }
+          getItem: function(k) { var v = __noxJava.sessionStorageGet(String(k)); return v === null || v === undefined ? null : String(v); },
+          setItem: function(k, v) { __noxJava.sessionStorageSet(String(k), String(v)); },
+          removeItem: function(k) { __noxJava.sessionStorageDelete(String(k)); },
+          clear: function() { __noxJava.sessionStorageClear(); }
         };
 
         function __noxHtmlParser2Walk(node, cbs, state) {
@@ -1138,6 +1693,7 @@ object NovelRuntime {
             if (cbs.oncomment && !(state && state._paused)) { try { cbs.oncomment(String(node.getData ? node.getData() : '')); } catch (_e) {} }
             return;
           }
+          if (nn === '#doctype' || nn === '#declaration' || nn === '#cdata') return;
           var isElem = (nn !== '#document' && nn !== '#root' && nn !== '');
           if (isElem) {
             var at = {};
@@ -1174,16 +1730,47 @@ object NovelRuntime {
 
         // Jsoup-backed Cheerio implementation
         function __noxCheerioLoad(html, opts) {
-          var doc = __noxJava.jsoupParse(String(html || ''), '');
+          var xmlMode = Boolean(opts && opts.xmlMode);
+          var doc = xmlMode
+            ? __noxJava.jsoupParseXml(String(html || ''))
+            : __noxJava.jsoupParse(String(html || ''), '');
+          var hasInjectedNewline = false;
+          function isElemNode(n) { return Boolean(n && typeof n.select === 'function'); }
+          function extractNodeText(el) {
+            if (!el) return '';
+            var nn = el.nodeName ? String(el.nodeName()).toLowerCase() : '';
+            if (nn === '#text') {
+              return String(el.getWholeText ? el.getWholeText() : (el.text ? el.text() : ''));
+            }
+            if (nn === '#comment') return '';
+            if (nn === 'script' || nn === 'style') {
+              return el.data ? String(el.data()) : '';
+            }
+            if (hasInjectedNewline && el.wholeText) {
+              return String(el.wholeText());
+            }
+            return el.text ? String(el.text()) : '';
+          }
+          function noteContent(content) {
+            if (typeof content === 'string' && content.indexOf('\n') !== -1) {
+              hasInjectedNewline = true;
+            }
+            return __noxNodeToHtml(content);
+          }
           function wrap(els, prev) {
             var arr = [];
             if (els) {
-              if (typeof els.size === 'function') {
+              if (els._el) {
+                arr.push(els._el);
+              } else if (typeof els.size === 'function') {
                 for (var i = 0; i < els.size(); i++) arr.push(els.get(i));
               } else if (els.nodeName) {
                 arr.push(els);
               } else if (Array.isArray(els)) {
-                arr = els;
+                for (var a = 0; a < els.length; a++) {
+                  var item = els[a];
+                  if (item) arr.push(item._el ? item._el : item);
+                }
               }
             }
             var obj = {
@@ -1193,18 +1780,21 @@ object NovelRuntime {
               find: function(sel) {
                 var out = [];
                 var s = String(sel || '').trim();
+                if (!s) return wrap([], obj);
                 if (s.charAt(0) === '>') {
                   var childSel = s.slice(1).trim();
                   for (var i = 0; i < arr.length; i++) {
+                    if (!isElemNode(arr[i]) || !arr[i].children) continue;
                     var chs = arr[i].children();
                     for (var j = 0; j < chs.size(); j++) {
                       var ch = chs.get(j);
-                      if (!childSel || ch.is(childSel)) out.push(ch);
+                      if (!childSel || (ch.is && ch.is(childSel))) out.push(ch);
                     }
                   }
                   return wrap(out, obj);
                 }
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i])) continue;
                   var f = arr[i].select(s);
                   for (var j = 0; j < f.size(); j++) out.push(f.get(j));
                 }
@@ -1235,7 +1825,7 @@ object NovelRuntime {
                   if (typeof sel === 'function') {
                     var wn = __noxWrapDomNode(arr[i]);
                     if (sel.call(wn, i, wn)) out.push(arr[i]);
-                  } else if (arr[i].is(String(sel))) {
+                  } else if (isElemNode(arr[i]) && arr[i].is && arr[i].is(String(sel))) {
                     out.push(arr[i]);
                   }
                 }
@@ -1252,37 +1842,61 @@ object NovelRuntime {
               text: function() {
                 var s = '';
                 for (var i = 0; i < arr.length; i++) {
-                  var el = arr[i];
-                  var tn = el.tagName ? String(el.tagName()).toLowerCase() : '';
-                  s += (tn === 'script' || tn === 'style') && el.data ? String(el.data()) : String(el.text());
+                  s += extractNodeText(arr[i]);
                 }
                 return s;
               },
-              html: function() { return arr.length > 0 ? String(arr[0].html()) : null; },
+              html: function() {
+                if (arr.length === 0) return null;
+                var n = arr[0];
+                return n && n.html ? String(n.html()) : extractNodeText(n);
+              },
               attr: function(name, val) {
+                if (name && typeof name === 'object') {
+                  for (var ak in name) {
+                    if (!Object.prototype.hasOwnProperty.call(name, ak)) continue;
+                    var av = name[ak];
+                    for (var i = 0; i < arr.length; i++) {
+                      if (!arr[i]) continue;
+                      if (av === null || av === undefined) {
+                        if (arr[i].removeAttr) arr[i].removeAttr(String(ak));
+                      } else if (arr[i].attr) {
+                        arr[i].attr(String(ak), String(av));
+                      }
+                    }
+                  }
+                  return obj;
+                }
                 if (arr.length === 0) return val !== undefined ? obj : undefined;
                 if (val !== undefined) {
-                  for (var i = 0; i < arr.length; i++) arr[i].attr(String(name), String(val));
+                  for (var i = 0; i < arr.length; i++) {
+                    if (!arr[i]) continue;
+                    if (val === null) {
+                      if (arr[i].removeAttr) arr[i].removeAttr(String(name));
+                    } else if (arr[i].attr) {
+                      arr[i].attr(String(name), String(val));
+                    }
+                  }
                   return obj;
                 }
                 var el = arr[0];
-                if (!el.hasAttr(String(name))) return undefined;
+                if (!el || !el.hasAttr || !el.hasAttr(String(name))) return undefined;
                 return String(el.attr(String(name)));
               },
               removeAttr: function(name) {
                 for (var i = 0; i < arr.length; i++) {
-                  if (arr[i].removeAttr) arr[i].removeAttr(String(name));
+                  if (arr[i] && arr[i].removeAttr) arr[i].removeAttr(String(name));
                 }
                 return obj;
               },
               parents: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
-                  var ps = arr[i].parents ? arr[i].parents() : null;
+                  var ps = (arr[i] && arr[i].parents) ? arr[i].parents() : null;
                   if (ps) {
                     for (var j = 0; j < ps.size(); j++) {
                       var p = ps.get(j);
-                      if (!sel || p.is(String(sel))) out.push(p);
+                      if (!sel || (p.is && p.is(String(sel)))) out.push(p);
                     }
                   }
                 }
@@ -1291,26 +1905,26 @@ object NovelRuntime {
               data: function(name) { return obj.attr('data-' + String(name)); },
               val: function() { return obj.attr('value') || ''; },
               prop: function(name) { return obj.attr(name); },
-              hasClass: function(cls) { return arr.length > 0 ? !!arr[0].hasClass(String(cls)) : false; },
-              is: function(sel) { return arr.length > 0 ? !!arr[0].is(String(sel)) : false; },
+              hasClass: function(cls) { return (arr.length > 0 && isElemNode(arr[0]) && arr[0].hasClass) ? !!arr[0].hasClass(String(cls)) : false; },
+              is: function(sel) { return (arr.length > 0 && isElemNode(arr[0]) && arr[0].is) ? !!arr[0].is(String(sel)) : false; },
               remove: function() {
                 for (var i = 0; i < arr.length; i++) {
-                  try { if (arr[i] && arr[i].parentNode && arr[i].parentNode() !== null) arr[i].remove(); } catch (_e) {}
+                  try { if (arr[i] && arr[i].remove && arr[i].parentNode && arr[i].parentNode() !== null) arr[i].remove(); } catch (_e) {}
                 }
                 return obj;
               },
               empty: function() {
                 for (var i = 0; i < arr.length; i++) {
-                  try { if (arr[i]) arr[i].empty(); } catch (_e) {}
+                  try { if (arr[i] && arr[i].empty) arr[i].empty(); } catch (_e) {}
                 }
                 return obj;
               },
               replaceWith: function(content) {
-                var html = (content && content._els) ? (content._els[0] ? String(content._els[0].outerHtml()) : '') : String(content || '');
+                var h = noteContent(content);
                 for (var i = 0; i < arr.length; i++) {
                   try {
                     if (arr[i] && arr[i].parentNode && arr[i].parentNode() !== null) {
-                      arr[i].before(html);
+                      arr[i].before(h);
                       arr[i].remove();
                     }
                   } catch (_e) {}
@@ -1318,37 +1932,37 @@ object NovelRuntime {
                 return obj;
               },
               after: function(content) {
-                var html = (content && content._els) ? (content._els[0] ? String(content._els[0].outerHtml()) : '') : String(content || '');
+                var h = noteContent(content);
                 for (var i = 0; i < arr.length; i++) {
-                  try { if (arr[i] && arr[i].parentNode && arr[i].parentNode() !== null) arr[i].after(html); } catch (_e) {}
+                  try { if (arr[i] && arr[i].parentNode && arr[i].parentNode() !== null) arr[i].after(h); } catch (_e) {}
                 }
                 return obj;
               },
               before: function(content) {
-                var html = (content && content._els) ? (content._els[0] ? String(content._els[0].outerHtml()) : '') : String(content || '');
+                var h = noteContent(content);
                 for (var i = 0; i < arr.length; i++) {
-                  try { if (arr[i] && arr[i].parentNode && arr[i].parentNode() !== null) arr[i].before(html); } catch (_e) {}
+                  try { if (arr[i] && arr[i].parentNode && arr[i].parentNode() !== null) arr[i].before(h); } catch (_e) {}
                 }
                 return obj;
               },
               append: function(content) {
-                var html = (content && content._els) ? (content._els[0] ? String(content._els[0].outerHtml()) : '') : String(content || '');
+                var h = noteContent(content);
                 for (var i = 0; i < arr.length; i++) {
-                  try { if (arr[i]) arr[i].append(html); } catch (_e) {}
+                  try { if (arr[i] && arr[i].append) arr[i].append(h); } catch (_e) {}
                 }
                 return obj;
               },
               prepend: function(content) {
-                var html = (content && content._els) ? (content._els[0] ? String(content._els[0].outerHtml()) : '') : String(content || '');
+                var h = noteContent(content);
                 for (var i = 0; i < arr.length; i++) {
-                  try { if (arr[i]) arr[i].prepend(html); } catch (_e) {}
+                  try { if (arr[i] && arr[i].prepend) arr[i].prepend(h); } catch (_e) {}
                 }
                 return obj;
               },
               closest: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
-                  var c = arr[i].closest(String(sel));
+                  var c = (isElemNode(arr[i]) && arr[i].closest) ? arr[i].closest(String(sel)) : null;
                   if (c) out.push(c);
                 }
                 return wrap(out, obj);
@@ -1356,6 +1970,7 @@ object NovelRuntime {
               siblings: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].siblingElements) continue;
                   var s = arr[i].siblingElements();
                   for (var j = 0; j < s.size(); j++) {
                     if (!sel || s.get(j).is(String(sel))) out.push(s.get(j));
@@ -1366,6 +1981,7 @@ object NovelRuntime {
               nextAll: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].nextElementSibling) continue;
                   var cur = arr[i].nextElementSibling();
                   while (cur) { if (!sel || cur.is(String(sel))) out.push(cur); cur = cur.nextElementSibling(); }
                 }
@@ -1374,6 +1990,7 @@ object NovelRuntime {
               prevAll: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].previousElementSibling) continue;
                   var cur = arr[i].previousElementSibling();
                   while (cur) { if (!sel || cur.is(String(sel))) out.push(cur); cur = cur.previousElementSibling(); }
                 }
@@ -1382,6 +1999,7 @@ object NovelRuntime {
               nextUntil: function(sel, filter) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].nextElementSibling) continue;
                   var cur = arr[i].nextElementSibling();
                   while (cur && (!sel || !cur.is(String(sel)))) {
                     if (!filter || cur.is(String(filter))) out.push(cur);
@@ -1393,6 +2011,7 @@ object NovelRuntime {
               prevUntil: function(sel, filter) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].previousElementSibling) continue;
                   var cur = arr[i].previousElementSibling();
                   while (cur && (!sel || !cur.is(String(sel)))) {
                     if (!filter || cur.is(String(filter))) out.push(cur);
@@ -1404,24 +2023,25 @@ object NovelRuntime {
               has: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
-                  if (arr[i].select(String(sel)).size() > 0) out.push(arr[i]);
+                  if (isElemNode(arr[i]) && arr[i].select(String(sel)).size() > 0) out.push(arr[i]);
                 }
                 return wrap(out, obj);
               },
               not: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
-                  if (!sel || !arr[i].is(String(sel))) out.push(arr[i]);
+                  if (!sel || (isElemNode(arr[i]) && !arr[i].is(String(sel)))) out.push(arr[i]);
                 }
                 return wrap(out, obj);
               },
               index: function() {
-                if (!arr.length) return -1;
+                if (!arr.length || !isElemNode(arr[0]) || !arr[0].elementSiblingIndex) return -1;
                 return arr[0].elementSiblingIndex();
               },
               children: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].children) continue;
                   var ch = arr[i].children();
                   for (var j = 0; j < ch.size(); j++) {
                     if (!sel || ch.get(j).is(String(sel))) out.push(ch.get(j));
@@ -1431,12 +2051,16 @@ object NovelRuntime {
               },
               parent: function() {
                 var out = [];
-                for (var i = 0; i < arr.length; i++) { var p = arr[i].parent(); if (p) out.push(p); }
+                for (var i = 0; i < arr.length; i++) {
+                  var p = (arr[i] && arr[i].parent) ? arr[i].parent() : null;
+                  if (p) out.push(p);
+                }
                 return wrap(out, obj);
               },
               next: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].nextElementSibling) continue;
                   var n = arr[i].nextElementSibling();
                   if (n && (!sel || n.is(String(sel)))) out.push(n);
                 }
@@ -1445,13 +2069,29 @@ object NovelRuntime {
               prev: function(sel) {
                 var out = [];
                 for (var i = 0; i < arr.length; i++) {
+                  if (!isElemNode(arr[i]) || !arr[i].previousElementSibling) continue;
                   var n = arr[i].previousElementSibling();
                   if (n && (!sel || n.is(String(sel)))) out.push(n);
                 }
                 return wrap(out, obj);
               },
-              contents: function() { return obj.children(); },
-              clone: function() { return obj; },
+              contents: function() {
+                var out = [];
+                for (var i = 0; i < arr.length; i++) {
+                  if (!arr[i] || !arr[i].childNodes) continue;
+                  var cn = arr[i].childNodes();
+                  for (var j = 0; j < cn.size(); j++) out.push(cn.get(j));
+                }
+                return wrap(out, obj);
+              },
+              clone: function() {
+                var cloned = [];
+                for (var i = 0; i < arr.length; i++) {
+                  var n = arr[i];
+                  cloned.push(n && n.clone ? n.clone() : n);
+                }
+                return wrap(cloned, obj);
+              },
               end: function() { return obj._prev || wrap([]); },
               slice: function(a, b) { return wrap(arr.slice(a, b), obj); },
               addClass: function(){ return obj; },
@@ -1463,10 +2103,15 @@ object NovelRuntime {
             return obj;
           }
           var dollar = function(sel, ctx) {
-            if (!sel) return wrap([]);
+            if (sel === null || sel === undefined || sel === '') return wrap([]);
             if (typeof sel === 'string') {
               var s = sel.trim();
-              if (s.charAt(0) === '<') return wrap(__noxJava.jsoupParse(s, '').body().children());
+              if (!s) return wrap([]);
+              if (s.charAt(0) === '<') {
+                return xmlMode
+                  ? wrap(__noxJava.jsoupParseXml(s).childNodes())
+                  : wrap(__noxJava.jsoupParse(s, '').body().children());
+              }
               if (ctx) {
                 var c = (ctx._els ? ctx : wrap(ctx));
                 return c.find(s);
@@ -1478,11 +2123,15 @@ object NovelRuntime {
             return wrap(sel);
           };
           dollar.html = function(el) {
-            if (!el) return String(doc.body().html());
+            if (el === null || el === undefined) return xmlMode ? String(doc.html()) : String(doc.body().html());
             var w = el._els ? el : wrap(el);
-            return w.length > 0 ? String(w._els[0].outerHtml()) : '';
+            if (w.length === 0) return '';
+            var first = w._els[0];
+            return String(first.outerHtml ? first.outerHtml() : extractNodeText(first));
           };
+          dollar.xml = dollar.html;
           dollar.text = function(el) {
+            if (el === null || el === undefined) return extractNodeText(doc);
             var w = el._els ? el : wrap(el);
             return w.text();
           };
@@ -1493,24 +2142,56 @@ object NovelRuntime {
         function __makeDayjs(val, fmt) {
           var s = val ? String(val).trim() : '';
           var d = null;
-          if (s) {
-            var dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
-            var ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+          var ptMonths = {
+            'jan': 0, 'janeiro': 0, 'fev': 1, 'fevereiro': 1, 'mar': 2, 'março': 2, 'marco': 2,
+            'abr': 3, 'abril': 3, 'mai': 4, 'maio': 4, 'jun': 5, 'junho': 5,
+            'jul': 6, 'julho': 6, 'ago': 7, 'agosto': 7, 'set': 8, 'setembro': 8,
+            'out': 9, 'outubro': 9, 'nov': 10, 'novembro': 10, 'dez': 11, 'dezembro': 11
+          };
+          if (typeof val === 'number' && isFinite(val)) {
+            d = new Date(val);
+          } else if (val && val._d instanceof Date) {
+            d = new Date(val._d.getTime());
+          } else if (val instanceof Date) {
+            d = new Date(val.getTime());
+          } else if (s) {
+            var dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+            var ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?)?/);
+            var ptMatch = s.toLowerCase().match(/^(\d{1,2})\s+(?:de\s+)?([a-zç]+)\.?\s+(?:de\s+)?(\d{4})$/);
             if (fmt && /D.*M.*Y/i.test(String(fmt)) && dmy) {
               var yr = parseInt(dmy[3], 10); if (yr < 100) yr += 2000;
               var mo = parseInt(dmy[2], 10) - 1;
               var da = parseInt(dmy[1], 10);
-              var cand = new Date(Date.UTC(yr, mo, da));
+              var hh = dmy[4] ? parseInt(dmy[4], 10) : 0, mm = dmy[5] ? parseInt(dmy[5], 10) : 0, ss = dmy[6] ? parseInt(dmy[6], 10) : 0;
+              var cand = new Date(Date.UTC(yr, mo, da, hh, mm, ss));
               if (cand.getUTCFullYear() === yr && cand.getUTCMonth() === mo && cand.getUTCDate() === da) d = cand;
             } else if (ymd) {
-              var yr2 = parseInt(ymd[1], 10), mo2 = parseInt(ymd[2], 10) - 1, da2 = parseInt(ymd[3], 10);
-              var c2 = new Date(Date.UTC(yr2, mo2, da2));
-              if (c2.getUTCFullYear() === yr2 && c2.getUTCMonth() === mo2 && c2.getUTCDate() === da2) d = c2;
+              var tz = ymd[8];
+              if (tz) {
+                var pad2 = function(x){ var n = parseInt(x, 10); return (n < 10 ? '0' : '') + n; };
+                var isoNorm = ymd[1] + '-' + pad2(ymd[2]) + '-' + pad2(ymd[3]) + 'T' +
+                  pad2(ymd[4] || '0') + ':' + pad2(ymd[5] || '0') + ':' + pad2(ymd[6] || '0') +
+                  (ymd[7] ? '.' + ymd[7] : '') + tz;
+                var pz = Date.parse(isoNorm);
+                if (!isNaN(pz)) d = new Date(pz);
+              }
+              if (!d) {
+                var yr2 = parseInt(ymd[1], 10), mo2 = parseInt(ymd[2], 10) - 1, da2 = parseInt(ymd[3], 10);
+                var hh2 = ymd[4] ? parseInt(ymd[4], 10) : 0, mm2 = ymd[5] ? parseInt(ymd[5], 10) : 0, ss2 = ymd[6] ? parseInt(ymd[6], 10) : 0;
+                var ms2 = ymd[7] ? parseInt((ymd[7] + '000').slice(0, 3), 10) : 0;
+                var c2 = new Date(Date.UTC(yr2, mo2, da2, hh2, mm2, ss2, ms2));
+                if (c2.getUTCFullYear() === yr2 && c2.getUTCMonth() === mo2 && c2.getUTCDate() === da2) d = c2;
+              }
             } else if (dmy) {
               var yr3 = parseInt(dmy[3], 10); if (yr3 < 100) yr3 += 2000;
               var mo3 = parseInt(dmy[2], 10) - 1, da3 = parseInt(dmy[1], 10);
-              var c3 = new Date(Date.UTC(yr3, mo3, da3));
+              var hh3 = dmy[4] ? parseInt(dmy[4], 10) : 0, mm3 = dmy[5] ? parseInt(dmy[5], 10) : 0, ss3 = dmy[6] ? parseInt(dmy[6], 10) : 0;
+              var c3 = new Date(Date.UTC(yr3, mo3, da3, hh3, mm3, ss3));
               if (c3.getUTCFullYear() === yr3 && c3.getUTCMonth() === mo3 && c3.getUTCDate() === da3) d = c3;
+            } else if (ptMatch && Object.prototype.hasOwnProperty.call(ptMonths, ptMatch[2])) {
+              var ptDa = parseInt(ptMatch[1], 10), ptMo = ptMonths[ptMatch[2]], ptYr = parseInt(ptMatch[3], 10);
+              var cPt = new Date(Date.UTC(ptYr, ptMo, ptDa));
+              if (cPt.getUTCFullYear() === ptYr && cPt.getUTCMonth() === ptMo && cPt.getUTCDate() === ptDa) d = cPt;
             } else {
               var p = Date.parse(s);
               if (!isNaN(p)) d = new Date(p);
@@ -1524,24 +2205,36 @@ object NovelRuntime {
             month: function(){ return d ? d.getUTCMonth() : NaN; },
             year: function(){ return d ? d.getUTCFullYear() : NaN; },
             day: function(){ return d ? d.getUTCDay() : NaN; },
+            hour: function(){ return d ? d.getUTCHours() : NaN; },
+            minute: function(){ return d ? d.getUTCMinutes() : NaN; },
+            second: function(){ return d ? d.getUTCSeconds() : NaN; },
             format: function(f){
               if (!d) return s;
               if (!f) return d.toISOString();
               var p2 = function(n){ return (n < 10 ? '0' : '') + n; };
-              return String(f).replace(/YYYY/g, String(d.getUTCFullYear())).replace(/MM/g, p2(d.getUTCMonth()+1)).replace(/DD/g, p2(d.getUTCDate()));
+              return String(f)
+                .replace(/YYYY/g, String(d.getUTCFullYear()))
+                .replace(/MM/g, p2(d.getUTCMonth() + 1))
+                .replace(/DD/g, p2(d.getUTCDate()))
+                .replace(/HH/g, p2(d.getUTCHours()))
+                .replace(/mm/g, p2(d.getUTCMinutes()))
+                .replace(/ss/g, p2(d.getUTCSeconds()));
             },
             toISOString: function(){ return d ? d.toISOString() : ''; },
             valueOf: function(){ return d ? d.getTime() : NaN; },
             unix: function(){ return d ? Math.floor(d.getTime() / 1000) : NaN; },
             subtract: function(n, u){
               if (!d) return api;
-              var ms = d.getTime(); var k = Number(n || 0);
-              var unit = String(u || 'day').toLowerCase();
-              if (unit.indexOf('min') === 0) ms -= k * 60000;
-              else if (unit.indexOf('hour') === 0) ms -= k * 3600000;
-              else if (unit.indexOf('week') === 0) ms -= k * 604800000;
-              else if (unit.indexOf('month') === 0) ms -= k * 30 * 86400000;
-              else if (unit.indexOf('year') === 0) ms -= k * 365 * 86400000;
+              var ms = d.getTime();
+              var k = Number(n || 0);
+              var unit = String(u || 'day').trim().toLowerCase();
+              if (unit === 'ms' || unit.indexOf('millisec') === 0) ms -= k;
+              else if (unit === 's' || unit.indexOf('sec') === 0) ms -= k * 1000;
+              else if (unit === 'm' || unit.indexOf('min') === 0) ms -= k * 60000;
+              else if (unit === 'h' || unit.indexOf('hour') === 0) ms -= k * 3600000;
+              else if (unit === 'w' || unit.indexOf('week') === 0) ms -= k * 604800000;
+              else if (unit === 'mo' || unit.indexOf('month') === 0) ms -= k * 30 * 86400000;
+              else if (unit === 'y' || unit.indexOf('year') === 0) ms -= k * 365 * 86400000;
               else ms -= k * 86400000;
               return __makeDayjs(new Date(ms).toISOString());
             },
@@ -1776,8 +2469,9 @@ object NovelRuntime {
             var isVoidElement = function(tag) {
               return Boolean(tag && VOID_ELEMENTS[String(tag).toLowerCase()]);
             };
-            var Parser = function(cbs) {
+            var Parser = function(cbs, opts) {
               this._cbs = cbs || {};
+              this._opts = opts || {};
               this._buf = '';
               this._paused = false;
               this.isVoidElement = isVoidElement;
@@ -1802,9 +2496,56 @@ object NovelRuntime {
                   if (this._cbs && this._cbs.onend) { try { this._cbs.onend(); } catch (_e) {} }
                   return;
                 }
-                var doc = __noxJava.jsoupParse(html, '');
-                var body = doc.body();
-                __noxHtmlParser2Walk(body, this._cbs, this);
+                if (this._opts && this._opts.xmlMode) {
+                  var xmlDoc = __noxJava.jsoupParseXml(html);
+                  var xNodes = xmlDoc.childNodes ? xmlDoc.childNodes() : null;
+                  if (xNodes) {
+                    for (var xi = 0; xi < xNodes.size(); xi++) {
+                      if (this._paused) break;
+                      __noxHtmlParser2Walk(xNodes.get(xi), this._cbs, this);
+                    }
+                  }
+                } else {
+                  var trimmed = html.replace(/^\s+/, '');
+                  var isFullDoc = /^<!doctype\b/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
+                  var hasHeadTag = /<head[\s>]/i.test(html);
+                  var hasBodyTag = /<body[\s>]/i.test(html);
+                  var doc = __noxJava.jsoupParse(html, '');
+                  if (isFullDoc) {
+                    var htmlEl = doc.childNodes ? doc.childNodes() : null;
+                    if (htmlEl) {
+                      for (var hi = 0; hi < htmlEl.size(); hi++) {
+                        if (this._paused) break;
+                        __noxHtmlParser2Walk(htmlEl.get(hi), this._cbs, this);
+                      }
+                    }
+                  } else {
+                    var head = doc.head ? doc.head() : null;
+                    if (head && head.childNodes().size() > 0) {
+                      if (hasHeadTag) {
+                        __noxHtmlParser2Walk(head, this._cbs, this);
+                      } else {
+                        var hNodes = head.childNodes();
+                        for (var hj = 0; hj < hNodes.size(); hj++) {
+                          if (this._paused) break;
+                          __noxHtmlParser2Walk(hNodes.get(hj), this._cbs, this);
+                        }
+                      }
+                    }
+                    var body = doc.body ? doc.body() : null;
+                    if (!this._paused && body) {
+                      if (hasBodyTag) {
+                        __noxHtmlParser2Walk(body, this._cbs, this);
+                      } else {
+                        var bNodes = body.childNodes();
+                        for (var bj = 0; bj < bNodes.size(); bj++) {
+                          if (this._paused) break;
+                          __noxHtmlParser2Walk(bNodes.get(bj), this._cbs, this);
+                        }
+                      }
+                    }
+                  }
+                }
                 if (!this._paused && this._cbs && this._cbs.onend) { try { this._cbs.onend(); } catch (_e) {} }
               };
             };
@@ -1850,19 +2591,298 @@ object NovelRuntime {
         return resolveUrl(site, r)
     }
 
-    private fun htmlToReadableText(html: String): String {
-        if (html.isBlank()) return ""
-        val doc = Jsoup.parseBodyFragment(html)
-        doc.select("script, style, ins, .adsbygoogle, .code-block, .sharedaddy, nav, button").remove()
-        val lines = mutableListOf<String>()
-        val blocks = doc.select("h1, h2, h3, h4, p, li, blockquote")
-        if (blocks.isNotEmpty()) {
-            for (el in blocks) {
-                val t = el.text().trim()
-                if (t.isNotBlank()) lines.add(t)
+    private val BLOCK_TAGS = setOf(
+        "p", "div", "section", "article", "main", "header", "footer", "aside",
+        "figure", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6",
+        "li", "blockquote", "pre", "tr", "td", "th", "dt", "dd",
+        "details", "summary", "center", "address", "ul", "ol", "table", "tbody", "thead", "tfoot",
+    )
+
+    private val SAFE_INLINE_TAGS = setOf(
+        "b", "i", "em", "strong", "u", "s", "del", "strike", "sup", "sub", "code", "mark", "small",
+    )
+
+    private val SAFE_ANCHOR_HREF_REGEX = Regex("^#[A-Za-z0-9_.:-]+$")
+    private val INLINE_HTML_TRIGGER_REGEX = Regex(
+        "</?(p|b|i|em|strong|u|s|del|strike|br|span|small|sup|sub|mark|q|blockquote|h[1-6]|a)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun escapeHtmlInline(s: String): String =
+        s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    private fun resolveImageUrl(el: Element, baseUrl: String): String {
+        val w = el.attr("width").trim().removeSuffix("px").toIntOrNull()
+        val h = el.attr("height").trim().removeSuffix("px").toIntOrNull()
+        if (w != null && h != null && w <= 2 && h <= 2) return ""
+        val candidates = listOf(
+            el.attr("data-src"),
+            el.attr("data-lazy-src"),
+            el.attr("data-original"),
+            el.attr("data-cfsrc"),
+            el.attr("src"),
+        )
+        for (raw in candidates) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            val low = trimmed.lowercase(Locale.ROOT)
+            if (low.startsWith("data:")) continue
+            val resolved = resolveUrlRfc(trimmed, baseUrl)
+            if (resolved.startsWith("http://", ignoreCase = true) || resolved.startsWith("https://", ignoreCase = true)) {
+                return resolved
             }
         }
-        return if (lines.isNotEmpty()) lines.joinToString("\n\n") else doc.text().trim()
+        return ""
+    }
+
+    internal fun htmlToReadableText(html: String, baseUrl: String = ""): String {
+        if (html.isBlank()) return ""
+        val doc = Jsoup.parseBodyFragment(html, baseUrl)
+        doc.select(
+            "script, style, noscript, iframe, object, embed, ins, .adsbygoogle, .code-block, .sharedaddy, nav, button, .navigation, .nav-links",
+        ).remove()
+
+        val blocks = mutableListOf<String>()
+        val currentSegments = mutableListOf<Pair<Boolean, String>>()
+
+        fun normalizeInlineSegment(raw: String, preserveWhitespace: Boolean): String {
+            if (preserveWhitespace) return raw
+            return raw.replace(Regex("[ \\t\\r\\n]+"), " ")
+        }
+
+        fun appendPlain(text: String) {
+            if (text.isNotEmpty()) currentSegments.add(false to text)
+        }
+
+        fun appendMarkup(markup: String) {
+            if (markup.isNotEmpty()) currentSegments.add(true to markup)
+        }
+
+        fun flushCurrent(prefix: String = "") {
+            if (currentSegments.isEmpty()) return
+            val hasMarkup = currentSegments.any { it.first }
+            val joined = if (hasMarkup) {
+                currentSegments.joinToString("") { (isMarkup, seg) ->
+                    if (isMarkup) seg else escapeHtmlInline(seg)
+                }
+            } else {
+                currentSegments.joinToString("") { it.second }
+            }
+            val cleaned = joined
+                .split('\n')
+                .joinToString("\n") { it.trim() }
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+            currentSegments.clear()
+            if (cleaned.isNotEmpty()) {
+                val safeBlock = if (!hasMarkup && INLINE_HTML_TRIGGER_REGEX.containsMatchIn(cleaned)) {
+                    "<span>${escapeHtmlInline(cleaned)}</span>"
+                } else {
+                    cleaned
+                }
+                blocks.add(if (prefix.isNotEmpty()) "$prefix$safeBlock" else safeBlock)
+            }
+        }
+
+        fun renderInlineInto(node: Node, out: StringBuilder, preserveWhitespace: Boolean) {
+            when (node) {
+                is Comment -> return
+                is TextNode -> {
+                    val t = node.wholeText
+                    if (t.isNotEmpty()) out.append(escapeHtmlInline(normalizeInlineSegment(t, preserveWhitespace)))
+                }
+                is Element -> {
+                    val tag = node.tagName().lowercase(Locale.ROOT)
+                    when {
+                        tag == "br" -> out.append('\n')
+                        tag == "img" -> {
+                            val imgUrl = resolveImageUrl(node, baseUrl)
+                            if (imgUrl.isNotEmpty()) {
+                                out.append("\n\n[[IMG:$imgUrl]]\n\n")
+                            }
+                        }
+                        tag == "hr" -> out.append("\n\n───\n\n")
+                        tag == "a" -> {
+                            val href = node.attr("href").trim()
+                            val inner = StringBuilder()
+                            for (child in node.childNodes()) renderInlineInto(child, inner, preserveWhitespace)
+                            val innerStr = inner.toString()
+                            if (innerStr.isNotBlank()) {
+                                if (SAFE_ANCHOR_HREF_REGEX.matches(href)) {
+                                    out.append("<a href=\"").append(href).append("\">").append(innerStr).append("</a>")
+                                } else {
+                                    out.append(innerStr)
+                                }
+                            }
+                        }
+                        tag in SAFE_INLINE_TAGS -> {
+                            val inner = StringBuilder()
+                            for (child in node.childNodes()) renderInlineInto(child, inner, preserveWhitespace)
+                            val innerStr = inner.toString()
+                            if (innerStr.isNotBlank()) {
+                                out.append('<').append(tag).append('>').append(innerStr).append("</").append(tag).append('>')
+                            }
+                        }
+                        else -> {
+                            for (child in node.childNodes()) renderInlineInto(child, out, preserveWhitespace)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun walkNode(node: Node, preserveWhitespace: Boolean = false) {
+            when (node) {
+                is Comment -> return
+                is TextNode -> {
+                    val t = node.wholeText
+                    if (t.isNotEmpty()) appendPlain(normalizeInlineSegment(t, preserveWhitespace))
+                }
+                is Element -> {
+                    val tag = node.tagName().lowercase(Locale.ROOT)
+                    when {
+                        tag == "br" -> {
+                            appendPlain("\n")
+                        }
+                        tag == "hr" -> {
+                            flushCurrent()
+                            blocks.add("───")
+                        }
+                        tag == "img" -> {
+                            val imgUrl = resolveImageUrl(node, baseUrl)
+                            if (imgUrl.isNotEmpty()) {
+                                flushCurrent()
+                                blocks.add("[[IMG:$imgUrl]]")
+                            }
+                        }
+                        tag == "pre" -> {
+                            flushCurrent()
+                            val preText = node.wholeText().replace("\r\n", "\n").replace('\r', '\n').trim('\n')
+                            if (preText.isNotBlank()) {
+                                val safePre = if (INLINE_HTML_TRIGGER_REGEX.containsMatchIn(preText)) {
+                                    "<span>${escapeHtmlInline(preText)}</span>"
+                                } else {
+                                    preText
+                                }
+                                blocks.add(safePre)
+                            }
+                        }
+                        tag == "li" -> {
+                            flushCurrent()
+                            val startIdx = blocks.size
+                            for (child in node.childNodes()) walkNode(child, preserveWhitespace)
+                            flushCurrent()
+                            if (blocks.size > startIdx) {
+                                val first = blocks[startIdx]
+                                if (!first.startsWith("[[IMG:")) {
+                                    blocks[startIdx] = "• $first"
+                                }
+                            }
+                        }
+                        tag == "a" -> {
+                            val hasBlockChild = node.childNodes().any { it is Element && it.tagName().lowercase(Locale.ROOT) in BLOCK_TAGS }
+                            if (hasBlockChild) {
+                                for (child in node.childNodes()) walkNode(child, preserveWhitespace)
+                            } else {
+                                val buf = StringBuilder()
+                                renderInlineInto(node, buf, preserveWhitespace)
+                                val frag = buf.toString()
+                                if (frag.isNotEmpty()) appendMarkup(frag)
+                            }
+                        }
+                        tag in SAFE_INLINE_TAGS -> {
+                            val hasBlockChild = node.childNodes().any { it is Element && it.tagName().lowercase(Locale.ROOT) in BLOCK_TAGS }
+                            if (hasBlockChild) {
+                                for (child in node.childNodes()) walkNode(child, preserveWhitespace)
+                            } else {
+                                val buf = StringBuilder()
+                                renderInlineInto(node, buf, preserveWhitespace)
+                                val frag = buf.toString()
+                                if (frag.isNotEmpty()) appendMarkup(frag)
+                            }
+                        }
+                        tag in BLOCK_TAGS -> {
+                            flushCurrent()
+                            for (child in node.childNodes()) walkNode(child, preserveWhitespace)
+                            flushCurrent()
+                        }
+                        else -> {
+                            for (child in node.childNodes()) walkNode(child, preserveWhitespace)
+                        }
+                    }
+                }
+            }
+        }
+
+        for (child in doc.body().childNodes()) {
+            walkNode(child)
+        }
+        flushCurrent()
+
+        return blocks
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    internal fun parseNovelStatus(raw: String?): Int {
+        return when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            "ongoing", "publishing", "serializing", "مستمرة",
+            "em andamento", "em lançamento", "em lancamento", "publicando", "ativo", "ativa",
+            -> 1
+            "completed", "finished", "منتهية",
+            "completo", "completa", "concluído", "concluido", "concluída", "concluida", "finalizado", "finalizada",
+            -> 2
+            "cancelled", "canceled", "dropped",
+            "cancelado", "cancelada", "dropado", "dropada", "abandonado", "abandonada",
+            -> 5
+            "on hiatus", "hiatus",
+            "hiato", "em hiato", "pausado", "pausada",
+            -> 6
+            else -> 0
+        }
+    }
+
+    internal fun parseGenresField(elem: JsonElement?): String {
+        return when (elem) {
+            null, is JsonNull -> ""
+            is JsonPrimitive -> elem.contentOrNull
+                ?.takeIf { it.isNotBlank() && (elem.isString || it != "null") }
+                .orEmpty()
+            is JsonArray -> elem.mapNotNull { item ->
+                if (item is JsonNull) null else (item as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            }.joinToString(", ")
+            else -> ""
+        }
+    }
+
+    internal fun parseReleaseTime(elem: JsonElement?): Long {
+        if (elem == null || elem is JsonNull) return 0L
+        val prim = elem as? JsonPrimitive ?: return 0L
+        prim.longOrNull?.let { numeric ->
+            if (numeric <= 0L) return 0L
+            return if (numeric < 10_000_000_000L) numeric * 1000L else numeric
+        }
+        val str = prim.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return 0L
+        runCatching { return Instant.parse(str).toEpochMilli() }
+        runCatching { return LocalDateTime.parse(str).toInstant(ZoneOffset.UTC).toEpochMilli() }
+        runCatching { return LocalDate.parse(str).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+        val candidates = listOf(str, str.lowercase(PT_BR_LOCALE)).distinct()
+        for ((pattern, locale) in RELEASE_DATE_PATTERNS) {
+            for (candidate in candidates) {
+                runCatching {
+                    val sdf = SimpleDateFormat(pattern, locale).apply {
+                        isLenient = false
+                        timeZone = UTC_TIME_ZONE
+                    }
+                    val parsed = sdf.parse(candidate)
+                    if (parsed != null) return parsed.time
+                }
+            }
+        }
+        return 0L
     }
 
     // === Public RPC endpoints ===
@@ -1929,19 +2949,18 @@ object NovelRuntime {
     }
 
     fun filters(params: JsonObject): JsonObject {
-        val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
+        val loaded = runCatching { loadPluginScript(params) }.getOrElse {
             return buildJsonObject {
                 put("mediaType", "novel")
                 put("supportsLatest", true)
                 put("filters", buildJsonArray {})
             }
         }
-        val meta = runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull()
-        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
+        val meta = runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull()
+        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: loaded.scriptUrl
         val res = runCatching {
             evalPluginCall(
-                script,
-                scriptUrl,
+                loaded,
                 """
                 __noxCallResult((function() {
                     var p = __noxPlugin();
@@ -2005,21 +3024,20 @@ object NovelRuntime {
         val filterPatches = params["filters"] as? JsonArray
         val filtersJs = buildMergedNovelFiltersJs(filterPatches)
         var loadError: String? = null
-        val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
+        val loaded = runCatching { loadPluginScript(params) }.getOrElse {
             loadError = it.message ?: it.javaClass.simpleName
-            "" to ""
+            null
         }
-        val meta = if (script.isNotBlank()) runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: siteHint).trimEnd('/')
 
         // 1. Primary: Execute real LNReader plugin JS popularNovels(page, { showLatestNovels, filters })
         var rhinoError: String? = loadError
-        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
-        if (script.isNotBlank()) {
+        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: loaded?.scriptUrl.orEmpty()
+        if (loaded != null && loaded.script.isNotBlank()) {
             try {
                 val res = evalPluginCall(
-                    script,
-                    scriptUrl,
+                    loaded,
                     "__noxCallResult(__noxPlugin().popularNovels($page, { showLatestNovels: $showLatest, filters: $filtersJs }));",
                     pluginIdKey,
                 )
@@ -2052,7 +3070,7 @@ object NovelRuntime {
                             put("name", meta?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty())
                             put("site", site)
                             put("supportsLatest", true)
-                            put("hasNextPage", novels.size >= 5)
+                            put("hasNextPage", novels.isNotEmpty())
                             put("runtime", "rhino-lnreader-js")
                             put("novels", buildJsonArray { for (n in novels) add(n) })
                         }
@@ -2080,7 +3098,7 @@ object NovelRuntime {
             put("name", meta?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty())
             put("site", site)
             put("supportsLatest", true)
-            put("hasNextPage", fallbackNovels.size >= 5)
+            put("hasNextPage", fallbackNovels.isNotEmpty())
             put("runtime", "jsoup-fallback")
             if (rhinoError != null) put("rhinoError", rhinoError.take(240))
             put("novels", buildJsonArray { for (n in fallbackNovels) add(n) })
@@ -2093,22 +3111,21 @@ object NovelRuntime {
         val page = params["page"]?.jsonPrimitive?.intOrNull ?: 1
         val siteHint = params["site"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         var loadError: String? = null
-        val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
+        val loaded = runCatching { loadPluginScript(params) }.getOrElse {
             loadError = it.message ?: it.javaClass.simpleName
-            "" to ""
+            null
         }
-        val meta = if (script.isNotBlank()) runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: siteHint).trimEnd('/')
 
         var rhinoError: String? = loadError
-        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
-        if (script.isNotBlank()) {
+        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: loaded?.scriptUrl.orEmpty()
+        if (loaded != null && loaded.script.isNotBlank()) {
             try {
                 val escaped = Json.encodeToString(JsonPrimitive(query))
                 val filtersJs = buildMergedNovelFiltersJs(params["filters"] as? JsonArray)
                 val res = evalPluginCall(
-                    script,
-                    scriptUrl,
+                    loaded,
                     "__noxCallResult(__noxPlugin().searchNovels($escaped, $page, { filters: $filtersJs }));",
                     pluginIdKey,
                 )
@@ -2137,7 +3154,7 @@ object NovelRuntime {
                         }
                         return buildJsonObject {
                             put("site", site)
-                            put("hasNextPage", novels.size >= 5)
+                            put("hasNextPage", novels.isNotEmpty())
                             put("runtime", "rhino-lnreader-js")
                             put("novels", buildJsonArray { for (n in novels) add(n) })
                         }
@@ -2179,11 +3196,11 @@ object NovelRuntime {
             ?: throw IllegalArgumentException("Missing url")
         val rawPath = params["path"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         var loadError: String? = null
-        val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
+        val loaded = runCatching { loadPluginScript(params) }.getOrElse {
             loadError = it.message ?: it.javaClass.simpleName
-            "" to ""
+            null
         }
-        val meta = if (script.isNotBlank()) runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: runCatching { val u = URI(rawUrl); "${u.scheme}://${u.host}" }.getOrDefault("")).trimEnd('/')
 
@@ -2194,13 +3211,12 @@ object NovelRuntime {
         }
 
         var rhinoError: String? = loadError
-        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
-        if (script.isNotBlank()) {
+        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: loaded?.scriptUrl.orEmpty()
+        if (loaded != null && loaded.script.isNotBlank()) {
             try {
                 val escaped = Json.encodeToString(JsonPrimitive(pluginPath))
                 val res = evalPluginCall(
-                    script,
-                    scriptUrl,
+                    loaded,
                     "__noxCallResult(__noxPlugin().parseNovel($escaped));",
                     pluginIdKey,
                 )
@@ -2210,23 +3226,32 @@ object NovelRuntime {
                 } else {
                     val o = res["value"] as? JsonObject
                     if (o != null) {
-                        val title = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val cover = o["cover"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val summary = o["summary"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val author = o["author"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val genres = o["genres"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val title = (o["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }.orEmpty()
+                        val cover = (o["cover"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }.orEmpty()
+                        val summary = (o["summary"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }.orEmpty()
+                        val author = (o["author"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }.orEmpty()
+                        val artist = (o["artist"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }.orEmpty()
+                        val status = parseNovelStatus((o["status"] as? JsonPrimitive)?.contentOrNull)
+                        val genres = parseGenresField(o["genres"] ?: o["genre"])
                         val chaptersArr = o["chapters"] as? JsonArray ?: buildJsonArray {}
-                        val chapters = chaptersArr.mapIndexedNotNull { idx, cel ->
-                            val c = cel as? JsonObject ?: return@mapIndexedNotNull null
-                            val cname = c["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                            val cpath = c["path"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                            if (cname.isBlank() || cpath.isBlank()) return@mapIndexedNotNull null
+                        // Preserve duplicate chapter titles whenever URLs/paths are distinct; never assign positional chapterNumber.
+                        val chapters = chaptersArr.mapNotNull { cel ->
+                            val c = cel as? JsonObject ?: return@mapNotNull null
+                            val cname = (c["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }?.trim().orEmpty()
+                            val cpath = (c["path"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }?.trim().orEmpty()
+                            if (cname.isBlank() || cpath.isBlank()) return@mapNotNull null
+                            val numPrim = c["chapterNumber"] as? JsonPrimitive
+                            val rawNum = numPrim?.contentOrNull
+                                ?.takeIf { numPrim.isString || it != "null" }
+                                ?.trim()
+                                ?.replace(',', '.')
+                            val chapterNum = rawNum?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: -1.0
                             buildJsonObject {
                                 put("url", normalizeAbsUrl(site, cpath))
                                 put("path", cpath)
                                 put("name", cname)
-                                put("chapterNumber", (c["chapterNumber"]?.jsonPrimitive?.doubleOrNull ?: (idx + 1).toDouble()))
-                                put("dateUpload", 0L)
+                                put("chapterNumber", chapterNum)
+                                put("dateUpload", parseReleaseTime(c["releaseTime"]))
                                 put("scanlator", "")
                             }
                         }
@@ -2237,6 +3262,8 @@ object NovelRuntime {
                                 put("title", title)
                                 put("thumbnailUrl", normalizeAbsUrl(site, cover))
                                 put("author", author)
+                                put("artist", artist)
+                                put("status", status)
                                 put("genre", genres)
                                 put("description", summary)
                                 put("runtime", "rhino-lnreader-js")
@@ -2284,11 +3311,11 @@ object NovelRuntime {
             ?: throw IllegalArgumentException("Missing url")
         val rawPath = params["path"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         var loadError: String? = null
-        val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
+        val loaded = runCatching { loadPluginScript(params) }.getOrElse {
             loadError = it.message ?: it.javaClass.simpleName
-            "" to ""
+            null
         }
-        val meta = if (script.isNotBlank()) runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: runCatching { val u = URI(rawUrl); "${u.scheme}://${u.host}" }.getOrDefault("")).trimEnd('/')
 
@@ -2297,15 +3324,15 @@ object NovelRuntime {
             site.isNotBlank() && rawUrl.startsWith(site) -> rawUrl.removePrefix(site).ifBlank { "/" }
             else -> rawUrl
         }
+        val chapterAbsUrl = normalizeAbsUrl(site, pluginPath)
 
         var rhinoError: String? = loadError
-        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
-        if (script.isNotBlank()) {
+        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: loaded?.scriptUrl.orEmpty()
+        if (loaded != null && loaded.script.isNotBlank()) {
             try {
                 val escaped = Json.encodeToString(JsonPrimitive(pluginPath))
                 val res = evalPluginCall(
-                    script,
-                    scriptUrl,
+                    loaded,
                     "__noxCallResult(__noxPlugin().parseChapter($escaped));",
                     pluginIdKey,
                 )
@@ -2314,11 +3341,14 @@ object NovelRuntime {
                     rhinoError = err
                 } else {
                     val html = res["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val text = htmlToReadableText(html)
+                    if (isChapterChallengeHtml(html)) {
+                        throw IllegalStateException("Anti-bot challenge detected in chapter response")
+                    }
+                    val text = htmlToReadableText(html, chapterAbsUrl)
                     val hasDocMarker = html.contains("data-nox-document", ignoreCase = true)
-                    if (hasDocMarker || text.length >= 20) {
+                    if (hasDocMarker || text.isNotBlank() || html.contains("<img", ignoreCase = true)) {
                         return buildJsonObject {
-                            put("url", normalizeAbsUrl(site, pluginPath))
+                            put("url", chapterAbsUrl)
                             put("title", "")
                             put("text", text)
                             put("html", html)
@@ -2339,12 +3369,15 @@ object NovelRuntime {
 
         val (code, html, finalUrl) = fetchUrl(normalizeAbsUrl(site, rawUrl))
         if (code !in 200..299) throw IllegalStateException(rhinoError ?: "HTTP $code carregando capítulo da novel")
+        if (isChapterChallengeHtml(html)) {
+            throw IllegalStateException("Anti-bot challenge detected in chapter response")
+        }
         val doc = Jsoup.parse(html, finalUrl)
         val title = doc.selectFirst("h1.entry-title, h1.chapter-title, h1")?.text()?.trim().orEmpty()
         val contentEl = doc.selectFirst(".epcontent, #chapter-content, .chapter__content, .entry-content, .reading-content, article")
         contentEl?.select("script, style, ins, .adsbygoogle, .code-block, .sharedaddy, .navigation, .nav-links")?.remove()
         val rawHtml = contentEl?.html().orEmpty()
-        val text = htmlToReadableText(rawHtml)
+        val text = htmlToReadableText(rawHtml, finalUrl)
         return buildJsonObject {
             put("url", finalUrl)
             put("title", title)
