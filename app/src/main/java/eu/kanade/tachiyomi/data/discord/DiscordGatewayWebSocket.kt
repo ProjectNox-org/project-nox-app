@@ -190,7 +190,11 @@ class DiscordGatewayWebSocket(
             val callback = shutdownForFatalLocked(4004, "Token ausente ou ilegível")
             ws.close(CLOSE_NORMAL, "Missing token")
             if (callback) {
-                scope.launch(Dispatchers.IO) { onFatalAuthFailure(4004, "Token ausente") }
+                scope.launch(Dispatchers.IO) {
+                    runCatching { onFatalAuthFailure(4004, "Token ausente") }
+                    _fatalError.value = "Auth failed (4004)"
+                    scope.cancel()
+                }
             }
             return
         }
@@ -221,9 +225,15 @@ class DiscordGatewayWebSocket(
         reconnectJob?.cancel()
         _connectionState.value = false
         _gatewayStatus.value = DiscordGatewayStatus.AUTH_REJECTED
-        _fatalError.value = "Auth failed ($code)"
         _lastError.value = reason.ifBlank { "Auth failed ($code)" }
         return fatalCallbackInvoked.compareAndSet(false, true)
+    }
+
+    private fun completeFatalShutdown(code: Int, reason: String) {
+        scope.cancel()
+        runCatching { onFatalAuthFailure(code, reason) }
+        // Publish fatalError only after onFatalAuthFailure completes so observers see callback side effects.
+        _fatalError.value = "Auth failed ($code)"
     }
 
     private fun scheduleReconnectLocked(errorHint: String? = null) {
@@ -334,8 +344,7 @@ class DiscordGatewayWebSocket(
                 }
             }
             if (triggerFatal) {
-                scope.cancel()
-                onFatalAuthFailure(code, reason)
+                completeFatalShutdown(code, reason)
             }
         }
 
@@ -350,8 +359,7 @@ class DiscordGatewayWebSocket(
                 }
             }
             if (triggerFatal) {
-                scope.cancel()
-                onFatalAuthFailure(code, reason)
+                completeFatalShutdown(code, reason)
             }
         }
 

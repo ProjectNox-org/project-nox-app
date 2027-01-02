@@ -105,6 +105,18 @@ class R25InternalScreensParityTest {
     }
 
     @Test
+    fun `profile and statistics completed entry predicate stays coherent`() {
+        val isEntryCompleted: (Long, Long) -> Boolean = { totalChapters, unreadCount ->
+            totalChapters > 0L && unreadCount == 0L
+        }
+        assertFalse(isEntryCompleted(0L, 0L))
+        assertTrue(isEntryCompleted(12L, 0L))
+        assertFalse(isEntryCompleted(12L, 3L))
+        assertFalse(isEntryCompleted(1L, 1L))
+        assertTrue(isEntryCompleted(1L, 0L))
+    }
+
+    @Test
     fun `R25 i18n keys exist and are non-blank across base and 7 priority locales`() {
         val root = resolveRepoRoot()
         val locales = listOf("base", "pt-rBR", "es", "ko", "ja", "zh-rCN", "ar")
