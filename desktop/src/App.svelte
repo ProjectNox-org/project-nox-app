@@ -8,6 +8,7 @@
   import SyncPanel from './components/SyncPanel.svelte';
   import StreamingFeedView from './components/StreamingFeedView.svelte';
   import { LOCALES, LOCALE_LIST } from './lib/i18n';
+  import { enqueuePendingTrackerPush, flushPendingTrackerQueue, parseProgressAndSeason } from './lib/trackerQueue';
   import { formatCount, selectPluralCategory } from './lib/pluralize';
   import {
     canonicalizeLang,
@@ -7598,11 +7599,10 @@
       });
   }
 
-  function autoPushTrackers(sourceId: string, workRef: string, mediaType: 'manga' | 'anime' | 'novel', chapterName: string) {
+  function autoPushTrackers(sourceId: string, workRef: string, mediaType: 'manga' | 'anime' | 'novel' | 'streaming', chapterName: string) {
     if (!autoTrackSync || incognitoMode || !workRef) return;
-    const match = String(chapterName || '').match(/(\d+(?:\.\d+)?)/);
-    if (!match) return;
-    const num = Math.floor(Number(match[1]));
+    const { season, number: rawNum } = parseProgressAndSeason(chapterName);
+    const num = Math.floor(rawNum);
     if (!Number.isFinite(num) || num <= 0) return;
     const workKey = `${sourceId || 'local'}:${workRef}`;
     invoke<any[]>('list_work_trackers', { workKey })
@@ -7611,18 +7611,49 @@
           if (!tr?.remoteId || !tr?.serviceId) continue;
           const prev = Number(tr.progress) || 0;
           if (num <= prev) continue;
+          const status = String(tr.status || 'reading').toLowerCase();
+          const scoreVal = typeof tr.score === 'number' && tr.score > 0 ? tr.score : null;
           invoke('tracker_push_progress', {
             serviceId: tr.serviceId,
             remoteId: String(tr.remoteId),
             mediaType,
-            status: tr.status || 'READING',
+            status,
             progress: num,
-            score: typeof tr.score === 'number' && tr.score > 0 ? tr.score : null,
-          }).catch(() => {});
+            score: scoreVal,
+          })
+            .then(() => {
+              invoke('upsert_work_tracker', {
+                item: {
+                  ...tr,
+                  progress: num,
+                  status: status === 'plan_to_read' ? 'reading' : status,
+                },
+              }).catch(() => {});
+            })
+            .catch(() => {
+              enqueuePendingTrackerPush({
+                workKey,
+                serviceId: tr.serviceId,
+                remoteId: String(tr.remoteId),
+                mediaType,
+                status,
+                progress: num,
+                score: scoreVal,
+                season,
+                episode: num,
+              });
+            });
         }
       })
       .catch(() => {});
   }
+
+  onMount(() => {
+    flushPendingTrackerQueue().catch(() => {});
+    const onOnline = () => { flushPendingTrackerQueue().catch(() => {}); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  });
 
   const pageTitle = $derived.by(() => {
     if (showWorkDetail && selectedWork) {
@@ -10088,9 +10119,12 @@
               readAt: new Date().toISOString(),
             },
           }).catch(() => {});
-          if (!playerIsStreaming) {
-            autoPushTrackers(playerSourceId, playerWorkUrl || playerOpenTitle, 'anime', playerEpisodeName);
-          }
+          autoPushTrackers(
+            playerSourceId,
+            playerWorkUrl || playerOpenTitle,
+            playerIsStreaming ? 'streaming' : 'anime',
+            playerEpisodeName,
+          );
         }
       }}
       onProgress={(posSec, durSec) => {

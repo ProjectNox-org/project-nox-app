@@ -1188,11 +1188,8 @@ fn save_tracker_account(
 #[tauri::command]
 fn disconnect_tracker_account(state: State<'_, AppState>, service_id: String) -> Result<(), String> {
     let sid = service_id.trim().to_ascii_lowercase();
-    let _ = save_local_secret(&state.data_root.join("vault"), &format!("tracker_{sid}_token"), "");
-    if sid == "mal" {
-        let _ = save_local_secret(&state.data_root.join("vault"), "tracker_mal_refresh", "");
-    }
-    state.db.delete_tracker_account(&service_id)
+    crate::trackers::clear_tracker_secrets(&state.data_root.join("vault"), &sid);
+    state.db.delete_tracker_account(&sid)
 }
 
 #[tauri::command]
@@ -5279,13 +5276,213 @@ async fn tracker_push_progress(
 }
 
 #[tauri::command]
+async fn tracker_verify_account(
+    state: State<'_, AppState>,
+    service_id: String,
+) -> Result<crate::trackers::TrackerAccountStatus, String> {
+    let vault_dir = state.data_root.join("vault");
+    let st = crate::trackers::verify_tracker_account(&service_id, &vault_dir).await;
+    if st.valid && !st.username.is_empty() {
+        let _ = state.db.upsert_tracker_account(&st.service_id, &st.service_name, &st.username, true);
+    }
+    Ok(st)
+}
+
+#[tauri::command]
+async fn tracker_refresh_token(
+    state: State<'_, AppState>,
+    service_id: String,
+) -> Result<Value, String> {
+    let vault_dir = state.data_root.join("vault");
+    let _ = crate::trackers::refresh_tracker_token(&service_id, &vault_dir).await?;
+    let st = crate::trackers::verify_tracker_account(&service_id, &vault_dir).await;
+    if st.valid && !st.username.is_empty() {
+        let _ = state.db.upsert_tracker_account(&st.service_id, &st.service_name, &st.username, true);
+    }
+    Ok(json!({ "ok": true, "status": st }))
+}
+
+#[tauri::command]
+async fn tracker_pull_entry(
+    state: State<'_, AppState>,
+    service_id: String,
+    remote_id: String,
+    media_type: String,
+) -> Result<crate::trackers::RemoteTrackEntry, String> {
+    let vault_dir = state.data_root.join("vault");
+    crate::trackers::tracker_pull_entry(&service_id, &remote_id, &media_type, &vault_dir).await
+}
+
+#[tauri::command]
+fn tracker_has_public_client_id(
+    state: State<'_, AppState>,
+    service_id: String,
+) -> Result<bool, String> {
+    let vault_dir = state.data_root.join("vault");
+    Ok(crate::trackers::resolve_public_client_id(&vault_dir, &service_id).is_some())
+}
+
+#[tauri::command]
+fn tracker_save_client_id(
+    state: State<'_, AppState>,
+    service_id: String,
+    client_id: String,
+) -> Result<(), String> {
+    let vault_dir = state.data_root.join("vault");
+    crate::trackers::save_tracker_client_id(&vault_dir, &service_id, &client_id)
+}
+
+#[tauri::command]
+async fn tracker_device_start(
+    state: State<'_, AppState>,
+    service_id: String,
+    client_id: Option<String>,
+) -> Result<crate::trackers::DeviceFlowStartResult, String> {
+    let vault_dir = state.data_root.join("vault");
+    crate::trackers::device_flow_start(&service_id, client_id.as_deref(), &vault_dir).await
+}
+
+#[tauri::command]
+async fn tracker_device_poll(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+    device_code: String,
+) -> Result<Value, String> {
+    let vault_dir = state.data_root.join("vault");
+    let res = crate::trackers::device_flow_poll(&service_id, &device_code, &vault_dir).await?;
+    if res.get("status").and_then(|v| v.as_str()) == Some("authorized") {
+        if let Some(auth) = res.get("auth") {
+            let sid = auth.get("serviceId").and_then(|v| v.as_str()).unwrap_or(&service_id);
+            let sname = auth.get("serviceName").and_then(|v| v.as_str()).unwrap_or(sid);
+            let uname = auth.get("username").and_then(|v| v.as_str()).unwrap_or("Conectado");
+            let _ = state.db.upsert_tracker_account(sid, sname, uname, true);
+            let _ = app.emit("tracker-auth-updated", auth);
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+async fn tracker_start_webview_session_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+) -> Result<Value, String> {
+    let sid = service_id.trim().to_ascii_lowercase();
+    let (login_url, cookie_url, display_name) = match sid.as_str() {
+        "ranobedb" => ("https://ranobedb.org/login", "https://ranobedb.org", "RanobeDB"),
+        "novellist" => ("https://www.novellist.co/login", "https://www.novellist.co", "NovelList"),
+        "novelupdates" => ("https://www.novelupdates.com/login/", "https://www.novelupdates.com", "NovelUpdates"),
+        _ => return Err(format!("Login WebView de sessão não configurado para '{sid}'.")),
+    };
+    let parsed = url::Url::parse(login_url).map_err(|e| e.to_string())?;
+    let label = format!("nox_session_{sid}");
+    if let Some(existing) = tauri::Manager::get_webview_window(&app, &label) {
+        let _ = existing.close();
+    }
+    let win = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(parsed))
+        .title(format!("Entrar em {display_name}"))
+        .inner_size(560.0, 720.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Falha abrindo janela de login {display_name}: {e}"))?;
+
+    let app_bg = app.clone();
+    let vault_dir = state.data_root.join("vault");
+    let db_path = state.data_root.join("nox_desktop.db");
+    let sid_bg = sid.clone();
+    let lbl_bg = label.clone();
+    let name_bg = display_name.to_string();
+    let ck_url = url::Url::parse(cookie_url).map_err(|e| e.to_string())?;
+
+    tauri::async_runtime::spawn(async move {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(240);
+        while tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            let Some(w) = tauri::Manager::get_webview_window(&app_bg, &lbl_bg) else {
+                break;
+            };
+            let Ok(cookies) = w.cookies_for_url(ck_url.clone()) else { continue };
+            let raw_header = cookies
+                .iter()
+                .map(|c| format!("{}={}", c.name(), c.value()))
+                .collect::<Vec<_>>()
+                .join("; ");
+            let extracted = match sid_bg.as_str() {
+                "ranobedb" => {
+                    if cookies.iter().any(|c| c.name() == "auth_session" && !c.value().is_empty()) {
+                        crate::trackers::normalize_ranobedb_cookie(&raw_header)
+                    } else {
+                        None
+                    }
+                }
+                "novelupdates" => {
+                    let auth_cookies: Vec<String> = cookies
+                        .iter()
+                        .filter(|c| {
+                            let n = c.name();
+                            (n.starts_with("wordpress_logged_in") || n.starts_with("wordpress_sec"))
+                                && !c.value().is_empty()
+                        })
+                        .map(|c| format!("{}={}", c.name(), c.value()))
+                        .collect();
+                    if auth_cookies.iter().any(|p| p.starts_with("wordpress_logged_in")) {
+                        Some(auth_cookies.join("; "))
+                    } else {
+                        None
+                    }
+                }
+                "novellist" => {
+                    let single = cookies.iter().find(|c| c.name() == "novellist").map(|c| c.value().to_string());
+                    let mut chunks: Vec<(usize, String)> = cookies
+                        .iter()
+                        .filter_map(|c| {
+                            let idx = c.name().strip_prefix("novellist.")?.parse::<usize>().ok()?;
+                            Some((idx, c.value().to_string()))
+                        })
+                        .collect();
+                    chunks.sort_by_key(|(i, _)| *i);
+                    let joined = single.unwrap_or_else(|| chunks.into_iter().map(|(_, v)| v).collect::<String>());
+                    if joined.is_empty() {
+                        None
+                    } else {
+                        crate::trackers::normalize_novellist_token(&joined)
+                    }
+                }
+                _ => None,
+            };
+            if let Some(tok) = extracted {
+                match crate::trackers::complete_token_login(&sid_bg, &name_bg, &tok, "Sessão ativa", &vault_dir).await {
+                    Ok(auth) => {
+                        if let Ok(db) = AppDb::open(&db_path) {
+                            let _ = db.upsert_tracker_account(&auth.service_id, &auth.service_name, &auth.username, true);
+                        }
+                        let _ = app_bg.emit("tracker-auth-updated", &auth);
+                        let _ = w.close();
+                        break;
+                    }
+                    Err(e) => {
+                        let _ = app_bg.emit("tracker-auth-error", json!({ "serviceId": sid_bg, "error": e }));
+                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    }
+                }
+            }
+        }
+    });
+    let _ = win;
+    Ok(json!({ "opened": true, "serviceId": sid, "loginUrl": login_url }))
+}
+
+#[tauri::command]
 async fn tracker_start_webview_oauth(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     service_id: String,
 ) -> Result<Value, String> {
     let sid = service_id.trim().to_ascii_lowercase();
-    let (auth_url_str, verifier) = crate::trackers::oauth_authorize_url_for(&sid)?;
+    let (auth_url_str, verifier, expected_state, redirect_uri) =
+        crate::trackers::oauth_authorize_url_with_state(&sid)?;
     let auth_url = url::Url::parse(&auth_url_str).map_err(|e| e.to_string())?;
     let label = format!("nox_oauth_{sid}");
     if let Some(existing) = tauri::Manager::get_webview_window(&app, &label) {
@@ -5299,44 +5496,102 @@ async fn tracker_start_webview_oauth(
     let done_flag = Arc::new(AtomicBool::new(false));
     let done_cb = done_flag.clone();
 
+    let display_name = match sid.as_str() {
+        "anilist" => "AniList",
+        "mal" => "MyAnimeList",
+        "comick" => "ComicK",
+        "mangabaka" => "MangaBaka",
+        _ => &sid,
+    };
+    let display_owned = display_name.to_string();
+
+    let allowed_scheme_hosts: Vec<(&'static str, &'static str)> = match sid.as_str() {
+        "anilist" => vec![("nox", "anilist-auth"), ("mihon", "anilist-auth")],
+        "mal" => vec![("nox", "mal-auth"), ("mihon", "myanimelist-auth")],
+        "comick" => vec![("app.mihon", "comick-auth"), ("org.projectnox.nox", "comick-auth")],
+        "mangabaka" => vec![("mihon", "mangabaka-auth"), ("nox", "mangabaka-auth")],
+        _ => vec![],
+    };
+
     tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(auth_url))
-        .title(format!("Conectar {}", sid.to_uppercase()))
+        .title(format!("Conectar {display_name}"))
         .inner_size(520.0, 680.0)
         .center()
         .on_navigation(move |url| {
-            let s = url.as_str();
-            let is_cb = s.starts_with("nox://") || s.starts_with("mihon://") || s.contains("access_token=");
-            if !is_cb {
+            let scheme = url.scheme().to_ascii_lowercase();
+            let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+            let matches_redirect = allowed_scheme_hosts
+                .iter()
+                .any(|(sc, h)| scheme == *sc && host == *h);
+            let is_anilist_fragment = sid_cb == "anilist"
+                && url
+                    .fragment()
+                    .map(|f| url::form_urlencoded::parse(f.as_bytes()).any(|(k, _)| k == "access_token"))
+                    .unwrap_or(false);
+            if !matches_redirect && !is_anilist_fragment {
                 return true;
             }
             if done_cb.swap(true, Ordering::SeqCst) {
                 return false;
             }
-            let s_owned = s.to_string();
+            let s_owned = url.as_str().to_string();
+            let mut params: std::collections::HashMap<String, String> = url
+                .query_pairs()
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            if let Some(frag) = url.fragment() {
+                for (k, v) in url::form_urlencoded::parse(frag.as_bytes()) {
+                    params.entry(k.into_owned()).or_insert_with(|| v.into_owned());
+                }
+            }
             let app_t = app_cb.clone();
             let lbl_t = label_cb.clone();
             let sid_t = sid_cb.clone();
+            let name_t = display_owned.clone();
             let v_t = vault_dir.clone();
             let dbp_t = db_path.clone();
             let ver_t = verifier.clone();
+            let st_t = expected_state.clone();
+            let redir_t = redirect_uri.clone();
             tauri::async_runtime::spawn(async move {
-                let auth_res = if sid_t == "anilist" {
-                    crate::trackers::complete_token_login("anilist", "AniList", &s_owned, "", &v_t).await
+                let auth_res = if let Some(err_val) = params.get("error").filter(|e| !e.trim().is_empty()) {
+                    let desc = params.get("error_description").cloned().unwrap_or_else(|| err_val.clone());
+                    Err(format!("Autorização cancelada ou negada: {desc}"))
+                } else if !st_t.is_empty() && params.get("state").map(String::as_str) != Some(st_t.as_str()) {
+                    Err(format!("Falha de segurança (state OAuth inválido) em {name_t}. Tente novamente."))
+                } else if sid_t == "anilist" {
+                    match params.get("access_token").filter(|t| !t.trim().is_empty()) {
+                        Some(tok) => crate::trackers::complete_token_login("anilist", "AniList", tok, "", &v_t).await,
+                        None => crate::trackers::complete_token_login("anilist", "AniList", &s_owned, "", &v_t).await,
+                    }
                 } else if sid_t == "mal" {
-                    if let Some(pos) = s_owned.find("code=") {
-                        let code = s_owned[pos + 5..].split('&').next().unwrap_or("").to_string();
-                        crate::trackers::exchange_mal_code(&code, &ver_t, "nox://mal-auth", &v_t).await
-                    } else {
-                        Err("Código OAuth ausente na URL de retorno.".into())
+                    match params.get("code").filter(|c| !c.trim().is_empty()) {
+                        Some(code) => crate::trackers::exchange_mal_code(code, &ver_t, &redir_t, &v_t).await,
+                        None => Err("Código OAuth ausente na URL de retorno do MyAnimeList.".into()),
+                    }
+                } else if sid_t == "comick" {
+                    match params.get("code").filter(|c| !c.trim().is_empty()) {
+                        Some(code) => crate::trackers::exchange_comick_code(code, &ver_t, &redir_t, &v_t).await,
+                        None => Err("Código OAuth ausente na URL de retorno do ComicK.".into()),
+                    }
+                } else if sid_t == "mangabaka" {
+                    match params.get("code").filter(|c| !c.trim().is_empty()) {
+                        Some(code) => crate::trackers::exchange_mangabaka_code(code, &ver_t, &redir_t, &v_t).await,
+                        None => Err("Código OAuth ausente na URL de retorno do MangaBaka.".into()),
                     }
                 } else {
-                    crate::trackers::complete_token_login(&sid_t, &sid_t, &s_owned, "", &v_t).await
+                    crate::trackers::complete_token_login(&sid_t, &name_t, &s_owned, "", &v_t).await
                 };
-                if let Ok(auth) = auth_res {
-                    if let Ok(db) = AppDb::open(&dbp_t) {
-                        let _ = db.upsert_tracker_account(&auth.service_id, &auth.service_name, &auth.username, true);
+                match auth_res {
+                    Ok(auth) => {
+                        if let Ok(db) = AppDb::open(&dbp_t) {
+                            let _ = db.upsert_tracker_account(&auth.service_id, &auth.service_name, &auth.username, true);
+                        }
+                        let _ = app_t.emit("tracker-auth-updated", &auth);
                     }
-                    let _ = app_t.emit("tracker-auth-updated", &auth);
+                    Err(err) => {
+                        let _ = app_t.emit("tracker-auth-error", json!({ "serviceId": sid_t, "error": err }));
+                    }
                 }
                 if let Some(w) = tauri::Manager::get_webview_window(&app_t, &lbl_t) {
                     let _ = w.close();
@@ -10992,6 +11247,14 @@ pub fn run() {
             tracker_anilist_search,
             tracker_anilist_update,
             tracker_start_webview_oauth,
+            tracker_start_webview_session_login,
+            tracker_verify_account,
+            tracker_refresh_token,
+            tracker_pull_entry,
+            tracker_has_public_client_id,
+            tracker_save_client_id,
+            tracker_device_start,
+            tracker_device_poll,
             tracker_search_media,
             tracker_push_progress,
             search_manga,

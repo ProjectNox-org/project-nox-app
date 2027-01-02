@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import NoxSelect from './ui/NoxSelect.svelte';
+  import { enqueuePendingTrackerPush } from '../lib/trackerQueue';
   import type { MediaTab, TrackerAccountDto, WorkTrackerDto } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -67,8 +68,8 @@
     { id: 'komga', name: 'Komga', desc: '', mediaTypes: ['manga'], authKind: 'enhanced', oauthHint: '' },
     { id: 'kavita', name: 'Kavita', desc: '', mediaTypes: ['manga', 'novel'], authKind: 'enhanced', oauthHint: '' },
     { id: 'suwayomi', name: 'Suwayomi', desc: '', mediaTypes: ['manga'], authKind: 'enhanced', oauthHint: '' },
-    { id: 'trakt', name: 'Trakt', desc: 'Filmes, Séries e Desenhos', mediaTypes: ['anime', 'streaming'], authKind: 'oauth_pkce', oauthHint: '' },
-    { id: 'simkl', name: 'Simkl', desc: 'Filmes, Séries, Desenhos e Animes', mediaTypes: ['anime', 'streaming'], authKind: 'oauth_pkce', oauthHint: '' },
+    { id: 'trakt', name: 'Trakt', desc: 'Filmes, Séries e Desenhos', mediaTypes: ['anime', 'streaming'], authKind: 'oauth_device', oauthHint: '' },
+    { id: 'simkl', name: 'Simkl', desc: 'Filmes, Séries, Desenhos e Animes', mediaTypes: ['anime', 'streaming'], authKind: 'oauth_device', oauthHint: '' },
   ];
 
   const STATUS_OPTIONS = [
@@ -77,6 +78,7 @@
     { value: 'completed', label: 'Concluído' },
     { value: 'on_hold', label: 'Em espera' },
     { value: 'dropped', label: 'Abandonado' },
+    { value: 'repeating', label: 'Relendo / Reassistindo' },
   ];
 
   let catalog = $state<CatalogItem[]>(FALLBACK_CATALOG);
@@ -220,6 +222,44 @@
     }
   }
 
+  function queuePendingPush(dto: WorkTrackerDto) {
+    enqueuePendingTrackerPush({
+      workKey: dto.workKey,
+      serviceId: dto.serviceId,
+      remoteId: dto.remoteId,
+      mediaType: mediaTab,
+      status: dto.status,
+      progress: dto.progress,
+      score: dto.score > 0 ? dto.score : null,
+    });
+  }
+
+  async function pullFromRemote(entry: WorkTrackerDto) {
+    if (!entry.remoteId || !isConnected(entry.serviceId)) {
+      onNotify(`Conecte sua conta em ${serviceName(entry.serviceId)} para sincronizar.`, 'err');
+      return;
+    }
+    try {
+      const remote = await invoke<any>('tracker_pull_entry', {
+        serviceId: entry.serviceId,
+        remoteId: entry.remoteId,
+        mediaType: mediaTab,
+      });
+      const updated: WorkTrackerDto = {
+        ...entry,
+        status: String(remote.status || entry.status),
+        progress: Number(remote.progress ?? entry.progress),
+        score: Number(remote.score ?? entry.score),
+        totalUnits: Number(remote.totalUnits || entry.totalUnits || 0),
+      };
+      await invoke('upsert_work_tracker', { item: updated });
+      await loadItems();
+      onNotify(`Sincronizado de ${serviceName(entry.serviceId)}: ${updated.progress}/${updated.totalUnits || '?'}.`, 'ok');
+    } catch (e) {
+      onNotify(typeof e === 'string' ? e.replace(/^REQUER_AUTENTICACAO:\s*/i, '') : 'Falha ao sincronizar do serviço.', 'err');
+    }
+  }
+
   async function monitorResult(item: SearchResultItem) {
     if (!item.id) return;
     linking = true;
@@ -240,20 +280,26 @@
     };
     try {
       await invoke('upsert_work_tracker', { item: dto });
+      let syncNote = '';
       if (isConnected(selectedService)) {
-        invoke('tracker_push_progress', {
-          serviceId: dto.serviceId,
-          remoteId: dto.remoteId,
-          mediaType: mediaTab,
-          status: dto.status,
-          progress: dto.progress,
-          score: null,
-        }).catch(() => {});
+        try {
+          await invoke('tracker_push_progress', {
+            serviceId: dto.serviceId,
+            remoteId: dto.remoteId,
+            mediaType: mediaTab,
+            status: dto.status,
+            progress: dto.progress,
+            score: null,
+          });
+        } catch (err) {
+          queuePendingPush(dto);
+          syncNote = ` (salvo localmente; pendente envio remoto: ${String(err).replace(/^REQUER_AUTENTICACAO:\s*/i, '')})`;
+        }
       }
       await loadItems();
       searchResults = [];
       selectedResultId = null;
-      onNotify(`Monitorando "${dto.remoteTitle}" em ${serviceName(dto.serviceId)}!`, 'ok');
+      onNotify(`Monitorando "${dto.remoteTitle}" em ${serviceName(dto.serviceId)}${syncNote}!`, syncNote ? 'err' : 'ok');
     } catch (e) {
       onNotify(typeof e === 'string' ? e : 'Erro vinculando rastreamento.', 'err');
     } finally {
@@ -307,20 +353,31 @@
     };
     try {
       await invoke('upsert_work_tracker', { item: dto });
+      let syncErr = '';
       if (dto.remoteId && isConnected(dto.serviceId)) {
-        invoke('tracker_push_progress', {
-          serviceId: dto.serviceId,
-          remoteId: dto.remoteId,
-          mediaType: mediaTab,
-          status: dto.status,
-          progress: dto.progress,
-          score: dto.score > 0 ? dto.score : null,
-        }).catch(() => {});
+        try {
+          await invoke('tracker_push_progress', {
+            serviceId: dto.serviceId,
+            remoteId: dto.remoteId,
+            mediaType: mediaTab,
+            status: dto.status,
+            progress: dto.progress,
+            score: dto.score > 0 ? dto.score : null,
+          });
+        } catch (err) {
+          queuePendingPush(dto);
+          syncErr = String(err).replace(/^REQUER_AUTENTICACAO:\s*/i, '');
+        }
       }
       await loadItems();
       expandedEntryId = null;
       editDraft = null;
-      onNotify(`Rastreamento atualizado em ${serviceName(dto.serviceId)}!`, 'ok');
+      onNotify(
+        syncErr
+          ? `Salvo localmente, mas envio para ${serviceName(dto.serviceId)} falhou: ${syncErr}`
+          : `Rastreamento atualizado em ${serviceName(dto.serviceId)}!`,
+        syncErr ? 'err' : 'ok'
+      );
     } catch (e) {
       onNotify(typeof e === 'string' ? e : 'Erro salvando detalhes.', 'err');
     }
@@ -337,14 +394,19 @@
     try {
       await invoke('upsert_work_tracker', { item: dto });
       if (dto.remoteId && isConnected(dto.serviceId)) {
-        invoke('tracker_push_progress', {
-          serviceId: dto.serviceId,
-          remoteId: dto.remoteId,
-          mediaType: mediaTab,
-          status: dto.status,
-          progress: dto.progress,
-          score: dto.score > 0 ? dto.score : null,
-        }).catch(() => {});
+        try {
+          await invoke('tracker_push_progress', {
+            serviceId: dto.serviceId,
+            remoteId: dto.remoteId,
+            mediaType: mediaTab,
+            status: dto.status,
+            progress: dto.progress,
+            score: dto.score > 0 ? dto.score : null,
+          });
+        } catch (err) {
+          queuePendingPush(dto);
+          onNotify(`Progresso salvo localmente (+1); envio remoto pendente: ${String(err).replace(/^REQUER_AUTENTICACAO:\s*/i, '')}`, 'err');
+        }
       }
       await loadItems();
     } catch (e) {
@@ -407,6 +469,12 @@
                   </div>
                 </div>
                 <div class="linked-actions">
+                  <button
+                    type="button"
+                    class="btn btn-tonal btn-sm"
+                    title="Sincronizar do serviço"
+                    onclick={() => pullFromRemote(it)}
+                  >↻</button>
                   <button
                     type="button"
                     class="btn btn-tonal btn-sm"
@@ -494,7 +562,9 @@
       <div class="search-bar">
         <input
           class="nox-input search-input"
-          placeholder={`Buscar "${workTitle}" em ${serviceName(selectedService)}...`}
+          placeholder={selectedService === 'trakt' || selectedService === 'simkl'
+            ? `Buscar título ou ID (imdb:tt..., tmdb:..., tvdb:...) em ${serviceName(selectedService)}...`
+            : `Buscar "${workTitle}" em ${serviceName(selectedService)}...`}
           bind:value={searchQuery}
           onkeydown={(e) => e.key === 'Enter' && searchRemote()}
         />
@@ -505,6 +575,12 @@
           onclick={searchRemote}
         >{searching ? 'Buscando...' : 'Buscar'}</button>
       </div>
+
+      {#if !isConnected(selectedService)}
+        <div class="search-notice">
+          Conta não conectada em {serviceName(selectedService)}. Conecte em <strong>Configurações → Rastreamento</strong> para sincronizar progresso automaticamente.
+        </div>
+      {/if}
 
       {#if searchError}
         <div class="search-notice">{searchError}</div>
