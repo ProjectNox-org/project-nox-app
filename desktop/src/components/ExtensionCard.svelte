@@ -4,12 +4,39 @@
   import { langBadge, langDisplayName } from '../lib/lang';
   import Icon from './Icon.svelte';
 
+  const extIconMemCache = new Map<string, string>();
+  const extIconFailedUrls = new Set<string>();
+  const extIconInFlight = new Map<string, Promise<string>>();
+
+  function fetchIconCached(key: string, cmd: string, args: Record<string, string>): Promise<string> {
+    const hit = extIconMemCache.get(key);
+    if (hit) return Promise.resolve(hit);
+    const pending = extIconInFlight.get(key);
+    if (pending) return pending;
+    const p = invoke<string>(cmd, args)
+      .then((dataUrl) => {
+        if (dataUrl) extIconMemCache.set(key, dataUrl);
+        return dataUrl || '';
+      })
+      .catch(() => '')
+      .finally(() => {
+        extIconInFlight.delete(key);
+      });
+    extIconInFlight.set(key, p);
+    return p;
+  }
+
   interface Props {
     ext: RepoExtension;
     isInstalled: boolean;
     installedIcon?: string;
     hasUpdate?: boolean;
     busy?: boolean;
+    itemState?: 'idle' | 'installing' | 'updating' | 'removing' | 'error';
+    itemError?: string;
+    showRepoBadge?: boolean;
+    developer?: string;
+    mediaType?: string;
     originBadge?: string;
     installLabel: string;
     updateLabel: string;
@@ -17,6 +44,8 @@
     onInstall: (ext: RepoExtension) => void;
     onRemove: (pkgName: string) => void;
     onSettings?: (ext: RepoExtension) => void;
+    onCancel?: (pkgName: string) => void;
+    onRetry?: (ext: RepoExtension) => void;
   }
 
   let {
@@ -25,6 +54,11 @@
     installedIcon = '',
     hasUpdate = false,
     busy = false,
+    itemState = 'idle',
+    itemError = '',
+    showRepoBadge = true,
+    developer = '',
+    mediaType = '',
     originBadge = '',
     installLabel,
     updateLabel,
@@ -32,10 +66,33 @@
     onInstall,
     onRemove,
     onSettings,
+    onCancel,
+    onRetry,
   }: Props = $props();
 
+  let cardEl: HTMLDivElement | undefined = $state();
+  let isNearViewport = $state(false);
   let iconSrc = $state('');
   let failedForUrl = $state('');
+
+  $effect(() => {
+    const el = cardEl;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      isNearViewport = true;
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          isNearViewport = true;
+          io.disconnect();
+        }
+      },
+      { rootMargin: '260px 0px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  });
 
   $effect(() => {
     const local = installedIcon;
@@ -44,50 +101,50 @@
       iconSrc = local;
       return;
     }
+    if (!isNearViewport) return;
     if (isInstalled && ext.pkgName) {
+      const mem = extIconMemCache.get(`pkg:${ext.pkgName}`);
+      if (mem) { iconSrc = mem; return; }
       let alive = true;
-      invoke<string>('get_installed_extension_icon', { pkgName: ext.pkgName })
+      fetchIconCached(`pkg:${ext.pkgName}`, 'get_installed_extension_icon', { pkgName: ext.pkgName })
         .then((dataUrl) => {
           if (alive && dataUrl) iconSrc = dataUrl;
-          else if (alive && url && failedForUrl !== url) {
-            invoke<string>('fetch_extension_icon', { url })
-              .then((du) => { if (alive && du) iconSrc = du; })
-              .catch(() => { if (alive) failedForUrl = url; });
-          }
-        })
-        .catch(() => {
-          if (alive && url && failedForUrl !== url) {
-            invoke<string>('fetch_extension_icon', { url })
-              .then((du) => { if (alive && du) iconSrc = du; })
-              .catch(() => { if (alive) failedForUrl = url; });
+          else if (alive && url && !extIconFailedUrls.has(url) && failedForUrl !== url) {
+            fetchIconCached(`url:${url}`, 'fetch_extension_icon', { url }).then((du) => {
+              if (alive && du) iconSrc = du;
+              else if (alive && !du) { extIconFailedUrls.add(url); failedForUrl = url; }
+            });
           }
         });
       return () => { alive = false; };
     }
-    if (!url || failedForUrl === url) {
+    if (!url || extIconFailedUrls.has(url) || failedForUrl === url) {
       if (!url) iconSrc = '';
       return;
     }
+    const mem = extIconMemCache.get(`url:${url}`);
+    if (mem) { iconSrc = mem; return; }
     let alive = true;
-    invoke<string>('fetch_extension_icon', { url })
-      .then((dataUrl) => {
-        if (alive && dataUrl) iconSrc = dataUrl;
-      })
-      .catch(() => {
-        if (alive) failedForUrl = url;
-      });
+    fetchIconCached(`url:${url}`, 'fetch_extension_icon', { url }).then((dataUrl) => {
+      if (alive && dataUrl) iconSrc = dataUrl;
+      else if (alive && !dataUrl) { extIconFailedUrls.add(url); failedForUrl = url; }
+    });
     return () => {
       alive = false;
     };
   });
 
   const monogram = $derived((ext.name || '?').trim().slice(0, 1).toUpperCase());
+  const isWorking = $derived(itemState === 'installing' || itemState === 'updating' || itemState === 'removing');
+  const mediaLabel = $derived(
+    mediaType === 'anime' ? 'Anime' : mediaType === 'novel' ? 'Novel' : mediaType === 'manga' ? 'Mangá' : ''
+  );
 </script>
 
-<div class="ext-card">
+<div class="ext-card" class:has-error={itemState === 'error'} bind:this={cardEl}>
   <div class="ext-icon-box">
     {#if iconSrc}
-      <img src={iconSrc} alt={ext.name} loading="lazy" onerror={() => { iconSrc = ''; if (ext.iconUrl) failedForUrl = ext.iconUrl; }} />
+      <img src={iconSrc} alt={ext.name} loading="lazy" onerror={() => { iconSrc = ''; if (ext.iconUrl) { extIconFailedUrls.add(ext.iconUrl); failedForUrl = ext.iconUrl; } }} />
     {:else}
       <span class="ext-monogram">{monogram}</span>
     {/if}
@@ -103,7 +160,10 @@
         </span>
       {/if}
       {#if ext.isNsfw}
-        <span class="mini-badge nsfw">18+</span>
+        <span class="mini-badge nsfw" dir="ltr">18+</span>
+      {/if}
+      {#if mediaLabel}
+        <span class="mini-badge media-tag">{mediaLabel}</span>
       {/if}
     </div>
     <div class="ext-sub-row">
@@ -111,32 +171,51 @@
       {#if originBadge}
         <span class="mini-badge origin-badge">{originBadge}</span>
       {/if}
-      <span class="ext-ver">v{ext.versionName}</span>
-      {#if ext.repoName}
-        <span class="ext-dot" aria-hidden="true">•</span>
+      <span class="ext-ver" dir="ltr">v{ext.versionName}</span>
+      {#if developer}
+        <span class="ext-repo" title={developer}>{developer}</span>
+      {/if}
+      {#if showRepoBadge && ext.repoName}
         <span class="ext-repo" title={ext.repoName}>{ext.repoName}</span>
       {/if}
     </div>
+    {#if isWorking}
+      <div class="ext-state-line working">
+        {itemState === 'updating' ? 'Atualizando...' : itemState === 'removing' ? 'Removendo...' : 'Instalando...'}
+      </div>
+    {:else if itemState === 'error' && itemError}
+      <div class="ext-state-line err" role="alert" title={itemError}>{itemError}</div>
+    {/if}
   </div>
 
   <div class="ext-actions">
-    {#if isInstalled && onSettings}
-      <button class="icon-btn ext-settings-btn" title="Configurações da extensão" aria-label="Configurações da extensão" onclick={() => onSettings?.(ext)}>
-        <Icon name="settings" size={18} />
+    {#if isWorking && onCancel}
+      <button class="icon-btn ext-settings-btn" title="Cancelar" aria-label="Cancelar" onclick={() => onCancel?.(ext.pkgName)}>
+        <Icon name="close" size={16} />
       </button>
-    {/if}
-    {#if isInstalled && !hasUpdate}
-      <button class="btn btn-tonal btn-sm ext-cta" onclick={() => onRemove(ext.pkgName)} disabled={busy}>
-        {removeLabel}
-      </button>
-    {:else if hasUpdate}
-      <button class="btn btn-accent btn-sm ext-cta" onclick={() => onInstall(ext)} disabled={busy}>
-        {updateLabel}
+    {:else if itemState === 'error' && onRetry}
+      <button class="btn btn-tonal btn-sm ext-cta" onclick={() => onRetry?.(ext)}>
+        <Icon name="refresh" size={14} /> <span>Tentar novamente</span>
       </button>
     {:else}
-      <button class="btn btn-primary btn-sm ext-cta" onclick={() => onInstall(ext)} disabled={busy}>
-        {installLabel}
-      </button>
+      {#if isInstalled && onSettings}
+        <button class="icon-btn ext-settings-btn" title="Configurações da extensão" aria-label="Configurações da extensão" onclick={() => onSettings?.(ext)}>
+          <Icon name="settings" size={18} />
+        </button>
+      {/if}
+      {#if isInstalled && !hasUpdate}
+        <button class="btn btn-tonal btn-sm ext-cta" onclick={() => onRemove(ext.pkgName)} disabled={busy || isWorking}>
+          {removeLabel}
+        </button>
+      {:else if hasUpdate}
+        <button class="btn btn-accent btn-sm ext-cta" onclick={() => onInstall(ext)} disabled={busy || isWorking}>
+          {updateLabel}
+        </button>
+      {:else}
+        <button class="btn btn-primary btn-sm ext-cta" onclick={() => onInstall(ext)} disabled={busy || isWorking}>
+          {installLabel}
+        </button>
+      {/if}
     {/if}
   </div>
 </div>
@@ -235,20 +314,21 @@
     flex-shrink: 0;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
-  }
-  .ext-dot {
-    opacity: 0.55;
-    flex-shrink: 0;
+    unicode-bidi: isolate;
   }
   .ext-repo {
-    font-size: 0.78rem;
+    font-size: 0.74rem;
     color: var(--text-dim);
-    opacity: 0.88;
+    opacity: 0.9;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.06);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
+    max-width: 100%;
   }
   .mini-badge {
     display: inline-flex;
@@ -265,6 +345,7 @@
   .mini-badge.nsfw {
     background: var(--error-container);
     color: var(--on-error-container);
+    unicode-bidi: isolate;
   }
   .mini-badge.private {
     background: var(--accent-soft);
@@ -273,6 +354,26 @@
   .mini-badge.origin-badge {
     background: rgba(245, 158, 11, 0.18);
     color: var(--secondary, #f59e0b);
+  }
+  .mini-badge.media-tag {
+    background: rgba(var(--primary-rgb, 147, 51, 234), 0.16);
+    color: var(--text-dim);
+  }
+  .ext-card.has-error {
+    border-color: rgba(248, 113, 113, 0.55);
+  }
+  .ext-state-line {
+    font-size: 0.74rem;
+    line-height: 1.25;
+  }
+  .ext-state-line.working {
+    color: var(--accent);
+  }
+  .ext-state-line.err {
+    color: var(--danger, #fca5a5);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .ext-actions {
     flex-shrink: 0;

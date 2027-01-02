@@ -105,7 +105,18 @@ export interface Strings {
   fullscreen: string;
   nsfwShield: string;
   allLanguages: string;
+  allLanguagesBadge: string;
   selectedLanguages: string;
+  groupByRepo: string;
+  reposShort: string;
+  allLabel: string;
+  localMangaDesc: string;
+  localAnimeDesc: string;
+  localNovelDesc: string;
+  connectAccount: string;
+  cloudFilesSaved: string;
+  noOnlineExtTitle: string;
+  noOnlineExtDesc: string;
   extensionsCount: string;
   loading: string;
   emptyExtensionsMatch: string;
@@ -431,7 +442,18 @@ const ptBR: Strings = {
   fullscreen: 'Tela cheia',
   nsfwShield: 'Ocultar títulos sensíveis no Discord',
   allLanguages: 'Todos os idiomas',
+  allLanguagesBadge: 'TODOS',
   selectedLanguages: 'Idiomas ativos',
+  groupByRepo: 'Agrupar por repositório',
+  reposShort: 'Repositórios',
+  allLabel: 'Todos',
+  localMangaDesc: 'Mangás locais offline',
+  localAnimeDesc: 'Animes locais offline',
+  localNovelDesc: 'Light Novels locais (.epub, .mobi, .azw3, .pdf)',
+  connectAccount: 'Conectar conta',
+  cloudFilesSaved: 'Arquivos salvos na nuvem',
+  noOnlineExtTitle: 'Nenhuma extensão online instalada',
+  noOnlineExtDesc: 'Use a Pasta local ou o Telegram Cloud acima, ou instale fontes na aba Extensões.',
   extensionsCount: 'extensões',
   loading: 'Carregando...',
   emptyExtensionsMatch: 'Nenhuma extensão encontrada para os filtros atuais.',
@@ -756,7 +778,18 @@ const en: Strings = {
   fullscreen: 'Fullscreen',
   nsfwShield: 'Hide sensitive titles on Discord',
   allLanguages: 'All languages',
+  allLanguagesBadge: 'ALL',
   selectedLanguages: 'Active languages',
+  groupByRepo: 'Group by repository',
+  reposShort: 'Repositories',
+  allLabel: 'All',
+  localMangaDesc: 'Local offline manga',
+  localAnimeDesc: 'Local offline anime',
+  localNovelDesc: 'Local light novels (.epub, .mobi, .azw3, .pdf)',
+  connectAccount: 'Connect account',
+  cloudFilesSaved: 'Files saved in the cloud',
+  noOnlineExtTitle: 'No online extensions installed',
+  noOnlineExtDesc: 'Use Local folder or Telegram Cloud above, or install sources from the Extensions tab.',
   extensionsCount: 'extensions',
   loading: 'Loading...',
   emptyExtensionsMatch: 'No extensions match the current filters.',
@@ -1036,6 +1069,17 @@ export const LOCALES: Record<LocaleCode, Strings> = {
     noReposTitle: 'لم تتم إضافة مستودعات',
     noReposDesc: 'أضف مستودع إضافات متوافقاً لعرض المصادر وتثبيتها.',
     emptyExtensionsMatch: 'لا توجد إضافات تطابق الفلاتر الحالية.',
+    allLanguagesBadge: 'الكل',
+    groupByRepo: 'تجميع حسب المستودع',
+    reposShort: 'المستودعات',
+    allLabel: 'الكل',
+    localMangaDesc: 'مانغا محلية بدون اتصال',
+    localAnimeDesc: 'أنمي محلي بدون اتصال',
+    localNovelDesc: 'روايات خفيفة محلية (.epub, .mobi, .azw3, .pdf)',
+    connectAccount: 'ربط الحساب',
+    cloudFilesSaved: 'ملفات محفوظة على السحابة',
+    noOnlineExtTitle: 'لا توجد إضافات متصلة مثبتة',
+    noOnlineExtDesc: 'استخدم المجلد المحلي أو Telegram Cloud أعلاه، أو ثبّت مصادر من تبويب الإضافات.',
     continueReading: 'متابعة',
     favorite: 'إضافة إلى المكتبة',
     inLibrary: 'في المكتبة',

@@ -58,12 +58,18 @@ import tachiyomi.i18n.action_close
 import tachiyomi.i18n.action_open_in_web_view
 import tachiyomi.i18n.action_settings
 import tachiyomi.i18n.empty_screen
+import tachiyomi.i18n.ext_badge_local_dev
 import tachiyomi.i18n.ext_confirm_remove
 import tachiyomi.i18n.ext_info_language
 import tachiyomi.i18n.ext_install
 import tachiyomi.i18n.ext_installed
+import tachiyomi.i18n.ext_novel_empty_filtered
+import tachiyomi.i18n.ext_novel_empty_no_repos
+import tachiyomi.i18n.ext_novel_empty_repo
+import tachiyomi.i18n.ext_novel_empty_search
 import tachiyomi.i18n.ext_uninstall
 import tachiyomi.i18n.ext_update
+import tachiyomi.i18n.ext_update_all_count
 import tachiyomi.i18n.ext_updates_pending
 import tachiyomi.i18n.label_update_available
 import tachiyomi.i18n.no_results_found
@@ -134,10 +140,10 @@ fun NovelsScreen(
         if (state.isEmpty) {
             item(key = "novel-empty-state", contentType = "emptyState") {
                 val msg = when {
-                    !searchQuery.isNullOrBlank() -> "Nenhuma extensão de Light Novel encontrada para \"$searchQuery\"."
-                    state.selectedRepoUrl != null -> "Nenhuma extensão disponível neste repositório de Light Novels."
-                    state.availableRepos.isEmpty() -> "Nenhum repositório de Light Novels configurado. Adicione um repositório no menu ⋮ → Repositórios."
-                    else -> "Nenhuma extensão de Light Novel disponível com os filtros atuais."
+                    !searchQuery.isNullOrBlank() -> stringResource(MR.strings.ext_novel_empty_search, searchQuery)
+                    state.selectedRepoUrl != null -> stringResource(MR.strings.ext_novel_empty_repo)
+                    state.availableRepos.isEmpty() -> stringResource(MR.strings.ext_novel_empty_no_repos)
+                    else -> stringResource(MR.strings.ext_novel_empty_filtered)
                 }
                 EmptyScreen(
                     message = msg,
@@ -160,7 +166,7 @@ fun NovelsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Button(onClick = onUpdateAll, enabled = !batchInProgress) {
-                        Text(text = "Atualizar todas (${state.updates.size})")
+                        Text(text = stringResource(MR.strings.ext_update_all_count, state.updates.size))
                     }
                 }
             }
@@ -437,7 +443,7 @@ private fun NovelExtensionItem(
                     if (extension is NovelExtension.Installed && extension.plugin.isLocalDev) {
                         if (hasAlreadyShownAnElement) DotSeparatorNoSpaceText()
                         Text(
-                            text = "LOCAL / DEV",
+                            text = stringResource(MR.strings.ext_badge_local_dev),
                             color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

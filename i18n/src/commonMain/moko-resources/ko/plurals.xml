@@ -87,6 +87,18 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">설정 %d개</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">언어 필터로 %d개</item>
+        <item quantity="other">언어 필터로 %d개</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">비활성 %d개</item>
+        <item quantity="other">비활성 %d개</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">필터로 인해 %1$d개 소스가 숨겨져 있습니다 (%2$s).</item>
+        <item quantity="other">필터로 인해 %1$d개 소스가 숨겨져 있습니다 (%2$s).</item>
+    </plurals>
 
     <plurals name="missing_episodes">
         <item quantity="one">%1$s화 누락</item>

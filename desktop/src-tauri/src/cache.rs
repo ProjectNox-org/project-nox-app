@@ -959,6 +959,201 @@ pub fn compute_smart_cache_status(mode: &str, data_saver: bool, total_ram_mb: u6
     }
 }
 
+fn is_animated_gif(bytes: &[u8]) -> bool {
+    if bytes.len() < 14 || (&bytes[0..6] != b"GIF87a" && &bytes[0..6] != b"GIF89a") {
+        return false;
+    }
+    let packed = bytes[10];
+    let mut pos = 13usize;
+    if packed & 0x80 != 0 {
+        let gct_size = 3 * (1usize << ((packed & 0x07) + 1));
+        pos = pos.saturating_add(gct_size);
+    }
+    let mut image_frames = 0usize;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            0x2C => {
+                // Image Descriptor
+                image_frames += 1;
+                if image_frames > 1 {
+                    return true;
+                }
+                if pos + 10 > bytes.len() {
+                    break;
+                }
+                let local_packed = bytes[pos + 9];
+                pos += 10;
+                if local_packed & 0x80 != 0 {
+                    pos = pos.saturating_add(3 * (1usize << ((local_packed & 0x07) + 1)));
+                }
+                if pos >= bytes.len() {
+                    break;
+                }
+                pos += 1; // LZW min code size
+                while pos < bytes.len() {
+                    let sub_len = bytes[pos] as usize;
+                    pos += 1;
+                    if sub_len == 0 {
+                        break;
+                    }
+                    pos = pos.saturating_add(sub_len);
+                }
+            }
+            0x21 => {
+                // Extension block
+                pos += 2;
+                while pos < bytes.len() {
+                    let sub_len = bytes[pos] as usize;
+                    pos += 1;
+                    if sub_len == 0 {
+                        break;
+                    }
+                    pos = pos.saturating_add(sub_len);
+                }
+            }
+            0x3B => break,
+            _ => break,
+        }
+    }
+    false
+}
+
+fn is_animated_webp(bytes: &[u8]) -> bool {
+    if bytes.len() < 16 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() {
+        let fourcc = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+        if fourcc == b"ANIM" || fourcc == b"ANMF" {
+            return true;
+        }
+        if fourcc == b"VP8X" && pos + 9 <= bytes.len() && (bytes[pos + 8] & 0x02) != 0 {
+            return true;
+        }
+        let padded = size.saturating_add(size & 1);
+        pos = pos.saturating_add(8).saturating_add(padded);
+    }
+    false
+}
+
+pub fn is_animated_image(bytes: &[u8]) -> bool {
+    is_animated_gif(bytes) || is_animated_webp(bytes)
+}
+
+pub fn has_embedded_icc_profile(bytes: &[u8]) -> bool {
+    // JPEG APP2 ICC_PROFILE\0
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut pos = 2usize;
+        while pos + 4 <= bytes.len() {
+            if bytes[pos] != 0xFF {
+                break;
+            }
+            let marker = bytes[pos + 1];
+            if marker == 0xDA || marker == 0xD9 {
+                break;
+            }
+            if marker == 0x00 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+                pos += 2;
+                continue;
+            }
+            let seg_len = u16::from_be_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
+            if seg_len < 2 || pos + 2 + seg_len > bytes.len() {
+                break;
+            }
+            if marker == 0xE2 && seg_len >= 14 && &bytes[pos + 4..pos + 16] == b"ICC_PROFILE\0" {
+                return true;
+            }
+            pos += 2 + seg_len;
+        }
+        return false;
+    }
+    // PNG iCCP chunk
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        let mut pos = 8usize;
+        while pos + 8 <= bytes.len() {
+            let chunk_len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+            let ctype = &bytes[pos + 4..pos + 8];
+            if ctype == b"iCCP" {
+                return true;
+            }
+            if ctype == b"IDAT" || ctype == b"IEND" {
+                break;
+            }
+            pos = pos.saturating_add(12).saturating_add(chunk_len);
+        }
+        return false;
+    }
+    // WebP ICCP chunk
+    if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        let mut pos = 12usize;
+        while pos + 8 <= bytes.len() {
+            let fourcc = &bytes[pos..pos + 4];
+            let size = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+            if fourcc == b"ICCP" {
+                return true;
+            }
+            let padded = size.saturating_add(size & 1);
+            pos = pos.saturating_add(8).saturating_add(padded);
+        }
+    }
+    false
+}
+
+fn has_non_default_exif_orientation(bytes: &[u8]) -> bool {
+    // JPEG APP1 Exif\0\0 TIFF Orientation tag (0x0112) != 1
+    if bytes.len() < 16 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return false;
+    }
+    let mut pos = 2usize;
+    while pos + 4 <= bytes.len() {
+        if bytes[pos] != 0xFF {
+            break;
+        }
+        let marker = bytes[pos + 1];
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
+        if seg_len < 2 || pos + 2 + seg_len > bytes.len() {
+            break;
+        }
+        if marker == 0xE1 && seg_len >= 16 && &bytes[pos + 4..pos + 10] == b"Exif\0\0" {
+            let tiff = &bytes[pos + 10..pos + 2 + seg_len];
+            if tiff.len() >= 10 {
+                let le = &tiff[0..2] == b"II";
+                let be = &tiff[0..2] == b"MM";
+                if le || be {
+                    let read_u16 = |off: usize| -> u16 {
+                        if le { u16::from_le_bytes([tiff[off], tiff[off + 1]]) } else { u16::from_be_bytes([tiff[off], tiff[off + 1]]) }
+                    };
+                    let read_u32 = |off: usize| -> u32 {
+                        if le { u32::from_le_bytes([tiff[off], tiff[off + 1], tiff[off + 2], tiff[off + 3]]) } else { u32::from_be_bytes([tiff[off], tiff[off + 1], tiff[off + 2], tiff[off + 3]]) }
+                    };
+                    let ifd_off = read_u32(4) as usize;
+                    if ifd_off + 2 <= tiff.len() {
+                        let count = read_u16(ifd_off) as usize;
+                        for i in 0..count {
+                            let e = ifd_off + 2 + i * 12;
+                            if e + 12 > tiff.len() {
+                                break;
+                            }
+                            let tag = read_u16(e);
+                            if tag == 0x0112 {
+                                let orient = read_u16(e + 8);
+                                return orient > 1 && orient <= 8;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        pos += 2 + seg_len;
+    }
+    false
+}
+
 fn make_thumbnail(bytes: &[u8], fallback_mime: &str, max_width: u32) -> (String, Vec<u8>) {
     let resolved_fallback = if fallback_mime.trim().is_empty()
         || fallback_mime == "application/octet-stream"
@@ -967,6 +1162,10 @@ fn make_thumbnail(bytes: &[u8], fallback_mime: &str, max_width: u32) -> (String,
     } else {
         fallback_mime.to_string()
     };
+    // R21: Never flatten animated GIF/WebP covers into static JPEG thumbnails.
+    if is_animated_image(bytes) {
+        return (resolved_fallback, bytes.to_vec());
+    }
     let Ok(dims) = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .and_then(|r| r.into_dimensions().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
@@ -974,6 +1173,15 @@ fn make_thumbnail(bytes: &[u8], fallback_mime: &str, max_width: u32) -> (String,
         return (resolved_fallback, bytes.to_vec());
     };
     if (dims.0 as u64) * (dims.1 as u64) > MAX_IMAGE_PIXELS || dims.0 <= THUMB_SKIP_REENCODE_MAX_WIDTH.max(max_width) {
+        return (resolved_fallback, bytes.to_vec());
+    }
+    // R21: Preserve embedded ICC color profiles and non-default EXIF orientation verbatim
+    // for reasonably sized covers so the browser applies exact color management and rotation.
+    if (has_embedded_icc_profile(bytes) || has_non_default_exif_orientation(bytes))
+        && bytes.len() <= 2_500_000
+        && dims.0 <= 2400
+        && dims.1 <= 2400
+    {
         return (resolved_fallback, bytes.to_vec());
     }
     let Ok(img) = image::load_from_memory(bytes) else {
@@ -1281,5 +1489,67 @@ mod tests {
         assert_eq!(perf.effective_tier, "performance");
         assert_eq!(perf.recommended_prefetch_pages, 2);
         assert_eq!(perf.recommended_concurrency, 3);
+    }
+
+    #[test]
+    fn r21_preserves_animated_gif_animated_webp_icc_exif_and_avif() {
+        // 1. Minimal 2-frame GIF89a must be preserved verbatim (not flattened).
+        let mut gif = Vec::new();
+        gif.extend_from_slice(b"GIF89a");
+        gif.extend_from_slice(&[0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]); // LSD, no GCT
+        // Frame 1
+        gif.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0]);
+        // Frame 2
+        gif.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0]);
+        gif.push(0x3B);
+        assert!(is_animated_image(&gif));
+        let (gm, gb) = make_thumbnail(&gif, "application/octet-stream", THUMB_MAX_WIDTH);
+        assert_eq!(gm, "image/gif");
+        assert_eq!(gb, gif);
+
+        // 2. Minimal animated WebP (RIFF/WEBP + ANIM chunk) must be preserved verbatim.
+        let mut webp_anim = Vec::new();
+        webp_anim.extend_from_slice(b"RIFF");
+        webp_anim.extend_from_slice(&16u32.to_le_bytes());
+        webp_anim.extend_from_slice(b"WEBP");
+        webp_anim.extend_from_slice(b"ANIM");
+        webp_anim.extend_from_slice(&6u32.to_le_bytes());
+        webp_anim.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        assert!(is_animated_image(&webp_anim));
+        let (wm, wb) = make_thumbnail(&webp_anim, "image/webp", THUMB_MAX_WIDTH);
+        assert_eq!(wm, "image/webp");
+        assert_eq!(wb, webp_anim);
+
+        // 3. AVIF magic bytes pass through cleanly without corruption.
+        let mut avif = Vec::new();
+        avif.extend_from_slice(&[0, 0, 0, 24]);
+        avif.extend_from_slice(b"ftypavif");
+        avif.extend_from_slice(&[0; 16]);
+        assert_eq!(detect_image_mime(&avif), "image/avif");
+        let (am, ab) = make_thumbnail(&avif, "application/octet-stream", THUMB_MAX_WIDTH);
+        assert_eq!(am, "image/avif");
+        assert_eq!(ab, avif);
+
+        // 4. JPEG with APP2 ICC_PROFILE marker keeps exact bytes when <= 2.5 MB and <= 2400px.
+        let base_img = RgbImage::from_fn(1200, 1800, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 90]));
+        let mut jpg_bytes = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpg_bytes, 90)
+            .encode(base_img.as_raw(), 1200, 1800, ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut jpg_icc = Vec::new();
+        jpg_icc.extend_from_slice(&jpg_bytes[0..2]); // SOI
+        let icc_payload = b"ICC_PROFILE\0\x01\x01dummy";
+        let seg_len = (icc_payload.len() + 2) as u16;
+        jpg_icc.extend_from_slice(&[0xFF, 0xE2]);
+        jpg_icc.extend_from_slice(&seg_len.to_be_bytes());
+        jpg_icc.extend_from_slice(icc_payload);
+        jpg_icc.extend_from_slice(&jpg_bytes[2..]);
+        assert!(has_embedded_icc_profile(&jpg_icc));
+        let (im, ib) = make_thumbnail(&jpg_icc, "image/jpeg", THUMB_MAX_WIDTH);
+        assert_eq!(im, "image/jpeg");
+        assert_eq!(ib, jpg_icc);
+
+        // 5. Corrupted/HTML payload is not falsely identified as an image MIME.
+        assert_eq!(detect_image_mime(b"<html>403 Forbidden</html>"), "application/octet-stream");
     }
 }

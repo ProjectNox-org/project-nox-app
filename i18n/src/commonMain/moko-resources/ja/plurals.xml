@@ -87,6 +87,18 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d件の設定</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">言語設定で%d件</item>
+        <item quantity="other">言語設定で%d件</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">無効 %d件</item>
+        <item quantity="other">無効 %d件</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">フィルターにより %1$d 件のソースが非表示です (%2$s)。</item>
+        <item quantity="other">フィルターにより %1$d 件のソースが非表示です (%2$s)。</item>
+    </plurals>
 
     <plurals name="missing_episodes">
         <item quantity="one">%1$s話が不足</item>

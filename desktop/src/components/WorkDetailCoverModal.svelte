@@ -90,8 +90,8 @@
         reader.onerror = () => reject(new Error('Falha ao ler arquivo'));
         reader.readAsDataURL(file);
       });
-      // Integrates with R21's set_library_custom_cover contract when present in backend.
-      const res = await invoke<any>('set_library_custom_cover', {
+      // Integrates with R21's cover pipeline via data URL wrapper without altering R21's file_path contract.
+      const res = await invoke<any>('set_library_custom_cover_data_url', {
         stableId,
         dataUrl,
       });

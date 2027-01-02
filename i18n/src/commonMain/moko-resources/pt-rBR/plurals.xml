@@ -145,6 +145,18 @@
         <item quantity="many">%d preferências</item>
         <item quantity="other">%d preferências</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d por idioma</item>
+        <item quantity="other">%d por idioma</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d desativada</item>
+        <item quantity="other">%d desativadas</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">Existe %1$d fonte instalada oculta pelos filtros (%2$s).</item>
+        <item quantity="other">Existem %1$d fontes instaladas ocultas pelos filtros (%2$s).</item>
+    </plurals>
 
     <plurals name="missing_episodes">
         <item quantity="one">Faltando %1$s episódio</item>

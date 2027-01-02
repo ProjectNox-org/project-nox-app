@@ -46,6 +46,7 @@
     unreadBadge: boolean;
     localBadge: boolean;
     languageBadge: boolean;
+    sourceIconBadge?: boolean;
     continueButton: boolean;
   }
 
@@ -93,6 +94,7 @@
     onOverlaysChange: (next: LibraryOverlayState) => void;
     onTabsChange: (next: LibraryTabsState) => void;
     onResetFilters?: () => void;
+    onResetDisplay?: () => void;
   }
 
   let {
@@ -122,6 +124,7 @@
     onOverlaysChange,
     onTabsChange,
     onResetFilters,
+    onResetDisplay,
   }: Props = $props();
 
   let newFilterName = $state('');
@@ -170,17 +173,18 @@
   const DISPLAY_MODES: Array<{ key: LibraryDisplayMode; label: string }> = [
     { key: 'compact_grid', label: 'Grade compacta' },
     { key: 'comfortable_grid', label: 'Grade confortável' },
-    { key: 'cover_only_grid', label: 'Somente capa' },
+    { key: 'cover_only_grid', label: 'Grade somente com capas' },
     { key: 'list', label: 'Lista' },
-    { key: 'yokai_grid', label: 'Grade Yokai' },
+    { key: 'yokai_grid', label: 'Grade Yōkai' },
   ];
 
   const OVERLAY_ITEMS: Array<{ key: keyof LibraryOverlayState; label: string }> = [
-    { key: 'downloadBadge', label: 'Itens baixados' },
-    { key: 'unreadBadge', label: 'Itens não lidos' },
+    { key: 'downloadBadge', label: 'Capítulos disponíveis offline' },
+    { key: 'unreadBadge', label: 'Capítulos não lidos' },
     { key: 'localBadge', label: 'Fonte local' },
     { key: 'languageBadge', label: 'Idioma' },
-    { key: 'continueButton', label: 'Botão de continuar' },
+    { key: 'sourceIconBadge', label: 'Ícone da fonte' },
+    { key: 'continueButton', label: 'Botão de continuar a leitura' },
   ];
 
   const hasActiveFilters = $derived.by(() => {
@@ -602,12 +606,12 @@
                   oninput={(e) => onGridColumnsChange(Number((e.currentTarget as HTMLInputElement).value))}
                 />
                 <span class="lib-slider-val">
-                  {gridColumns === 0 ? 'Auto' : gridColumns}
+                  {gridColumns === 0 ? 'Automático' : gridColumns}
                 </span>
               </div>
             {/if}
 
-            <div class="lib-subsection-title">Sobreposições</div>
+            <div class="lib-subsection-title">Sobreposição</div>
             <div class="lib-section-list">
               {#each OVERLAY_ITEMS as ov (ov.key)}
                 <label class="lib-check-row">
@@ -639,7 +643,7 @@
                     <Icon name="check" size={14} />
                   {/if}
                 </span>
-                <span class="lib-row-label">Exibir abas de categoria</span>
+                <span class="lib-row-label">Mostrar as abas de categoria</span>
               </label>
               <label class="lib-check-row">
                 <input
@@ -652,9 +656,16 @@
                     <Icon name="check" size={14} />
                   {/if}
                 </span>
-                <span class="lib-row-label">Exibir número de itens</span>
+                <span class="lib-row-label">Mostrar o número de itens</span>
               </label>
             </div>
+            {#if onResetDisplay}
+              <div style="padding-top:8px;display:flex;justify-content:flex-end">
+                <button type="button" class="btn btn-ghost btn-sm" data-testid="sheet-reset-display-btn" onclick={onResetDisplay}>
+                  Restaurar padrões de visualização
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
       </div>
@@ -675,7 +686,7 @@
   }
   .lib-sheet {
     width: min(520px, 100%);
-    max-height: min(82vh, 720px);
+    max-height: min(90vh, 780px);
     display: flex;
     flex-direction: column;
     border-radius: var(--radius-xl, 24px);
@@ -756,20 +767,20 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 12px 14px 18px;
+    padding: 10px 14px 14px;
   }
   .lib-section-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
   }
   .lib-display-sections {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 5px;
   }
   .lib-subsection-title {
-    margin: 10px 6px 4px;
+    margin: 7px 6px 2px;
     font-size: 0.78rem;
     font-weight: 750;
     text-transform: uppercase;
@@ -782,7 +793,7 @@
     align-items: center;
     gap: 12px;
     width: 100%;
-    padding: 10px 12px;
+    padding: 7px 12px;
     border-radius: var(--radius-sm, 10px);
     border: 1px solid transparent;
     background: transparent;

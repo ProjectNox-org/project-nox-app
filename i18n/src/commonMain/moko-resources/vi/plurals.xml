@@ -87,6 +87,18 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d tùy chọn</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d theo ngôn ngữ</item>
+        <item quantity="other">%d theo ngôn ngữ</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d đã tắt</item>
+        <item quantity="other">%d đã tắt</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d nguồn đã cài đặt bị ẩn bởi bộ lọc (%2$s).</item>
+        <item quantity="other">%1$d nguồn đã cài đặt bị ẩn bởi bộ lọc (%2$s).</item>
+    </plurals>
 
     <plurals name="missing_episodes">
         <item quantity="one">Thiếu %1$s tập</item>

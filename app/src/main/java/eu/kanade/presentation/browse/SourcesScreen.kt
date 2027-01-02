@@ -53,6 +53,23 @@ import tachiyomi.i18n.action_disable
 import tachiyomi.i18n.action_pin
 import tachiyomi.i18n.action_search_for_source
 import tachiyomi.i18n.action_unpin
+import tachiyomi.i18n.browse_content_preferences
+import tachiyomi.i18n.browse_content_short
+import tachiyomi.i18n.browse_filters_short
+import tachiyomi.i18n.browse_hidden_by_disabled
+import tachiyomi.i18n.browse_hidden_by_filters_total
+import tachiyomi.i18n.browse_hidden_by_lang
+import tachiyomi.i18n.browse_hidden_part_rating
+import tachiyomi.i18n.browse_hidden_sources_all_msg
+import tachiyomi.i18n.browse_hidden_sources_rating_msg
+import tachiyomi.i18n.browse_hidden_sources_title
+import tachiyomi.i18n.browse_local_folder
+import tachiyomi.i18n.browse_local_offline_subtitle
+import tachiyomi.i18n.browse_review_filters
+import tachiyomi.i18n.browse_settings_short
+import tachiyomi.i18n.browse_telegram_cloud
+import tachiyomi.i18n.browse_telegram_connect
+import tachiyomi.i18n.browse_telegram_connected
 import tachiyomi.i18n.latest
 import tachiyomi.i18n.no_results_found
 import tachiyomi.i18n.source_empty_screen
@@ -60,6 +77,7 @@ import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.components.material.topSmallPaddingValues
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
@@ -79,7 +97,7 @@ fun SourcesScreen(
     onOpenContentSettings: () -> Unit = {},
     onOpenLocal: (() -> Unit)? = null,
     onOpenTelegram: (() -> Unit)? = null,
-    localSubtitle: String = "Arquivos locais offline",
+    localSubtitle: String = "",
     telegramConnected: Boolean = false,
 ) {
     val layoutDirection = LocalLayoutDirection.current
@@ -299,28 +317,28 @@ sealed interface SourceUiModel {
     data class Header(val language: String) : SourceUiModel
 }
 
+@Composable
 private fun hiddenSourcesMessage(summary: HiddenSourcesSummary): String {
     val parts = buildList {
         if (summary.byLanguage > 0) {
-            add(if (summary.byLanguage == 1) "1 por idioma" else "${summary.byLanguage} por idioma")
+            add(pluralStringResource(MR.plurals.browse_hidden_by_lang, summary.byLanguage, summary.byLanguage))
         }
         if (summary.byDisabled > 0) {
-            add(if (summary.byDisabled == 1) "1 desativada" else "${summary.byDisabled} desativadas")
+            add(pluralStringResource(MR.plurals.browse_hidden_by_disabled, summary.byDisabled, summary.byDisabled))
         }
         if (summary.byContentRating > 0) {
             // Preserve privacy: never display adult source names or details in SAFE mode.
-            add("outras pelas preferências de conteúdo")
+            add(stringResource(MR.strings.browse_hidden_part_rating))
         }
     }
+    val joined = parts.joinToString(", ")
     return when {
         summary.hasFilterHidden && summary.byContentRating > 0 ->
-            "Há fontes instaladas ocultas (${parts.joinToString(", ")})."
-        summary.byFilters == 1 ->
-            "Existe 1 fonte instalada oculta pelos filtros (${parts.joinToString(", ")})."
+            stringResource(MR.strings.browse_hidden_sources_all_msg, joined)
         summary.hasFilterHidden ->
-            "Existem ${summary.byFilters} fontes instaladas ocultas pelos filtros (${parts.joinToString(", ")})."
+            pluralStringResource(MR.plurals.browse_hidden_by_filters_total, summary.byFilters, summary.byFilters, joined)
         else ->
-            "Há fontes instaladas ocultas pelas preferências de conteúdo."
+            stringResource(MR.strings.browse_hidden_sources_rating_msg)
     }
 }
 
@@ -362,12 +380,12 @@ private fun HiddenSourcesNoticeBanner(
             )
             if (hiddenSummary.hasFilterHidden) {
                 TextButton(onClick = onOpenFilters) {
-                    Text(text = "Filtros")
+                    Text(text = stringResource(MR.strings.browse_filters_short))
                 }
             }
             if (hiddenSummary.byContentRating > 0) {
                 TextButton(onClick = onOpenContentSettings) {
-                    Text(text = "Ajustes")
+                    Text(text = stringResource(MR.strings.browse_settings_short))
                 }
             }
         }
@@ -408,12 +426,12 @@ fun PermanentLocalAndTelegramRow(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Pasta local",
+                            text = stringResource(MR.strings.browse_local_folder),
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                         )
                         Text(
-                            text = localSubtitle,
+                            text = localSubtitle.ifBlank { stringResource(MR.strings.browse_local_offline_subtitle) },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -444,12 +462,14 @@ fun PermanentLocalAndTelegramRow(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Telegram Cloud",
+                            text = stringResource(MR.strings.browse_telegram_cloud),
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                         )
                         Text(
-                            text = if (telegramConnected) "Arquivos na nuvem" else "Conectar conta",
+                            text = stringResource(
+                                if (telegramConnected) MR.strings.browse_telegram_connected else MR.strings.browse_telegram_connect,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -487,7 +507,7 @@ private fun HiddenSourcesEmptyState(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Suas fontes instaladas estão ocultas",
+            text = stringResource(MR.strings.browse_hidden_sources_title),
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
         )
@@ -504,17 +524,17 @@ private fun HiddenSourcesEmptyState(
         ) {
             if (hiddenSummary.hasFilterHidden) {
                 Button(onClick = onOpenFilters) {
-                    Text(text = "Revisar filtros")
+                    Text(text = stringResource(MR.strings.browse_review_filters))
                 }
             }
             if (hiddenSummary.byContentRating > 0) {
                 if (hiddenSummary.hasFilterHidden) {
                     OutlinedButton(onClick = onOpenContentSettings) {
-                        Text(text = "Conteúdo")
+                        Text(text = stringResource(MR.strings.browse_content_short))
                     }
                 } else {
                     Button(onClick = onOpenContentSettings) {
-                        Text(text = "Preferências de conteúdo")
+                        Text(text = stringResource(MR.strings.browse_content_preferences))
                     }
                 }
             }

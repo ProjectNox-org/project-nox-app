@@ -342,7 +342,8 @@ impl AppDb {
                 signing_key TEXT NOT NULL,
                 media_type TEXT NOT NULL DEFAULT 'manga',
                 extension_count INTEGER NOT NULL DEFAULT 0,
-                added_at TEXT NOT NULL
+                added_at TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS repo_catalog_cache (
                 repo_url TEXT PRIMARY KEY,
@@ -678,6 +679,11 @@ impl AppDb {
             );
             let _ = conn.execute_batch(&format!("PRAGMA user_version = {DB_SCHEMA_VERSION};"));
         }
+        // R22: idempotent migration for repo enable/disable toggle without bumping DB_SCHEMA_VERSION
+        let _ = conn.execute(
+            "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
@@ -725,23 +731,75 @@ impl AppDb {
                 media_type: r.get(4)?,
                 extension_count: r.get(5)?,
                 added_at: r.get(6)?,
+                enabled: r.get::<_, i64>(7).unwrap_or(1) != 0,
             })
         };
         let mut out = Vec::new();
         if let Some(mt) = media_type {
             let mut stmt = conn
-                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at FROM extension_repos WHERE media_type=?1 ORDER BY name ASC")
+                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at, COALESCE(enabled, 1) FROM extension_repos WHERE media_type=?1 ORDER BY name ASC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map(params![mt], mapper).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
         } else {
             let mut stmt = conn
-                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at FROM extension_repos ORDER BY name ASC")
+                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at, COALESCE(enabled, 1) FROM extension_repos ORDER BY name ASC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map([], mapper).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
         }
         Ok(out)
+    }
+
+    pub fn toggle_repo(&self, url: &str, enabled: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.execute(
+            "UPDATE extension_repos SET enabled=?1 WHERE url=?2",
+            params![if enabled { 1i64 } else { 0i64 }, url],
+        )
+        .map_err(|e| format!("Erro atualizando status do repositório: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_repo_meta(
+        &self,
+        old_url: &str,
+        new_url: &str,
+        new_name: &str,
+        media_type: &str,
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if old_url != new_url {
+            let exists: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM extension_repos WHERE url=?1",
+                    params![new_url],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if exists > 0 {
+                return Err("Já existe um repositório cadastrado com esta URL.".to_string());
+            }
+            tx.execute(
+                "UPDATE extension_repos SET url=?1, name=?2, media_type=?3 WHERE url=?4",
+                params![new_url, new_name, media_type, old_url],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE repo_catalog_cache SET repo_url=?1, media_type=?2 WHERE repo_url=?3",
+                params![new_url, media_type, old_url],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            tx.execute(
+                "UPDATE extension_repos SET name=?1, media_type=?2 WHERE url=?3",
+                params![new_name, media_type, old_url],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn remove_repo(&self, url: &str) -> Result<(), String> {
@@ -769,13 +827,13 @@ impl AppDb {
         let mut out = Vec::new();
         if let Some(mt) = media_type {
             let mut stmt = conn
-                .prepare("SELECT catalog_json FROM repo_catalog_cache WHERE media_type=?1 ORDER BY updated_at DESC")
+                .prepare("SELECT c.catalog_json FROM repo_catalog_cache c LEFT JOIN extension_repos r ON r.url = c.repo_url WHERE c.media_type=?1 AND COALESCE(r.enabled, 1) != 0 ORDER BY c.updated_at DESC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map(params![mt], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
         } else {
             let mut stmt = conn
-                .prepare("SELECT catalog_json FROM repo_catalog_cache ORDER BY updated_at DESC")
+                .prepare("SELECT c.catalog_json FROM repo_catalog_cache c LEFT JOIN extension_repos r ON r.url = c.repo_url WHERE COALESCE(r.enabled, 1) != 0 ORDER BY c.updated_at DESC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
@@ -1769,6 +1827,97 @@ impl AppDb {
             title: clean_title.to_string(),
             author: clean_author,
             category: next_category,
+            updated_at: now,
+            ..current
+        })
+    }
+
+    pub fn update_library_item_cover(
+        &self,
+        stable_id: &str,
+        new_cover_url: &str,
+    ) -> Result<LibraryItemDto, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let current: LibraryItemDto = conn
+            .query_row(
+                "SELECT stable_id, content_type, source_id, url, title, author, cover_url, category, favorite, chapters_read, chapters_total, updated_at, original_cover_url FROM library_items WHERE stable_id=?1",
+                params![stable_id],
+                |r| {
+                    Ok(LibraryItemDto {
+                        stable_id: r.get(0)?,
+                        content_type: r.get(1)?,
+                        source_id: r.get(2)?,
+                        url: r.get(3)?,
+                        title: r.get(4)?,
+                        author: r.get(5)?,
+                        cover_url: r.get(6)?,
+                        original_cover_url: r.get(12)?,
+                        category: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0,
+                        chapters_read: r.get(9)?,
+                        chapters_total: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    })
+                },
+            )
+            .map_err(|_| "Obra não encontrada na biblioteca.".to_string())?;
+        let preserved_original = current
+            .original_cover_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| current.cover_url.clone().filter(|s| !s.trim().is_empty()));
+        conn.execute(
+            "UPDATE library_items SET cover_url=?1, original_cover_url=COALESCE(NULLIF(original_cover_url, ''), ?2), updated_at=?3 WHERE stable_id=?4",
+            params![new_cover_url, preserved_original, now, stable_id],
+        )
+        .map_err(|e| format!("Erro atualizando capa da obra: {e}"))?;
+        Ok(LibraryItemDto {
+            cover_url: Some(new_cover_url.to_string()),
+            original_cover_url: preserved_original,
+            updated_at: now,
+            ..current
+        })
+    }
+
+    pub fn reset_library_item_cover(&self, stable_id: &str) -> Result<LibraryItemDto, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let current: LibraryItemDto = conn
+            .query_row(
+                "SELECT stable_id, content_type, source_id, url, title, author, cover_url, category, favorite, chapters_read, chapters_total, updated_at, original_cover_url FROM library_items WHERE stable_id=?1",
+                params![stable_id],
+                |r| {
+                    Ok(LibraryItemDto {
+                        stable_id: r.get(0)?,
+                        content_type: r.get(1)?,
+                        source_id: r.get(2)?,
+                        url: r.get(3)?,
+                        title: r.get(4)?,
+                        author: r.get(5)?,
+                        cover_url: r.get(6)?,
+                        original_cover_url: r.get(12)?,
+                        category: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0,
+                        chapters_read: r.get(9)?,
+                        chapters_total: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    })
+                },
+            )
+            .map_err(|_| "Obra não encontrada na biblioteca.".to_string())?;
+        let restored = current
+            .original_cover_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "Esta obra não possui capa original salva para restaurar.".to_string())?;
+        conn.execute(
+            "UPDATE library_items SET cover_url=?1, updated_at=?2 WHERE stable_id=?3",
+            params![restored, now, stable_id],
+        )
+        .map_err(|e| format!("Erro restaurando capa original: {e}"))?;
+        Ok(LibraryItemDto {
+            cover_url: Some(restored),
             updated_at: now,
             ..current
         })
@@ -3545,6 +3694,8 @@ pub struct ExtensionRepoMeta {
     pub media_type: String,
     pub extension_count: i64,
     pub added_at: String,
+    #[serde(default = "default_true_bool")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4036,6 +4187,7 @@ mod tests {
                 name: "Tomato".into(),
                 lang: "pt-BR".into(),
                 base_url: "https://prod-api.tomatoanimes.com".into(),
+                supports_latest: None,
             }],
             installed_at: "2026-12-25T00:00:00Z".into(),
             icon_url: String::new(),
@@ -4063,6 +4215,7 @@ mod tests {
                 name: "Tomato".into(),
                 lang: "pt-BR".into(),
                 base_url: "https://prod-api.tomatoanimes.com".into(),
+                supports_latest: None,
             }],
             installed_at: "2026-12-25T00:00:01Z".into(),
             icon_url: String::new(),
@@ -4211,6 +4364,7 @@ mod tests {
                     name: pkg.into(),
                     lang: "pt-BR".into(),
                     base_url: "https://example.invalid".into(),
+                    supports_latest: None,
                 }],
                 installed_at: "2026-12-29T00:00:00Z".into(),
                 icon_url: String::new(),
@@ -4932,6 +5086,7 @@ mod tests {
                     name: "Muito Hentai".into(),
                     lang: "pt-BR".into(),
                     base_url: "https://www.muitohentai.com".into(),
+                    supports_latest: None,
                 }],
                 installed_at: "2026-12-28T00:00:00Z".into(),
             };
@@ -4959,6 +5114,7 @@ mod tests {
                     name: "Muito Hentai".into(),
                     lang: "pt-BR".into(),
                     base_url: "https://www.muitohentai.com".into(),
+                    supports_latest: None,
                 }],
                 installed_at: "2026-12-28T00:00:00Z".into(),
             };

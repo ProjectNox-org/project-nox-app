@@ -69,6 +69,8 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.ach_cat_streaming
+import tachiyomi.i18n.all
 import tachiyomi.i18n.browse_media_anime
 import tachiyomi.i18n.browse_media_manga
 import tachiyomi.i18n.browse_media_novel
@@ -223,10 +225,10 @@ data object LibraryTab : Tab {
             },
             topBar = { scrollBehavior ->
                 val defaultTitle = when (selectedMedia) {
-                    "All" -> "Todos"
+                    "All" -> stringResource(MR.strings.all)
                     "Anime" -> stringResource(MR.strings.browse_media_anime)
                     "Novel" -> stringResource(MR.strings.browse_media_novel)
-                    "Streaming" -> "Streaming"
+                    "Streaming" -> stringResource(MR.strings.ach_cat_streaming)
                     else -> stringResource(MR.strings.browse_media_manga)
                 }
                 val title = state.getToolbarTitle(

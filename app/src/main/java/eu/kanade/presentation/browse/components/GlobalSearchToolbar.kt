@@ -26,7 +26,9 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import eu.kanade.presentation.components.SearchToolbar
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SourceFilter
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.all
@@ -50,7 +52,8 @@ fun GlobalSearchToolbar(
     onToggleResults: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
-    Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+    val bgActive = LocalNoxBackgroundActive.current
+    Column(modifier = Modifier.background(if (bgActive) Color.Transparent else MaterialTheme.colorScheme.surface)) {
         Box {
             SearchToolbar(
                 searchQuery = searchQuery,

@@ -116,6 +116,18 @@
         <item quantity="one">%d tercih</item>
         <item quantity="other">%d tercih</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">dil nedeniyle %d</item>
+        <item quantity="other">dil nedeniyle %d</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d devre dışı</item>
+        <item quantity="other">%d devre dışı</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d yüklü kaynak filtrelerle gizleniyor (%2$s).</item>
+        <item quantity="other">%1$d yüklü kaynak filtrelerle gizleniyor (%2$s).</item>
+    </plurals>
 
     <plurals name="missing_episodes">
         <item quantity="one">%1$s bölüm eksik</item>

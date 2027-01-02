@@ -232,6 +232,18 @@
         <item quantity="many">%d تفضيلًا</item>
         <item quantity="other">%d تفضيل</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d حسب اللغة</item>
+        <item quantity="other">%d حسب اللغة</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d معطّل</item>
+        <item quantity="other">%d معطّلة</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">يوجد %1$d مصدر مثبت مخفي بالفلاتر (%2$s).</item>
+        <item quantity="other">توجد %1$d مصادر مثبتة مخفية بالفلاتر (%2$s).</item>
+    </plurals>
 
     <plurals name="missing_episodes">
         <item quantity="one">حلقة مفقودة واحدة (%1$s)</item>

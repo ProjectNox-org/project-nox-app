@@ -112,6 +112,10 @@ internal fun LanguageBadge(
         if (iconBitmap != null) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f))
+                    .padding(2.dp),
             ) {
                 Image(
                     bitmap = iconBitmap,
@@ -131,6 +135,10 @@ internal fun LanguageBadge(
             Text(
                 text = flag,
                 fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f))
+                    .padding(horizontal = 3.dp, vertical = 1.dp),
             )
         }
     }

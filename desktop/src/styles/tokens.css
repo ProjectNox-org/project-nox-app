@@ -475,13 +475,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .main-col.compact-ui .topbar-inner .media-switch {
   grid-column: 1 / -1;
   grid-row: 2;
-  justify-self: center;
+  justify-self: stretch;
+  width: 100%;
   max-width: 100%;
+  justify-content: safe center;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+.main-col.compact-ui .media-btn {
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  gap: 5px;
+  flex-shrink: 0;
 }
 .main-col.compact-ui .topbar-inner .topbar-actions {
   grid-column: 2;
   grid-row: 1;
+  min-width: 0;
 }
 .main-col.compact-ui .toolbar-row .toolbar-label {
   display: none;
@@ -504,13 +514,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .topbar-inner .media-switch {
     grid-column: 1 / -1;
     grid-row: 2;
-    justify-self: center;
+    justify-self: stretch;
+    width: 100%;
     max-width: 100%;
+    justify-content: safe center;
     overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .media-btn {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    gap: 5px;
+    flex-shrink: 0;
   }
   .topbar-inner .topbar-actions {
     grid-column: 2;
     grid-row: 1;
+    min-width: 0;
   }
   .toolbar-row .toolbar-label {
     display: none;
@@ -610,6 +630,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   position: relative;
 }
 
@@ -645,7 +666,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 6px clamp(16px, 2.2vw, 36px) 40px;
 }
 .app.navpos-bottom_floating.nav-visible .content-scroll {
-  padding-bottom: max(var(--nox-nav-clearance), 132px);
+  padding-bottom: max(var(--nox-nav-clearance), 160px);
 }
 /* High-scale / short logical viewport (e.g., 150%-200% on 720p): stack content above docked bottom nav */
 .app.short-viewport.navpos-bottom_floating.nav-visible {
@@ -657,7 +678,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex: 1 1 auto;
 }
 .app.short-viewport.navpos-bottom_floating.nav-visible .content-scroll {
-  padding-bottom: 24px;
+  padding-bottom: 32px;
 }
 .app.short-viewport .topbar {
   padding: 6px 14px 4px;
@@ -665,6 +686,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app.short-viewport .topbar-inner {
   min-height: 40px;
   row-gap: 4px;
+}
+.app.short-viewport .page-title {
+  font-size: 1.2rem;
+}
+.app.short-viewport .toolbar-icon-btn {
+  width: 38px;
+  height: 38px;
+}
+.app.short-viewport .search-box {
+  height: 38px;
 }
 .app.short-viewport .media-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 96px), 1fr));
@@ -689,10 +720,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app.ultra-short-viewport .media-card.compact-row-card {
   flex-direction: row;
   align-items: stretch;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
 }
 .app.ultra-short-viewport .media-card.compact-row-card .cover-wrap {
-  flex: 0 0 68px;
-  width: 68px;
+  flex: 0 0 60px;
+  width: 60px;
   height: 100%;
 }
 .app.ultra-short-viewport .media-card.compact-row-card .cover-title-below {
@@ -920,7 +953,14 @@ input[type="radio"]:disabled {
   gap: 12px;
   flex-wrap: wrap;
   max-width: 1120px;
-  margin: 0 auto 20px;
+  margin: 0 auto 12px;
+}
+
+.toolbar-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .toolbar-icon-btn {
@@ -1175,7 +1215,7 @@ input[type="radio"]:disabled {
 /* Fluid full-width extension cards grid across 720p..4K */
 .ext-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(clamp(290px, 27vw, 390px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr));
   gap: 14px;
   width: 100%;
   align-items: stretch;
