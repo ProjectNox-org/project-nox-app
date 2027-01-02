@@ -49,6 +49,16 @@
   let scrollStartX = 0;
   let scrollStartY = 0;
 
+  function portalToApp(node: HTMLElement) {
+    const target = document.querySelector('.app') || document.body;
+    target.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
   function measureStage() {
     if (!stageEl) return;
     stageW = Math.max(120, stageEl.clientWidth - 24);
@@ -287,6 +297,7 @@
 {#if open && fullCoverSrc}
   <div
     class="wd-cover-lightbox"
+    use:portalToApp
     data-testid="wd-cover-modal"
     role="dialog"
     aria-modal="true"
@@ -330,6 +341,7 @@
               loading = false;
               loadFailed = false;
               measureStage();
+              if (stageW <= 120) requestAnimationFrame(measureStage);
             }}
             onerror={() => {
               loading = false;

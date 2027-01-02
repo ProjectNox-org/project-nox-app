@@ -1989,6 +1989,12 @@
     <string name="pref_update_errors">Erros de atualização</string>
     <string name="pref_update_errors_summary">Entradas que falharam durante a última atualização da biblioteca</string>
     <string name="pref_update_errors_empty">Nenhuma falha registada.</string>
+    <string name="update_errors_clear_title">Limpar erros de atualização?</string>
+    <string name="update_errors_clear_message">Todos os registos apresentados serão removidos desta lista.</string>
+    <string name="action_retry_all">Tentar todos</string>
+    <string name="update_errors_retrying_single">A tentar atualizar \"%1$s\" novamente.</string>
+    <string name="update_errors_already_running">Já está a decorrer uma atualização da biblioteca.</string>
+    <string name="update_errors_retry_all_started">Atualização iniciada para %1$d obra(s).</string>
     <string name="pref_auto_webtoon">Abrir webtoons automaticamente</string>
     <string name="pref_auto_webtoon_summary">Deteta manhwa/manhua/webtoon pelas etiquetas e pelo nome da fonte</string>
     <string name="saved_search_save">Guardar pesquisa</string>

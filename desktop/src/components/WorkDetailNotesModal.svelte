@@ -15,6 +15,16 @@
   let saving = $state(false);
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
 
+  function portalToApp(node: HTMLElement) {
+    const target = document.querySelector('.app') || document.body;
+    target.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
   $effect(() => {
     if (open) {
       draft = initialNotes || '';
@@ -48,6 +58,7 @@
 {#if open}
   <div
     class="modal-backdrop"
+    use:portalToApp
     role="dialog"
     aria-modal="true"
     aria-label="Notas pessoais"

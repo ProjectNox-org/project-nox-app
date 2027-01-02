@@ -204,6 +204,13 @@ object ProjectNoxHostAuth {
             expiresAtEpochMs = 0L
         }
     }
+
+    fun shutdown() {
+        runCatching {
+            refreshClient.dispatcher.executorService.shutdownNow()
+            refreshClient.connectionPool.evictAll()
+        }
+    }
 }
 
 class ProjectNoxAuthInterceptor : okhttp3.Interceptor {
@@ -341,10 +348,17 @@ class CloudflareInterceptor : okhttp3.Interceptor {
         }
         // Passo 2: WebView headless real (se disponível) para coletar cookies + User-Agent pareados
         if (android.webkit.WebViewRpcBridge.isAvailable()) {
+            val deadlineMs = System.currentTimeMillis() + 20_000L
             val prevCookie = DesktopCookieJar.getCookieHeader(urlStr)
             val prevUa = DesktopCookieJar.getUserAgent(host).orEmpty()
             val hostLock = cfLockMap.computeIfAbsent(host) { Any() }
+            if (Thread.currentThread().isInterrupted) {
+                throw java.io.InterruptedIOException("Cloudflare check cancelled")
+            }
             val resolvedHtml = synchronized(hostLock) {
+                if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) {
+                    throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Tempo limite aguardando verificação em $urlStr")
+                }
                 val curCookie = DesktopCookieJar.getCookieHeader(urlStr)
                 val curUa = DesktopCookieJar.getUserAgent(host).orEmpty()
                 val alreadySolved = (curCookie != prevCookie && curCookie.contains("cf_clearance=")) ||
@@ -362,9 +376,13 @@ class CloudflareInterceptor : okhttp3.Interceptor {
                             val headersMap = mutableMapOf<String, String>()
                             originalReq.header("Referer")?.let { headersMap["Referer"] = it }
                             android.webkit.WebViewRpcBridge.loadUrl(wv, null, null, wvId, pk, wvTargetUrl, ua, headersMap)
-                            android.webkit.WebViewRpcBridge.evalJs(wv, wvId, "document.documentElement ? document.documentElement.outerHTML.slice(0,32768) : ''")
+                            if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) {
+                                ""
+                            } else {
+                                android.webkit.WebViewRpcBridge.evalJs(wv, wvId, "document.documentElement ? document.documentElement.outerHTML.slice(0,32768) : ''")
+                            }
                         } finally {
-                            wv.destroy()
+                            wv.destroyNonBlocking()
                         }
                     }.getOrNull().orEmpty()
                 }
@@ -382,9 +400,12 @@ class CloudflareInterceptor : okhttp3.Interceptor {
             val afterBody = runCatching { afterWvResp.peekBody(32_768L).string() }.getOrDefault(resolvedHtml)
             afterWvResp.close()
             var htmlSample = resolvedHtml
-            if (!hasInteractiveChallenge(afterBody) && !hasInteractiveChallenge(htmlSample)) {
+            if (!hasInteractiveChallenge(afterBody) && !hasInteractiveChallenge(htmlSample) &&
+                !Thread.currentThread().isInterrupted && System.currentTimeMillis() + 4_000L < deadlineMs
+            ) {
                 val settled = runCatching {
                     Thread.sleep(1500L)
+                    if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) return@runCatching ""
                     val wv2 = android.webkit.WebView(null)
                     val wv2Id = wv2.instanceId
                     try {
@@ -394,20 +415,26 @@ class CloudflareInterceptor : okhttp3.Interceptor {
                         val headersMap = mutableMapOf<String, String>()
                         originalReq.header("Referer")?.let { headersMap["Referer"] = it }
                         android.webkit.WebViewRpcBridge.loadUrl(wv2, null, null, wv2Id, pk, wvTargetUrl, ua, headersMap)
-                        android.webkit.WebViewRpcBridge.evalJs(wv2, wv2Id, "document.documentElement ? document.documentElement.outerHTML.slice(0,32768) : ''")
+                        if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) {
+                            ""
+                        } else {
+                            android.webkit.WebViewRpcBridge.evalJs(wv2, wv2Id, "document.documentElement ? document.documentElement.outerHTML.slice(0,32768) : ''")
+                        }
                     } finally {
-                        wv2.destroy()
+                        wv2.destroyNonBlocking()
                     }
                 }.getOrNull().orEmpty()
                 if (settled.isNotBlank()) htmlSample = settled
-                val ua2 = DesktopCookieJar.getUserAgent(host)
-                val cookie2 = DesktopCookieJar.getCookieHeader(urlStr)
-                val retry2 = originalReq.newBuilder().tag(CfRetryTag::class.java, CfRetryTag)
-                if (!ua2.isNullOrBlank()) retry2.header("User-Agent", ua2)
-                if (cookie2.isNotBlank()) retry2.header("Cookie", cookie2)
-                val resp2 = chain.proceed(retry2.build())
-                if (!looksLikeCloudflareChallenge(resp2)) return resp2
-                resp2.close()
+                if (!Thread.currentThread().isInterrupted && System.currentTimeMillis() < deadlineMs) {
+                    val ua2 = DesktopCookieJar.getUserAgent(host)
+                    val cookie2 = DesktopCookieJar.getCookieHeader(urlStr)
+                    val retry2 = originalReq.newBuilder().tag(CfRetryTag::class.java, CfRetryTag)
+                    if (!ua2.isNullOrBlank()) retry2.header("User-Agent", ua2)
+                    if (cookie2.isNotBlank()) retry2.header("Cookie", cookie2)
+                    val resp2 = chain.proceed(retry2.build())
+                    if (!looksLikeCloudflareChallenge(resp2)) return resp2
+                    resp2.close()
+                }
             }
             if (hasInteractiveChallenge(afterBody) || hasInteractiveChallenge(htmlSample) || hasInteractiveChallenge(retryBody)) {
                 throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Desafio interativo Cloudflare em $urlStr")

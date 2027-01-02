@@ -5,6 +5,16 @@
   import type { MediaTab, TrackerAccountDto, WorkTrackerDto } from '../lib/types';
   import Icon from './Icon.svelte';
 
+  function portalToApp(node: HTMLElement) {
+    const target = document.querySelector('.app') || document.body;
+    target.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
   interface CatalogItem {
     id: string;
     name: string;
@@ -355,7 +365,7 @@
   }
 </script>
 
-<div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Rastreamento">
+<div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Rastreamento">
   <div class="modal-card tracker-modal-card">
     <div class="modal-head">
       <div class="tracker-head-copy">

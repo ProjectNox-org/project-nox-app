@@ -107,6 +107,38 @@ public class StaticLayout extends Layout {
             return this;
         }
 
+        public Builder setBreakStrategy(int breakStrategy) {
+            return this;
+        }
+
+        public Builder setHyphenationFrequency(int hyphenationFrequency) {
+            return this;
+        }
+
+        public Builder setJustificationMode(int justificationMode) {
+            return this;
+        }
+
+        public Builder setMaxLines(int maxLines) {
+            return this;
+        }
+
+        public Builder setEllipsizedWidth(int ellipsizedWidth) {
+            return this;
+        }
+
+        public Builder setIndents(int[] leftIndents, int[] rightIndents) {
+            return this;
+        }
+
+        public Builder setUseLineSpacingFromFallbacks(boolean useLineSpacingFromFallbacks) {
+            return this;
+        }
+
+        public Builder setFallbackLineSpacing(boolean enabled) {
+            return this;
+        }
+
         public StaticLayout build() {
             return new StaticLayout(
                 source.subSequence(start, end),

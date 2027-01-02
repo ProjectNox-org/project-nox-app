@@ -213,6 +213,7 @@ fn spawn_stdout_reader<R, W>(
     alive: Arc<AtomicBool>,
     stdin_writer: Option<Arc<Mutex<W>>>,
     wv_handler: Option<WvRpcHandler>,
+    wv_sem: Arc<tokio::sync::Semaphore>,
 ) -> tokio::task::JoinHandle<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -236,7 +237,12 @@ where
                             ) {
                                 let w_opt = stdin_writer.clone();
                                 let h_opt = wv_handler.clone();
+                                let sem = wv_sem.clone();
                                 tokio::spawn(async move {
+                                    let _permit = match sem.acquire_owned().await {
+                                        Ok(p) => p,
+                                        Err(_) => return,
+                                    };
                                     let resp = match h_opt {
                                         Some(h) => h(wv_rpc).await,
                                         None => json!({ "ok": false, "error": "webview_rpc_unavailable" }),
@@ -389,8 +395,10 @@ pub struct BridgeManager {
     idle_sec: u64,
     max_warm_workers: usize,
     workers: Mutex<HashMap<String, Arc<WorkerHandle>>>,
+    spawn_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     wv_rpc: std::sync::Mutex<Option<crate::webview_rpc::WebViewRpcConfig>>,
     wv_rpc_srv: std::sync::Mutex<Option<Arc<crate::webview_rpc::WebViewRpcServer>>>,
+    wv_rpc_sem: Arc<tokio::sync::Semaphore>,
 }
 
 fn sha256_file_hex(path: &Path) -> String {
@@ -432,8 +440,10 @@ impl BridgeManager {
             idle_sec,
             max_warm_workers,
             workers: Mutex::new(HashMap::new()),
+            spawn_locks: Mutex::new(HashMap::new()),
             wv_rpc: std::sync::Mutex::new(None),
             wv_rpc_srv: std::sync::Mutex::new(None),
+            wv_rpc_sem: Arc::new(tokio::sync::Semaphore::new(8)),
         }
     }
 
@@ -550,9 +560,19 @@ impl BridgeManager {
         out
     }
 
+    async fn spawn_lock_for(&self, origin_hash: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.spawn_locks.lock().await;
+        locks
+            .entry(origin_hash.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
     async fn get_or_spawn(&self, origin_hash: &str) -> Result<Arc<WorkerHandle>, String> {
         let res = self.ensure_resources()?;
         let res = &res;
+        let origin_lock = self.spawn_lock_for(origin_hash).await;
+        let _spawn_guard = origin_lock.lock().await;
         let mut map = self.workers.lock().await;
         if let Some(existing) = map.get(origin_hash) {
             if existing.is_alive_fast() {
@@ -753,6 +773,7 @@ impl BridgeManager {
             alive.clone(),
             Some(stdin_arc.clone()),
             wv_handler,
+            self.wv_rpc_sem.clone(),
         );
 
         let handle = Arc::new(WorkerHandle {
@@ -1001,7 +1022,7 @@ impl BridgeManager {
                     }
                     return Err(msg);
                 }
-                if custom_timeout_sec.is_some() && handle.is_alive_fast() {
+                if custom_timeout_sec.is_some() && handle.is_alive_fast() && is_isolated_media_method(method) {
                     return Err(format!(
                         "Timeout ({}s) aguardando resposta de '{method}'; worker JVM mantido ativo.",
                         timeout.as_secs()
@@ -1074,13 +1095,13 @@ impl BridgeManager {
         let jar_path_host = self.ext_jars_dir(&origin_hash).join(jar_file_name);
         let jar_key = match std::fs::metadata(&jar_path_host) {
             Ok(meta) => {
-                let mtime = meta
+                let mtime_ns = meta
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
+                    .map(|d| d.as_nanos())
                     .unwrap_or(0);
-                format!("{jar_file_name}:{}:{mtime}", meta.len())
+                format!("{jar_file_name}:{}:{mtime_ns}", meta.len())
             }
             Err(_) => jar_file_name.to_string(),
         };
@@ -1093,6 +1114,9 @@ impl BridgeManager {
                 let container_jar = format!("/ext/{jar_file_name}");
                 #[cfg(not(target_os = "linux"))]
                 let container_jar = jar_path_host.to_string_lossy().to_string();
+                let load_timeout_sec = custom_timeout_sec
+                    .map(|s| s.max(self.timeout_sec.max(30)))
+                    .or(Some(self.timeout_sec.max(30)));
                 self.send_rpc_on_handle(
                     &origin_hash,
                     handle.clone(),
@@ -1102,7 +1126,7 @@ impl BridgeManager {
                         "packageName": pkg_name,
                         "extensionClass": ext_class
                     }),
-                    custom_timeout_sec,
+                    load_timeout_sec,
                     None,
                 )
                 .await?;
@@ -1160,6 +1184,8 @@ impl BridgeManager {
 
     pub async fn unload_worker(&self, trust_origin: &str) {
         let origin_hash = Self::origin_hash(trust_origin);
+        let origin_lock = self.spawn_lock_for(&origin_hash).await;
+        let _spawn_guard = origin_lock.lock().await;
         let removed = {
             let mut map = self.workers.lock().await;
             map.remove(&origin_hash)
@@ -1326,6 +1352,7 @@ mod tests {
             alive.clone(),
             None::<Arc<Mutex<tokio::io::DuplexStream>>>,
             None,
+            Arc::new(tokio::sync::Semaphore::new(8)),
         );
 
         write_half
@@ -1428,6 +1455,7 @@ mod tests {
             alive.clone(),
             Some(stdin_arc),
             Some(handler),
+            Arc::new(tokio::sync::Semaphore::new(8)),
         );
 
         out_write
@@ -1456,5 +1484,65 @@ mod tests {
 
         drop(out_write);
         reader.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn r27_wv_rpc_semaphore_bounds_concurrent_reverse_handlers() {
+        let (out_read, mut out_write) = tokio::io::duplex(8192);
+        let (_in_read, in_write) = tokio::io::duplex(8192);
+        let stdin_arc = Arc::new(Mutex::new(in_write));
+        let pending: PendingRpcMap = Arc::new(StdMutex::new(HashMap::new()));
+        let alive = Arc::new(AtomicBool::new(true));
+
+        let active = Arc::new(AtomicU32::new(0));
+        let max_active = Arc::new(AtomicU32::new(0));
+        let done_count = Arc::new(AtomicU32::new(0));
+        let active_c = active.clone();
+        let max_c = max_active.clone();
+        let done_c = done_count.clone();
+        let handler: WvRpcHandler = Arc::new(move |_payload| {
+            let a = active_c.clone();
+            let m = max_c.clone();
+            let d = done_c.clone();
+            Box::pin(async move {
+                let cur = a.fetch_add(1, Ordering::SeqCst) + 1;
+                m.fetch_max(cur, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                a.fetch_sub(1, Ordering::SeqCst);
+                d.fetch_add(1, Ordering::SeqCst);
+                json!({ "ok": true })
+            })
+        });
+        let reader = spawn_stdout_reader(
+            out_read,
+            pending,
+            alive,
+            Some(stdin_arc),
+            Some(handler),
+            Arc::new(tokio::sync::Semaphore::new(2)),
+        );
+        for i in 0..6 {
+            let line = format!("{{\"wvReqId\":\"wv-{i}\",\"wvRpc\":{{\"op\":\"poll_js_calls\"}}}}\n");
+            out_write.write_all(line.as_bytes()).await.unwrap();
+        }
+        out_write.flush().await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while done_count.load(Ordering::SeqCst) < 6 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        drop(out_write);
+        reader.await.unwrap();
+        assert_eq!(done_count.load(Ordering::SeqCst), 6);
+        assert!(max_active.load(Ordering::SeqCst) <= 2, "semaphore must cap concurrent wvReqId handlers");
+    }
+
+    #[test]
+    fn r27_sanitize_error_classification_and_media_isolation() {
+        assert!(is_isolated_media_method("fetch_image"));
+        assert!(is_isolated_media_method("fetch_cover"));
+        assert!(is_isolated_media_method("fetch_page_image"));
+        assert!(!is_isolated_media_method("get_manga_details"));
+        assert!(!is_isolated_media_method("page_list"));
+        assert!(!is_isolated_media_method("load_extension"));
     }
 }

@@ -70,6 +70,7 @@ pub struct WebViewRpcServer {
     port: u16,
     config: WebViewRpcConfig,
     pending: Arc<StdMutex<PendingMap>>,
+    eval_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -779,6 +780,7 @@ impl WebViewRpcServer {
                 window_meta: HashMap::new(),
                 docs: HashMap::new(),
             })),
+            eval_locks: Mutex::new(HashMap::new()),
             shutdown_tx: Mutex::new(Some(tx)),
         });
         let srv_loop = srv.clone();
@@ -811,6 +813,7 @@ impl WebViewRpcServer {
         if let Some(tx) = self.shutdown_tx.lock().await.take() {
             let _ = tx.send(());
         }
+        self.eval_locks.lock().await.clear();
         let _ = run_on_main(&self.app, |app| {
             let labels: Vec<String> = app
                 .webview_windows()
@@ -1076,12 +1079,16 @@ impl WebViewRpcServer {
                     if let Some(ua) = eff_ua {
                         builder = builder.user_agent(&ua);
                     }
-                    if let Err(e) = builder.build() {
-                        if let Ok(mut pm) = pending_meta.lock() {
-                            pm.load_waiters.remove(&lbl_meta);
+                    let win = match builder.build() {
+                        Ok(w) => w,
+                        Err(e) => {
+                            if let Ok(mut pm) = pending_meta.lock() {
+                                pm.load_waiters.remove(&lbl_meta);
+                            }
+                            return Err(format!("Falha criando WebView oculta: {e}"));
                         }
-                        return Err(format!("Falha criando WebView oculta: {e}"));
-                    }
+                    };
+                    attach_crash_recovery(&win);
                     if let Ok(mut pm) = pending_meta.lock() {
                         pm.window_meta.insert(
                             lbl_meta,
@@ -1181,7 +1188,16 @@ impl WebViewRpcServer {
         .await
     }
 
+    async fn eval_lock_for(&self, label: &str) -> Arc<Mutex<()>> {
+        let mut map = self.eval_locks.lock().await;
+        map.entry(label.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
     async fn eval_and_capture(&self, label: &str, script: &str, timeout: Duration) -> String {
+        let label_lock = self.eval_lock_for(label).await;
+        let _eval_guard = label_lock.lock().await;
         let nonce = random_hex(8);
         let (tx, rx) = oneshot::channel::<String>();
         if let Ok(mut pm) = self.pending.lock() {
@@ -1510,6 +1526,12 @@ impl WebViewRpcServer {
                     .filter(|s| !s.is_empty())
                     .and_then(|s| Url::parse(s).ok())
                     .filter(|u| matches!(u.scheme(), "http" | "https"));
+                let explicit_ua = req.get("userAgent").and_then(|v| v.as_str());
+                let hdrs = extract_headers(&req, explicit_ua);
+                let cookies_to_inject = match base_url_opt.as_ref() {
+                    Some(b) => parse_cookies_to_inject(&req, hdrs.cookie_header.as_deref(), b),
+                    None => Vec::new(),
+                };
                 let use_doc_store = match base_url_opt {
                     Some(ref b) => !is_origin_stub_html(data, Some(b)),
                     None => true,
@@ -1517,9 +1539,13 @@ impl WebViewRpcServer {
                 // R10-AD2-09 (Toon Livre Turnstile code 110200): On Linux WebKitGTK, load HTML directly
                 // via `load_html(data, Some(base_url))` so `window.location.origin`/hostname equals the
                 // real extension domain instead of `http://127.0.0.1:<port>/wv-doc/...`.
+                // R27: On Windows WebView2, intercept a one-shot HTTPS URL under the real base origin
+                // via `AddWebResourceRequestedFilter` + `WebResourceRequestedEventHandler`.
                 #[cfg(target_os = "linux")]
                 let use_native_base_html = use_doc_store && base_url_opt.is_some();
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(target_os = "windows")]
+                let use_native_base_html = use_doc_store && base_url_opt.is_some();
+                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
                 let use_native_base_html = false;
 
                 let target_url = if use_native_base_html {
@@ -1528,6 +1554,9 @@ impl WebViewRpcServer {
                     let doc_id = random_hex(16);
                     let ct = format!("{mime}; charset={enc}");
                     if let Ok(mut pm) = self.pending.lock() {
+                        if pm.docs.len() >= 64 {
+                            pm.docs.clear();
+                        }
                         pm.docs
                             .insert(doc_id.clone(), (label.clone(), ct, data.as_bytes().to_vec()));
                     }
@@ -1542,6 +1571,12 @@ impl WebViewRpcServer {
                     let low = data.to_ascii_lowercase();
                     low.contains("type=\"module\"") || low.contains("type='module'")
                 };
+                let needs_turnstile_stabilize = {
+                    let low = data.to_ascii_lowercase();
+                    js_ifaces.is_some()
+                        || low.contains("turnstile")
+                        || low.contains("challenges.cloudflare.com")
+                };
                 let profile_key = profile_key_for_request(&req, base_url_opt.as_ref());
                 let (ltx, lrx) = oneshot::channel::<String>();
                 let ensure_res = self
@@ -1549,15 +1584,34 @@ impl WebViewRpcServer {
                         id,
                         &profile_key,
                         target_url,
-                        None,
+                        hdrs.user_agent.clone(),
                         js_ifaces.clone(),
                         init_scripts,
-                        Vec::new(),
-                        None,
-                        Vec::new(),
+                        cookies_to_inject,
+                        hdrs.referer_fallback.clone(),
+                        hdrs.extra_headers.clone(),
                         if use_native_base_html { None } else { Some((true, ltx)) },
                     )
                     .await;
+                let mut html_with_boot = data.to_string();
+                if let Some(ref spec) = js_ifaces {
+                    let spec_json = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
+                    let boot = format!(
+                        "<script>(function(){{try{{window.__noxJsCalls=window.__noxJsCalls||[];window.__noxWvReqs=window.__noxWvReqs||[];window.__noxWvConsole=window.__noxWvConsole||[];var spec={spec_json};for(var iface in spec){{if(!Object.prototype.hasOwnProperty.call(spec,iface))continue;if(!window[iface]||typeof window[iface]!=='object')window[iface]={{}};var ms=spec[iface];if(!Array.isArray(ms))continue;for(var i=0;i<ms.length;i++){{(function(ifc,m){{if(typeof window[ifc][m]==='function'&&window[ifc][m].__noxStub)return;var fn=function(){{var args=[];for(var j=0;j<arguments.length;j++){{var a=arguments[j];if(a===null||a===undefined)args.push(null);else if(typeof a==='string'||typeof a==='number'||typeof a==='boolean')args.push(a);else{{try{{args.push(JSON.stringify(a));}}catch(_){{args.push(String(a));}}}}}}if(window.__noxJsCalls.length<500)window.__noxJsCalls.push({{iface:ifc,method:m,args:args}});}};fn.__noxStub=true;window[ifc][m]=fn;}})(iface,ms[i]);}}}}}}catch(_){{}}}})();</script>"
+                    );
+                    if let Some(idx) = html_with_boot.to_ascii_lowercase().find("<head>") {
+                        html_with_boot.insert_str(idx + 6, &boot);
+                    } else if let Some(idx) = html_with_boot.to_ascii_lowercase().find("<head ") {
+                        if let Some(gt) = html_with_boot[idx..].find('>') {
+                            html_with_boot.insert_str(idx + gt + 1, &boot);
+                        } else {
+                            html_with_boot = format!("{boot}{html_with_boot}");
+                        }
+                    } else {
+                        html_with_boot = format!("{boot}{html_with_boot}");
+                    }
+                }
+                let mut virtual_final_url: Option<String> = None;
                 let native_load_res = if use_native_base_html && ensure_res.is_ok() {
                     #[cfg(target_os = "linux")]
                     {
@@ -1566,27 +1620,9 @@ impl WebViewRpcServer {
                             pm.load_waiters.insert(label.clone(), (true, nltx));
                         }
                         let lbl_html = label.clone();
-                        let mut html_owned = data.to_string();
-                        if let Some(ref spec) = js_ifaces {
-                            // Inject synchronous JS interface stubs BEFORE page scripts/onTurnstileLoad run,
-                            // even when reusing an existing WebView window.
-                            let spec_json = serde_json::to_string(spec).unwrap_or_else(|_| "{}".into());
-                            let boot = format!(
-                                "<script>(function(){{try{{window.__noxJsCalls=window.__noxJsCalls||[];window.__noxWvReqs=window.__noxWvReqs||[];window.__noxWvConsole=window.__noxWvConsole||[];var spec={spec_json};for(var iface in spec){{if(!Object.prototype.hasOwnProperty.call(spec,iface))continue;if(!window[iface]||typeof window[iface]!=='object')window[iface]={{}};var ms=spec[iface];if(!Array.isArray(ms))continue;for(var i=0;i<ms.length;i++){{(function(ifc,m){{if(typeof window[ifc][m]==='function'&&window[ifc][m].__noxStub)return;var fn=function(){{var args=[];for(var j=0;j<arguments.length;j++){{var a=arguments[j];if(a===null||a===undefined)args.push(null);else if(typeof a==='string'||typeof a==='number'||typeof a==='boolean')args.push(a);else{{try{{args.push(JSON.stringify(a));}}catch(_){{args.push(String(a));}}}}}}if(window.__noxJsCalls.length<500)window.__noxJsCalls.push({{iface:ifc,method:m,args:args}});}};fn.__noxStub=true;window[ifc][m]=fn;}})(iface,ms[i]);}}}}}}catch(_){{}}}})();</script>"
-                            );
-                            if let Some(idx) = html_owned.to_ascii_lowercase().find("<head>") {
-                                html_owned.insert_str(idx + 6, &boot);
-                            } else if let Some(idx) = html_owned.to_ascii_lowercase().find("<head ") {
-                                if let Some(gt) = html_owned[idx..].find('>') {
-                                    html_owned.insert_str(idx + gt + 1, &boot);
-                                } else {
-                                    html_owned = format!("{boot}{html_owned}");
-                                }
-                            } else {
-                                html_owned = format!("{boot}{html_owned}");
-                            }
-                        }
+                        let html_owned = html_with_boot;
                         let base_owned = base_url_opt.as_ref().unwrap().to_string();
+                        virtual_final_url = Some(base_owned.clone());
                         let applied = run_on_main(&self.app, move |app| {
                             let Some(win) = app.get_webview_window(&lbl_html) else {
                                 return Err("WebView não encontrada".into());
@@ -1606,7 +1642,109 @@ impl WebViewRpcServer {
                         }
                         applied.map(|_| 0usize)
                     }
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(target_os = "windows")]
+                    {
+                        let base_u = base_url_opt.as_ref().unwrap();
+                        let doc_id = random_hex(16);
+                        let scheme = base_u.scheme();
+                        let host = base_u.host_str().unwrap_or("localhost");
+                        let port_part = base_u.port().map(|p| format!(":{p}")).unwrap_or_default();
+                        let virtual_url = format!("{scheme}://{host}{port_part}/__nox_wv_doc/{doc_id}");
+                        virtual_final_url = Some(virtual_url.clone());
+                        let ct = format!("{mime}; charset={enc}");
+                        let body_bytes = html_with_boot.into_bytes();
+                        let (nltx, nlrx) = oneshot::channel::<String>();
+                        if let Ok(mut pm) = self.pending.lock() {
+                            pm.load_waiters.insert(label.clone(), (true, nltx));
+                        }
+                        let lbl_html = label.clone();
+                        let filter_url = virtual_url.clone();
+                        let nav_url = virtual_url.clone();
+                        let applied = run_on_main(&self.app, move |app| {
+                            let Some(win) = app.get_webview_window(&lbl_html) else {
+                                return Err("WebView não encontrada".into());
+                            };
+                            let filter_u = filter_url.clone();
+                            let ct_h = ct.clone();
+                            let bytes_arc = Arc::new(body_bytes);
+                            let served = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            win.with_webview(move |webview| {
+                                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+                                    ICoreWebView2Environment,
+                                    ICoreWebView2_2,
+                                };
+                                use webview2_com::WebResourceRequestedEventHandler;
+                                use windows::Win32::Foundation::HGLOBAL;
+                                use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+                                use windows::Win32::System::Com::STREAM_SEEK_SET;
+                                use windows_core::{Interface, HSTRING, PCWSTR, PWSTR};
+                                unsafe {
+                                    if let Ok(core) = webview.controller().CoreWebView2() {
+                                        if let Ok(env) = core.cast::<ICoreWebView2_2>().and_then(|c| c.Environment()) {
+                                            let env_c: ICoreWebView2Environment = env;
+                                            let filter_h = HSTRING::from(&filter_u);
+                                            let _ = core.AddWebResourceRequestedFilter(
+                                                PCWSTR(filter_h.as_ptr()),
+                                                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+                                            );
+                                            let target_match = filter_u.clone();
+                                            let bytes_c = bytes_arc.clone();
+                                            let served_c = served.clone();
+                                            let mut token = 0i64;
+                                            let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+                                                let Some(args) = args else { return Ok(()); };
+                                                let Ok(req) = args.Request() else { return Ok(()); };
+                                                let mut uri_ptr = PWSTR::null();
+                                                let uri_ok = req.Uri(&mut uri_ptr).is_ok() && !uri_ptr.is_null();
+                                                let matches = if uri_ok {
+                                                    let s = webview2_com::take_pwstr(uri_ptr);
+                                                    s == target_match
+                                                } else {
+                                                    false
+                                                };
+                                                if !matches || served_c.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                                                    return Ok(());
+                                                }
+                                                if let Ok(stream) = CreateStreamOnHGlobal(HGLOBAL::default(), true) {
+                                                    let mut written = 0u32;
+                                                    let _ = stream.Write(
+                                                        bytes_c.as_ptr() as *const core::ffi::c_void,
+                                                        bytes_c.len() as u32,
+                                                        Some(&mut written),
+                                                    );
+                                                    let _ = stream.Seek(0, STREAM_SEEK_SET, None);
+                                                    let reason = HSTRING::from("OK");
+                                                    let hdrs_h = HSTRING::from(format!("Content-Type: {ct_h}\r\nCache-Control: no-store"));
+                                                    if let Ok(resp) = env_c.CreateWebResourceResponse(
+                                                        &stream,
+                                                        200,
+                                                        PCWSTR(reason.as_ptr()),
+                                                        PCWSTR(hdrs_h.as_ptr()),
+                                                    ) {
+                                                        let _ = args.SetResponse(&resp);
+                                                    }
+                                                }
+                                                Ok(())
+                                            }));
+                                            let _ = core.add_WebResourceRequested(&handler, &mut token);
+                                            let nav_h = HSTRING::from(&nav_url);
+                                            let _ = core.Navigate(PCWSTR(nav_h.as_ptr()));
+                                        }
+                                    }
+                                }
+                            })
+                            .map_err(|e| format!("Falha ao aplicar interceptação load_data WebView2: {e}"))
+                        })
+                        .await;
+                        if applied.is_ok() {
+                            let _ = tokio::time::timeout(Duration::from_secs(8), nlrx).await;
+                        } else if let Ok(mut pm) = self.pending.lock() {
+                            pm.load_waiters.remove(&label);
+                        }
+                        applied.map(|_| 0usize)
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
                     {
                         let _ = tokio::time::timeout(Duration::from_secs(8), lrx).await;
                         ensure_res
@@ -1622,6 +1760,27 @@ impl WebViewRpcServer {
                         if has_module {
                             tokio::time::sleep(Duration::from_millis(250)).await;
                         }
+                        if needs_turnstile_stabilize {
+                            let stab_start = Instant::now();
+                            let stab_cap = Duration::from_secs(4);
+                            while stab_start.elapsed() < stab_cap {
+                                let probe_raw = self
+                                    .eval_and_capture(
+                                        &label,
+                                        "((() => ({ rs: document.readyState || '', jc: (window.__noxJsCalls || []).length }))())",
+                                        Duration::from_millis(1200),
+                                    )
+                                    .await;
+                                if let Ok(p) = serde_json::from_str::<Value>(&probe_raw) {
+                                    let rs = p.get("rs").and_then(|v| v.as_str()).unwrap_or("");
+                                    let jc_len = p.get("jc").and_then(|v| v.as_u64()).unwrap_or(0);
+                                    if jc_len > 0 || (rs == "complete" && stab_start.elapsed() >= Duration::from_millis(600)) {
+                                        break;
+                                    }
+                                }
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                            }
+                        }
                         if let Some(spec) = js_ifaces {
                             let spec_json = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".into());
                             let _ = self
@@ -1632,19 +1791,59 @@ impl WebViewRpcServer {
                                 )
                                 .await;
                         }
+                        let final_url = virtual_final_url
+                            .or_else(|| base_url_opt.as_ref().map(|u| u.to_string()))
+                            .unwrap_or_default();
+                        let lbl_ck = label.clone();
+                        let fu_ck = final_url.clone();
+                        let (cookies_str, cookie_list) = run_on_main(&self.app, move |app| {
+                            let Some(win) = app.get_webview_window(&lbl_ck) else {
+                                return Ok((String::new(), Vec::<Value>::new()));
+                            };
+                            let list = Url::parse(&fu_ck)
+                                .ok()
+                                .and_then(|u| win.cookies_for_url(u).ok())
+                                .unwrap_or_default();
+                            let legacy = list
+                                .iter()
+                                .map(|c| format!("{}={}", c.name(), c.value()))
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            let attrs: Vec<Value> = list.iter().map(cookie_to_json).collect();
+                            Ok((legacy, attrs))
+                        })
+                        .await
+                        .unwrap_or_else(|_| (String::new(), Vec::new()));
                         let jc_raw = self
                             .eval_and_capture(
                                 &label,
-                                "((() => { if (window.__noxScanMedia) window.__noxScanMedia(); return { reqs: (window.__noxWvReqs || []).splice(0, 200), console: (window.__noxWvConsole || []).splice(0, 200), jsCalls: (window.__noxJsCalls || []).splice(0, 500) }; })())",
+                                "((() => { if (window.__noxScanMedia) window.__noxScanMedia(); return { ua: navigator.userAgent || '', reqs: (window.__noxWvReqs || []).splice(0, 200), console: (window.__noxWvConsole || []).splice(0, 200), jsCalls: (window.__noxJsCalls || []).splice(0, 500) }; })())",
                                 Duration::from_secs(3),
                             )
                             .await;
                         let captured: Value =
                             serde_json::from_str(&jc_raw).unwrap_or_else(|_| json!({}));
+                        let real_ua = captured
+                            .get("ua")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| hdrs.user_agent.clone())
+                            .unwrap_or_default();
                         let requests = captured.get("reqs").cloned().unwrap_or_else(|| json!([]));
                         let console = captured.get("console").cloned().unwrap_or_else(|| json!([]));
                         let js_calls = captured.get("jsCalls").cloned().unwrap_or_else(|| json!([]));
-                        json!({ "ok": true, "profileKey": profile_key, "jsCalls": js_calls, "requests": requests, "console": console })
+                        json!({
+                            "ok": true,
+                            "profileKey": profile_key,
+                            "finalUrl": final_url,
+                            "userAgent": real_ua,
+                            "cookies": cookies_str,
+                            "cookieList": cookie_list,
+                            "jsCalls": js_calls,
+                            "requests": requests,
+                            "console": console
+                        })
                     }
                     Err(e) => {
                         if let Ok(mut pm) = self.pending.lock() {
@@ -1727,6 +1926,7 @@ impl WebViewRpcServer {
                     pm.window_meta.remove(&label);
                     pm.docs.retain(|_, (owner, _, _)| owner != &label);
                 }
+                self.eval_locks.lock().await.remove(&label);
                 // Keep persistent webview profile directory on disk so cookies/session/localStorage
                 // survive across RPC and interactive WebView sessions.
                 json!({ "ok": true })

@@ -7,7 +7,13 @@ public class View {
     public interface OnClickListener {
         void onClick(View v);
     }
+    public interface OnLayoutChangeListener {
+        void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom);
+    }
     public void setOnClickListener(OnClickListener l) {}
+    public void addOnLayoutChangeListener(OnLayoutChangeListener listener) {}
+    public void removeOnLayoutChangeListener(OnLayoutChangeListener listener) {}
+    public void setLayoutParams(ViewGroup.LayoutParams params) {}
     public void setVisibility(int visibility) {}
     public ViewParent getParent() { return null; }
     public void measure(int widthMeasureSpec, int heightMeasureSpec) {}

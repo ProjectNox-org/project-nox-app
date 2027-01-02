@@ -85,6 +85,17 @@ private val mangaSourceIdsByJar = ConcurrentHashMap<String, CopyOnWriteArrayList
 private val animeSourceIdsByJar = ConcurrentHashMap<String, CopyOnWriteArrayList<Long>>()
 @Volatile private var bridgeDataDir: File = File(System.getProperty("user.home") ?: ".", ".nox-bridge")
 @Volatile private var bridgeNetwork: NetworkHelper? = null
+private val coverFallbackClient: okhttp3.OkHttpClient by lazy {
+    okhttp3.OkHttpClient.Builder()
+        .dns(eu.kanade.tachiyomi.network.NoxDns)
+        .cookieJar(eu.kanade.tachiyomi.network.DesktopCookieJar)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .build()
+}
 private val MEDIA_RPC_METHODS = setOf("fetch_cover", "fetch_image", "fetch_page_image")
 private val INLINE_RPC_METHODS = setOf("ping", "keiyoushi_status", "cancel_request")
 internal const val DEFAULT_HOSTER_CONCURRENCY = 4
@@ -118,7 +129,7 @@ private val pageRequestLru = java.util.Collections.synchronizedMap(
     }
 )
 
-private fun classifyBridgeError(t: Throwable): Pair<String, String> {
+internal fun classifyBridgeError(t: Throwable): Pair<String, String> {
     if (t is UnsupportedDesktopApiException) {
         return when {
             t.code.startsWith("SOURCE_") -> t.code to (t.message ?: t.code)
@@ -126,12 +137,25 @@ private fun classifyBridgeError(t: Throwable): Pair<String, String> {
             else -> "UNSUPPORTED_API" to (t.message ?: "Unsupported desktop API")
         }
     }
+    // Pass 1: inspect the ENTIRE cause chain for specific classifications BEFORE falling back
+    // to generic IOException (OkHttp wraps CloudflareChallengeException, UnsupportedDesktopApiException,
+    // VerifyError/LinkageError, and PT-BR login/WebView notices inside IOException!).
     var cur: Throwable? = t
     var depth = 0
     while (cur != null && depth < 12) {
         val msg = cur.message.orEmpty()
         val low = msg.lowercase()
         when {
+            cur is UnsupportedDesktopApiException -> {
+                val c = when {
+                    cur.code.startsWith("SOURCE_") -> cur.code
+                    cur.code == "LATEST_NOT_SUPPORTED" || cur.code == "AUTH_OR_CHALLENGE_REQUIRED" -> cur.code
+                    else -> "UNSUPPORTED_API"
+                }
+                return c to (cur.message ?: c)
+            }
+            cur is eu.kanade.tachiyomi.network.CloudflareChallengeException ->
+                return "SOURCE_CLOUDFLARE_INTERACTIVE" to msg.take(280)
             cur is TimeoutException || cur is java.net.SocketTimeoutException ->
                 return "SOURCE_TIMEOUT" to "Tempo limite excedido ao acessar a fonte (${msg.take(240)})"
             cur is java.net.UnknownHostException ->
@@ -155,27 +179,60 @@ private fun classifyBridgeError(t: Throwable): Pair<String, String> {
                 }
                 return code to "HTTP $c: ${msg.take(240)}"
             }
-            cur is java.io.IOException && cur !is java.io.FileNotFoundException &&
-                (low.contains("verifyerror") || low.contains("linkageerror") ||
-                    low.contains("nosuchmethoderror") || low.contains("noclassdeffounderror") ||
-                    low.contains("incompatibleclasschangeerror")) ->
+            low.contains("verifyerror") || low.contains("linkageerror") ||
+                low.contains("nosuchmethoderror") || low.contains("noclassdeffounderror") ||
+                low.contains("incompatibleclasschangeerror") || low.contains("classformaterror") ->
                 return "SOURCE_INCOMPATIBLE_RUNTIME" to "Incompatibilidade de bytecode/API da extensão (${msg.take(240)})"
-            cur is java.io.IOException && cur !is java.io.FileNotFoundException ->
-                return "SOURCE_IO_FAILED" to "Erro de rede/I/O ao acessar a fonte (${cur::class.simpleName}: ${msg.take(220)})"
-            cur is eu.kanade.tachiyomi.network.CloudflareChallengeException ->
-                return "SOURCE_CLOUDFLARE_INTERACTIVE" to msg.take(280)
+            low.contains("unsupporteddesktopapiexception") || low.contains("unsupported desktop api") ||
+                low.contains("android.webkit.webview") ->
+                return "UNSUPPORTED_API" to msg.take(280)
             low.contains("source_cloudflare_interactive") ||
-                (low.contains("cloudflare") && low.contains("challenge")) ||
+                (low.contains("cloudflare") && (low.contains("challenge") || low.contains("turnstile"))) ||
                 low.contains("captcha needs interaction") ||
+                low.contains("abra a webview") ||
+                low.contains("abra o episódio na webview") ||
+                low.contains("abra o episodio na webview") ||
                 low.contains("app isn't in the foreground") ||
-                low.contains("verification required") ->
+                low.contains("verification required") ||
+                low.contains("verificação do site") ||
+                low.contains("verificacao do site") ||
+                low.contains("android system webview") ->
                 return "SOURCE_CLOUDFLARE_INTERACTIVE" to "Verificação interativa solicitada pela fonte. Abra a WebView integrada, conclua a verificação e recarregue. (${msg.take(180)})"
-            low.contains("login") && (low.contains("required") || low.contains("obrigatório") || low.contains("autentic")) ->
+            (low.contains("login") && (low.contains("required") || low.contains("obrigatório") || low.contains("obrigatorio") ||
+                low.contains("autentic") || low.contains("faça login") || low.contains("faca login") ||
+                low.contains("faça o login") || low.contains("faca o login") ||
+                low.contains("fazer login") || low.contains("exige login") || low.contains("sua conta"))) ||
+                low.contains("estar autenticado") ||
+                low.contains("configure e-mail") || low.contains("e-mail e senha") ||
+                low.contains("insira email") || low.contains("email e senha") ->
                 return "SOURCE_AUTH_REQUIRED" to msg.take(280)
             low.contains("geo") && low.contains("block") ->
                 return "SOURCE_GEO_BLOCKED" to msg.take(280)
-            low.contains("no videos") || low.contains("empty_hoster") ->
+            low.contains("no videos") || low.contains("empty_hoster") ||
+                low.contains("nenhuma imagem válida") || low.contains("nenhuma imagem valida") ->
                 return "SOURCE_EMPTY_RESULTS" to msg.take(280)
+            Regex("""\bhttp\s+(4\d\d|5\d\d)\b""").containsMatchIn(low) -> {
+                val c = Regex("""\bhttp\s+(4\d\d|5\d\d)\b""").find(low)?.groupValues?.get(1)?.toIntOrNull() ?: 500
+                val code = when {
+                    c == 401 -> "SOURCE_AUTH_REQUIRED"
+                    (c == 403 || c == 503) && (low.contains("cloudflare") || low.contains("challenge") || low.contains("just a moment")) ->
+                        "SOURCE_CLOUDFLARE_INTERACTIVE"
+                    c == 451 -> "SOURCE_GEO_BLOCKED"
+                    c in 400..499 -> "SOURCE_HTTP_4XX"
+                    else -> "SOURCE_HTTP_5XX"
+                }
+                return code to "HTTP $c: ${msg.take(240)}"
+            }
+        }
+        cur = cur.cause
+        depth++
+    }
+    // Pass 2: generic network/I/O errors
+    cur = t
+    depth = 0
+    while (cur != null && depth < 12) {
+        if (cur is java.io.IOException && cur !is java.io.FileNotFoundException) {
+            return "SOURCE_IO_FAILED" to "Erro de rede/I/O ao acessar a fonte (${cur::class.simpleName}: ${cur.message.orEmpty().take(220)})"
         }
         cur = cur.cause
         depth++
@@ -193,7 +250,7 @@ internal class ActiveRequest(
 ) {
     fun cancelAll() {
         cancelled = true
-        webViews.forEach { wv -> runCatching { wv.destroy() } }
+        webViews.forEach { wv -> runCatching { wv.destroyNonBlocking() } }
         webViews.clear()
         children.forEach { it.cancel(true) }
         mainFuture?.cancel(true)
@@ -258,6 +315,8 @@ private fun shutdownBridgeResources(
     watchdog: java.util.concurrent.ScheduledExecutorService,
     gracefulMs: Long,
 ) {
+    // Disable reverse-RPC transport FIRST so no late destroy() can deadlock waiting on wvRespId.
+    android.webkit.WebViewRpcBridge.shutdownTransport()
     activeRequests.values.forEach { it.cancelAll() }
     activeRequests.clear()
     generalPool.shutdown()
@@ -282,6 +341,22 @@ private fun shutdownBridgeResources(
             c.connectionPool.evictAll()
         }
     }
+    runCatching {
+        coverFallbackClient.dispatcher.executorService.shutdownNow()
+        coverFallbackClient.connectionPool.evictAll()
+    }
+    runCatching { eu.kanade.tachiyomi.network.ProjectNoxHostAuth.shutdown() }
+    loadedSources.values.forEach { s ->
+        if (s is HttpSource) {
+            runCatching { s.client.dispatcher.executorService.shutdownNow(); s.client.connectionPool.evictAll() }
+        }
+    }
+    loadedAnimeSources.values.forEach { s ->
+        if (s is AnimeHttpSource) {
+            runCatching { s.client.dispatcher.executorService.shutdownNow(); s.client.connectionPool.evictAll() }
+        }
+    }
+    synchronized(pageRequestLru) { pageRequestLru.clear() }
     classLoaders.forEach { cl -> runCatching { cl.close() } }
     classLoaders.clear()
     classLoadersByJar.clear()
@@ -437,6 +512,7 @@ private fun serve(dataDir: File, idleSec: Long) {
             val params = req["params"] as? JsonObject ?: JsonObject(emptyMap())
 
             if (method == "shutdown") {
+                android.webkit.WebViewRpcBridge.shutdownTransport()
                 writeJson(out, okJson(id, buildJsonObject { put("bye", true) }))
                 shutdownBridgeResources(generalPool, mediaPool, watchdog, 1500L)
                 exitProcess(0)
@@ -463,7 +539,7 @@ private fun serve(dataDir: File, idleSec: Long) {
             }
         }
     } finally {
-        android.webkit.WebViewRpcBridge.failAllStdio("Bridge shutting down")
+        android.webkit.WebViewRpcBridge.shutdownTransport()
         shutdownBridgeResources(generalPool, mediaPool, watchdog, 500L)
         exitProcess(0)
     }
@@ -648,6 +724,14 @@ private fun unloadExtensionByKey(jarKey: String): Pair<Int, Boolean> {
     mangaSourceIdsByJar.remove(jarKey)?.let { ids ->
         for (sid in ids) {
             if (loadedSources.remove(sid) != null) removedSources++
+        }
+        val prefixes = ids.map { "$it::" }
+        synchronized(pageRequestLru) {
+            val it = pageRequestLru.entries.iterator()
+            while (it.hasNext()) {
+                val k = it.next().key
+                if (prefixes.any { p -> k.startsWith(p) }) it.remove()
+            }
         }
     }
     animeSourceIdsByJar.remove(jarKey)?.let { ids ->
@@ -867,7 +951,7 @@ private fun animeLatest(params: JsonObject): JsonObject {
     }
 }
 
-private fun animeSearch(params: JsonObject): JsonObject {
+internal fun animeSearch(params: JsonObject): JsonObject {
     val source = requireAnimeSource(params)
     val query = params["query"]?.jsonPrimitive?.content ?: ""
     val page = params["page"]?.jsonPrimitive?.intOrNull ?: 1
@@ -879,12 +963,9 @@ private fun animeSearch(params: JsonObject): JsonObject {
         if (query.isBlank() && !hasFilters) {
             cat.getPopularAnime(page)
         } else {
-            val filters = if (hasFilters) {
-                val fl = runCatching { cat.getFilterList() }.getOrElse { AnimeFilterList() }
-                applyAnimeFilterPatches(fl, filterPatches!!)
-                fl
-            } else {
-                AnimeFilterList()
+            val filters = runCatching { cat.getFilterList() }.getOrElse { AnimeFilterList() }
+            if (hasFilters) {
+                applyAnimeFilterPatches(filters, filterPatches!!)
             }
             cat.getSearchAnime(page, query, filters)
         }
@@ -983,10 +1064,12 @@ internal fun resolveHostersBounded(
     try {
         for ((idx, h) in hosters.withIndex()) {
             val f = pool.submit {
+                if (reqId != null) currentRequestId.set(reqId)
                 if (active?.cancelled == true || Thread.currentThread().isInterrupted) {
                     if (finished[idx].compareAndSet(false, true)) {
                         doneQueue.offer(HosterResolutionResult(idx, emptyList(), InterruptedException("Cancelled")))
                     }
+                    if (reqId != null) currentRequestId.remove()
                     return@submit
                 }
                 startedAt[idx].set(System.currentTimeMillis())
@@ -1000,6 +1083,7 @@ internal fun resolveHostersBounded(
                         doneQueue.offer(HosterResolutionResult(idx, emptyList(), he))
                     }
                 } finally {
+                    if (reqId != null) currentRequestId.remove()
                     Thread.interrupted()
                 }
             }
@@ -1164,8 +1248,10 @@ private fun resolveVideosParallelBounded(
     try {
         for ((idx, v) in pending.withIndex()) {
             val cf = java.util.concurrent.CompletableFuture.runAsync({
+                if (reqId != null) currentRequestId.set(reqId)
                 if (active?.cancelled == true || Thread.currentThread().isInterrupted) {
                     if (finished[idx].compareAndSet(false, true)) doneQueue.offer(idx to v)
+                    if (reqId != null) currentRequestId.remove()
                     return@runAsync
                 }
                 startedAt[idx].set(System.currentTimeMillis())
@@ -1195,6 +1281,7 @@ private fun resolveVideosParallelBounded(
                     }
                 } finally {
                     if (acquired) videoResolveSem.release()
+                    if (reqId != null) currentRequestId.remove()
                     Thread.interrupted()
                 }
                 if (resolved.videoUrl == "null") resolved.videoUrl = ""
@@ -1311,6 +1398,7 @@ private fun animeVideos(params: JsonObject): JsonObject {
 
 private fun computeAnimeVideos(source: AnimeSource, url: String, allHosters: Boolean): JsonObject {
     val tTotalStart = System.currentTimeMillis()
+    val globalDeadlineMs = tTotalStart + 25_000L
     val ep = SEpisode.create().apply { this.url = url }
 
     val hostersMeta = mutableListOf<JsonObject>()
@@ -1338,7 +1426,7 @@ private fun computeAnimeVideos(source: AnimeSource, url: String, allHosters: Boo
     val tResolveStart = System.currentTimeMillis()
 
     val hosterErrors = mutableListOf<Throwable>()
-    if (hosters.isNotEmpty()) {
+    if (hosters.isNotEmpty() && System.currentTimeMillis() < globalDeadlineMs) {
         for (h in hosters) {
             hostersMeta.add(buildJsonObject {
                 put("name", h.hosterName)
@@ -1346,10 +1434,11 @@ private fun computeAnimeVideos(source: AnimeSource, url: String, allHosters: Boo
                 put("lazy", h.lazy)
             })
         }
+        val remHosterMs = (globalDeadlineMs - System.currentTimeMillis()).coerceIn(2_000L, DEFAULT_HOSTER_TIMEOUT_MS)
         val (videos, errs) = resolveHostersBounded(
             hosters = hosters,
             allHosters = allHosters,
-            timeoutMs = DEFAULT_HOSTER_TIMEOUT_MS,
+            timeoutMs = remHosterMs,
         ) { h ->
             val existingList = h.videoList
             val hVids = if (!existingList.isNullOrEmpty()) {
@@ -1357,11 +1446,12 @@ private fun computeAnimeVideos(source: AnimeSource, url: String, allHosters: Boo
             } else {
                 runBlocking { source.getVideoList(h) }
             }
+            val remVidMs = (globalDeadlineMs - System.currentTimeMillis()).coerceIn(1_500L, DEFAULT_VIDEO_RESOLVE_TIMEOUT_MS)
             resolveVideosParallelBounded(
                 source = source,
                 videos = hVids,
                 allHosters = allHosters,
-                timeoutMs = DEFAULT_VIDEO_RESOLVE_TIMEOUT_MS,
+                timeoutMs = remVidMs,
             )
         }
         for (e in errs) {
@@ -1380,20 +1470,26 @@ private fun computeAnimeVideos(source: AnimeSource, url: String, allHosters: Boo
         if (hosters.isNotEmpty() && primaryErr != null) {
             throw primaryErr
         }
-        val legacyVids = try {
-            runBlocking { source.getVideoList(ep) }
-        } catch (e: Throwable) {
-            if (primaryErr != null && (e is AbstractMethodError || e is NotImplementedError || e is UnsupportedOperationException)) {
-                throw primaryErr
+        val legacyVids = if (System.currentTimeMillis() < globalDeadlineMs) {
+            try {
+                runBlocking { source.getVideoList(ep) }
+            } catch (e: Throwable) {
+                if (primaryErr != null && (e is AbstractMethodError || e is NotImplementedError || e is UnsupportedOperationException)) {
+                    throw primaryErr
+                }
+                throw e
             }
-            throw e
+        } else {
+            if (primaryErr != null) throw primaryErr
+            emptyList()
         }
+        val remLegacyMs = (globalDeadlineMs - System.currentTimeMillis()).coerceIn(1_500L, DEFAULT_VIDEO_RESOLVE_TIMEOUT_MS)
         resolvedVideos.addAll(
             resolveVideosParallelBounded(
                 source = source,
                 videos = legacyVids,
                 allHosters = allHosters,
-                timeoutMs = DEFAULT_VIDEO_RESOLVE_TIMEOUT_MS,
+                timeoutMs = remLegacyMs,
             )
         )
         if (resolvedVideos.isEmpty() && hosters.isNotEmpty() && primaryErr == null) {
@@ -1748,7 +1844,7 @@ internal fun applyAnimeFilterPatches(list: List<*>, patches: JsonArray) {
     }
 }
 
-private fun searchManga(params: JsonObject): JsonObject {
+internal fun searchManga(params: JsonObject): JsonObject {
     val source = requireSource(params)
     val query = params["query"]?.jsonPrimitive?.content ?: ""
     val page = params["page"]?.jsonPrimitive?.intOrNull ?: 1
@@ -1758,9 +1854,11 @@ private fun searchManga(params: JsonObject): JsonObject {
         if (query.isBlank() && !hasFilters && source is CatalogueSource) {
             source.getPopularManga(page)
         } else {
-            val filters = if (hasFilters && source is CatalogueSource) {
+            val filters = if (source is CatalogueSource) {
                 val fl = runCatching { source.getFilterList() }.getOrElse { FilterList() }
-                applyMangaFilterPatches(fl, filterPatches!!)
+                if (hasFilters) {
+                    applyMangaFilterPatches(fl, filterPatches!!)
+                }
                 fl
             } else {
                 FilterList()
@@ -1899,10 +1997,11 @@ private fun isHtmlPayload(bytes: ByteArray): Boolean {
     return head.startsWith("<!doctype html") || head.startsWith("<html")
 }
 
-private fun fetchImage(params: JsonObject): JsonObject {
+internal fun fetchImage(params: JsonObject): JsonObject {
     val source = requireSource(params)
     val index = params["index"]?.jsonPrimitive?.intOrNull ?: 0
-    val url = params["url"]?.jsonPrimitive?.content ?: ""
+    val url = params["url"]?.jsonPrimitive?.content?.ifBlank { null }
+        ?: params["pageUrl"]?.jsonPrimitive?.content ?: ""
     val imageUrl = params["imageUrl"]?.jsonPrimitive?.content?.ifBlank { null }
     val page = Page(index, url, imageUrl)
 
@@ -1911,10 +2010,25 @@ private fun fetchImage(params: JsonObject): JsonObject {
     }
     val backoffsMs = longArrayOf(400L, 1200L)
     var attempt = 0
+    var refreshedExpiredImageUrl = false
+    var prefilledRefreshFallback: Throwable? = null
+    val hadPrefilledImageUrl = !page.imageUrl.isNullOrBlank()
     while (true) {
         try {
             if (page.imageUrl.isNullOrBlank()) {
-                val resolved = runBlocking { source.getImageUrl(page) }.trim()
+                val resolved = try {
+                    runBlocking { source.getImageUrl(page) }.trim()
+                } catch (e: UnsupportedOperationException) {
+                    if (refreshedExpiredImageUrl && prefilledRefreshFallback != null) {
+                        throw prefilledRefreshFallback!!
+                    }
+                    throw e
+                } catch (e: NotImplementedError) {
+                    if (refreshedExpiredImageUrl && prefilledRefreshFallback != null) {
+                        throw prefilledRefreshFallback!!
+                    }
+                    throw e
+                }
                 if (resolved.isBlank()) {
                     throw IllegalStateException("URL da imagem vazia para página ${index + 1}")
                 }
@@ -1928,9 +2042,18 @@ private fun fetchImage(params: JsonObject): JsonObject {
                     source.getImage(page)
                 }
             }
-            return response.use { resp ->
+            var retryAfterRefresh = false
+            val result = response.use { resp ->
+                if ((resp.code == 403 || resp.code == 404 || resp.code == 410) && hadPrefilledImageUrl && !refreshedExpiredImageUrl && page.url.isNotBlank()) {
+                    refreshedExpiredImageUrl = true
+                    prefilledRefreshFallback = eu.kanade.tachiyomi.network.HttpException(resp.code)
+                    page.imageUrl?.let { pageRequestLru.remove("${source.id}::$it") }
+                    page.imageUrl = null
+                    retryAfterRefresh = true
+                    return@use null
+                }
                 if (!resp.isSuccessful) {
-                    throw java.io.IOException("HTTP ${resp.code}")
+                    throw eu.kanade.tachiyomi.network.HttpException(resp.code)
                 }
                 val rawMime = resp.header("Content-Type")?.substringBefore(';')?.trim() ?: "application/octet-stream"
                 @Suppress("UNNECESSARY_SAFE_CALL", "USELESS_ELVIS")
@@ -1956,7 +2079,23 @@ private fun fetchImage(params: JsonObject): JsonObject {
                     throw java.io.IOException("Imagem vazia recebida para página ${index + 1}")
                 }
                 if (isHtmlPayload(bytes)) {
-                    throw IllegalStateException("Servidor retornou página HTML em vez de imagem (página ${index + 1}, Content-Type: $rawMime)")
+                    val snippet = String(bytes, 0, minOf(bytes.size, 4096), Charsets.UTF_8).lowercase()
+                    val htmlFallback: Throwable = if (snippet.contains("cf-challenge") || snippet.contains("just a moment") || snippet.contains("challenges.cloudflare.com") || snippet.contains("turnstile")) {
+                        eu.kanade.tachiyomi.network.CloudflareChallengeException(
+                            "SOURCE_CLOUDFLARE_INTERACTIVE: Verificação Cloudflare ao carregar imagem (página ${index + 1})",
+                        )
+                    } else {
+                        IllegalStateException("Servidor retornou página HTML em vez de imagem (página ${index + 1}, Content-Type: $rawMime)")
+                    }
+                    if (hadPrefilledImageUrl && !refreshedExpiredImageUrl && page.url.isNotBlank()) {
+                        refreshedExpiredImageUrl = true
+                        prefilledRefreshFallback = htmlFallback
+                        page.imageUrl?.let { pageRequestLru.remove("${source.id}::$it") }
+                        page.imageUrl = null
+                        retryAfterRefresh = true
+                        return@use null
+                    }
+                    throw htmlFallback
                 }
                 val mime = detectImageMime(bytes) ?: rawMime
                 buildJsonObject {
@@ -1965,6 +2104,12 @@ private fun fetchImage(params: JsonObject): JsonObject {
                     put("imageUrl", page.imageUrl ?: "")
                     put("dataBase64", Base64.getEncoder().encodeToString(bytes))
                 }
+            }
+            if (retryAfterRefresh) {
+                continue
+            }
+            if (result != null) {
+                return result
             }
         } catch (t: Throwable) {
             if (attempt < backoffsMs.size && isTransientFetchImageError(t)) {
@@ -2049,9 +2194,7 @@ internal fun fetchCover(params: JsonObject): JsonObject {
             .writeTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         else -> (bridgeNetwork?.client?.newBuilder()
-            ?: okhttp3.OkHttpClient.Builder()
-                .dns(eu.kanade.tachiyomi.network.NoxDns)
-                .cookieJar(eu.kanade.tachiyomi.network.DesktopCookieJar))
+            ?: coverFallbackClient.newBuilder())
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)

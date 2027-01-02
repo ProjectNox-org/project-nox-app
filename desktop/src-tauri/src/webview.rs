@@ -470,16 +470,39 @@ pub fn webview_action(app: &AppHandle, source_id: &str, action: &str, url: Optio
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn clear_webview_profile(app: &AppHandle, data_root: &PathBuf, source_id: &str) -> Result<(), String> {
+    clear_webview_profile_for_url(app, data_root, source_id, None)
+}
+
+pub fn clear_webview_profile_for_url(
+    app: &AppHandle,
+    data_root: &PathBuf,
+    source_id: &str,
+    url: Option<&str>,
+) -> Result<(), String> {
     let label = source_window_label(source_id);
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.clear_all_browsing_data();
         let _ = win.close();
     }
-    let safe_dir = sanitize_profile_key(source_id);
-    let data_dir = data_root.join("webview-profiles").join(&safe_dir);
-    if data_dir.exists() {
-        let _ = std::fs::remove_dir_all(&data_dir);
+    let profiles_root = data_root.join("webview-profiles");
+    let mut keys = vec![sanitize_profile_key(source_id)];
+    if let Some(raw_url) = url.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(parsed) = Url::parse(raw_url) {
+            if let Some(host) = parsed.host_str().filter(|h| !h.trim().is_empty()) {
+                let host_key = sanitize_profile_key(host);
+                if !keys.contains(&host_key) {
+                    keys.push(host_key);
+                }
+            }
+        }
+    }
+    for safe_dir in keys {
+        let data_dir = profiles_root.join(&safe_dir);
+        if data_dir.exists() {
+            let _ = std::fs::remove_dir_all(&data_dir);
+        }
     }
     Ok(())
 }

@@ -1967,6 +1967,12 @@
     <string name="pref_update_errors">업데이트 오류</string>
     <string name="pref_update_errors_summary">마지막 라이브러리 업데이트 중 실패한 항목</string>
     <string name="pref_update_errors_empty">기록된 실패 내역이 없습니다.</string>
+    <string name="update_errors_clear_title">업데이트 오류를 지울까요?</string>
+    <string name="update_errors_clear_message">표시된 모든 항목이 이 목록에서 제거됩니다.</string>
+    <string name="action_retry_all">모두 다시 시도</string>
+    <string name="update_errors_retrying_single">\"%1$s\" 업데이트를 다시 시도하는 중입니다.</string>
+    <string name="update_errors_already_running">라이브러리 업데이트가 이미 진행 중입니다.</string>
+    <string name="update_errors_retry_all_started">%1$d개 항목의 업데이트를 시작했습니다.</string>
     <string name="pref_auto_webtoon">웹툰 자동 열기</string>
     <string name="pref_auto_webtoon_summary">태그와 소스 이름으로 만화/웹툰을 자동 감지합니다</string>
     <string name="saved_search_save">검색 저장</string>

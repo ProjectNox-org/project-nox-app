@@ -43,12 +43,19 @@ impl CbzHandlePool {
         let key = (path.clone(), mtime);
         if let Some(pos) = self.entries.iter().position(|e| e.key == key) {
             if let Some(mut handle) = self.entries.remove(pos) {
-                let mut entry = handle.archive.by_name(entry_name).ok()?;
-                let mut bytes = Vec::with_capacity(entry.size().min(48 * 1024 * 1024) as usize);
-                let ok = entry.read_to_end(&mut bytes).is_ok();
-                drop(entry);
+                let res = match handle.archive.by_name(entry_name) {
+                    Ok(mut entry) => {
+                        let mut bytes = Vec::with_capacity(entry.size().min(48 * 1024 * 1024) as usize);
+                        if entry.read_to_end(&mut bytes).is_ok() {
+                            Some(bytes)
+                        } else {
+                            None
+                        }
+                    }
+                    Err(_) => None,
+                };
                 self.entries.push_back(handle);
-                return if ok { Some(bytes) } else { None };
+                return res;
             }
         }
         let f = std::fs::File::open(path).ok()?;
@@ -270,6 +277,9 @@ impl ReaderHttpServer {
         if let Ok(mut pool) = self.cbz_pool.lock() {
             pool.clear();
         }
+        if let Ok(mut locks) = self.slice_locks.lock() {
+            locks.retain(|_, v| Arc::strong_count(v) > 1);
+        }
     }
 
     pub fn get_cached_offline_ref(
@@ -478,6 +488,9 @@ impl ReaderHttpServer {
 
         let key_lock = {
             let mut map = self.slice_locks.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() > 256 {
+                map.retain(|_, v| Arc::strong_count(v) > 1);
+            }
             map.entry(format!("{parent_key}:{target_idx}"))
                 .or_insert_with(|| Arc::new(Mutex::new(())))
                 .clone()
@@ -545,6 +558,9 @@ impl ReaderHttpServer {
                     }
                     let slice_lock = {
                         let mut map = srv.slice_locks.lock().unwrap_or_else(|e| e.into_inner());
+                        if map.len() > 256 {
+                            map.retain(|_, v| Arc::strong_count(v) > 1);
+                        }
                         map.entry(format!("{parent_key}:{idx}"))
                             .or_insert_with(|| Arc::new(Mutex::new(())))
                             .clone()
@@ -1452,6 +1468,17 @@ mod tests {
         assert_eq!(srv.load_page_blob(&k1).unwrap().bytes, opaque_png);
         assert_eq!(srv.load_page_blob(&k2).unwrap().bytes, alpha_png);
         assert_eq!(srv.cbz_pool.lock().unwrap().entries.len(), 1);
+        // Requesting a missing entry from a pooled handle must return None without leaking the handle.
+        assert!(srv.cbz_pool.lock().unwrap().read_entry(&cbz_path, "missing_999.png").is_none());
+        assert_eq!(srv.cbz_pool.lock().unwrap().entries.len(), 1);
+        assert_eq!(srv.load_page_blob(&k1).unwrap().bytes, opaque_png);
+
+        // Uncontended slice_locks entries must be pruned on trim_ram_cache().
+        {
+            let mut locks = srv.slice_locks.lock().unwrap();
+            locks.insert("stale_parent:0".into(), Arc::new(Mutex::new(())));
+        }
+        assert_eq!(srv.slice_locks.lock().unwrap().len(), 1);
 
         // Crop margins memoized by key.
         let m1 = srv.detect_crop_margins_for_key(&k1).unwrap();
@@ -1472,5 +1499,6 @@ mod tests {
 
         srv.trim_ram_cache();
         assert_eq!(srv.cbz_pool.lock().unwrap().entries.len(), 0);
+        assert!(srv.slice_locks.lock().unwrap().is_empty());
     }
 }

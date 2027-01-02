@@ -1970,6 +1970,12 @@
     <string name="pref_update_errors">Erreurs de mise à jour</string>
     <string name="pref_update_errors_summary">Entrées ayant échoué lors de la dernière mise à jour de la bibliothèque</string>
     <string name="pref_update_errors_empty">Aucun échec enregistré.</string>
+    <string name="update_errors_clear_title">Effacer les erreurs de mise à jour ?</string>
+    <string name="update_errors_clear_message">Toutes les entrées affichées seront supprimées de cette liste.</string>
+    <string name="action_retry_all">Tout réessayer</string>
+    <string name="update_errors_retrying_single">Nouvelle tentative de mise à jour pour « %1$s ».</string>
+    <string name="update_errors_already_running">Une mise à jour de la bibliothèque est déjà en cours.</string>
+    <string name="update_errors_retry_all_started">Mise à jour lancée pour %1$d élément(s).</string>
     <string name="pref_auto_webtoon">Ouvrir les webtoons automatiquement</string>
     <string name="pref_auto_webtoon_summary">Détecte manhwa/manhua/webtoon grâce aux tags et au nom de la source</string>
     <string name="saved_search_save">Enregistrer la recherche</string>

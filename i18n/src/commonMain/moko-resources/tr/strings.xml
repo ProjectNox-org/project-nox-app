@@ -1970,6 +1970,12 @@
     <string name="pref_update_errors">Güncelleme hataları</string>
     <string name="pref_update_errors_summary">Son kitaplık güncellemesi sırasında başarısız olan girdiler</string>
     <string name="pref_update_errors_empty">Kayıtlı hata yok.</string>
+    <string name="update_errors_clear_title">Güncelleme hataları temizlensin mi?</string>
+    <string name="update_errors_clear_message">Görüntülenen tüm kayıtlar bu listeden kaldırılacak.</string>
+    <string name="action_retry_all">Tümünü yeniden dene</string>
+    <string name="update_errors_retrying_single">\"%1$s\" için güncelleme yeniden deneniyor.</string>
+    <string name="update_errors_already_running">Kitaplık güncellemesi zaten devam ediyor.</string>
+    <string name="update_errors_retry_all_started">%1$d öğe için güncelleme başlatıldı.</string>
     <string name="pref_auto_webtoon">Webtoon\'ları otomatik aç</string>
     <string name="pref_auto_webtoon_summary">Etiketlere ve kaynak adına göre manhwa/manhua/webtoon algılar</string>
     <string name="saved_search_save">Aramayı kaydet</string>

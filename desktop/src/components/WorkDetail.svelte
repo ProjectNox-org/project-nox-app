@@ -52,6 +52,16 @@
   import WorkDetailCoverModal from './WorkDetailCoverModal.svelte';
   import WorkDetailNotesModal from './WorkDetailNotesModal.svelte';
 
+  function portalToApp(node: HTMLElement) {
+    const target = document.querySelector('.app') || document.body;
+    target.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
   interface Props {
     work: any;
     mediaTab: WorkMediaType;
@@ -1943,6 +1953,7 @@
 {#if activeRowMenuChapter && rowMenuPos}
   <div
     class="wd-ctx-backdrop"
+    use:portalToApp
     role="presentation"
     onclick={() => { rowMenuKey = null; rowMenuPos = null; }}
   >
@@ -1979,6 +1990,7 @@
 {#if chapterFilterModalOpen}
   <div
     class="modal-backdrop"
+    use:portalToApp
     role="dialog"
     aria-modal="true"
     aria-label={isEpisodeMedia ? 'Filtros de episódios' : 'Filtros de capítulos'}
@@ -2097,7 +2109,7 @@
 {/if}
 
 {#if showRemoveConfirm}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Remover da biblioteca?" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showRemoveConfirm = false; }}>
+  <div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Remover da biblioteca?" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showRemoveConfirm = false; }}>
     <div class="modal-card" style="width:min(420px,92vw);display:flex;flex-direction:column;gap:12px">
       <h3 style="margin:0">Remover da biblioteca?</h3>
       <p style="margin:0;color:var(--text-dim);font-size:0.9rem">
@@ -2114,7 +2126,7 @@
 {/if}
 
 {#if showCategoryModal && onChangeCategory}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Alterar categoria" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showCategoryModal = false; }}>
+  <div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Alterar categoria" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showCategoryModal = false; }}>
     <div class="modal-card" style="width:min(400px,92vw);display:flex;flex-direction:column;gap:12px">
       <h3 style="margin:0">Alterar categoria</h3>
       <div class="wd-chip-wrap">
@@ -2137,7 +2149,7 @@
 {/if}
 
 {#if confirmDeleteDlOpen}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Excluir downloads?" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget && !deleteDlBusy) confirmDeleteDlOpen = false; }}>
+  <div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Excluir downloads?" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget && !deleteDlBusy) confirmDeleteDlOpen = false; }}>
     <div class="modal-card" style="width:min(440px,92vw);display:flex;flex-direction:column;gap:12px">
       <h3 style="margin:0">Excluir downloads?</h3>
       <p style="margin:0;color:var(--text-dim);font-size:0.9rem">
@@ -2154,7 +2166,7 @@
 {/if}
 
 {#if confirmDeleteTrOpen}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Excluir traduções?" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget && !deleteTrBusy) confirmDeleteTrOpen = false; }}>
+  <div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Excluir traduções?" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget && !deleteTrBusy) confirmDeleteTrOpen = false; }}>
     <div class="modal-card" style="width:min(440px,92vw);display:flex;flex-direction:column;gap:12px">
       <h3 style="margin:0">Excluir traduções?</h3>
       <p style="margin:0;color:var(--text-dim);font-size:0.9rem">
@@ -2171,7 +2183,7 @@
 {/if}
 
 {#if showEditMetaDialog}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Editar metadados da obra" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget && !editMetaBusy) showEditMetaDialog = false; }}>
+  <div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Editar metadados da obra" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget && !editMetaBusy) showEditMetaDialog = false; }}>
     <div class="modal-card" style="width:min(480px,92vw);display:flex;flex-direction:column;gap:12px">
       <h3 style="margin:0">Editar metadados da obra</h3>
       <label class="wd-field"><span>Título</span><input class="nox-input" type="text" bind:value={editMetaTitle} /></label>
@@ -2191,7 +2203,7 @@
 {/if}
 
 {#if showIntervalDialog}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Intervalo de atualização" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showIntervalDialog = false; }}>
+  <div class="modal-backdrop" use:portalToApp role="dialog" aria-modal="true" aria-label="Intervalo de atualização" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showIntervalDialog = false; }}>
     <div class="modal-card" style="width:min(420px,92vw);display:flex;flex-direction:column;gap:12px">
       <h3 style="margin:0">Intervalo de atualização</h3>
       <p style="margin:0;color:var(--text-dim);font-size:0.88rem">Estimativa atual: <strong>{fetchIntervalLabel}</strong>.</p>

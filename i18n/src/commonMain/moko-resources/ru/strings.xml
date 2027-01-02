@@ -1967,6 +1967,12 @@
     <string name="pref_update_errors">Ошибки обновления</string>
     <string name="pref_update_errors_summary">Записи, не обновившиеся при последнем обновлении библиотеки</string>
     <string name="pref_update_errors_empty">Ошибок не зафиксировано.</string>
+    <string name="update_errors_clear_title">Очистить ошибки обновления?</string>
+    <string name="update_errors_clear_message">Все отображаемые записи будут удалены из этого списка.</string>
+    <string name="action_retry_all">Повторить все</string>
+    <string name="update_errors_retrying_single">Повторная попытка обновления «%1$s».</string>
+    <string name="update_errors_already_running">Обновление библиотеки уже выполняется.</string>
+    <string name="update_errors_retry_all_started">Запущено обновление для %1$d элементов.</string>
     <string name="pref_auto_webtoon">Открывать вебтуны автоматически</string>
     <string name="pref_auto_webtoon_summary">Определяет манхву/маньхуа/вебтун по тегам и названию источника</string>
     <string name="saved_search_save">Сохранить поиск</string>

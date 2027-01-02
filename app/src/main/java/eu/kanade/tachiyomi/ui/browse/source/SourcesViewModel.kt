@@ -153,6 +153,8 @@ class SourcesViewModel(
                     d2 == LAST_USED_KEY && d1 != LAST_USED_KEY -> 1
                     d1 == PINNED_KEY && d2 != PINNED_KEY -> -1
                     d2 == PINNED_KEY && d1 != PINNED_KEY -> 1
+                    d1 == "other" && d2 != "other" && d2 != "" -> 1
+                    d2 == "other" && d1 != "other" && d1 != "" -> -1
                     d1 == "" && d2 != "" -> 1
                     d2 == "" && d1 != "" -> -1
                     else -> d1.compareTo(d2)

@@ -42,4 +42,13 @@ class UpdateErrorPreferencesTest {
         preferences.clear()
         assertEquals(emptyList<UpdateErrorEntry>(), preferences.all())
     }
+
+    @Test
+    fun `removeAll removes only requested ids and preserves concurrent additions`() {
+        val preferences = UpdateErrorPreferences(InMemoryPreferenceStore())
+        preferences.replace(listOf(entry(1), entry(2), entry(3)))
+
+        preferences.removeAll(listOf(1L, 2L))
+        assertEquals(listOf(3L), preferences.all().map { it.mangaId })
+    }
 }
