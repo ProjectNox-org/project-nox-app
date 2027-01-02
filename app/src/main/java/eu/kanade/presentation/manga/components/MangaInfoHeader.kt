@@ -69,6 +69,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -436,6 +439,9 @@ fun MangaActionRow(
     onEditIntervalClicked: (() -> Unit)?,
     onEditCategory: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    showDisabledWebView: Boolean = false,
+    webViewDisabledReason: String? = null,
+    intervalLabelOverride: String? = null,
 ) {
     val defaultActionButtonColor = MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
 
@@ -486,7 +492,7 @@ fun MangaActionRow(
             isLibraryAction = true,
         )
         MangaActionButton(
-            title = when (nextUpdateDays) {
+            title = intervalLabelOverride ?: when (nextUpdateDays) {
                 null -> stringResource(MR.strings.not_applicable)
                 0 -> stringResource(MR.strings.manga_interval_expected_update_soon)
                 else -> pluralStringResource(
@@ -520,6 +526,16 @@ fun MangaActionRow(
                 onClick = onWebViewClicked,
                 onLongClick = onWebViewLongClicked,
                 isActive = false,
+            )
+        } else if (showDisabledWebView) {
+            MangaActionButton(
+                title = stringResource(MR.strings.action_web_view),
+                icon = Icons.Outlined.Public,
+                color = defaultActionButtonColor,
+                onClick = {},
+                enabled = false,
+                isActive = false,
+                disabledReason = webViewDisabledReason,
             )
         }
         }
@@ -1189,6 +1205,7 @@ private fun RowScope.MangaActionButton(
     isActive: Boolean = false,
     isLibraryAction: Boolean = false,
     isTrackingAction: Boolean = false,
+    disabledReason: String? = null,
 ) {
     val glassEnabled = tachiyomi.presentation.core.components.material.LocalGlassEnabled.current
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -1247,6 +1264,12 @@ private fun RowScope.MangaActionButton(
             .weight(1f)
             .fillMaxHeight()
             .defaultMinSize(minHeight = 56.dp)
+            .semantics {
+                if (!enabled && !disabledReason.isNullOrBlank()) {
+                    contentDescription = "$title — indisponível: $disabledReason"
+                    stateDescription = disabledReason
+                }
+            }
             .then(if (enabled) Modifier.glassPress(interactionSource) else Modifier),
         onLongClick = if (enabled) onLongClick else null,
         interactionSource = interactionSource,

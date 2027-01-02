@@ -23,6 +23,23 @@
     g.exports = g.module.exports;
   }
 
+  // Annex B String.prototype.substr polyfill (omitted in Boa 0.19 without annex-b; needed by node-forge / legacy scrapers).
+  if (typeof String.prototype.substr !== 'function') {
+    String.prototype.substr = function (start, length) {
+      var s = String(this);
+      var len = s.length;
+      var i = Number(start);
+      if (!Number.isFinite(i)) i = 0;
+      else if (i < 0) i = Math.max(len + Math.trunc(i), 0);
+      else i = Math.trunc(i);
+      if (i >= len) return '';
+      if (length === undefined) return s.slice(i);
+      var n = Number(length);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      return s.slice(i, i + Math.trunc(n));
+    };
+  }
+
   // Base64 (atob / btoa)
   var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
   g.btoa = function (input) {
@@ -649,6 +666,57 @@
     if (v && typeof v === 'object' && typeof v._hex === 'string') return v._hex;
     return utf8ToHex(v);
   }
+  function sha256Bytes(inputBytes) {
+    function rrot(v, n) { return (v >>> n) | (v << (32 - n)); }
+    var K = [
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    ];
+    var H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var msg = inputBytes.slice();
+    var bitLen = msg.length * 8;
+    msg.push(0x80);
+    while ((msg.length % 64) !== 56) msg.push(0);
+    var hi = Math.floor(bitLen / 4294967296);
+    var lo = bitLen >>> 0;
+    msg.push((hi >>> 24) & 0xff, (hi >>> 16) & 0xff, (hi >>> 8) & 0xff, hi & 0xff);
+    msg.push((lo >>> 24) & 0xff, (lo >>> 16) & 0xff, (lo >>> 8) & 0xff, lo & 0xff);
+    var W = new Array(64);
+    for (var i = 0; i < msg.length; i += 64) {
+      for (var t = 0; t < 16; t++) {
+        var j = i + t * 4;
+        W[t] = ((msg[j] << 24) | (msg[j+1] << 16) | (msg[j+2] << 8) | msg[j+3]) >>> 0;
+      }
+      for (var t2 = 16; t2 < 64; t2++) {
+        var s0 = (rrot(W[t2-15], 7) ^ rrot(W[t2-15], 18) ^ (W[t2-15] >>> 3)) >>> 0;
+        var s1 = (rrot(W[t2-2], 17) ^ rrot(W[t2-2], 19) ^ (W[t2-2] >>> 10)) >>> 0;
+        W[t2] = (W[t2-16] + s0 + W[t2-7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], h7 = H[6], h8 = H[7];
+      for (var t3 = 0; t3 < 64; t3++) {
+        var S1 = (rrot(e, 6) ^ rrot(e, 11) ^ rrot(e, 25)) >>> 0;
+        var ch = ((e & f) ^ ((~e) & h7)) >>> 0;
+        var temp1 = (h8 + S1 + ch + K[t3] + W[t3]) >>> 0;
+        var S0 = (rrot(a, 2) ^ rrot(a, 13) ^ rrot(a, 22)) >>> 0;
+        var maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        var temp2 = (S0 + maj) >>> 0;
+        h8 = h7; h7 = f; f = e; e = (d + temp1) >>> 0; d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + h7) >>> 0; H[7] = (H[7] + h8) >>> 0;
+    }
+    var out = [];
+    for (var hi2 = 0; hi2 < 8; hi2++) {
+      out.push((H[hi2] >>> 24) & 0xff, (H[hi2] >>> 16) & 0xff, (H[hi2] >>> 8) & 0xff, H[hi2] & 0xff);
+    }
+    return out;
+  }
   function md5Bytes(inputBytes) {
     function rl(x, n) { return (x << n) | (x >>> (32 - n)); }
     function add(x, y) { return (x + y) | 0; }
@@ -774,11 +842,16 @@
     mode: { CTR: 'CTR', CBC: 'CBC' },
     pad: { NoPadding: 'NoPadding', Pkcs7: 'Pkcs7' },
     SHA256: function (msg) {
-      if (!__hostSha256Hex) throw new Error('SHA256 host binding unavailable');
-      if (msg && typeof msg === 'object' && typeof msg._hex === 'string') {
-        return makeWordArray(__hostSha256Hex(msg._hex, true));
+      if (__hostSha256Hex) {
+        if (msg && typeof msg === 'object' && typeof msg._hex === 'string') {
+          return makeWordArray(__hostSha256Hex(msg._hex, true));
+        }
+        return makeWordArray(__hostSha256Hex(String(msg == null ? '' : msg), false));
       }
-      return makeWordArray(__hostSha256Hex(String(msg == null ? '' : msg), false));
+      var input = (msg && typeof msg === 'object' && typeof msg._hex === 'string')
+        ? hexToBytes(msg._hex)
+        : hexToBytes(utf8ToHex(String(msg == null ? '' : msg)));
+      return makeWordArray(bytesToHex(sha256Bytes(input)));
     },
     AES: {
       decrypt: function (cipher, key, cfg) {
@@ -802,25 +875,119 @@
   cryptoJsShim.default = cryptoJsShim;
   g.cheerio = cheerioShim;
   g.CryptoJS = cryptoJsShim;
+
+  // Clean-room UTF-8 TextEncoder / TextDecoder (required by real Nuvio JS providers e.g. 1Shows)
+  if (typeof g.TextEncoder === 'undefined') {
+    g.TextEncoder = function TextEncoder() {
+      this.encoding = 'utf-8';
+    };
+    g.TextEncoder.prototype.encode = function (input) {
+      var str = String(input == null ? '' : input);
+      var bytes = [];
+      for (var i = 0; i < str.length; i++) {
+        var code = str.charCodeAt(i);
+        if (code < 0x80) {
+          bytes.push(code);
+        } else if (code < 0x800) {
+          bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+          var next = str.charCodeAt(++i);
+          var cp = 0x10000 + (((code & 0x3ff) << 10) | (next & 0x3ff));
+          bytes.push(
+            0xf0 | (cp >> 18),
+            0x80 | ((cp >> 12) & 0x3f),
+            0x80 | ((cp >> 6) & 0x3f),
+            0x80 | (cp & 0x3f)
+          );
+        } else {
+          bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+        }
+      }
+      return typeof Uint8Array !== 'undefined' ? new Uint8Array(bytes) : bytes;
+    };
+  }
+  if (typeof g.TextDecoder === 'undefined') {
+    g.TextDecoder = function TextDecoder(label) {
+      this.encoding = String(label || 'utf-8').toLowerCase();
+    };
+    g.TextDecoder.prototype.decode = function (input) {
+      if (input == null) return '';
+      var bytes;
+      if (typeof ArrayBuffer !== 'undefined' && input instanceof ArrayBuffer) {
+        bytes = new Uint8Array(input);
+      } else if (typeof Uint8Array !== 'undefined' && input instanceof Uint8Array) {
+        bytes = input;
+      } else if (input.buffer && typeof input.byteLength === 'number') {
+        bytes = new Uint8Array(input.buffer, input.byteOffset || 0, input.byteLength);
+      } else if (Array.isArray(input)) {
+        bytes = input;
+      } else {
+        return String(input);
+      }
+      var out = '';
+      var i = 0;
+      while (i < bytes.length) {
+        var b1 = bytes[i++] & 0xff;
+        if (b1 < 0x80) {
+          out += String.fromCharCode(b1);
+        } else if ((b1 & 0xe0) === 0xc0 && i < bytes.length) {
+          var b2 = bytes[i++] & 0xff;
+          out += String.fromCharCode(((b1 & 0x1f) << 6) | (b2 & 0x3f));
+        } else if ((b1 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+          var e2 = bytes[i++] & 0xff;
+          var e3 = bytes[i++] & 0xff;
+          out += String.fromCharCode(((b1 & 0x0f) << 12) | ((e2 & 0x3f) << 6) | (e3 & 0x3f));
+        } else if ((b1 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+          var f2 = bytes[i++] & 0xff;
+          var f3 = bytes[i++] & 0xff;
+          var f4 = bytes[i++] & 0xff;
+          var cp = ((b1 & 0x07) << 18) | ((f2 & 0x3f) << 12) | ((f3 & 0x3f) << 6) | (f4 & 0x3f);
+          cp -= 0x10000;
+          out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+        } else {
+          out += '\ufffd';
+        }
+      }
+      return out;
+    };
+  }
+
   if (typeof g.Buffer === 'undefined') {
+    var makeBuf = function (raw) {
+      return {
+        _isNoxBuffer: true,
+        length: raw.length,
+        toString: function (targetEnc) {
+          var te = String(targetEnc || 'utf8').toLowerCase();
+          if (te === 'base64') return g.btoa(raw);
+          if (te === 'hex') return binaryStrToHex(raw);
+          return raw;
+        },
+      };
+    };
     g.Buffer = {
+      isBuffer: function (v) { return Boolean(v && v._isNoxBuffer); },
+      alloc: function (n) { return makeBuf(new Array(Math.max(0, Number(n) || 0) + 1).join('\x00')); },
       from: function (input, enc) {
+        var raw = '';
+        if (typeof ArrayBuffer !== 'undefined' && input instanceof ArrayBuffer) {
+          var u8 = new Uint8Array(input);
+          for (var ai = 0; ai < u8.length; ai++) raw += String.fromCharCode(u8[ai]);
+          return makeBuf(raw);
+        }
+        if (typeof Uint8Array !== 'undefined' && input instanceof Uint8Array) {
+          for (var ui = 0; ui < input.length; ui++) raw += String.fromCharCode(input[ui]);
+          return makeBuf(raw);
+        }
         var e = String(enc || 'utf8').toLowerCase();
-        var raw = (e === 'base64') ? g.atob(String(input || '')) : String(input || '');
+        raw = (e === 'base64') ? g.atob(String(input || '')) : String(input || '');
         if (e === 'hex') {
           var hs = raw.replace(/[^0-9a-fA-F]/g, '');
           var out = '';
           for (var i = 0; i + 1 < hs.length; i += 2) out += String.fromCharCode(parseInt(hs.slice(i, i + 2), 16));
           raw = out;
         }
-        return {
-          toString: function (targetEnc) {
-            var te = String(targetEnc || 'utf8').toLowerCase();
-            if (te === 'base64') return g.btoa(raw);
-            if (te === 'hex') return cryptoJsShim.enc.Hex.stringify(raw);
-            return raw;
-          },
-        };
+        return makeBuf(raw);
       },
     };
   }
@@ -828,6 +995,13 @@
     var m = String(mod || '').toLowerCase();
     if (m === 'cheerio' || m === 'cheerio-without-node-native') return cheerioShim;
     if (m === 'crypto-js') return cryptoJsShim;
+    if (m === 'crypto-js/sha256') return cryptoJsShim.SHA256;
+    if (m === 'crypto-js/md5') return cryptoJsShim.MD5;
+    if (m === 'crypto-js/aes') return cryptoJsShim.AES;
+    if (m === 'crypto-js/hmac-md5') return cryptoJsShim.HmacMD5;
+    if (m === 'crypto-js/enc-utf8') return cryptoJsShim.enc.Utf8;
+    if (m === 'crypto-js/enc-hex') return cryptoJsShim.enc.Hex;
+    if (m === 'crypto-js/enc-base64') return cryptoJsShim.enc.Base64;
     throw new Error('Module blocked by Project Nox sandbox: ' + mod);
   };
 })(globalThis);

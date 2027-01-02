@@ -33,6 +33,7 @@ data class StremioCatalogSpec(
     val supportsSkip: Boolean = false,
     val extraSupported: List<String> = emptyList(),
     val extraRequired: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
 )
 
 @Serializable
@@ -85,6 +86,8 @@ data class StremioVideoItem(
     val season: Int? = null,
     val episode: Int? = null,
     val released: String = "",
+    val overview: String = "",
+    val thumbnail: String = "",
 )
 
 @Serializable
@@ -94,8 +97,18 @@ data class StremioMetaDetail(
     val name: String,
     val poster: String = "",
     val background: String = "",
+    val logo: String = "",
     val description: String = "",
     val genres: List<String> = emptyList(),
+    val releaseInfo: String = "",
+    val imdbRating: String = "",
+    val runtime: String = "",
+    val cast: List<String> = emptyList(),
+    val director: List<String> = emptyList(),
+    val writer: List<String> = emptyList(),
+    val country: String = "",
+    val status: String = "",
+    val website: String = "",
     val videos: List<StremioVideoItem> = emptyList(),
 )
 
@@ -127,11 +140,7 @@ data class StremioSubtitleItem(
  * `/meta`, `/stream`, `/subtitles`). Shared by Stremio add-ons and Nuvio HTTP add-ons.
  */
 class StremioAddonClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build(),
+    private val httpClient: OkHttpClient = sharedHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -187,6 +196,17 @@ class StremioAddonClient(
                 (co["extraRequired"] as? JsonArray)?.any { it.jsonPrimitive.contentOrNull.equals("search", ignoreCase = true) } == true
             val supportsSkip = extraSupported.any { it.equals("skip", ignoreCase = true) } ||
                 (co["extraSupported"] as? JsonArray)?.any { it.jsonPrimitive.contentOrNull.equals("skip", ignoreCase = true) } == true
+            val genres = buildList {
+                extraArr?.forEach { extra ->
+                    val eo = extra as? JsonObject ?: return@forEach
+                    if (eo["name"]?.jsonPrimitive?.contentOrNull.equals("genre", ignoreCase = true)) {
+                        (eo["options"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
+                            ?.forEach { g -> if (g !in this) add(g) }
+                    }
+                }
+                (co["genres"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
+                    ?.forEach { g -> if (g !in this) add(g) }
+            }
             StremioCatalogSpec(
                 type = cType,
                 id = cId,
@@ -196,6 +216,7 @@ class StremioAddonClient(
                 supportsSkip = supportsSkip,
                 extraSupported = extraSupported,
                 extraRequired = extraRequired,
+                genres = genres,
             )
         }.orEmpty()
 
@@ -221,9 +242,11 @@ class StremioAddonClient(
         catalogId: String,
         search: String? = null,
         skip: Int = 0,
+        genre: String? = null,
     ): List<StremioMetaPreview> {
         val extras = buildList {
             if (!search.isNullOrBlank()) add("search=${encodeSegment(search)}")
+            if (!genre.isNullOrBlank() && !genre.equals("all", ignoreCase = true)) add("genre=${encodeSegment(genre)}")
             if (skip > 0) add("skip=$skip")
         }
         val url = if (extras.isEmpty()) {
@@ -264,16 +287,35 @@ class StremioAddonClient(
                 season = vo["season"]?.jsonPrimitive?.intOrNull,
                 episode = vo["episode"]?.jsonPrimitive?.intOrNull,
                 released = vo["released"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                overview = vo["overview"]?.jsonPrimitive?.contentOrNull
+                    ?: vo["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                thumbnail = vo["thumbnail"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
         }.orEmpty()
+        val genresList = (m["genres"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
+            ?.takeIf { it.isNotEmpty() }
+            ?: (m["genre"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+        val strList = { k: String -> (m[k] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }.orEmpty() }
+        val imdb = m["imdbRating"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val website = extractLegitimateWebUrl(m)
         return StremioMetaDetail(
             id = m["id"]?.jsonPrimitive?.contentOrNull ?: id,
             type = m["type"]?.jsonPrimitive?.contentOrNull ?: type,
             name = m["name"]?.jsonPrimitive?.contentOrNull ?: id,
             poster = m["poster"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             background = m["background"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            logo = m["logo"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             description = m["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            genres = (m["genres"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+            genres = genresList,
+            releaseInfo = m["releaseInfo"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            imdbRating = imdb,
+            runtime = m["runtime"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            cast = strList("cast"),
+            director = strList("director"),
+            writer = strList("writer"),
+            country = m["country"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            status = m["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            website = website,
             videos = videos,
         )
     }
@@ -394,4 +436,49 @@ class StremioAddonClient(
 
     private fun encodeSegment(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+
+    companion object {
+        val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    try {
+                        ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+                    } catch (e: IllegalArgumentException) {
+                        throw java.io.IOException(e.message ?: "Redirect URL rejected", e)
+                    }
+                    chain.proceed(chain.request())
+                }
+                .build()
+        }
+
+        internal fun extractLegitimateWebUrl(meta: JsonObject): String {
+            fun safeHttp(raw: String?): String? {
+                val t = raw?.trim().orEmpty()
+                if (t.isBlank()) return null
+                return if (t.startsWith("https://", ignoreCase = true) || t.startsWith("http://", ignoreCase = true)) {
+                    runCatching {
+                        val u = java.net.URI(t)
+                        if (!u.host.isNullOrBlank()) t else null
+                    }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            for (k in listOf("website", "homepage", "webUrl")) {
+                safeHttp(meta[k]?.jsonPrimitive?.contentOrNull)?.let { return it }
+            }
+            (meta["links"] as? JsonArray)?.forEach { el ->
+                val lo = el as? JsonObject ?: return@forEach
+                val cat = lo["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (!cat.equals("share", ignoreCase = true)) {
+                    safeHttp(lo["url"]?.jsonPrimitive?.contentOrNull)?.let { return it }
+                }
+            }
+            return ""
+        }
+    }
 }

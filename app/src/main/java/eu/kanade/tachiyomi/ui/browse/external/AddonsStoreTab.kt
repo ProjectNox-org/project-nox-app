@@ -1731,6 +1731,8 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
     var search by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
+    var streamingLoadGen by remember { mutableStateOf(0) }
+    var streamingLoadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     val hasAnyInstalled = allStremioAddons.isNotEmpty() || allPlugins.isNotEmpty()
     val hasAnySource = activeStremioAddons.isNotEmpty() || activePlugins.isNotEmpty()
@@ -1905,6 +1907,30 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                 )
             }
             val layoutDirection = LocalLayoutDirection.current
+            BackHandler(enabled = selectedManifest != null || selectedPlugin != null) {
+                streamingLoadJob?.cancel()
+                streamingLoadGen++
+                when {
+                    stremioMeta != null -> {
+                        stremioMeta = null; stremioStreams = emptyList(); stremioVideo = null
+                    }
+                    cs3Details != null -> {
+                        cs3Details = null; cs3Links = emptyList(); cs3DubFilter = "ALL"; cs3SeasonFilter = null
+                    }
+                    else -> {
+                        selectedSourceKey = null
+                        selectedManifest = null
+                        selectedCatalog = null
+                        stremioSkip = 0
+                        stremioHasMore = false
+                        selectedPlugin = null
+                        stremioItems = emptyList(); stremioMeta = null; stremioStreams = emptyList()
+                        cs3Items = emptyList(); cs3Details = null; cs3Links = emptyList()
+                        loading = false
+                        statusMsg = null
+                    }
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2001,7 +2027,9 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                     cs3Items = emptyList(); cs3Details = null; cs3Links = emptyList()
                                     stremioMeta = null; stremioStreams = emptyList()
                                     loading = true; statusMsg = null
-                                    scope.launch {
+                                    streamingLoadJob?.cancel()
+                                    val myGen = ++streamingLoadGen
+                                    streamingLoadJob = scope.launch {
                                         val res = withContext(Dispatchers.IO) {
                                             runCatching {
                                                 val m = stremioClient.fetchManifest(entry.url)
@@ -2015,6 +2043,7 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                 Triple(m, cat, list)
                                             }
                                         }
+                                        if (myGen != streamingLoadGen) return@launch
                                         loading = false
                                         res.onSuccess { (m, cat, list) ->
                                             selectedManifest = m
@@ -2058,7 +2087,9 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                     stremioItems = emptyList(); stremioMeta = null; stremioStreams = emptyList()
                                     cs3Items = emptyList(); cs3Details = null; cs3Links = emptyList()
                                     loading = true; statusMsg = null
-                                    scope.launch {
+                                    streamingLoadJob?.cancel()
+                                    val myGen = ++streamingLoadGen
+                                    streamingLoadJob = scope.launch {
                                         val res = withContext(Dispatchers.IO) {
                                             runCatching {
                                                 if (plugin.format == "CloudStream") {
@@ -2079,6 +2110,7 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                 }
                                             }
                                         }
+                                        if (myGen != streamingLoadGen) return@launch
                                         loading = false
                                         res.onSuccess { cs3Items = it }
                                             .onFailure { statusMsg = "Não foi possível iniciar esta fonte." }
@@ -2208,16 +2240,6 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                             }
                         } else {
                             item(key = "streaming-details-native-back") {
-                                BackHandler(enabled = true) {
-                                    when {
-                                        stremioMeta != null -> {
-                                            stremioMeta = null; stremioStreams = emptyList(); stremioVideo = null
-                                        }
-                                        cs3Details != null -> {
-                                            cs3Details = null; cs3Links = emptyList(); cs3DubFilter = "ALL"; cs3SeasonFilter = null
-                                        }
-                                    }
-                                }
                                 androidx.compose.material3.IconButton(
                                     onClick = {
                                         when {
@@ -2260,11 +2282,12 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                         val q = search.trim()
                                         val manifest = selectedManifest
                                         val plugin = selectedPlugin
-                                        scope.launch {
+                                        streamingLoadJob?.cancel()
+                                        val myGen = ++streamingLoadGen
+                                        streamingLoadJob = scope.launch {
                                             val res = withContext(Dispatchers.IO) {
                                                 runCatching {
                                                     if (manifest != null) {
-                                                        stremioMeta = null; stremioStreams = emptyList()
                                                         if (q.isNotBlank()) {
                                                             val searchCats = manifest.searchCatalogs()
                                                             val targetCats = if (searchCats.isNotEmpty()) searchCats else listOfNotNull(selectedCatalog ?: manifest.browsableCatalogs().firstOrNull())
@@ -2274,15 +2297,12 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                                     .getOrDefault(emptyList())
                                                                     .forEach { merged.putIfAbsent("${it.type}:${it.id}", it) }
                                                             }
-                                                            stremioItems = merged.values.toList()
-                                                            stremioHasMore = false
+                                                            Triple("stremio_search", merged.values.toList(), emptyList<Cs3CatalogItem>())
                                                         } else {
                                                             val cat = selectedCatalog ?: manifest.browsableCatalogs().firstOrNull()
                                                                 ?: error("Addon sem catálogo disponível.")
                                                             val fetched = stremioClient.fetchCatalog(manifest, cat.type, cat.id)
-                                                            stremioItems = fetched
-                                                            stremioSkip = fetched.size
-                                                            stremioHasMore = cat.supportsSkip && fetched.size >= 15
+                                                            Triple("stremio_cat:${cat.supportsSkip}", fetched, emptyList<Cs3CatalogItem>())
                                                         }
                                                     } else if (plugin != null && plugin.format == "CloudStream") {
                                                         val provider = CloudStreamRuntimeShim.ensureCs3PluginLoaded(
@@ -2291,22 +2311,42 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                             providerNames = plugin.providerNames,
                                                             fallbackName = plugin.name,
                                                         ) ?: error("Não foi possível iniciar esta fonte.")
-                                                        cs3Details = null; cs3Links = emptyList()
-                                                        cs3Items = CloudStreamRuntimeShim.fetchMainPageOrSearch(provider, q.ifBlank { null }, 1)
+                                                        Triple("cs3", emptyList<StremioMetaPreview>(), CloudStreamRuntimeShim.fetchMainPageOrSearch(provider, q.ifBlank { null }, 1))
                                                     } else if (plugin != null) {
                                                         val script = File(plugin.localPath).readText(Charsets.UTF_8)
-                                                        cs3Details = null; cs3Links = emptyList()
-                                                        cs3Items = NuvioJsRuntime(plugin.id, context = context).use { rt ->
+                                                        val list = NuvioJsRuntime(plugin.id, context = context).use { rt ->
                                                             rt.loadPlugin(script)
                                                             val escaped = Json.encodeToString(q)
                                                             val raw = rt.evaluateAsync("(typeof search === 'function' ? search($escaped) : Promise.resolve([]))")
                                                             parseNuvioCatalog(raw)
                                                         }
+                                                        Triple("nuvio", emptyList<StremioMetaPreview>(), list)
+                                                    } else {
+                                                        Triple("none", emptyList(), emptyList())
                                                     }
                                                 }
                                             }
+                                            if (myGen != streamingLoadGen) return@launch
                                             loading = false
-                                            res.onFailure { statusMsg = it.message ?: "Erro na busca." }
+                                            res.onSuccess { (mode, sList, cList) ->
+                                                when {
+                                                    mode == "stremio_search" -> {
+                                                        stremioMeta = null; stremioStreams = emptyList()
+                                                        stremioItems = sList
+                                                        stremioHasMore = false
+                                                    }
+                                                    mode.startsWith("stremio_cat:") -> {
+                                                        stremioMeta = null; stremioStreams = emptyList()
+                                                        stremioItems = sList
+                                                        stremioSkip = sList.size
+                                                        stremioHasMore = mode.endsWith("true") && sList.size >= 15
+                                                    }
+                                                    mode == "cs3" || mode == "nuvio" -> {
+                                                        cs3Details = null; cs3Links = emptyList()
+                                                        cs3Items = cList
+                                                    }
+                                                }
+                                            }.onFailure { statusMsg = it.message ?: "Erro na busca." }
                                         }
                                     },
                                 ) {
@@ -2634,10 +2674,13 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                     selectedCatalog = cat
                                                     loading = true
                                                     statusMsg = null
-                                                    scope.launch {
+                                                    streamingLoadJob?.cancel()
+                                                    val myGen = ++streamingLoadGen
+                                                    streamingLoadJob = scope.launch {
                                                         val res = withContext(Dispatchers.IO) {
                                                             runCatching { stremioClient.fetchCatalog(activeManifest, cat.type, cat.id) }
                                                         }
+                                                        if (myGen != streamingLoadGen) return@launch
                                                         loading = false
                                                         res.onSuccess { list ->
                                                             stremioItems = list
@@ -2691,20 +2734,18 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                     rowItems.forEach { preview ->
                                         val coverUrl = preview.bestPosterUrl()
                                         val openStremioItem = {
-                                            loading = true
-                                            statusMsg = null
-                                            scope.launch {
-                                                val res = withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        val d = stremioClient.fetchMeta(activeManifest, preview.type, preview.id)
-                                                        val direct = if (d.videos.isEmpty()) stremioClient.fetchStreams(activeManifest, d.type, d.id) else emptyList()
-                                                        d to direct
-                                                    }
-                                                }
-                                                loading = false
-                                                res.onSuccess { (d, direct) -> stremioMeta = d; stremioStreams = direct }
-                                                    .onFailure { statusMsg = it.message }
-                                            }
+                                            navigator.push(
+                                                StreamingDetailScreen(
+                                                    sourceFormat = "Stremio",
+                                                    providerId = activeManifest.id,
+                                                    providerName = activeManifest.name,
+                                                    providerUrl = activeManifest.manifestUrl,
+                                                    metaType = preview.type.ifBlank { "movie" },
+                                                    itemId = preview.id,
+                                                    initialTitle = preview.name,
+                                                    initialPoster = coverUrl,
+                                                ),
+                                            )
                                             Unit
                                         }
                                         val model = ImageRequest.Builder(context).data(coverUrl).build()
@@ -2739,10 +2780,13 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                         onClick = {
                                             val cat = selectedCatalog ?: return@OutlinedButton
                                             loading = true
-                                            scope.launch {
+                                            streamingLoadJob?.cancel()
+                                            val myGen = ++streamingLoadGen
+                                            streamingLoadJob = scope.launch {
                                                 val res = withContext(Dispatchers.IO) {
                                                     runCatching { stremioClient.fetchCatalog(activeManifest, cat.type, cat.id, skip = stremioSkip) }
                                                 }
+                                                if (myGen != streamingLoadGen) return@launch
                                                 loading = false
                                                 res.onSuccess { more ->
                                                     val existingIds = stremioItems.map { "${it.type}:${it.id}" }.toSet()
@@ -2847,7 +2891,10 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                         NuvioJsRuntime(plugin.id, context = context).use { rt ->
                                                             rt.loadPlugin(script)
                                                             val arg = Json.encodeToString(ep.data)
-                                                            val raw = rt.evaluateAsync("(typeof getStreams === 'function' ? getStreams($arg) : Promise.resolve([]))")
+                                                            val normMt = if (details.type.equals("movie", true)) "movie" else "tv"
+                                                            val sArg = ep.season?.toString() ?: "null"
+                                                            val eArg = ep.episode?.toString() ?: "null"
+                                                            val raw = rt.evaluateAsync("(function(){ var f=(typeof module!=='undefined'&&module&&module.exports&&module.exports.getStreams)||(typeof exports!=='undefined'&&exports&&exports.getStreams)||globalThis.getStreams; return typeof f==='function' ? f($arg,'$normMt',$sArg,$eArg) : []; })()")
                                                             parseNuvioStreams(raw)
                                                         }
                                                     }
@@ -2939,31 +2986,18 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                                 .build()
                                         }
                                         val openCs3Item = {
-                                            if (plugin.format == "CloudStream") {
-                                                loading = true
-                                                scope.launch {
-                                                    val res = withContext(Dispatchers.IO) {
-                                                        runCatching {
-                                                            val provider = CloudStreamRuntimeShim.ensureCs3PluginLoaded(
-                                                                context = context,
-                                                                localPath = plugin.localPath,
-                                                                providerNames = plugin.providerNames,
-                                                                fallbackName = plugin.name,
-                                                            ) ?: error("Não foi possível iniciar esta fonte.")
-                                                            CloudStreamRuntimeShim.loadDetails(provider, item.url)
-                                                        }
-                                                    }
-                                                    loading = false
-                                                    res.onSuccess { cs3Details = it }.onFailure { statusMsg = it.message }
-                                                }
-                                            } else {
-                                                cs3Details = Cs3LoadDetails(
-                                                    name = item.name,
-                                                    url = item.url,
-                                                    posterUrl = item.posterUrl,
-                                                    episodes = listOf(Cs3EpisodeItem(item.name, item.url, null, 1)),
-                                                )
-                                            }
+                                            navigator.push(
+                                                StreamingDetailScreen(
+                                                    sourceFormat = plugin.format,
+                                                    providerId = plugin.id,
+                                                    providerName = plugin.name,
+                                                    providerUrl = "",
+                                                    metaType = if (plugin.format == "CloudStream") "series" else "movie",
+                                                    itemId = item.url,
+                                                    initialTitle = item.name,
+                                                    initialPoster = item.posterUrl,
+                                                ),
+                                            )
                                             Unit
                                         }
                                         if (streamingDisplayMode == LibraryDisplayMode.List) {

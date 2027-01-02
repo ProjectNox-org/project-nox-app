@@ -4406,6 +4406,24 @@ impl I64OrString {
                 let trimmed = s.trim();
                 if trimmed.eq_ignore_ascii_case("local") || trimmed.eq_ignore_ascii_case("offline") || trimmed.is_empty() {
                     Ok(0)
+                } else if let Some(rest) = trimmed.strip_prefix("stremio:") {
+                    Ok(nox_core_external::compute_external_source_id(
+                        nox_core_external::ExternalRepoFormat::Stremio,
+                        rest,
+                    ))
+                } else if let Some(rest) = trimmed
+                    .strip_prefix("cs3:")
+                    .or_else(|| trimmed.strip_prefix("cloudstream:"))
+                {
+                    Ok(nox_core_external::compute_external_source_id(
+                        nox_core_external::ExternalRepoFormat::Cloudstream,
+                        rest,
+                    ))
+                } else if let Some(rest) = trimmed.strip_prefix("nuvio:") {
+                    Ok(nox_core_external::compute_external_source_id(
+                        nox_core_external::ExternalRepoFormat::NuvioJs,
+                        rest,
+                    ))
                 } else {
                     trimmed.parse::<i64>().map_err(|_| format!("sourceId inválido: '{s}'"))
                 }
@@ -4474,11 +4492,7 @@ impl<'de> Deserialize<'de> for LibraryItemDto {
         }
         let wire = LibraryItemDtoWire::deserialize(deserializer)?;
         let source_id = if let Some(s) = wire.source_id_str.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if s.eq_ignore_ascii_case("local") || s.eq_ignore_ascii_case("offline") {
-                0
-            } else {
-                s.parse::<i64>().map_err(serde::de::Error::custom)?
-            }
+            I64OrString::Str(s.to_string()).into_i64().map_err(serde::de::Error::custom)?
         } else if let Some(raw) = wire.source_id {
             raw.into_i64().map_err(serde::de::Error::custom)?
         } else {
@@ -6650,6 +6664,47 @@ mod tests {
         assert!(p_search.total >= 11);
         let removed = db.delete_history_item_all("manga", "pkg.m", "/w/0").unwrap();
         assert_eq!(removed, 1);
+    }
+
+    #[test]
+    fn r24_streaming_string_source_ids_deserialize_to_deterministic_md5_i64() {
+        let s1: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"streaming:stremio:lab.nox.full:stremio://lab.nox.full/series/lab_series_01","contentType":"streaming","sourceId":"stremio:lab.nox.full","sourceIdStr":"stremio:lab.nox.full","url":"stremio://lab.nox.full/series/lab_series_01","title":"Serie Lab"}"#,
+        )
+        .unwrap();
+        let s2: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"streaming:cs3:netcinez:cs3://netcinez/series/abc","contentType":"streaming","sourceId":"cs3:netcinez","url":"cs3://netcinez/series/abc","title":"Serie CS3"}"#,
+        )
+        .unwrap();
+        let s3: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"streaming:nuvio:videasy:nuvio://videasy/movie/123","contentType":"streaming","sourceId":"nuvio:videasy","url":"nuvio://videasy/movie/123","title":"Filme Nuvio"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            s1.source_id,
+            nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::Stremio,
+                "lab.nox.full",
+            )
+        );
+        assert_eq!(
+            s2.source_id,
+            nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::Cloudstream,
+                "netcinez",
+            )
+        );
+        assert_eq!(
+            s3.source_id,
+            nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::NuvioJs,
+                "videasy",
+            )
+        );
+        assert!(serde_json::from_str::<LibraryItemDto>(
+            r#"{"stableId":"x","contentType":"manga","sourceId":"not_a_number","url":"u","title":"t"}"#,
+        )
+        .is_err());
     }
 
     #[test]

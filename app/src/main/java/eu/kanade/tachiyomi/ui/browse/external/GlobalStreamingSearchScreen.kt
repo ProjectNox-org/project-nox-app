@@ -199,6 +199,8 @@ class GlobalStreamingSearchViewModel(
     private val stremioClient = StremioAddonClient()
     private val searchGen = AtomicLong(0L)
     private var searchJob: Job? = null
+    private val detailGen = AtomicLong(0L)
+    private var detailJob: Job? = null
 
     data class State(
         val query: String = "",
@@ -509,6 +511,8 @@ class GlobalStreamingSearchViewModel(
     }
 
     fun openHit(hit: StreamingSearchHit) {
+        detailJob?.cancel()
+        val gen = detailGen.incrementAndGet()
         _state.update {
             it.copy(
                 selectedHit = hit,
@@ -520,12 +524,13 @@ class GlobalStreamingSearchViewModel(
                 detailMessage = null,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        detailJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 when (hit.format) {
                     "Stremio" -> {
                         val m = hit.stremioManifest ?: error("Manifesto ausente")
                         val meta = stremioClient.fetchMeta(m, hit.mediaType, hit.id)
+                        if (detailGen.get() != gen) return@launch
                         _state.update { it.copy(stremioMeta = meta, isLoadingDetails = false) }
                         if (meta.videos.isEmpty()) {
                             resolveStreamsForStremio(m, meta.type, meta.id, meta.name)
@@ -536,6 +541,7 @@ class GlobalStreamingSearchViewModel(
                         val prov = CloudStreamRuntimeShim.ensureCs3PluginLoaded(app, pl.localPath, pl.providerNames, pl.name)
                             ?: error("Não foi possível iniciar esta fonte.")
                         val det = CloudStreamRuntimeShim.loadDetails(prov, hit.id)
+                        if (detailGen.get() != gen) return@launch
                         _state.update { it.copy(cs3Details = det, isLoadingDetails = false) }
                     }
                     else -> {
@@ -546,17 +552,23 @@ class GlobalStreamingSearchViewModel(
                             posterUrl = hit.posterUrl,
                             episodes = listOf(Cs3EpisodeItem(hit.name, hit.id, null, 1)),
                         )
+                        if (detailGen.get() != gen) return@launch
                         _state.update { it.copy(cs3Details = det, isLoadingDetails = false) }
                         resolveStreamsForPlugin(pl, hit.id, hit.name)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
+                if (detailGen.get() != gen) return@launch
                 _state.update { it.copy(isLoadingDetails = false, detailMessage = e.message ?: "Erro ao carregar detalhes.") }
             }
         }
     }
 
     fun closeHit() {
+        detailJob?.cancel()
+        detailGen.incrementAndGet()
         _state.update {
             it.copy(
                 selectedHit = null,
@@ -926,7 +938,20 @@ class GlobalStreamingSearchScreen(
                                                     Surface(
                                                         shape = RoundedCornerShape(12.dp),
                                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                        modifier = Modifier.width(124.dp).clickable { vm.openHit(item) },
+                                                        modifier = Modifier.width(124.dp).clickable {
+                                                            navigator.push(
+                                                                StreamingDetailScreen(
+                                                                    sourceFormat = item.format,
+                                                                    providerId = item.providerId,
+                                                                    providerName = item.providerName,
+                                                                    providerUrl = item.stremioManifest?.manifestUrl.orEmpty(),
+                                                                    metaType = item.mediaType,
+                                                                    itemId = item.id,
+                                                                    initialTitle = item.name,
+                                                                    initialPoster = item.posterUrl,
+                                                                ),
+                                                            )
+                                                        },
                                                     ) {
                                                         Column {
                                                             if (item.posterUrl.isNotBlank()) {

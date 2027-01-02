@@ -158,3 +158,107 @@ class M3u8Helper {
         }
     }
 }
+
+/**
+ * Clean-room isolated DataStore shim for CloudStream plugins (e.g. Netcinez).
+ * Never touches host app preferences or secrets.
+ */
+object DataStore {
+    const val PREFERENCES_NAME: String = "nox_cs3_datastore"
+    val mapper get() = com.lagradost.cloudstream3.mapper
+    private val memory = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    fun android.content.Context.getSharedPrefs(): android.content.SharedPreferences =
+        getSharedPreferences(PREFERENCES_NAME, android.content.Context.MODE_PRIVATE)
+
+    fun getFolderName(folder: String, path: String): String = "$folder/$path"
+
+    fun android.content.Context.removeKey(path: String) {
+        memory.remove(path)
+        getSharedPrefs().edit().remove(path).apply()
+    }
+
+    fun android.content.Context.removeKey(folder: String, path: String) {
+        removeKey(getFolderName(folder, path))
+    }
+
+    fun android.content.Context.containsKey(path: String): Boolean =
+        memory.containsKey(path) || getSharedPrefs().contains(path)
+
+    fun android.content.Context.containsKey(folder: String, path: String): Boolean =
+        containsKey(getFolderName(folder, path))
+
+    fun android.content.Context.setKey(path: String, value: Any?) {
+        if (value == null) {
+            removeKey(path)
+            return
+        }
+        memory[path] = value
+        runCatching {
+            getSharedPrefs().edit().putString(path, mapper.writeValueAsString(value)).apply()
+        }
+    }
+
+    fun android.content.Context.setKey(folder: String, path: String, value: Any?) {
+        setKey(getFolderName(folder, path), value)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> android.content.Context.getKey(path: String, valueType: Class<T>): T? {
+        (memory[path] as? T)?.let { return it }
+        val raw = getSharedPrefs().getString(path, null) ?: return null
+        return runCatching { mapper.readValue(raw, valueType) }.getOrNull()
+    }
+
+    inline fun <reified T : Any> android.content.Context.getKey(path: String, defVal: T? = null): T? =
+        getKey(path, T::class.java) ?: defVal
+
+    inline fun <reified T : Any> android.content.Context.getKey(folder: String, path: String, defVal: T? = null): T? =
+        getKey(getFolderName(folder, path), T::class.java) ?: defVal
+}
+
+/**
+ * Clean-room bounded Dean Edwards JS packer unpacker (`eval(function(p,a,c,k,e,d)...)`).
+ * Performs deterministic string substitution only — never executes JavaScript.
+ */
+class JsUnpacker(private val packedJS: String?) {
+    private val packedRegex = Regex(
+        """\}\s*\('((?:\\'|[^'])*)',\s*(\d+),\s*(\d+),\s*'((?:\\'|[^'])*)'\.split\('\|'\)""",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+
+    fun detect(): Boolean {
+        val src = packedJS ?: return false
+        return src.length <= 512_000 && packedRegex.containsMatchIn(src)
+    }
+
+    fun unpack(): String? {
+        val src = packedJS ?: return null
+        if (src.length > 512_000) return null
+        val match = packedRegex.find(src) ?: return null
+        val payload = match.groupValues[1].replace("\\'", "'").replace("\\\\", "\\")
+        val radix = match.groupValues[2].toIntOrNull()?.coerceIn(2, 62) ?: return null
+        val count = match.groupValues[3].toIntOrNull()?.coerceIn(0, 20_000) ?: return null
+        val symtab = match.groupValues[4].split('|')
+        if (symtab.isEmpty()) return null
+
+        val alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        fun encodeRadix(num: Int): String {
+            if (num == 0) return "0"
+            var n = num
+            val sb = StringBuilder()
+            while (n > 0) {
+                sb.append(alphabet[n % radix])
+                n /= radix
+            }
+            return sb.reverse().toString()
+        }
+
+        val lookup = HashMap<String, String>(count)
+        for (i in 0 until minOf(count, symtab.size)) {
+            val token = symtab[i]
+            if (token.isNotEmpty()) lookup[encodeRadix(i)] = token
+        }
+        return Regex("""\b\w+\b""").replace(payload) { m -> lookup[m.value] ?: m.value }
+    }
+}

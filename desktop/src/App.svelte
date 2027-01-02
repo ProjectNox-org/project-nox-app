@@ -112,6 +112,7 @@
   import { startGamepadNavigation } from './lib/gamepadNav';
   import { normalizeWorkDetailStyle, normalizeAmbientIntensity, type WorkDetailStyle, type NoxAmbientIntensity } from './lib/noxAmbient';
   import { DEFAULT_TELEMETRY, parseTelemetry } from './lib/readingTelemetry';
+  import { computeFetchIntervalDays, normalizeChapterList } from './lib/workDetailChapters';
   import {
     classifySmartShelf,
     findRelatedFranchiseWorks,
@@ -310,6 +311,7 @@
   let showSyncHelp = $state(false);
   let showTrackerModal = $state(false);
   let workTrackerCount = $state(0);
+  let workDetailCustomInterval = $state<{ url: string; days: number | null } | null>(null);
   let settingsCategory = $state<SettingsCategory>('main');
   let autoCheckExtUpdates = $state(true);
   let extUpdatesList = $state<ExtensionUpdateDto[]>([]);
@@ -760,8 +762,25 @@
   let searchGen = 0;
   let detailsGen = 0;
   let workDetailRef = $state<any>(null);
+  let streamingViewRef = $state<any>(null);
   let favoriteBusy = $state(false);
-  let streamingDetailMeta = $state<{ provFormat: 'Stremio' | 'CloudStream'; provUrl: string; provId: string; origin?: string; providerName?: string; metaType: string; metaId: string } | null>(null);
+  let streamingDetailMeta = $state<{
+    provFormat: 'Stremio' | 'CloudStream' | 'Nuvio JS';
+    provUrl: string;
+    provId: string;
+    origin?: string;
+    providerName?: string;
+    metaType: string;
+    metaId: string;
+    website?: string;
+    tmdbId?: string;
+    hasCatalog?: boolean;
+  } | null>(null);
+  let streamingStreamOptions = $state<any[]>([]);
+  let streamingStreamOptionsLoading = $state(false);
+  let streamingStreamOptionsForLabel = $state('');
+  let streamingStreamOptionsVideoId = $state('');
+  let streamingStreamsGen = 0;
   let openSessionGen = 0;
   let inFlightChapterKey = '';
   let playerModalOpen = $state(false);
@@ -1074,22 +1093,29 @@
         for (const pl of (Array.isArray(extPlugins) ? extPlugins : []).filter((x) => x.enabled)) {
           if (String(pl.id) === String(migrateSourceWork.sourceId)) continue;
           try {
-            if (pl.format === 'CloudStream') {
-              const items = await invoke<any[]>('cs3_search', { pluginId: pl.id, query: q }).catch(() => []);
-              for (const it of (Array.isArray(items) ? items : []).slice(0, 5)) {
+            if (pl.format === 'CloudStream' && pl.pluginClass) {
+              const origin = `cs3:${pl.pluginClass}`;
+              const providerName = pl.providerNames?.[0] || pl.name;
+              const res = await invoke<any>('cs3_search', { origin, provider: providerName, query: q }).catch(() => null);
+              const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+              for (const it of items.slice(0, 5)) {
                 found.push({
                   extPkg: pl.id,
                   sourceId: pl.id,
                   sourceName: `${pl.name} (CloudStream)`,
                   mediaType: 'streaming',
-                  item: { url: it.url || it.id, title: it.name || it.title || it.id, thumbnailUrl: it.posterUrl || it.poster || '' },
+                  item: {
+                    url: `cs3://${pl.id}/${it.type || 'series'}/${encodeURIComponent(String(it.url || it.id || ''))}`,
+                    title: it.name || it.title || it.id,
+                    thumbnailUrl: it.posterUrl || it.poster || '',
+                  },
                 });
               }
-            } else if (pl.format === 'Nuvio JS') {
-              const res = await invoke<any>('nuvio_run_plugin', {
+            } else if (pl.format === 'Nuvio JS' && !pl.isResolverOnly) {
+              const res = await invoke<any>('nuvio_search', {
                 pluginId: pl.id,
-                action: 'search',
-                payload: { query: q },
+                query: q,
+                page: 1,
               }).catch(() => null);
               const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : (Array.isArray(res?.results) ? res.results : []));
               for (const it of items.slice(0, 5)) {
@@ -1099,7 +1125,7 @@
                   sourceName: `${pl.name} (Nuvio JS)`,
                   mediaType: 'streaming',
                   item: {
-                    url: `streaming://${pl.id}/${it.type || 'series'}/${encodeURIComponent(String(it.url || it.id || ''))}`,
+                    url: `nuvio://${pl.id}/${it.type || 'movie'}/${encodeURIComponent(String(it.url || it.id || ''))}`,
                     title: it.title || it.name || String(it.id || q),
                     thumbnailUrl: it.poster || it.posterUrl || it.cover || '',
                   },
@@ -1277,11 +1303,13 @@
 
   let viewportW = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
   let viewportH = $state(typeof window !== 'undefined' ? window.innerHeight : 720);
+  let externalZoomFactor = $state(1);
   const effectiveUiScale = $derived(
     uiScaleMode === 'auto' ? autoScaleFactor : Number(uiScaleMode) / 100
   );
-  const isCompactViewport = $derived((viewportW / Math.max(0.5, effectiveUiScale)) <= 880);
-  const logicalViewportH = $derived(viewportH / Math.max(0.5, effectiveUiScale));
+  const layoutUiScale = $derived(Math.max(effectiveUiScale, externalZoomFactor));
+  const isCompactViewport = $derived((viewportW / Math.max(0.5, layoutUiScale)) <= 980);
+  const logicalViewportH = $derived(viewportH / Math.max(0.5, layoutUiScale));
   const isShortViewport = $derived(logicalViewportH <= 540);
   const isUltraShortViewport = $derived(logicalViewportH <= 400);
   const effectiveLibDisplayMode = $derived(normalizeDisplayMode(libDisplayMode));
@@ -1345,10 +1373,17 @@
       viewportW = window.innerWidth || 1280;
       viewportH = window.innerHeight || 720;
       autoScaleFactor = computeAutoScale();
+      const rawZoom = parseFloat((document.documentElement.style as any).zoom || getComputedStyle(document.documentElement).zoom || '1');
+      externalZoomFactor = Number.isFinite(rawZoom) && rawZoom > 0.25 ? rawZoom : 1;
     };
     upd();
     window.addEventListener('resize', upd);
-    return () => window.removeEventListener('resize', upd);
+    const mo = new MutationObserver(upd);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    return () => {
+      window.removeEventListener('resize', upd);
+      mo.disconnect();
+    };
   });
 
   function scheduleLibraryCoverHydration() {
@@ -1508,6 +1543,9 @@
     for (const it of libraryItems) {
       const sid = it.sourceIdStr || String(it.sourceId);
       set.add(libItemKey(it.contentType, sid, it.url));
+      if (it.contentType === 'streaming' && it.url) {
+        set.add(`streaming::canonical::${it.url}`);
+      }
     }
     return set;
   });
@@ -2746,6 +2784,9 @@
     if (showWorkDetail && workDetailRef?.dismissOverlay?.()) {
       return true;
     }
+    if (!showWorkDetail && activeTab === 'browse' && browseTab === 'sources' && mediaTab === 'streaming' && streamingViewRef?.handleEscape?.()) {
+      return true;
+    }
     // Priority 1: popovers / dropdown menus / context menus / child dialogs
     if (showExtMenu) { showExtMenu = false; return true; }
     if (showYokaiOverflow) { showYokaiOverflow = false; return true; }
@@ -2874,23 +2915,17 @@
     }
   }
 
-  // Real Android FetchInterval.kt median calculation for Work Details hourglass
+  // Real Android FetchInterval.kt median calculation shared with WorkDetail.svelte
   const computedUpdateIntervalLabel = $derived.by(() => {
-    if (!workChapters || workChapters.length < 2) return 'N/A';
-    const dayMs = 86400_000;
-    const days = Array.from(new Set(
-      workChapters
-        .map((c) => Number(c.dateUpload) || 0)
-        .filter((d) => d > 0)
-        .sort((a, b) => b - a)
-        .map((d) => Math.floor(d / dayMs))
-    )).slice(0, workChapters.length <= 8 ? 3 : 10);
-    if (days.length < 3) return '7 dias';
-    const diffs: number[] = [];
-    for (let i = 0; i < days.length - 1; i++) diffs.push(Math.max(1, days[i] - days[i + 1]));
-    diffs.sort((a, b) => a - b);
-    const median = Math.min(28, Math.max(1, diffs[Math.floor((diffs.length - 1) / 2)]));
-    return median === 1 ? '1 dia' : `${median} dias`;
+    const ct = (selectedWork?.contentType || mediaTab || 'manga') as 'manga' | 'anime' | 'novel' | 'streaming';
+    if (ct === 'streaming' && /movie|filme/i.test(String(selectedWork?.type || ''))) return 'N/A';
+    const curUrl = String(selectedWork?.url || '');
+    if (workDetailCustomInterval && workDetailCustomInterval.url === curUrl && workDetailCustomInterval.days !== null && workDetailCustomInterval.days > 0) {
+      return formatCount(workDetailCustomInterval.days, 'dia', 'dias', locale);
+    }
+    const normalized = normalizeChapterList(workChapters || [], String(selectedWork?.title || ''), ct);
+    const autoDays = computeFetchIntervalDays(normalized);
+    return autoDays === null ? 'N/A' : formatCount(autoDays, 'dia', 'dias', locale);
   });
 
   $effect(() => {
@@ -5375,8 +5410,22 @@
     return out;
   }
 
+  function canonicalStreamingUrl(fmt: string, provId: string, metaType: string, metaId: string): string {
+    const scheme = fmt === 'Stremio' ? 'stremio' : fmt === 'Nuvio JS' ? 'nuvio' : 'cs3';
+    return `${scheme}://${provId}/${metaType || 'series'}/${encodeURIComponent(String(metaId))}`;
+  }
+
+  function buildStreamingPlayerEpisodes(): Array<{ url: string; name: string; episodeNumber?: number }> {
+    return (workChapters || []).map((c: any) => ({
+      url: String(c?.url || ''),
+      name: String(c?.name || ''),
+      episodeNumber: Number.isFinite(Number(c?.episodeNumber)) && Number(c.episodeNumber) >= 0 ? Number(c.episodeNumber) : undefined,
+    }));
+  }
+
   async function openStreamingLibraryWork(item: any) {
     const gen = ++detailsGen;
+    ++streamingStreamsGen;
     const rawUrl = String(item?.url || '');
     mediaTab = 'streaming';
     showWorkDetail = true;
@@ -5385,11 +5434,15 @@
     workChapters = [];
     workTrackerCount = 0;
     streamingDetailMeta = null;
+    streamingStreamOptions = [];
+    streamingStreamOptionsLoading = false;
+    streamingStreamOptionsForLabel = '';
+    streamingStreamOptionsVideoId = '';
     selectedWork = { ...item, contentType: 'streaming' };
     activeExtPkg = '';
     activeSourceId = 'streaming';
     activeSourceName = item?.author || 'Streaming';
-    const m = rawUrl.match(/^(stremio|streaming):\/\/([^/]+)\/([^/]+)(?:\/(.+))?$/i);
+    const m = rawUrl.match(/^(stremio|cs3|nuvio|streaming):\/\/([^/]+)\/([^/]+)(?:\/(.+))?$/i);
     if (!m) {
       workChapters = localChaptersForWork(item?.title || '', 'streaming');
       detailsLoading = false;
@@ -5420,18 +5473,28 @@
           itemId: metaId,
         });
         if (gen !== detailsGen) return;
+        const tmdbIdMatch = String(meta?.id || metaId).match(/^tmdb:(\d+)/i);
+        const legWeb = /^https?:\/\//i.test(String(meta?.website || '')) ? String(meta.website) : '';
         streamingDetailMeta = {
           provFormat: 'Stremio',
           provUrl: repo.url,
           provId,
           metaType: meta?.type || metaType,
           metaId: meta?.id || metaId,
+          website: legWeb,
+          tmdbId: tmdbIdMatch ? tmdbIdMatch[1] : undefined,
+          hasCatalog: true,
         };
+        const stremioSid = provId.startsWith('stremio:') ? provId : `stremio:${provId}`;
         selectedWork = {
           ...selectedWork,
+          url: canonicalStreamingUrl('Stremio', provId, meta?.type || metaType, meta?.id || metaId),
+          sourceId: stremioSid,
+          sourceIdStr: stremioSid,
           title: meta?.name || selectedWork.title,
           description: meta?.description || selectedWork.description || '',
           coverUrl: meta?.poster || selectedWork.coverUrl || '',
+          originalCoverUrl: meta?.poster || selectedWork.originalCoverUrl || '',
           thumbnailUrl: meta?.poster || selectedWork.thumbnailUrl || '',
           background: meta?.background || '',
           genres: Array.isArray(meta?.genres) ? meta.genres : [],
@@ -5441,7 +5504,9 @@
           cast: Array.isArray(meta?.cast) ? meta.cast : [],
           director: Array.isArray(meta?.director) ? meta.director : [],
           country: meta?.country || '',
+          showStatus: meta?.status || '',
           type: meta?.type || metaType,
+          website: legWeb,
         };
         workChapters = Array.isArray(meta?.videos)
           ? meta.videos.map((v: any) => ({
@@ -5455,6 +5520,56 @@
               released: v.released || '',
             }))
           : [];
+        void refreshWorkTrackerCount(selectedWork, provId);
+        if (workChapters.length === 0) {
+          void loadStreamingOptionsForChapter({ url: meta?.id || metaId, name: meta?.name || selectedWork.title });
+        }
+      } else if (scheme === 'nuvio') {
+        const plugins = await invoke<any[]>('list_installed_external_plugins').catch(() => []);
+        const pl = (Array.isArray(plugins) ? plugins : []).find((p) => p.id === provId && p.format === 'Nuvio JS');
+        if (!pl) throw new Error('Plugin Nuvio JS não encontrado ou desativado.');
+        activeSourceName = pl.name;
+        const det = await invoke<any>('nuvio_meta', { pluginId: pl.id, itemId: metaId, mediaType: metaType }).catch(() => null);
+        if (gen !== detailsGen) return;
+        const legWeb = /^https?:\/\//i.test(String(det?.website || det?.webUrl || '')) ? String(det.website || det.webUrl) : '';
+        streamingDetailMeta = {
+          provFormat: 'Nuvio JS',
+          provUrl: '',
+          provId,
+          providerName: pl.name,
+          metaType: det?.type || metaType,
+          metaId,
+          website: legWeb,
+          tmdbId: String(det?.tmdbId || det?.id || metaId).replace(/^tmdb:/i, ''),
+          hasCatalog: !pl.isResolverOnly,
+        };
+        const nuvioSid = provId.startsWith('nuvio:') ? provId : `nuvio:${provId}`;
+        selectedWork = {
+          ...selectedWork,
+          url: canonicalStreamingUrl('Nuvio JS', provId, det?.type || metaType, metaId),
+          sourceId: nuvioSid,
+          sourceIdStr: nuvioSid,
+          title: det?.name || det?.title || selectedWork.title,
+          description: det?.description || det?.plot || selectedWork.description || '',
+          coverUrl: det?.poster || det?.posterUrl || selectedWork.coverUrl || '',
+          originalCoverUrl: det?.poster || det?.posterUrl || selectedWork.originalCoverUrl || '',
+          thumbnailUrl: det?.poster || det?.posterUrl || selectedWork.thumbnailUrl || '',
+          genres: Array.isArray(det?.genres) ? det.genres : [],
+          type: det?.type || metaType,
+          website: legWeb,
+        };
+        const rawEps = Array.isArray(det?.videos) ? det.videos : (Array.isArray(det?.episodes) ? det.episodes : []);
+        workChapters = rawEps.map((ep: any) => ({
+          url: ep.id || ep.data || ep.url,
+          name: ep.title || ep.name || (ep.episode != null ? `Episódio ${ep.episode}` : 'Episódio'),
+          season: ep.season ?? null,
+          episode: ep.episode ?? null,
+          episodeNumber: ep.episode ?? -1,
+        }));
+        void refreshWorkTrackerCount(selectedWork, provId);
+        if (workChapters.length === 0) {
+          void loadStreamingOptionsForChapter({ url: metaId, name: selectedWork.title });
+        }
       } else {
         const plugins = await invoke<any[]>('list_installed_external_plugins').catch(() => []);
         const pl = (Array.isArray(plugins) ? plugins : []).find((p) => p.id === provId);
@@ -5470,6 +5585,7 @@
           url: metaId,
         });
         if (gen !== detailsGen) return;
+        const legWeb = /^https?:\/\//i.test(String(det?.url || metaId)) ? String(det?.url || metaId) : '';
         streamingDetailMeta = {
           provFormat: 'CloudStream',
           provUrl: '',
@@ -5478,12 +5594,20 @@
           providerName,
           metaType: det?.type || metaType,
           metaId,
+          website: legWeb,
+          hasCatalog: true,
         };
+        const isMovie = /movie|filme/i.test(String(det?.type || metaType));
+        const cs3Sid = provId.startsWith('cs3:') ? provId : `cs3:${provId}`;
         selectedWork = {
           ...selectedWork,
+          url: canonicalStreamingUrl('CloudStream', provId, det?.type || metaType, metaId),
+          sourceId: cs3Sid,
+          sourceIdStr: cs3Sid,
           title: det?.name || selectedWork.title,
           description: det?.plot || selectedWork.description || '',
           coverUrl: det?.posterUrl || selectedWork.coverUrl || '',
+          originalCoverUrl: det?.posterUrl || selectedWork.originalCoverUrl || '',
           thumbnailUrl: det?.posterUrl || selectedWork.thumbnailUrl || '',
           background: det?.backgroundPosterUrl || '',
           genres: Array.isArray(det?.tags) ? det.tags : [],
@@ -5492,9 +5616,12 @@
           score: det?.score || null,
           showStatus: det?.showStatus || '',
           type: det?.type || metaType,
+          website: legWeb,
         };
-        workChapters = Array.isArray(det?.episodes)
-          ? det.episodes.map((ep: any) => ({
+        const eps = Array.isArray(det?.episodes) ? det.episodes : [];
+        workChapters = isMovie && eps.length <= 1
+          ? []
+          : eps.map((ep: any) => ({
               url: ep.data,
               name: ep.name || (ep.episode != null ? `Episódio ${ep.episode}` : 'Episódio'),
               season: ep.season ?? null,
@@ -5502,8 +5629,12 @@
               episodeNumber: ep.episode ?? -1,
               dubStatus: ep.dubStatus || '',
               previewUrl: ep.posterUrl || '',
-            }))
-          : [];
+            }));
+        void refreshWorkTrackerCount(selectedWork, provId);
+        if (workChapters.length === 0) {
+          const mvData = String(det?.dataUrl || eps[0]?.data || metaId);
+          void loadStreamingOptionsForChapter({ url: mvData, name: selectedWork.title });
+        }
       }
     } catch (e) {
       if (gen !== detailsGen) return;
@@ -5514,31 +5645,73 @@
     }
   }
 
-  async function openStreamingChapter(ch: any) {
+  async function loadStreamingOptionsForChapter(ch: any) {
     const info = streamingDetailMeta;
-    if (!info) {
-      notify('Abra a fonte de Streaming para reproduzir este item.', 'err');
-      return;
-    }
+    if (!info) return;
+    const gen = ++streamingStreamsGen;
     const videoId = String(ch?.url || info.metaId);
-    const title = String(ch?.name || selectedWork?.title || 'Streaming');
+    const label = String(ch?.name || selectedWork?.title || 'Streaming');
+    streamingStreamOptionsVideoId = videoId;
+    streamingStreamOptionsForLabel = label;
+    streamingStreamOptionsLoading = true;
+    streamingStreamOptions = [];
     try {
-      let streamsList: any[] = [];
+      let primary: any[] = [];
+      let aggStreams: any[] = [];
+      let aggSubs: any[] = [];
+      let nuvioStreams: any[] = [];
       if (info.provFormat === 'Stremio') {
-        const [res, subs] = await Promise.all([
+        const [pRes, aRes, sRes, nRes] = await Promise.all([
           invoke<any[]>('stremio_streams', {
             manifestUrl: info.provUrl,
             contentType: info.metaType,
             videoId,
-          }),
+          }).catch(() => []),
+          invoke<any[]>('stremio_aggregate_streams', {
+            contentType: info.metaType,
+            videoId,
+            excludeManifestUrl: info.provUrl,
+          }).catch(() => []),
           invoke<any[]>('stremio_aggregate_subtitles', {
             contentType: info.metaType,
             videoId,
           }).catch(() => []),
+          info.tmdbId
+            ? invoke<any[]>('nuvio_aggregate_streams', {
+                tmdbId: info.tmdbId,
+                mediaType: info.metaType,
+                season: ch?.season ?? null,
+                episode: ch?.episode ?? null,
+              }).catch(() => [])
+            : Promise.resolve([]),
         ]);
-        streamsList = (Array.isArray(res) ? res : []).map((s) => ({
+        primary = (Array.isArray(pRes) ? pRes : []).map((s) => ({
           ...s,
-          subtitles: [...(Array.isArray(s.subtitles) ? s.subtitles : []), ...(Array.isArray(subs) ? subs : [])],
+          addonName: s.addonName || activeSourceName,
+          addonId: s.addonId || info.provId,
+          ecosystem: 'Stremio',
+        }));
+        aggStreams = Array.isArray(aRes) ? aRes : [];
+        aggSubs = Array.isArray(sRes) ? sRes : [];
+        nuvioStreams = Array.isArray(nRes) ? nRes : [];
+      } else if (info.provFormat === 'Nuvio JS') {
+        const nRes = await invoke<any>('nuvio_execute_plugin', {
+          pluginId: info.provId,
+          tmdbId: info.tmdbId || videoId,
+          mediaType: info.metaType,
+          season: ch?.season ?? null,
+          episode: ch?.episode ?? null,
+          settingsJson: null,
+        }).catch(() => []);
+        primary = (Array.isArray(nRes) ? nRes : []).map((s: any) => ({
+          name: s.name || activeSourceName,
+          title: s.title || s.quality || 'Stream',
+          url: s.url || '',
+          headers: s.headers || {},
+          subtitles: Array.isArray(s.subtitles) ? s.subtitles : [],
+          addonName: activeSourceName,
+          addonId: info.provId,
+          ecosystem: 'Nuvio JS',
         }));
       } else {
         const res = await invoke<any>('cs3_extract_links', {
@@ -5547,41 +5720,116 @@
           data: videoId,
         });
         const subs = Array.isArray(res?.subtitles) ? res.subtitles : [];
-        streamsList = (Array.isArray(res?.links) ? res.links : []).map((l: any) => ({
+        primary = (Array.isArray(res?.links) ? res.links : []).map((l: any) => ({
+          name: l.source || info.providerName || activeSourceName,
+          title: l.name || (l.quality ? `${l.quality}p` : 'Stream'),
           url: l.url,
-          quality: l.name || (l.quality ? `${l.quality}p` : 'Stream'),
           headers: l.headers && Object.keys(l.headers).length ? l.headers : (l.referer ? { Referer: l.referer } : {}),
           subtitles: subs,
+          addonName: activeSourceName,
+          addonId: info.provId,
+          ecosystem: 'CloudStream',
         }));
       }
-      const playable = streamsList.find((s) => s?.url && !s.is_torrent_info_hash && !s.info_hash);
-      if (!playable) {
-        notify('Nenhum link direto disponível para reprodução imediata.', 'err');
+      if (gen !== streamingStreamsGen) return;
+      const merged = [...primary, ...aggStreams, ...nuvioStreams].map((s) => ({
+        ...s,
+        subtitles: [...(Array.isArray(s?.subtitles) ? s.subtitles : []), ...aggSubs],
+      }));
+      streamingStreamOptions = merged;
+      if (merged.length === 0) {
+        notify('Nenhuma opção de reprodução encontrada para este item.', 'err');
+      }
+    } catch (e) {
+      if (gen !== streamingStreamsGen) return;
+      notify(typeof e === 'string' ? e : 'Erro ao buscar links de reprodução.', 'err');
+    } finally {
+      if (gen === streamingStreamsGen) streamingStreamOptionsLoading = false;
+    }
+  }
+
+  async function playStreamingOption(s: any) {
+    const info = streamingDetailMeta;
+    if (!info) return;
+    const videoId = streamingStreamOptionsVideoId || info.metaId;
+    const epLabel = streamingStreamOptionsForLabel || String(selectedWork?.title || 'Streaming');
+    const title =
+      selectedWork?.title && epLabel.toLowerCase() !== String(selectedWork.title).toLowerCase()
+        ? `${selectedWork.title} — ${epLabel}`
+        : epLabel;
+    const subs = Array.isArray(s?.subtitles)
+      ? s.subtitles.map((x: any) => String(x?.url || '').trim()).filter(Boolean)
+      : [];
+    const reqHeaders: Record<string, string> = s?.headers || {};
+    let playUrl = String(s?.url || '');
+    if (!playUrl && (s?.info_hash || s?.is_torrent_info_hash)) {
+      const configured = (await invoke<any[]>('debrid_list_providers').catch(() => [])).find((d: any) => d?.configured);
+      if (configured && s?.info_hash) {
+        try {
+          const resolved = await invoke<{ url?: string }>('debrid_resolve_magnet', {
+            providerId: configured.id,
+            magnet: `magnet:?xt=urn:btih:${s.info_hash}`,
+            season: null,
+            episode: null,
+          });
+          if (resolved?.url) playUrl = resolved.url;
+        } catch (e) {
+          notify(typeof e === 'string' ? e : 'Falha ao resolver mídia via Debrid.', 'err');
+          return;
+        }
+      } else {
+        notify('Esta fonte requer um serviço Debrid configurado ou P2P ativado nas configurações.', 'err');
         return;
       }
-      const httpOpts = streamsList
-        .filter((s) => s?.url && !s.is_torrent_info_hash && !s.info_hash)
-        .map((s) => ({ url: s.url, quality: s.quality || s.title || s.name || undefined, headers: s.headers || {} }));
-      const subUrls = Array.isArray(playable.subtitles)
-        ? playable.subtitles.map((x: any) => String(x?.url || '').trim()).filter(Boolean)
-        : [];
-      playerEpisodes = [];
-      playerIsStreaming = true;
-      playerCoverUrl = String(selectedWork?.coverUrl || selectedWork?.thumbnailUrl || '');
-      playerWorkUrl = String(selectedWork?.url || '');
-      playerEpisodeUrl = videoId;
-      playerEpisodeName = title;
-      playerSourcePkg = `streaming.${info.provId}`;
-      playerSourceId = info.provId;
-      playerStartSec = 0;
-      playerOpenUrl = playable.url;
-      playerOpenTitle = selectedWork?.title && title !== selectedWork.title ? `${selectedWork.title} — ${title}` : title;
-      playerVideoOptions = httpOpts;
-      playerSubtitlePaths = subUrls;
-      playerHeaders = playable.headers || {};
-      playerModalOpen = true;
-    } catch (e) {
-      notify(typeof e === 'string' ? e : 'Erro ao buscar links de reprodução.', 'err');
+    }
+    if (!playUrl) {
+      notify(s?.unsupported_reason || 'Nenhum link direto disponível para reprodução imediata.', 'err');
+      return;
+    }
+    const httpOpts = streamingStreamOptions
+      .filter((x) => x?.url && !x.is_torrent_info_hash && !x.info_hash)
+      .map((x) => ({ url: x.url, quality: x.title || x.name || undefined, headers: x.headers || {} }));
+    playerEpisodes = buildStreamingPlayerEpisodes();
+    playerIsStreaming = true;
+    playerCoverUrl = String(selectedWork?.coverUrl || selectedWork?.thumbnailUrl || '');
+    playerWorkUrl = String(selectedWork?.url || '');
+    playerEpisodeUrl = videoId;
+    playerEpisodeName = epLabel;
+    playerSourcePkg = `streaming.${info.provId}`;
+    playerSourceId = info.provId;
+    let startSec = 0;
+    try {
+      const saved = await invoke<any>('get_chapter_progress', {
+        contentType: 'streaming',
+        sourcePkg: playerSourcePkg,
+        mangaUrl: playerWorkUrl,
+        chapterUrl: videoId,
+      });
+      if (saved && Number(saved.positionSec) > 5 && !saved.completed) {
+        startSec = Number(saved.positionSec);
+      }
+    } catch {}
+    playerStartSec = startSec;
+    playerOpenUrl = playUrl;
+    playerOpenTitle = title;
+    playerVideoOptions = httpOpts;
+    playerSubtitlePaths = subs;
+    playerHeaders = reqHeaders;
+    playerModalOpen = true;
+  }
+
+  async function openStreamingChapter(ch: any) {
+    const info = streamingDetailMeta;
+    if (!info) {
+      notify('Abra a fonte de Streaming para reproduzir este item.', 'err');
+      return;
+    }
+    await loadStreamingOptionsForChapter(ch);
+    const playable = streamingStreamOptions.find((s) => s?.url && !s.is_torrent_info_hash && !s.info_hash);
+    if (streamingStreamOptions.length === 1 && playable) {
+      await playStreamingOption(playable);
+    } else if (playable) {
+      notify(`${streamingStreamOptions.length} opção(ões) disponível(is) — selecione abaixo.`, 'ok');
     }
   }
 
@@ -5590,7 +5838,8 @@
     const itemMedia = (item.contentType || mediaTab || 'manga') as MediaTab;
     mediaTab = itemMedia;
     workOriginTab = 'library';
-    if (itemMedia === 'streaming' || (item.url || '').startsWith('stremio://') || (item.url || '').startsWith('streaming://')) {
+    const u = item.url || '';
+    if (itemMedia === 'streaming' || u.startsWith('stremio://') || u.startsWith('cs3://') || u.startsWith('nuvio://') || u.startsWith('streaming://')) {
       void openStreamingLibraryWork(item);
       return;
     }
@@ -5991,10 +6240,13 @@
   function isInLibrary(workOrUrl: any): boolean {
     if (!workOrUrl) return false;
     if (typeof workOrUrl === 'string') {
-      return libraryLookupSet.has(libItemKey(mediaTab, activeSourceId, workOrUrl));
+      return libraryLookupSet.has(libItemKey(mediaTab, activeSourceId, workOrUrl)) || (mediaTab === 'streaming' && libraryLookupSet.has(`streaming::canonical::${workOrUrl}`));
     }
     const ct = workOrUrl.contentType || mediaTab;
     const sid = workOrUrl.sourceIdStr || String(workOrUrl.sourceId ?? activeSourceId);
+    if (ct === 'streaming' && workOrUrl.url && libraryLookupSet.has(`streaming::canonical::${workOrUrl.url}`)) {
+      return true;
+    }
     return libraryLookupSet.has(libItemKey(ct, sid, workOrUrl.url));
   }
 
@@ -6005,7 +6257,10 @@
       const ct = work.contentType || mediaTab;
       const sid = work.sourceIdStr || String(work.sourceId ?? activeSourceId);
       const existing = libraryItems.find(
-        (it) => it.contentType === ct && (it.sourceIdStr || String(it.sourceId)) === sid && it.url === work.url
+        (it) =>
+          it.contentType === ct &&
+          (((it.sourceIdStr || String(it.sourceId)) === sid && it.url === work.url) ||
+            (ct === 'streaming' && it.url === work.url))
       );
       if (existing) {
         await invoke('remove_library_item', { stableId: existing.stableId });
@@ -7277,26 +7532,86 @@
             }
           }}
           onOpenTracker={() => (showTrackerModal = true)}
+          onIntervalChange={(days) => {
+            workDetailCustomInterval = { url: String(selectedWork?.url || ''), days };
+          }}
+          webViewDisabledReason={
+            wdCt === 'streaming'
+              ? ((/^https?:\/\//i.test(String(streamingDetailMeta?.website || selectedWork?.website || selectedWork?.url || '')))
+                  ? ''
+                  : 'Este provedor não disponibiliza uma página web navegável para esta obra.')
+              : ''
+          }
+          intervalDisabledReason={
+            wdCt === 'streaming'
+              ? (/movie|filme/i.test(String(selectedWork?.type || ''))
+                  ? 'Filmes não possuem intervalo automático de novos episódios.'
+                  : streamingDetailMeta?.provFormat === 'Nuvio JS' && !streamingDetailMeta?.hasCatalog
+                    ? 'Este provedor atua apenas como resolvedor e não oferece acompanhamento automático.'
+                    : '')
+              : ''
+          }
+          streamOptions={wdCt === 'streaming' ? streamingStreamOptions : []}
+          streamOptionsLoading={wdCt === 'streaming' ? streamingStreamOptionsLoading : false}
+          streamOptionsForLabel={wdCt === 'streaming' ? streamingStreamOptionsForLabel : ''}
+          onPlayStreamOption={(s) => void playStreamingOption(s)}
+          onRefreshStreamOptions={() => {
+            if (wdCt === 'streaming' && streamingDetailMeta) {
+              void loadStreamingOptionsForChapter({
+                url: streamingStreamOptionsVideoId || streamingDetailMeta.metaId,
+                name: streamingStreamOptionsForLabel || selectedWork?.title || '',
+              });
+            }
+          }}
+          onDownloadStreamOption={async (s) => {
+            if (!s?.url) return;
+            try {
+              await downloadStore.enqueue({
+                mediaType: 'streaming',
+                pkgName: '',
+                sourceId: s.addonId || activeSourceId || 'streaming',
+                sourceName: s.addonName || activeSourceName || 'Streaming',
+                workTitle: selectedWork?.title || 'Streaming',
+                itemName: streamingStreamOptionsForLabel || s.name || s.title || 'Vídeo',
+                itemUrl: s.url,
+                directUrl: s.url,
+                headers: s.headers || {},
+                subtitleUrls: Array.isArray(s.subtitles) ? s.subtitles.map((t: any) => t?.url).filter(Boolean) : [],
+              });
+              notify(`Download iniciado: ${streamingStreamOptionsForLabel || s.name || 'Vídeo'}`);
+            } catch (e) {
+              notify(typeof e === 'string' ? e : 'Erro ao iniciar download.', 'err');
+            }
+          }}
           onOpenWebView={() => {
             const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-            let targetUrl = selectedWork.url || '';
-            if (targetUrl && !/^https?:\/\//i.test(targetUrl) && s?.baseUrl) {
+            let targetUrl = wdCt === 'streaming'
+              ? String(streamingDetailMeta?.website || selectedWork?.website || (/^https?:\/\//i.test(String(selectedWork?.url || '')) ? selectedWork.url : ''))
+              : (selectedWork.url || '');
+            if (wdCt !== 'streaming' && targetUrl && !/^https?:\/\//i.test(targetUrl) && s?.baseUrl) {
               targetUrl = s.baseUrl.replace(/\/$/, '') + (targetUrl.startsWith('/') ? targetUrl : '/' + targetUrl);
+            }
+            if (!targetUrl) {
+              notify('Este provedor não disponibiliza uma página web navegável para esta obra.', 'err');
+              return;
             }
             invoke('open_source_webview', {
               sourceId: activeSourceId,
-              url: targetUrl || s?.baseUrl || '',
+              url: targetUrl,
               title: selectedWork.title || activeSourceName,
               userAgent: null,
             }).then(() => notify('WebView da obra aberta.')).catch((e) => notify(typeof e === 'string' ? e : 'URL indisponível.', 'err'));
           }}
           onOpenWebViewExternal={() => {
             const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-            let targetUrl = selectedWork.url || '';
-            if (targetUrl && !/^https?:\/\//i.test(targetUrl) && s?.baseUrl) {
+            let targetUrl = wdCt === 'streaming'
+              ? String(streamingDetailMeta?.website || selectedWork?.website || (/^https?:\/\//i.test(String(selectedWork?.url || '')) ? selectedWork.url : ''))
+              : (selectedWork.url || '');
+            if (wdCt !== 'streaming' && targetUrl && !/^https?:\/\//i.test(targetUrl) && s?.baseUrl) {
               targetUrl = s.baseUrl.replace(/\/$/, '') + (targetUrl.startsWith('/') ? targetUrl : '/' + targetUrl);
             }
-            invoke('open_external_url', { url: targetUrl || s?.baseUrl || '' }).catch(() => {});
+            if (!targetUrl) return;
+            invoke('open_external_url', { url: targetUrl }).catch(() => {});
           }}
           onOpenChapter={(ch) => {
             if (wdCt === 'streaming') {
@@ -7879,9 +8194,36 @@
 
         {:else if browseTab === 'sources' && mediaTab === 'streaming'}
           <StreamingView
+            bind:this={streamingViewRef}
             {externalRepos}
             {t}
             initialAddonId={initialStreamingAddonId}
+            onInitialAddonConsumed={() => { initialStreamingAddonId = ''; }}
+            onOpenWork={({ prov, item }) => {
+              pushNavHistory();
+              workOriginTab = 'browse';
+              const metaType = String(item?.type || 'series');
+              const metaId = String(item?.url || item?.id || '');
+              const canonUrl = canonicalStreamingUrl(prov.format, prov.id, metaType, metaId);
+              void openStreamingLibraryWork({
+                stableId: `streaming:${prov.id}:${canonUrl}`,
+                contentType: 'streaming',
+                sourceId: prov.id,
+                sourceIdStr: prov.id,
+                url: canonUrl,
+                title: item?.name || item?.title || metaId,
+                author: prov.name,
+                coverUrl: item?.poster || item?.posterUrl || '',
+                thumbnailUrl: item?.poster || item?.posterUrl || '',
+                originalCoverUrl: item?.poster || item?.posterUrl || '',
+                type: metaType,
+                category: 'Default',
+                favorite: false,
+                chaptersRead: 0,
+                chaptersTotal: 0,
+                updatedAt: new Date().toISOString(),
+              });
+            }}
             detailStyle={workDetailStyle}
             displayMode={sourceDisplayMode}
             onDisplayModeChange={(m) => {
@@ -8545,6 +8887,31 @@
               onOpenSource={(repoId) => {
                 initialStreamingAddonId = repoId;
                 setBrowseTabForCurrent('sources');
+              }}
+              onOpenWork={(repo, it) => {
+                pushNavHistory();
+                workOriginTab = 'browse';
+                const metaType = String(it?.type || 'series');
+                const metaId = String(it?.id || '');
+                const canonUrl = canonicalStreamingUrl(repo.format, repo.id, metaType, metaId);
+                void openStreamingLibraryWork({
+                  stableId: `streaming:${repo.id}:${canonUrl}`,
+                  contentType: 'streaming',
+                  sourceId: repo.id,
+                  sourceIdStr: repo.id,
+                  url: canonUrl,
+                  title: it?.name || metaId,
+                  author: repo.name,
+                  coverUrl: it?.poster || '',
+                  thumbnailUrl: it?.poster || '',
+                  originalCoverUrl: it?.poster || '',
+                  type: metaType,
+                  category: 'Default',
+                  favorite: false,
+                  chaptersRead: 0,
+                  chaptersTotal: 0,
+                  updatedAt: new Date().toISOString(),
+                });
               }}
               onOpenAddonsStore={() => setBrowseTabForCurrent('addons')}
             />

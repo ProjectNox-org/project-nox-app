@@ -123,7 +123,16 @@
     onToggleSort: () => void;
     onSelectRecommendation?: (item: any) => void;
     onCoverChanged?: (payload: any) => void;
+    onIntervalChange?: (days: number | null) => void;
     onNotify: (msg: string, kind?: 'ok' | 'err' | 'info') => void;
+    webViewDisabledReason?: string;
+    intervalDisabledReason?: string;
+    streamOptions?: any[];
+    streamOptionsLoading?: boolean;
+    streamOptionsForLabel?: string;
+    onPlayStreamOption?: (s: any) => void;
+    onDownloadStreamOption?: (s: any) => void;
+    onRefreshStreamOptions?: () => void;
   }
 
   let {
@@ -179,7 +188,16 @@
     onToggleSort,
     onSelectRecommendation,
     onCoverChanged,
+    onIntervalChange,
     onNotify,
+    webViewDisabledReason = '',
+    intervalDisabledReason = '',
+    streamOptions = [],
+    streamOptionsLoading = false,
+    streamOptionsForLabel = '',
+    onPlayStreamOption,
+    onDownloadStreamOption,
+    onRefreshStreamOptions,
   }: Props = $props();
 
   const isEpisodeMedia = $derived(mediaTab === 'anime' || mediaTab === 'streaming');
@@ -253,6 +271,7 @@
 
   // Cover & detail style state
   let coverBroken = $state(false);
+  let coverLoaded = $state(false);
   let coverFallbackFull = $state('');
   let coverAspectClass = $state<'portrait' | 'landscape' | 'square'>('portrait');
   let localDetailStyle = $state<WorkDetailStyle | null>(null);
@@ -425,6 +444,7 @@
       bookmarkSet = [];
       translatedInfo = {};
       coverBroken = false;
+      coverLoaded = false;
       coverFallbackFull = '';
       coverAspectClass = 'portrait';
       perWorkPrefs = mergeWorkDetailPrefs(globalDefaults, null);
@@ -534,8 +554,10 @@
         }
         if (typeof bundle.fetchIntervalDays === 'number' && bundle.fetchIntervalDays > 0) {
           customIntervalDays = bundle.fetchIntervalDays;
+          onIntervalChange?.(bundle.fetchIntervalDays);
         } else if (bundle.fetchIntervalDays === null) {
           customIntervalDays = null;
+          onIntervalChange?.(null);
         }
         if (includeTranslations && Array.isArray(bundle.translatedChapters)) {
           const nextTr: Record<string, { bytes: number; filesCount: number }> = {};
@@ -595,6 +617,7 @@
   $effect(() => {
     void coverSrc;
     coverBroken = false;
+    coverLoaded = false;
     coverFallbackFull = '';
   });
   const effectiveCoverSrc = $derived(coverFallbackFull || toFullCoverUrl(coverSrc));
@@ -1036,6 +1059,7 @@
 
   async function saveCustomInterval(days: number | null) {
     customIntervalDays = days;
+    onIntervalChange?.(days);
     showIntervalDialog = false;
     try {
       await invoke('set_work_fetch_interval', { workKey: workDetailKey, days });
@@ -1281,7 +1305,7 @@
               </button>
             {/if}
             {#if inLibrary && onEditMetadata}
-              <button type="button" role="menuitem" onclick={openEditMetaDialog}>
+              <button type="button" role="menuitem" data-testid="wd-edit-meta-btn" onclick={openEditMetaDialog}>
                 <Icon name="edit" size={15} /> <span>Editar metadados</span>
               </button>
             {/if}
@@ -1296,9 +1320,13 @@
             <button type="button" role="menuitem" onclick={() => { showMoreMenu = false; void copyText(getWorkShareUrl(), 'Link da obra'); }}>
               <Icon name="external" size={15} /> <span>Copiar link</span>
             </button>
-            {#if !isLocalWork}
+            {#if !isLocalWork && !webViewDisabledReason}
               <button type="button" role="menuitem" onclick={() => { showMoreMenu = false; onOpenWebViewExternal(); }}>
                 <Icon name="globe" size={15} /> <span>Abrir no navegador externo</span>
+              </button>
+            {:else if mediaTab === 'streaming' && webViewDisabledReason}
+              <button type="button" role="menuitem" disabled title={webViewDisabledReason} aria-disabled="true" style="opacity:0.5;cursor:not-allowed">
+                <Icon name="globe" size={15} /> <span>WebView indisponível</span>
               </button>
             {/if}
             <button type="button" role="menuitem" onclick={() => { showMoreMenu = false; void copyText(String(work?.title || ''), 'Título'); }}>
@@ -1342,17 +1370,27 @@
             title="Ampliar capa"
             aria-label="Ampliar capa"
           >
+            {#if !effectiveCoverSrc || coverBroken || !coverLoaded}
+              <div class="wd-cover-fallback" aria-hidden={Boolean(effectiveCoverSrc && !coverBroken)}>
+                {(work.title || '?').slice(0, 1)}
+              </div>
+            {/if}
             {#if effectiveCoverSrc && !coverBroken}
               <img
                 src={effectiveCoverSrc}
                 alt={work.title}
                 decoding="async"
+                class:is-loading={!coverLoaded}
                 onload={(e) => {
                   const img = e.currentTarget as HTMLImageElement;
-                  const ratio = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0.66;
-                  coverAspectClass = ratio > 1.25 ? 'landscape' : ratio > 0.88 ? 'square' : 'portrait';
+                  if (img.naturalWidth > 0) {
+                    const ratio = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0.66;
+                    coverAspectClass = ratio > 1.25 ? 'landscape' : ratio > 0.88 ? 'square' : 'portrait';
+                    coverLoaded = true;
+                  }
                 }}
                 onerror={() => {
+                  coverLoaded = false;
                   if (!coverFallbackFull && originalCoverUrl && /^https?:\/\//i.test(originalCoverUrl) && originalCoverUrl !== effectiveCoverSrc) {
                     coverFallbackFull = originalCoverUrl;
                     onCoverError?.();
@@ -1362,8 +1400,6 @@
                   }
                 }}
               />
-            {:else}
-              <div class="wd-cover-fallback">{(work.title || '?').slice(0, 1)}</div>
             {/if}
           </button>
 
@@ -1459,15 +1495,16 @@
               <button
                 type="button"
                 class="wd-action-btn"
-                class:active={customIntervalDays !== null}
+                class:active={customIntervalDays !== null && !intervalDisabledReason}
                 data-testid="wd-interval-btn"
-                aria-pressed={customIntervalDays !== null}
-                disabled={!inLibrary}
-                onclick={() => (showIntervalDialog = true)}
-                title={inLibrary ? 'Intervalo médio de atualização' : 'Adicione à biblioteca para personalizar'}
+                aria-pressed={customIntervalDays !== null && !intervalDisabledReason}
+                aria-disabled={!inLibrary || Boolean(intervalDisabledReason)}
+                disabled={!inLibrary || Boolean(intervalDisabledReason)}
+                onclick={() => { if (inLibrary && !intervalDisabledReason) showIntervalDialog = true; }}
+                title={intervalDisabledReason || (inLibrary ? 'Intervalo médio de atualização' : 'Adicione à biblioteca para personalizar')}
               >
                 <span class="wd-act-icon"><Icon name="clock" size={17} /></span>
-                <span>{fetchIntervalLabel}</span>
+                <span>{intervalDisabledReason ? 'N/A' : fetchIntervalLabel}</span>
               </button>
               <button
                 type="button"
@@ -1480,29 +1517,20 @@
                 <span class="wd-act-icon"><Icon name={trackerCount > 0 ? 'trackActive' : 'trackChanges'} size={17} /></span>
                 <span>{trackerCount === 0 ? 'Monitorar' : formatCount(trackerCount, 'monitorador', 'monitoradores', locale)}</span>
               </button>
-              {#if !isLocalWork}
+              {#if !isLocalWork || mediaTab === 'streaming'}
                 <button
                   type="button"
                   class="wd-action-btn"
+                  class:is-unavailable={Boolean(webViewDisabledReason)}
                   data-testid="wd-webview-btn"
-                  onclick={onOpenWebView}
-                  oncontextmenu={(e) => { e.preventDefault(); onOpenWebViewExternal(); }}
-                  title="Clique para WebView interna; clique direito para navegador externo"
+                  disabled={Boolean(webViewDisabledReason)}
+                  aria-disabled={Boolean(webViewDisabledReason)}
+                  onclick={() => { if (!webViewDisabledReason) onOpenWebView(); }}
+                  oncontextmenu={(e) => { e.preventDefault(); if (!webViewDisabledReason) onOpenWebViewExternal(); }}
+                  title={webViewDisabledReason || 'Clique para WebView interna; clique direito para navegador externo'}
                 >
                   <span class="wd-act-icon"><Icon name="globe" size={17} /></span>
                   <span>WebView</span>
-                </button>
-              {/if}
-              {#if inLibrary && onEditMetadata}
-                <button
-                  type="button"
-                  class="wd-action-btn"
-                  data-testid="wd-edit-meta-btn"
-                  onclick={openEditMetaDialog}
-                  title="Editar metadados manualmente"
-                >
-                  <span class="wd-act-icon"><Icon name="edit" size={17} /></span>
-                  <span>Editar</span>
                 </button>
               {/if}
             </div>
@@ -1612,11 +1640,83 @@
             <h3 style="margin:0 0 4px">Filme</h3>
             <p style="margin:0;color:var(--text-dim);font-size:0.88rem">Esta obra não é dividida em episódios.</p>
           </div>
-          <button type="button" class="btn btn-accent" onclick={() => onOpenChapter(work)}>
+          <button type="button" class="btn btn-accent" data-testid="wd-movie-play-btn" onclick={() => onOpenChapter(work)}>
             <Icon name="play" size={16} /> <span>Assistir filme</span>
           </button>
         </div>
-      {:else}
+      {/if}
+
+      {#if mediaTab === 'streaming' && (streamOptionsLoading || streamOptions.length > 0)}
+        <div class="surface-card wd-stream-options-panel" data-testid="wd-stream-options-panel">
+          <div class="wd-stream-options-head">
+            <div>
+              <strong>Opções de reprodução ({streamOptionsLoading ? '...' : streamOptions.length})</strong>
+              {#if streamOptionsForLabel}
+                <span class="wd-stream-options-sub">{streamOptionsForLabel}</span>
+              {/if}
+            </div>
+            {#if onRefreshStreamOptions}
+              <button type="button" class="btn btn-ghost btn-sm" disabled={streamOptionsLoading} onclick={onRefreshStreamOptions}>
+                <Icon name="refresh" size={14} /> <span>Atualizar</span>
+              </button>
+            {/if}
+          </div>
+          {#if streamOptionsLoading}
+            <div style="font-size:0.85rem;color:var(--text-dim);padding:6px 0">Buscando servidores e qualidades...</div>
+          {:else}
+            <div class="wd-stream-options-list">
+              {#each streamOptions as s, si (`${s?.addonId || ''}:${s?.url || s?.info_hash || s?.name || ''}:${si}`)}
+                {@const downloadable = Boolean(s?.url && /^https?:\/\//i.test(s.url) && !s?.is_torrent_info_hash && !s?.info_hash && !s?.yt_id && !s?.external_url)}
+                {@const dlOptState = downloadable ? downloadStore.getForItem('streaming', s?.addonId || sourceId, work?.title || '', streamOptionsForLabel || s?.name || s?.title || 'Vídeo', s.url) : null}
+                <div class="wd-stream-option-row" data-testid="wd-stream-option-row">
+                  <button
+                    type="button"
+                    class="wd-stream-option-main"
+                    onclick={() => onPlayStreamOption?.(s)}
+                  >
+                    <div class="wd-stream-option-title">
+                      <span>{s?.name || s?.addonName || 'Fonte'}</span>
+                      {#if s?.addonName}
+                        <span class="wd-pill source" style="font-size:0.68rem;padding:1px 7px">{s.addonName}</span>
+                      {/if}
+                      {#if s?.ecosystem}
+                        <span class="wd-pill" style="font-size:0.66rem;padding:1px 6px">{s.ecosystem}</span>
+                      {/if}
+                    </div>
+                    {#if s?.title}
+                      <div class="wd-stream-option-desc">{s.title}</div>
+                    {/if}
+                    <div class="wd-stream-option-meta">
+                      {[
+                        s?.filename || null,
+                        s?.video_size ? `${(Number(s.video_size) / (1024 * 1024 * 1024)).toFixed(2)} GB` : null,
+                        s?.subtitles?.length ? `${s.subtitles.length} legenda${s.subtitles.length === 1 ? '' : 's'}` : null,
+                        s?.unsupported_reason || null,
+                      ].filter(Boolean).join(' · ') || (downloadable ? 'HTTP direto' : '')}
+                    </div>
+                  </button>
+                  {#if downloadable && onDownloadStreamOption}
+                    <ChapterDownloadButton
+                      state={dlOptState}
+                      label="Baixar vídeo"
+                      onStart={() => onDownloadStreamOption(s)}
+                      onPause={() => dlOptState && void downloadStore.pause(dlOptState.id)}
+                      onResume={() => dlOptState && void downloadStore.resume(dlOptState.id)}
+                      onCancel={() => dlOptState && void downloadStore.cancel(dlOptState.id)}
+                      onRetry={() => dlOptState && void downloadStore.retry(dlOptState.id)}
+                    />
+                  {/if}
+                  <button type="button" class="icon-btn" aria-label="Assistir" onclick={() => onPlayStreamOption?.(s)}>
+                    <Icon name="play" size={18} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if !isMovieWithoutEpisodes}
         {#if availableSeasons.length > 0}
           <div class="wd-season-strip" role="tablist" aria-label="Temporadas">
             <button
@@ -1817,7 +1917,20 @@
               {@const dlState = getDownloadState(ch)}
               {@const downloaded = Boolean(ch.localPath || dlState?.status === 'done')}
               {@const progText = rowProgressLabel(ch)}
+              {@const epCode = isEpisodeMedia
+                ? (ch.season !== null && ch.episode !== null
+                    ? `T${ch.season}·E${ch.episode}`
+                    : ch.season === null && ch.episode === null
+                      ? 'Extra'
+                      : ch.episode !== null
+                        ? `E${ch.episode}`
+                        : ch.chapterNumber >= 0
+                          ? `E${formatEpisodeNumber(ch.chapterNumber, ch.name)}`
+                          : '')
+                : ''}
+              {@const showEpCodeBadge = Boolean(epCode) && (duplicateChapterKeys.has(ch.uniqueKey) || (mediaTab === 'streaming' && ch.season !== null))}
               {@const subText = [
+                epCode && !showEpCodeBadge ? epCode : '',
                 perWorkPrefs.displayMode === 'number' && ch.name ? ch.name : '',
                 ch.volume !== null ? `Vol. ${ch.volume}` : '',
                 ch.scanlator,
@@ -1853,6 +1966,7 @@
                     {#if !read}<span class="ch-unread-dot" aria-hidden="true"></span>{/if}
                     {#if bookmarked}<span class="ch-bm-dot" aria-label="Favorito">★</span>{/if}
                     {#if ch.filler}<span class="ch-filler-badge">FILLER</span>{/if}
+                    {#if showEpCodeBadge}<span class="ch-ep-code">{epCode}</span>{/if}
                     {formatChapterTitle(ch)}
                     {#if translatedInfo[ch.name]}<span class="chip ch-tr-badge">Traduzido</span>{/if}
                   </span>
@@ -2283,7 +2397,7 @@
 
   .wd-shell.is-single-col { padding-bottom: calc(var(--nox-nav-clearance, 128px) + 16px); }
   .wd-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
-  .wd-layout.is-two-col { grid-template-columns: minmax(340px, 410px) minmax(0, 1fr); gap: 24px; }
+  .wd-layout.is-two-col { grid-template-columns: minmax(386px, 438px) minmax(0, 1fr); gap: 24px; }
   .wd-layout.is-two-col .wd-left-pane {
     position: sticky;
     top: 8px;
@@ -2396,6 +2510,7 @@
   :global(.app.theme-light) .wd-right-pane :global(details summary) { color: #5b21b6; }
 
   .wd-cover-zoom-btn {
+    position: relative;
     border: 1px solid rgba(255, 255, 255, 0.14);
     padding: 0;
     cursor: zoom-in;
@@ -2414,7 +2529,8 @@
   .wd-cover-zoom-btn:hover { transform: translateY(-2px) scale(1.015); }
   .wd-cover-zoom-btn:focus-visible { outline: 2px solid var(--accent, #fbbf24); outline-offset: 3px; }
   .wd-cover-zoom-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .wd-cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 3rem; font-weight: 800; color: var(--accent); }
+  .wd-cover-zoom-btn img.is-loading { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+  .wd-cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 3rem; font-weight: 800; color: var(--accent); background: linear-gradient(145deg, #2e1065, #120720); }
 
   .wd-info { flex: 1; min-width: min(100%, 220px); display: flex; flex-direction: column; gap: 10px; }
   .wd-title { margin: 0; font-size: clamp(1.32rem, 2.2vw, 1.75rem); font-weight: 800; line-height: 1.22; letter-spacing: -0.02em; overflow-wrap: anywhere; }
@@ -2433,10 +2549,10 @@
   .wd-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--primary, #9333ea), var(--accent, #fbbf24)); transition: width 220ms ease; }
   .wd-progress-text { font-size: 0.76rem; font-weight: 700; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-  .wd-action-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; max-width: 100%; border-radius: 20px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.09); }
-  .wd-action-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 11px 0 5px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 0.79rem; font-weight: 600; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease; }
+  .wd-action-row { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px; padding: 3px; max-width: 100%; box-sizing: border-box; border-radius: 20px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.09); }
+  .wd-action-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 9px 0 4px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 0.75rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease; }
   .wd-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .wd-act-icon { width: 26px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: rgba(255, 255, 255, 0.08); }
+  .wd-act-icon { width: 24px; height: 24px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: rgba(255, 255, 255, 0.08); }
   .wd-action-btn:hover:not(:disabled) { background: rgba(var(--primary-rgb, 147, 51, 234), 0.18); border-color: rgba(var(--primary-rgb, 147, 51, 234), 0.34); }
   .wd-action-btn:focus-visible { outline: 2px solid var(--accent, #fbbf24); outline-offset: 2px; }
   .wd-action-btn.active { background: var(--primary-action-bg, #4c1d95); border-color: var(--primary-action-border, rgba(var(--accent-rgb, 251, 191, 36), 0.65)); color: var(--primary-action-fg, var(--accent)); }
@@ -2456,7 +2572,7 @@
   .wd-synopsis-actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .wd-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 
-  .wd-right-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .wd-right-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-bottom: 36px; }
   .wd-recs-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
   .wd-rec-card { border: none; background: transparent; padding: 0; color: inherit; cursor: pointer; width: 108px; flex-shrink: 0; display: flex; flex-direction: column; gap: 5px; text-align: start; border-radius: 12px; }
   .wd-rec-card:focus-visible { outline: 2px solid var(--accent, #fbbf24); outline-offset: 2px; }
@@ -2484,6 +2600,7 @@
   .ch-unread-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--primary, #9333ea); vertical-align: middle; margin-inline-end: 6px; }
   .ch-bm-dot { color: var(--accent); font-size: 0.9em; margin-inline-end: 4px; }
   .ch-filler-badge { font-size: 0.66rem; padding: 1px 5px; border-radius: 4px; background: rgba(245, 158, 11, 0.22); color: #fcd34d; font-weight: 700; margin-inline-end: 4px; }
+  .ch-ep-code { font-size: 0.68rem; padding: 1px 6px; border-radius: 999px; background: rgba(var(--primary-rgb, 147, 51, 234), 0.22); border: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.4); color: var(--secondary, #e9d5ff); font-weight: 700; font-variant-numeric: tabular-nums; margin-inline-end: 5px; vertical-align: middle; }
   .ch-tr-badge { padding: 1px 6px; font-size: 0.68rem; margin-inline-start: 4px; }
   .ch-summary-expand { margin: 0 10px 6px; padding: 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); font-size: 0.8rem; color: var(--text-dim); line-height: 1.45; overflow-wrap: anywhere; }
   .icon-btn.act-on { color: var(--accent); }
@@ -2568,4 +2685,16 @@
     .wd-ch-toolbar { margin-inline-start: 0; width: 100%; }
     .wd-ch-search { max-width: none; flex: 1; }
   }
+  .wd-action-btn.is-unavailable { opacity: 0.48; cursor: not-allowed; }
+  .wd-stream-options-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .wd-stream-options-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .wd-stream-options-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .wd-stream-options-sub { font-size: 0.78rem; color: var(--text-dim); }
+  .wd-stream-options-list { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
+  .wd-stream-option-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border, rgba(255,255,255,0.1)); background: var(--surface-container, rgba(255,255,255,0.03)); }
+  .wd-stream-option-main { flex: 1; min-width: 0; background: transparent; border: none; color: inherit; text-align: start; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+  .wd-stream-option-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .wd-stream-option-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 650; font-size: 0.88rem; }
+  .wd-stream-option-desc { font-size: 0.8rem; color: var(--text-secondary, var(--text-dim)); white-space: pre-wrap; word-break: break-word; }
+  .wd-stream-option-meta { font-size: 0.74rem; color: var(--text-dim); }
 </style>

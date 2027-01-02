@@ -114,7 +114,7 @@ data class TrackInfoDialogHomeScreen(
     private val mediaType: ContentType = ContentType.MANGA,
 ) : Screen() {
 
-    private val isAnime = mediaType == ContentType.ANIME
+    private val isAnime = mediaType == ContentType.ANIME || mediaType == ContentType.STREAMING
 
     @Composable
     override fun Content() {
@@ -234,7 +234,7 @@ data class TrackInfoDialogHomeScreen(
         private val getTracks: GetTracks = Injekt.get(),
     ) : StateViewModel<Model.State>(State()) {
 
-        private val isAnime = mediaType == ContentType.ANIME
+        private val isAnime = mediaType == ContentType.ANIME || mediaType == ContentType.STREAMING
 
         companion object {
             val MANGA_ID_KEY = CreationExtras.Key<Long>()

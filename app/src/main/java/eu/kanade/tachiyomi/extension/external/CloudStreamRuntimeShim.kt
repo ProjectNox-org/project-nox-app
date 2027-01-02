@@ -45,6 +45,22 @@ data class Cs3EpisodeItem(
     val season: Int? = null,
     val episode: Int? = null,
     val dubStatus: String? = null,
+    val posterUrl: String = "",
+    val description: String = "",
+    val runTime: Int? = null,
+    val date: Long? = null,
+)
+
+data class Cs3MainPageSpec(
+    val name: String,
+    val data: String,
+    val horizontalImages: Boolean = false,
+)
+
+data class Cs3MainPageResult(
+    val items: List<Cs3CatalogItem>,
+    val mainPages: List<Cs3MainPageSpec>,
+    val hasNextPage: Boolean,
 )
 
 data class Cs3LoadDetails(
@@ -53,6 +69,17 @@ data class Cs3LoadDetails(
     val plot: String = "",
     val posterUrl: String = "",
     val episodes: List<Cs3EpisodeItem> = emptyList(),
+    val type: String = "",
+    val year: Int? = null,
+    val duration: Int? = null,
+    val score: Double? = null,
+    val tags: List<String> = emptyList(),
+    val showStatus: String = "",
+    val backgroundPosterUrl: String = "",
+    val webUrl: String = "",
+    val isMovie: Boolean = false,
+    val isLive: Boolean = false,
+    val movieDataUrl: String = "",
 )
 
 data class Cs3StreamLink(
@@ -221,6 +248,32 @@ object CloudStreamRuntimeShim {
         return null
     }
 
+    suspend fun fetchMainPageSection(
+        provider: MainAPI,
+        page: Int = 1,
+        sectionName: String? = null,
+        sectionData: String? = null,
+    ): Cs3MainPageResult {
+        val mpSpecs = provider.mainPage.map { Cs3MainPageSpec(it.name, it.data, it.horizontalImages) }
+        val req = if (!sectionData.isNullOrBlank()) {
+            MainPageRequest(name = sectionName.orEmpty().ifBlank { "Home" }, data = sectionData)
+        } else {
+            val first = provider.mainPage.firstOrNull()
+            if (first != null) {
+                MainPageRequest(name = first.name, data = first.data, horizontalImages = first.horizontalImages)
+            } else {
+                MainPageRequest(name = "Home", data = provider.mainUrl)
+            }
+        }
+        val home = provider.getMainPage(page, req)
+        val items = home?.items
+            ?.flatMap { it.list }
+            ?.distinctBy { it.url }
+            ?.map { Cs3CatalogItem(it.name, it.url, it.posterUrl.orEmpty(), it.type?.name.orEmpty()) }
+            .orEmpty()
+        return Cs3MainPageResult(items = items, mainPages = mpSpecs, hasNextPage = home?.hasNext ?: false)
+    }
+
     suspend fun fetchMainPageOrSearch(
         provider: MainAPI,
         query: String? = null,
@@ -232,46 +285,79 @@ object CloudStreamRuntimeShim {
             val list = paged ?: provider.search(cleanQ).orEmpty()
             return list.map { Cs3CatalogItem(it.name, it.url, it.posterUrl.orEmpty(), it.type?.name.orEmpty()) }
         }
-        val first = provider.mainPage.firstOrNull()
-        val req = if (first != null) {
-            MainPageRequest(name = first.name, data = first.data, horizontalImages = first.horizontalImages)
-        } else {
-            MainPageRequest(name = "Home", data = provider.mainUrl)
-        }
-        val home = provider.getMainPage(page, req)
-        return home?.items
-            ?.flatMap { it.list }
-            ?.distinctBy { it.url }
-            ?.map { Cs3CatalogItem(it.name, it.url, it.posterUrl.orEmpty(), it.type?.name.orEmpty()) }
-            .orEmpty()
+        return fetchMainPageSection(provider, page = page).items
     }
 
     suspend fun loadDetails(provider: MainAPI, url: String): Cs3LoadDetails {
         val res = provider.load(url) ?: error("Provedor '${provider.name}' não retornou detalhes.")
+        val isMovie = res is MovieLoadResponse
+        val isLive = res is com.lagradost.cloudstream3.LiveStreamLoadResponse
+        val movieDataUrl = when (res) {
+            is MovieLoadResponse -> res.dataUrl
+            is com.lagradost.cloudstream3.LiveStreamLoadResponse -> res.dataUrl
+            else -> ""
+        }
+        // Preserve Season 0 (Specials) and null (unnumbered) without coercing to 1;
+        // do NOT fabricate fake Season 1 / Episode 1 entries for movies or live streams.
         val episodes = when (res) {
             is TvSeriesLoadResponse -> res.episodes.mapIndexed { i, ep ->
-                Cs3EpisodeItem(ep.name ?: "Episódio ${ep.episode ?: (i + 1)}", ep.data, ep.season, ep.episode)
+                Cs3EpisodeItem(
+                    name = ep.name?.takeIf(String::isNotBlank) ?: if (ep.episode != null) "Episódio ${ep.episode}" else "Episódio ${i + 1}",
+                    data = ep.data,
+                    season = ep.season,
+                    episode = ep.episode,
+                    posterUrl = ep.posterUrl.orEmpty(),
+                    description = ep.description.orEmpty(),
+                    runTime = ep.runTime,
+                    date = ep.date,
+                )
             }
             is AnimeLoadResponse -> res.episodes.entries.flatMap { (dub, list) ->
                 list.mapIndexed { i, ep ->
                     Cs3EpisodeItem(
-                        name = ep.name ?: "Episódio ${ep.episode ?: (i + 1)}",
+                        name = ep.name?.takeIf(String::isNotBlank) ?: if (ep.episode != null) "Episódio ${ep.episode}" else "Episódio ${i + 1}",
                         data = ep.data,
                         season = ep.season,
                         episode = ep.episode,
                         dubStatus = dub.name,
+                        posterUrl = ep.posterUrl.orEmpty(),
+                        description = ep.description.orEmpty(),
+                        runTime = ep.runTime,
+                        date = ep.date,
                     )
                 }
             }
-            is MovieLoadResponse -> listOf(Cs3EpisodeItem(res.name, res.dataUrl, null, 1))
             else -> emptyList()
         }
+        val bg = when (res) {
+            is AnimeLoadResponse -> res.backgroundPosterUrl.orEmpty()
+            is TvSeriesLoadResponse -> res.backgroundPosterUrl.orEmpty()
+            is MovieLoadResponse -> res.backgroundPosterUrl.orEmpty()
+            else -> ""
+        }
+        val showStatus = when (res) {
+            is AnimeLoadResponse -> res.showStatus?.name.orEmpty()
+            is TvSeriesLoadResponse -> res.showStatus?.name.orEmpty()
+            else -> ""
+        }
+        val webUrl = res.url.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }.orEmpty()
         return Cs3LoadDetails(
             name = res.name,
             url = res.url,
             plot = res.plot.orEmpty(),
             posterUrl = res.posterUrl.orEmpty(),
             episodes = episodes,
+            type = res.type.name,
+            year = res.year,
+            duration = res.duration,
+            score = res.score?.value,
+            tags = res.tags.orEmpty(),
+            showStatus = showStatus,
+            backgroundPosterUrl = bg,
+            webUrl = webUrl,
+            isMovie = isMovie,
+            isLive = isLive,
+            movieDataUrl = movieDataUrl,
         )
     }
 

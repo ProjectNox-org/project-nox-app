@@ -23,6 +23,7 @@
     supports_search?: boolean;
     extra_supported?: string[];
     extra_required?: string[];
+    genres?: string[];
   }
 
   interface MainPageSection {
@@ -90,6 +91,8 @@
     onPlayStream,
     onAddToLibrary,
     onNotify,
+    onOpenWork,
+    onInitialAddonConsumed,
   }: {
     externalRepos: ExternalRepo[];
     animeOnly?: boolean;
@@ -131,6 +134,8 @@
     ) => void;
     onAddToLibrary: (item: LibraryItem) => Promise<void>;
     onNotify: (msg: string, kind?: 'ok' | 'err') => void;
+    onOpenWork?: (payload: { prov: UnifiedProvider; item: any }) => void;
+    onInitialAddonConsumed?: () => void;
   } = $props();
 
   let installedPlugins = $state<InstalledPluginItem[]>([]);
@@ -274,17 +279,31 @@
   let allStremioCatalogs = $state<StremioCatalog[]>([]);
   let catalogs = $state<StremioCatalog[]>([]);
   let selectedCatKey = $state('');
+  let selectedGenre = $state('');
   let cs3MainPages = $state<MainPageSection[]>([]);
   let selectedCs3SectionKey = $state('');
   let searchQuery = $state('');
   let items = $state<any[]>([]);
   let catalogSkip = $state(0);
   let cs3Page = $state(1);
+  let nuvioPage = $state(1);
   let catalogHasMore = $state(false);
   let loading = $state(false);
   let loadingMore = $state(false);
   let loadError = $state<{ friendly: string; technical: string } | null>(null);
   let showErrorDetails = $state(false);
+  let reqGen = 0;
+  let initialConsumedId = '';
+
+  const selectedCatalogSpec = $derived(catalogs.find((c) => `${c.type}::${c.id}` === selectedCatKey) || null);
+  const availableGenres = $derived<string[]>(Array.isArray(selectedCatalogSpec?.genres) ? selectedCatalogSpec!.genres! : []);
+
+  export function handleEscape(): boolean {
+    if (configTarget) { configTarget = null; return true; }
+    if (selectedMeta) { selectedMeta = null; selectedVideo = null; streams = []; return true; }
+    if (selectedProviderId) { backToSources(); return true; }
+    return false;
+  }
 
   let selectedMeta = $state<any | null>(null);
   let selectedVideo = $state<any | null>(null);
@@ -353,17 +372,18 @@
     if (!Array.isArray(vids)) return [];
     const seen = new Set<number>();
     for (const v of vids) {
-      const s = Number(v.season || 0);
-      if (s > 0) seen.add(s);
+      if (v.season !== null && v.season !== undefined && Number.isFinite(Number(v.season))) {
+        seen.add(Number(v.season));
+      }
     }
-    return Array.from(seen).sort((a, b) => a - b);
+    return Array.from(seen).sort((a, b) => (a === 0 ? 9998 : a) - (b === 0 ? 9998 : b));
   });
 
   const filteredVideos = $derived.by<any[]>(() => {
     const vids = Array.isArray(selectedMeta?.videos) ? selectedMeta.videos : [];
     return vids.filter((v: any) => {
       if (selectedDubFilter !== 'all' && v.dubLabel !== selectedDubFilter) return false;
-      if (selectedSeasonFilter !== 'all' && String(v.season || 1) !== selectedSeasonFilter) return false;
+      if (selectedSeasonFilter !== 'all' && String(v.season ?? 'none') !== selectedSeasonFilter) return false;
       return true;
     });
   });
@@ -429,14 +449,24 @@
   });
 
   $effect(() => {
-    if (initialAddonId && navigableProviders.some((p) => p.id === initialAddonId) && selectedProviderId !== initialAddonId) {
+    if (
+      initialAddonId &&
+      initialAddonId !== initialConsumedId &&
+      navigableProviders.some((p) => p.id === initialAddonId) &&
+      selectedProviderId !== initialAddonId
+    ) {
+      initialConsumedId = initialAddonId;
+      onInitialAddonConsumed?.();
       void openProvider(initialAddonId);
+    } else if (!initialAddonId) {
+      initialConsumedId = '';
     }
   });
 
   async function openProvider(pid: string) {
     const prov = navigableProviders.find((a) => a.id === pid);
     if (!prov) return;
+    const gen = ++reqGen;
     selectedProviderId = pid;
     items = [];
     selectedMeta = null;
@@ -446,6 +476,8 @@
     showErrorDetails = false;
     catalogSkip = 0;
     cs3Page = 1;
+    nuvioPage = 1;
+    selectedGenre = '';
     catalogHasMore = false;
     catalogs = [];
     cs3MainPages = prov.mainPages || [];
@@ -456,6 +488,7 @@
       loading = true;
       try {
         const m = await invoke<any>('stremio_manifest', { manifestUrl: prov.url });
+        if (gen !== reqGen) return;
         const rawCats: StremioCatalog[] = Array.isArray(m?.catalogs) ? m.catalogs : [];
         const scopedCats = animeOnly
           ? rawCats.filter((c) => /anime/i.test(c.type) || /anime/i.test(c.id) || /anime/i.test(c.name))
@@ -468,21 +501,25 @@
         if (catalogs.length > 0) {
           const first = catalogs[0];
           selectedCatKey = `${first.type}::${first.id}`;
-          await fetchStremioCatalog(prov.url, first.type, first.id, '', 0, false);
+          await fetchStremioCatalog(prov.url, first.type, first.id, '', 0, false, '');
         } else {
           selectedCatKey = '';
         }
       } catch (e) {
+        if (gen !== reqGen) return;
         loadError = friendlyError(e, 'Não foi possível carregar os catálogos desta fonte.');
       } finally {
-        loading = false;
+        if (gen === reqGen) loading = false;
       }
     } else if (prov.format === 'CloudStream' && prov.plugin) {
       await loadCloudStreamHome(prov.plugin, 1, '', '', false);
+    } else if (prov.format === 'Nuvio JS' && prov.plugin) {
+      await loadNuvioCatalog(prov.plugin, 1, false);
     }
   }
 
   function backToSources() {
+    ++reqGen;
     if (selectedMeta) {
       selectedMeta = null;
       selectedVideo = null;
@@ -493,9 +530,11 @@
     items = [];
     loadError = null;
     showErrorDetails = false;
+    onInitialAddonConsumed?.();
   }
 
-  async function fetchStremioCatalog(url: string, type: string, catalogId: string, q: string, skip: number, append: boolean) {
+  async function fetchStremioCatalog(url: string, type: string, catalogId: string, q: string, skip: number, append: boolean, genre = selectedGenre) {
+    const gen = ++reqGen;
     if (append) loadingMore = true; else loading = true;
     loadError = null;
     showErrorDetails = false;
@@ -511,7 +550,9 @@
         catalogId,
         searchQuery: q.trim() || null,
         skip: skip > 0 ? skip : null,
+        genre: genre && genre !== 'all' ? genre : null,
       });
+      if (gen !== reqGen) return;
       const list = Array.isArray(res) ? res : [];
       items = append ? [...items, ...list.filter((n) => !items.some((e) => e.id === n.id))] : list;
       catalogSkip = skip;
@@ -519,15 +560,19 @@
       const supportsSkip = Array.isArray(cat?.extra_supported) && cat!.extra_supported!.some((x) => x.toLowerCase() === 'skip');
       catalogHasMore = supportsSkip && list.length >= 20;
     } catch (e) {
+      if (gen !== reqGen) return;
       if (!append) items = [];
       loadError = friendlyError(e, 'Não foi possível carregar o catálogo desta fonte.');
     } finally {
-      loading = false;
-      loadingMore = false;
+      if (gen === reqGen) {
+        loading = false;
+        loadingMore = false;
+      }
     }
   }
 
   async function loadCloudStreamHome(plugin: InstalledPluginItem, page: number, secName: string, secData: string, append: boolean) {
+    const gen = ++reqGen;
     if (append) loadingMore = true; else loading = true;
     loadError = null;
     showErrorDetails = false;
@@ -541,6 +586,7 @@
         name: secName || null,
         data: secData || null,
       });
+      if (gen !== reqGen) return;
       if (Array.isArray(res?.mainPages) && res.mainPages.length > 0) {
         cs3MainPages = res.mainPages;
         if (!selectedCs3SectionKey) selectedCs3SectionKey = res.mainPages[0].data;
@@ -550,11 +596,46 @@
       cs3Page = page;
       catalogHasMore = Boolean(res?.hasNextPage);
     } catch (e) {
+      if (gen !== reqGen) return;
       if (!append) items = [];
       loadError = friendlyError(e, 'Não foi possível iniciar esta fonte.');
     } finally {
-      loading = false;
-      loadingMore = false;
+      if (gen === reqGen) {
+        loading = false;
+        loadingMore = false;
+      }
+    }
+  }
+
+  async function loadNuvioCatalog(plugin: InstalledPluginItem, page: number, append: boolean) {
+    const gen = ++reqGen;
+    if (append) loadingMore = true; else loading = true;
+    loadError = null;
+    showErrorDetails = false;
+    try {
+      const res = await invoke<any>('nuvio_catalog', { pluginId: plugin.id, page });
+      if (gen !== reqGen) return;
+      const rawList = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : (Array.isArray(res?.metas) ? res.metas : []));
+      const list = rawList.map((x: any) => ({
+        id: String(x.id || x.url || ''),
+        url: String(x.url || x.id || ''),
+        type: String(x.type || 'movie'),
+        name: String(x.name || x.title || ''),
+        poster: String(x.poster || x.posterUrl || x.cover || ''),
+        year: x.year || null,
+      }));
+      items = append ? [...items, ...list.filter((n: any) => !items.some((e) => e.id === n.id))] : list;
+      nuvioPage = page;
+      catalogHasMore = list.length >= 15;
+    } catch (e) {
+      if (gen !== reqGen) return;
+      if (!append) items = [];
+      loadError = friendlyError(e, 'Não foi possível carregar o catálogo Nuvio JS.');
+    } finally {
+      if (gen === reqGen) {
+        loading = false;
+        loadingMore = false;
+      }
     }
   }
 
@@ -571,6 +652,7 @@
             (Array.isArray(c.extra_supported) && c.extra_supported.some((x) => String(x).toLowerCase() === 'search'))
         );
         if (searchCats.length > 0) {
+          const gen = ++reqGen;
           loading = true;
           loadError = null;
           showErrorDetails = false;
@@ -587,7 +669,9 @@
                   catalogId: sc.id,
                   searchQuery: q,
                   skip: null,
+                  genre: null,
                 });
+                if (gen !== reqGen) return;
                 for (const entry of Array.isArray(res) ? res : []) {
                   const key = `${entry.type || sc.type}:${entry.id}`;
                   if (!merged.has(key)) merged.set(key, entry);
@@ -596,20 +680,23 @@
                 // Keep searching other search-capable catalogs.
               }
             }
+            if (gen !== reqGen) return;
             items = Array.from(merged.values());
             catalogHasMore = false;
           } catch (e) {
+            if (gen !== reqGen) return;
             items = [];
             loadError = friendlyError(e, 'Não foi possível pesquisar nesta fonte.');
           } finally {
-            loading = false;
+            if (gen === reqGen) loading = false;
           }
           return;
         }
       }
       const [tp, cid] = selectedCatKey.split('::');
-      if (tp && cid) await fetchStremioCatalog(prov.url, tp, cid, searchQuery, 0, false);
+      if (tp && cid) await fetchStremioCatalog(prov.url, tp, cid, searchQuery, 0, false, selectedGenre);
     } else if (prov.format === 'CloudStream' && prov.plugin) {
+      const gen = ++reqGen;
       loading = true;
       loadError = null;
       showErrorDetails = false;
@@ -621,6 +708,7 @@
         const q = searchQuery.trim();
         if (q) {
           const res = await invoke<any>('cs3_search', { origin, provider: providerName, query: q });
+          if (gen !== reqGen) return;
           items = Array.isArray(res?.items) ? res.items : [];
           catalogHasMore = false;
         } else {
@@ -629,10 +717,43 @@
           return;
         }
       } catch (e) {
+        if (gen !== reqGen) return;
         items = [];
         loadError = friendlyError(e, 'Não foi possível pesquisar nesta fonte.');
       } finally {
-        loading = false;
+        if (gen === reqGen) loading = false;
+      }
+    } else if (prov.format === 'Nuvio JS' && prov.plugin) {
+      const q = searchQuery.trim();
+      if (!q) {
+        await loadNuvioCatalog(prov.plugin, 1, false);
+        return;
+      }
+      const gen = ++reqGen;
+      loading = true;
+      loadError = null;
+      showErrorDetails = false;
+      selectedMeta = null;
+      streams = [];
+      try {
+        const res = await invoke<any>('nuvio_search', { pluginId: prov.plugin.id, query: q, page: 1 });
+        if (gen !== reqGen) return;
+        const rawList = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : (Array.isArray(res?.results) ? res.results : []));
+        items = rawList.map((x: any) => ({
+          id: String(x.id || x.url || ''),
+          url: String(x.url || x.id || ''),
+          type: String(x.type || 'movie'),
+          name: String(x.name || x.title || ''),
+          poster: String(x.poster || x.posterUrl || x.cover || ''),
+          year: x.year || null,
+        }));
+        catalogHasMore = false;
+      } catch (e) {
+        if (gen !== reqGen) return;
+        items = [];
+        loadError = friendlyError(e, 'Não foi possível pesquisar nesta fonte Nuvio JS.');
+      } finally {
+        if (gen === reqGen) loading = false;
       }
     }
   }
@@ -640,6 +761,11 @@
   async function openItem(it: any) {
     const prov = activeProvider;
     if (!prov) return;
+    if (onOpenWork) {
+      onOpenWork({ prov, item: it });
+      return;
+    }
+    const gen = ++reqGen;
     loading = true;
     loadError = null;
     showErrorDetails = false;
@@ -652,6 +778,7 @@
           contentType: it.type || selectedCatKey.split('::')[0] || 'movie',
           itemId: it.id,
         });
+        if (gen !== reqGen) return;
         selectedMeta = meta;
         if (debridProviders.length === 0) {
           invoke<any[]>('debrid_list_providers')
@@ -665,6 +792,7 @@
         const origin = `cs3:${prov.plugin.pluginClass}`;
         const providerName = prov.plugin.providerNames?.[0] || prov.plugin.name;
         const det = await invoke<any>('cs3_load_details', { origin, provider: providerName, url: it.url });
+        if (gen !== reqGen) return;
         selectedMeta = {
           id: det.url,
           type: det.type || it.type || 'Streaming',
@@ -678,9 +806,9 @@
           showStatus: det.showStatus || '',
           videos: (det.episodes || []).map((ep: any) => ({
             id: ep.data,
-            title: ep.name || `Episódio ${ep.episode}`,
-            season: ep.season || 1,
-            episode: ep.episode || 1,
+            title: ep.name || (ep.episode != null ? `Episódio ${ep.episode}` : 'Episódio'),
+            season: ep.season ?? null,
+            episode: ep.episode ?? null,
             dubStatus: ep.dubStatus || '',
             dubLabel: normalizeDubLabel(ep.dubStatus),
           })),
@@ -689,9 +817,10 @@
         selectedSeasonFilter = 'all';
       }
     } catch (e) {
+      if (gen !== reqGen) return;
       loadError = friendlyError(e, 'Não foi possível carregar os detalhes desta obra.');
     } finally {
-      loading = false;
+      if (gen === reqGen) loading = false;
     }
   }
 
@@ -906,12 +1035,6 @@
           <Icon name="search" size={18} />
           <input type="text" placeholder="Pesquisar fontes" bind:value={sourceSearch} />
         </div>
-        {#if onOpenGlobalSearch}
-          <button type="button" class="btn btn-tonal toolbar-compact-btn" style="flex-shrink:0;white-space:nowrap" onclick={onOpenGlobalSearch} title="Busca global">
-            <Icon name="globe" size={16} />
-            <span class="toolbar-label">Busca global</span>
-          </button>
-        {/if}
       </div>
     {/if}
 
@@ -1118,10 +1241,24 @@
               minWidth="200px"
               onchange={(v) => {
                 selectedCatKey = v;
+                selectedGenre = '';
                 const [tp, cid] = String(v).split('::');
-                if (activeProvider?.url && tp && cid) void fetchStremioCatalog(activeProvider.url, tp, cid, searchQuery, 0, false);
+                if (activeProvider?.url && tp && cid) void fetchStremioCatalog(activeProvider.url, tp, cid, searchQuery, 0, false, '');
               }}
             />
+            {#if availableGenres.length > 0}
+              <NoxSelect
+                value={selectedGenre || 'all'}
+                options={[{ value: 'all', label: 'Todos os gêneros' }, ...availableGenres.map((g) => ({ value: g, label: g }))]}
+                ariaLabel="Gênero"
+                minWidth="168px"
+                onchange={(v) => {
+                  selectedGenre = v === 'all' ? '' : String(v);
+                  const [tp, cid] = selectedCatKey.split('::');
+                  if (activeProvider?.url && tp && cid) void fetchStremioCatalog(activeProvider.url, tp, cid, searchQuery, 0, false, selectedGenre);
+                }}
+              />
+            {/if}
           {:else if activeProvider.format === 'CloudStream' && cs3MainPages.length > 1 && activeProvider.plugin}
             {#each cs3MainPages as mp (mp.data + mp.name)}
               <button
@@ -1333,7 +1470,7 @@
     {:else if items.length > 0}
       {#if activeDisplayMode === 'list'}
         <div class="sd-list-grid" data-testid="streaming-catalog-grid" data-display-mode="list">
-          {#each items as it (it.id || it.url)}
+          {#each items as it, idx (`${it.type || ''}:${it.id || it.url || ''}:${idx}`)}
             {@const posterSrc = getStreamingImg(it.poster || it.posterUrl || '', activeProviderReferer, true)}
             <button type="button" class="sd-list-row" onclick={() => openItem(it)} aria-label={it.name}>
               <div class="sd-list-thumb">
@@ -1352,7 +1489,7 @@
         </div>
       {:else}
         <div class="grid sd-cover-grid" data-testid="streaming-catalog-grid" data-display-mode={activeDisplayMode}>
-          {#each items as it (it.id || it.url)}
+          {#each items as it, idx (`${it.type || ''}:${it.id || it.url || ''}:${idx}`)}
             {@const posterSrc = getStreamingImg(it.poster || it.posterUrl || '', activeProviderReferer, true)}
             <button
               type="button"
@@ -1389,10 +1526,12 @@
             onclick={() => {
               if (activeProvider.format === 'Stremio' && activeProvider.url) {
                 const [tp, cid] = selectedCatKey.split('::');
-                if (tp && cid) void fetchStremioCatalog(activeProvider.url, tp, cid, searchQuery, catalogSkip + 20, true);
+                if (tp && cid) void fetchStremioCatalog(activeProvider.url, tp, cid, searchQuery, catalogSkip + 20, true, selectedGenre);
               } else if (activeProvider.format === 'CloudStream' && activeProvider.plugin) {
                 const sec = cs3MainPages.find((m) => m.data === selectedCs3SectionKey) || cs3MainPages[0];
                 void loadCloudStreamHome(activeProvider.plugin, cs3Page + 1, sec?.name || '', sec?.data || '', true);
+              } else if (activeProvider.format === 'Nuvio JS' && activeProvider.plugin) {
+                void loadNuvioCatalog(activeProvider.plugin, nuvioPage + 1, true);
               }
             }}
           >
@@ -1680,5 +1819,13 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
     }
+  }
+  .sd-cover-card:focus-visible,
+  .sd-list-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .sd-hero {
+    color: var(--text);
   }
 </style>

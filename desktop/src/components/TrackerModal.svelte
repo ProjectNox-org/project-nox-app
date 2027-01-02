@@ -67,6 +67,8 @@
     { id: 'komga', name: 'Komga', desc: '', mediaTypes: ['manga'], authKind: 'enhanced', oauthHint: '' },
     { id: 'kavita', name: 'Kavita', desc: '', mediaTypes: ['manga', 'novel'], authKind: 'enhanced', oauthHint: '' },
     { id: 'suwayomi', name: 'Suwayomi', desc: '', mediaTypes: ['manga'], authKind: 'enhanced', oauthHint: '' },
+    { id: 'trakt', name: 'Trakt', desc: 'Filmes, Séries e Desenhos', mediaTypes: ['anime', 'streaming'], authKind: 'oauth_pkce', oauthHint: '' },
+    { id: 'simkl', name: 'Simkl', desc: 'Filmes, Séries, Desenhos e Animes', mediaTypes: ['anime', 'streaming'], authKind: 'oauth_pkce', oauthHint: '' },
   ];
 
   const STATUS_OPTIONS = [
@@ -107,7 +109,7 @@
   );
 
   const mediaLabel = $derived(
-    mediaTab === 'anime' ? 'Anime' : mediaTab === 'novel' ? 'Novel' : 'Mangá'
+    mediaTab === 'anime' ? 'Anime' : mediaTab === 'streaming' ? 'Streaming' : mediaTab === 'novel' ? 'Novel' : 'Mangá'
   );
 
   function serviceName(id: string): string {
@@ -372,7 +374,7 @@
         <h2>Rastreamento — {workTitle}</h2>
         <div class="tracker-meta-line">
           <span class="meta-badge">{mediaLabel}</span>
-          <span>{totalUnits} {mediaTab === 'anime' ? 'episódios' : 'capítulos'}</span>
+          <span>{totalUnits} {mediaTab === 'anime' || mediaTab === 'streaming' ? 'episódios' : 'capítulos'}</span>
           <span>• {intervalLabel}</span>
         </div>
       </div>
@@ -541,6 +543,9 @@
                 <div class="result-badges">
                   {#if sr.mediaType}
                     <span class="meta-badge">{sr.mediaType}</span>
+                  {/if}
+                  {#if sr.totalUnits > 0}
+                    <span class="meta-badge subtle">{sr.totalUnits} {sr.mediaType === 'MOVIE' ? 'filme' : 'ep.'}</span>
                   {/if}
                   {#if sr.startDate}
                     <span class="meta-badge subtle">{sr.startDate}</span>
