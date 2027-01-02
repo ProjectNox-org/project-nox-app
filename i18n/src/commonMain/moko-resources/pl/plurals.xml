@@ -198,4 +198,17 @@
         <item quantity="many">%1$d odcinków</item>
         <item quantity="other">%1$d odcinka</item>
     </plurals>
+
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d wg języka</item>
+        <item quantity="other">%d wg języka</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d wyłączone</item>
+        <item quantity="other">%d wyłączonych</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d zainstalowane źródło jest ukryte przez filtry (%2$s).</item>
+        <item quantity="other">%1$d zainstalowanych źródeł jest ukrytych przez filtry (%2$s).</item>
+    </plurals>
 </resources>

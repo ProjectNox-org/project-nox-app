@@ -40,6 +40,9 @@ import tachiyomi.i18n.label_help
 import tachiyomi.i18n.local_source_help_guide
 import tachiyomi.i18n.no_results_found
 import tachiyomi.i18n.source_not_installed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
@@ -177,6 +180,7 @@ internal fun MissingSourceScreen(
     navigateUp: () -> Unit,
 ) {
     Scaffold(
+        containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
                 title = source.name,

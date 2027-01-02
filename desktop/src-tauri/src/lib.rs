@@ -287,6 +287,153 @@ fn remove_extension_repo(state: State<'_, AppState>, url: String) -> Result<(), 
 }
 
 #[tauri::command]
+fn toggle_extension_repo(state: State<'_, AppState>, url: String, enabled: bool) -> Result<(), String> {
+    state.db.toggle_repo(&url, enabled)
+}
+
+#[tauri::command]
+async fn edit_extension_repo(
+    state: State<'_, AppState>,
+    old_url: String,
+    new_url: String,
+    custom_name: Option<String>,
+    media_type: Option<String>,
+) -> Result<ExtensionRepoMeta, String> {
+    let trimmed_old = old_url.trim().to_string();
+    let trimmed_new = new_url.trim().to_string();
+    let parsed_new = crate::repo::validate_repo_url(&trimmed_new)?;
+    let normalized_new = parsed_new.to_string();
+    let mt = media_type.unwrap_or_else(|| "manga".to_string());
+    let existing = state
+        .db
+        .list_repos(None)?
+        .into_iter()
+        .find(|r| r.url == trimmed_old)
+        .ok_or_else(|| "Repositório não encontrado.".to_string())?;
+    let mut final_name = custom_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| existing.name.clone());
+    if trimmed_old.trim_end_matches('/') != normalized_new.trim_end_matches('/') {
+        let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(25);
+        let mut catalog = fetch_catalog_for_media(&normalized_new, &mt, timeout).await?;
+        if custom_name_is_nonempty(&final_name, &existing.name) {
+            catalog.name = final_name.clone();
+        } else {
+            final_name = catalog.name.clone();
+        }
+        state.db.update_repo_meta(&trimmed_old, &catalog.repo_url, &final_name, &mt)?;
+        state.db.upsert_repo_full(
+            &catalog.repo_url,
+            &final_name,
+            &catalog.format,
+            &catalog.signing_key,
+            &mt,
+            catalog.extension_count,
+        )?;
+        if let Ok(json_str) = serde_json::to_string(&catalog) {
+            let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+        }
+    } else {
+        state.db.update_repo_meta(&trimmed_old, &existing.url, &final_name, &mt)?;
+    }
+    state
+        .db
+        .list_repos(None)?
+        .into_iter()
+        .find(|r| r.url == normalized_new || r.url == trimmed_old)
+        .ok_or_else(|| "Erro lendo repositório atualizado.".to_string())
+}
+
+fn custom_name_is_nonempty(final_name: &str, old_name: &str) -> bool {
+    !final_name.trim().is_empty() && final_name.trim() != old_name.trim()
+}
+
+#[tauri::command]
+async fn refresh_extension_repo(
+    state: State<'_, AppState>,
+    url: String,
+    media_type: Option<String>,
+) -> Result<RepoCatalog, String> {
+    let mt = media_type.unwrap_or_else(|| "manga".to_string());
+    let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(25);
+    let catalog = fetch_catalog_for_media(&url, &mt, timeout).await?;
+    state.db.upsert_repo_full(
+        &catalog.repo_url,
+        &catalog.name,
+        &catalog.format,
+        &catalog.signing_key,
+        &mt,
+        catalog.extension_count,
+    )?;
+    if let Ok(json_str) = serde_json::to_string(&catalog) {
+        let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+    }
+    Ok(catalog)
+}
+
+#[tauri::command]
+async fn import_extension_repos(
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+    media_type: Option<String>,
+) -> Result<Value, String> {
+    let mt = media_type.unwrap_or_else(|| "manga".to_string());
+    let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(25);
+    let existing_urls: std::collections::HashSet<String> = state
+        .db
+        .list_repos(None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.url.trim().trim_end_matches('/').to_string())
+        .collect();
+    let mut seen: std::collections::HashSet<String> = existing_urls;
+    let mut added: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    for raw in urls {
+        let trimmed = raw.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.trim_end_matches('/').to_string();
+        if !seen.insert(key) {
+            skipped.push(trimmed);
+            continue;
+        }
+        match fetch_catalog_for_media(&trimmed, &mt, timeout).await {
+            Ok(catalog) => {
+                let _ = state.db.upsert_repo_full(
+                    &catalog.repo_url,
+                    &catalog.name,
+                    &catalog.format,
+                    &catalog.signing_key,
+                    &mt,
+                    catalog.extension_count,
+                );
+                if let Ok(json_str) = serde_json::to_string(&catalog) {
+                    let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+                }
+                added.push(catalog.name);
+            }
+            Err(err) => {
+                failed.push(json!({ "url": trimmed.split('?').next().unwrap_or(&trimmed), "error": err }));
+            }
+        }
+    }
+    Ok(json!({ "added": added, "skipped": skipped, "failed": failed }))
+}
+
+#[tauri::command]
 fn get_cached_repo_catalogs(
     state: State<'_, AppState>,
     media_type: Option<String>,
@@ -1286,11 +1433,13 @@ async fn fetch_sources_from_bridge(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
+                        let supports_latest = s.get("supportsLatest").and_then(|v| v.as_bool());
                         Some(RepoSource {
                             id,
                             name,
                             lang,
                             base_url,
+                            supports_latest,
                         })
                     })
                     .collect::<Vec<_>>()
@@ -1715,6 +1864,7 @@ async fn import_local_extension(
                 name: ext_name,
                 lang: ext_lang,
                 base_url: ext_site,
+                supports_latest: Some(true),
             }],
             installed_at: chrono::Utc::now().to_rfc3339(),
         };
@@ -2977,13 +3127,14 @@ async fn resolve_cover_url(
             return Err("Servidor retornou HTML em vez de imagem".into());
         }
         let detected = crate::cache::detect_image_mime(&bytes);
-        let mime = if detected != "application/octet-stream" {
-            detected.to_string()
-        } else if !raw_mime.is_empty() {
-            raw_mime
-        } else {
-            "image/jpeg".to_string()
-        };
+        if detected == "application/octet-stream" {
+            return Err("Bytes recebidos não correspondem a uma imagem suportada".into());
+        }
+        // R21: Validate image header integrity (AVIF is validated by magic bytes since image crate lacks AVIF decoder).
+        if detected != "image/avif" && GlobalCacheManager::image_dimensions_header(&bytes).is_none() {
+            return Err("Imagem corrompida ou truncada".into());
+        }
+        let mime = detected.to_string();
         Ok::<CachedBlob, String>(CachedBlob { mime, bytes })
     };
 
@@ -3705,6 +3856,7 @@ async fn novel_popular(
     pkg_name: Option<String>,
     site: Option<String>,
     page: Option<i32>,
+    filters: Option<Value>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
@@ -3716,22 +3868,100 @@ async fn novel_popular(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let mut params = json!({
+        "jsPath": resolved_js,
+        "pluginUrl": purl,
+        "site": site_str,
+        "page": page.unwrap_or(1)
+    });
+    if let Some(f) = filters.filter(|v| v.is_array()) {
+        params["filters"] = f;
+    }
     let res = state
         .bridge
         .call_rpc_with_timeout(
             "__novel_rhino__",
             "novel_popular",
-            json!({
-                "jsPath": resolved_js,
-                "pluginUrl": purl,
-                "site": site_str,
-                "page": page.unwrap_or(1)
-            }),
+            params,
             feed_timeout_ms_to_bridge_sec(timeout_ms),
         )
         .await?;
     state.cache.record_category_event("catalog_lists", false, true, res.to_string().len() as u64);
     Ok(res)
+}
+
+#[tauri::command]
+async fn novel_latest(
+    state: State<'_, AppState>,
+    plugin_url: Option<String>,
+    js_path: Option<String>,
+    pkg_name: Option<String>,
+    site: Option<String>,
+    page: Option<i32>,
+    filters: Option<Value>,
+    timeout_ms: Option<u64>,
+) -> Result<Value, String> {
+    let purl = plugin_url.unwrap_or_default();
+    let site_str = site.unwrap_or_default();
+    let resolved_js = resolve_novel_js_path(
+        &state.db,
+        js_path.as_deref(),
+        Some(&purl),
+        pkg_name.as_deref(),
+        Some(&site_str),
+    );
+    let mut params = json!({
+        "jsPath": resolved_js,
+        "pluginUrl": purl,
+        "site": site_str,
+        "page": page.unwrap_or(1)
+    });
+    if let Some(f) = filters.filter(|v| v.is_array()) {
+        params["filters"] = f;
+    }
+    let res = state
+        .bridge
+        .call_rpc_with_timeout(
+            "__novel_rhino__",
+            "novel_latest",
+            params,
+            feed_timeout_ms_to_bridge_sec(timeout_ms),
+        )
+        .await?;
+    state.cache.record_category_event("catalog_lists", false, true, res.to_string().len() as u64);
+    Ok(res)
+}
+
+#[tauri::command]
+async fn novel_filters(
+    state: State<'_, AppState>,
+    plugin_url: Option<String>,
+    js_path: Option<String>,
+    pkg_name: Option<String>,
+    site: Option<String>,
+) -> Result<Value, String> {
+    let purl = plugin_url.unwrap_or_default();
+    let site_str = site.unwrap_or_default();
+    let resolved_js = resolve_novel_js_path(
+        &state.db,
+        js_path.as_deref(),
+        Some(&purl),
+        pkg_name.as_deref(),
+        Some(&site_str),
+    );
+    state
+        .bridge
+        .call_rpc_with_timeout(
+            "__novel_rhino__",
+            "novel_filters",
+            json!({
+                "jsPath": resolved_js,
+                "pluginUrl": purl,
+                "site": site_str,
+            }),
+            Some(15),
+        )
+        .await
 }
 
 #[tauri::command]
@@ -3743,6 +3973,7 @@ async fn novel_search(
     site: Option<String>,
     query: String,
     page: Option<i32>,
+    filters: Option<Value>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
@@ -3754,18 +3985,22 @@ async fn novel_search(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let mut params = json!({
+        "jsPath": resolved_js,
+        "pluginUrl": purl,
+        "site": site_str,
+        "query": query,
+        "page": page.unwrap_or(1)
+    });
+    if let Some(f) = filters.filter(|v| v.is_array()) {
+        params["filters"] = f;
+    }
     let res = state
         .bridge
         .call_rpc_with_timeout(
             "__novel_rhino__",
             "novel_search",
-            json!({
-                "jsPath": resolved_js,
-                "pluginUrl": purl,
-                "site": site_str,
-                "query": query,
-                "page": page.unwrap_or(1)
-            }),
+            params,
             feed_timeout_ms_to_bridge_sec(timeout_ms),
         )
         .await?;
@@ -4339,6 +4574,52 @@ fn edit_library_item_metadata(
         author.as_deref(),
         category.as_deref(),
     )?;
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn set_library_custom_cover(
+    state: State<'_, AppState>,
+    stable_id: String,
+    file_path: String,
+) -> Result<LibraryItemDto, String> {
+    use sha2::{Digest, Sha256};
+    let clean_path = file_path.trim();
+    if clean_path.is_empty() {
+        return Err("Caminho da imagem vazio.".into());
+    }
+    let meta = std::fs::metadata(clean_path).map_err(|e| format!("Não foi possível ler o arquivo: {e}"))?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 20 * 1024 * 1024 {
+        return Err("Arquivo de capa inválido ou excede 20 MB.".into());
+    }
+    let bytes = std::fs::read(clean_path).map_err(|e| format!("Erro lendo imagem: {e}"))?;
+    let mime = crate::cache::detect_image_mime(&bytes);
+    if mime == "application/octet-stream" {
+        return Err("Formato de imagem não suportado.".into());
+    }
+    if mime != "image/avif" {
+        let (w, h) = GlobalCacheManager::image_dimensions_header(&bytes)
+            .ok_or_else(|| "Imagem corrompida ou ilegível.".to_string())?;
+        if (w as u64) * (h as u64) > 40_000_000 {
+            return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+        }
+    }
+    // Content-addressed key automatically busts WebKit/WebView2 caches on cover replacement.
+    let key = hex::encode(Sha256::digest(&bytes));
+    state.cache.put_cover_with_thumb(&key, mime, &bytes)?;
+    let nox_uri = format!("noxcover://{key}");
+    let mut updated = state.db.update_library_item_cover(&stable_id, &nox_uri)?;
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn reset_library_custom_cover(
+    state: State<'_, AppState>,
+    stable_id: String,
+) -> Result<LibraryItemDto, String> {
+    let mut updated = state.db.reset_library_item_cover(&stable_id)?;
     updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
     Ok(updated)
 }
@@ -9096,6 +9377,10 @@ pub fn run() {
             add_or_fetch_repo,
             list_extension_repos,
             remove_extension_repo,
+            toggle_extension_repo,
+            edit_extension_repo,
+            refresh_extension_repo,
+            import_extension_repos,
             get_cached_repo_catalogs,
             fetch_extension_icon,
             get_installed_extension_icon,
@@ -9154,6 +9439,8 @@ pub fn run() {
             list_library,
             upsert_library_item,
             edit_library_item_metadata,
+            set_library_custom_cover,
+            reset_library_custom_cover,
             remove_library_item,
             find_library_duplicates,
             migrate_library_work,
@@ -9391,6 +9678,8 @@ pub fn run() {
             manga_latest,
             get_source_filters,
             novel_popular,
+            novel_latest,
+            novel_filters,
             novel_search,
             novel_details,
             novel_chapter_content,

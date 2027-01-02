@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -93,6 +96,10 @@ import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.layout.HomeChromeLayout
 import eu.kanade.presentation.manga.DuplicateMangaDialog
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.source.Source
@@ -125,6 +132,7 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -298,13 +306,22 @@ data class BrowseSourceScreen(
             assistUrl = getSourceHomeUrl(viewModel.source)
         }
 
-        Scaffold(
-            topBar = {
-                Column(
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.surface)
-                        .pointerInput(Unit) {},
-                ) {
+        val uiPreferences = remember { Injekt.get<UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
+        val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
+        CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
+            ) {
+                Scaffold(
+                    containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
+                    topBar = {
+                        Column(
+                            modifier = Modifier
+                                .background(if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.surface)
+                                .pointerInput(Unit) {},
+                        ) {
                     BrowseSourceToolbar(
                         searchQuery = state.toolbarQuery,
                         onSearchQueryChange = viewModel::setToolbarQuery,
@@ -452,6 +469,8 @@ data class BrowseSourceScreen(
                         },
                     )
                 }
+            }
+        }
             }
         }
 

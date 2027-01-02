@@ -42,6 +42,7 @@ import tachiyomi.i18n.action_display_mode
 import tachiyomi.i18n.action_display_show_continue_reading_button
 import tachiyomi.i18n.action_display_show_number_of_items
 import tachiyomi.i18n.action_display_show_tabs
+import tachiyomi.i18n.action_display_source_icon_badge
 import tachiyomi.i18n.action_display_unread_badge
 import tachiyomi.i18n.action_display_yokai_grid
 import tachiyomi.i18n.action_filter
@@ -348,7 +349,7 @@ private fun ColumnScope.DisplayPage(
 
     if (displayMode != LibraryDisplayMode.List && displayMode != LibraryDisplayMode.YokaiGrid) {
         val configuration = LocalConfiguration.current
-        val columnPreference = remember {
+        val columnPreference = remember(configuration.orientation) {
             if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 viewModel.libraryPreferences.landscapeColumns
             } else {
@@ -389,7 +390,7 @@ private fun ColumnScope.DisplayPage(
         pref = viewModel.libraryPreferences.languageBadge,
     )
     CheckboxItem(
-        label = "Mostrar ícone da fonte",
+        label = stringResource(MR.strings.action_display_source_icon_badge),
         pref = viewModel.libraryPreferences.sourceIconBadge,
     )
     CheckboxItem(

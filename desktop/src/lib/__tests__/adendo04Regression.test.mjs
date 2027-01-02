@@ -70,7 +70,8 @@ assert.ok(streamingView.includes("activeDisplayMode === 'comfortable_grid'"), 'S
 assert.ok(streamingView.includes('sd-title-below'), 'StreamingView must define below-cover title style');
 assert.ok(streamingView.includes("activeDisplayMode === 'list'"), 'StreamingView must render list mode');
 assert.ok(streamingView.includes('browse.sourceDisplayMode'), 'StreamingView must persist browse.sourceDisplayMode');
-assert.ok(appSvelte.includes('cover-title-below'), 'App.svelte Library comfortable_grid must render title below cover');
+const libraryCardSvelte = fs.readFileSync(path.join(root, 'src/components/LibraryCard.svelte'), 'utf8');
+assert.ok(appSvelte.includes('cover-title-below') || libraryCardSvelte.includes('cover-title-below'), 'Library comfortable_grid must render title below cover');
 
 // R15-CICLO-02/03 & R16 §08/§09 parity & visual polish
 const androidAddonsStore = fs.readFileSync(path.join(root, '../app/src/main/java/eu/kanade/tachiyomi/ui/browse/external/AddonsStoreTab.kt'), 'utf8');

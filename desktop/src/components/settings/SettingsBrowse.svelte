@@ -60,7 +60,7 @@
   });
 
   let installedExts = $state<Array<{ pkgName: string; name: string; mediaType: string }>>([]);
-  let installedSources = $state<Array<{ id: string; name: string; lang: string; pkgName: string }>>([]);
+  let installedSources = $state<Array<{ id: string; name: string; lang: string; pkgName: string; mediaType: string }>>([]);
 
   const lastSourceLabel = $derived.by(() => {
     const id = String(prefs['browse.lastUsedSource'] ?? '-1');
@@ -135,18 +135,20 @@
     invoke<InstalledExt[]>('list_installed_extensions', { mediaType: null })
       .then((exts) => {
         const extList: Array<{ pkgName: string; name: string; mediaType: string }> = [];
-        const srcList: Array<{ id: string; name: string; lang: string; pkgName: string }> = [];
+        const srcList: Array<{ id: string; name: string; lang: string; pkgName: string; mediaType: string }> = [];
         for (const ext of exts || []) {
+          const mt = ext.mediaType || 'manga';
           if (!extList.some((x) => x.pkgName === ext.pkgName)) {
-            extList.push({ pkgName: ext.pkgName, name: ext.name, mediaType: ext.mediaType || 'manga' });
+            extList.push({ pkgName: ext.pkgName, name: ext.name, mediaType: mt });
           }
           for (const src of ext.sources || []) {
-            if (!srcList.some((x) => x.id === String(src.id))) {
+            if (!srcList.some((x) => x.id === String(src.id) && x.mediaType === mt)) {
               srcList.push({
                 id: String(src.id),
                 name: src.name || ext.name,
                 lang: src.lang || '',
                 pkgName: ext.pkgName,
+                mediaType: mt,
               });
             }
           }

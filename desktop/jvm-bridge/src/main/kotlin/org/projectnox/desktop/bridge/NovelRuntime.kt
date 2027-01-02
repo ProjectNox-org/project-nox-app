@@ -1867,9 +1867,135 @@ object NovelRuntime {
 
     // === Public RPC endpoints ===
 
-    fun popular(params: JsonObject): JsonObject {
+    private fun buildMergedNovelFiltersJs(filterPatches: JsonArray?): String {
+        if (filterPatches == null || filterPatches.isEmpty()) {
+            return "(__noxPlugin().filters || {})"
+        }
+        val patchJson = filterPatches.toString()
+        return """
+            (function() {
+                var base = (__noxPlugin().filters || {});
+                var out = {};
+                for (var k in base) {
+                    if (Object.prototype.hasOwnProperty.call(base, k)) {
+                        var src = base[k] || {};
+                        out[k] = { type: src.type, label: src.label, value: src.value, options: src.options };
+                    }
+                }
+                var patches = $patchJson;
+                for (var i = 0; i < patches.length; i++) {
+                    var p = patches[i];
+                    if (!p) continue;
+                    var key = p.key || p.name;
+                    if (!key || !Object.prototype.hasOwnProperty.call(out, key)) continue;
+                    var entry = out[key];
+                    if (p.type === 'select' && Array.isArray(entry.options) && typeof p.state === 'number') {
+                        var opt = entry.options[p.state];
+                        if (opt != null) entry.value = (opt.value != null ? opt.value : opt.label);
+                    } else if (p.type === 'switch' || p.type === 'checkbox') {
+                        entry.value = !!p.state;
+                    } else if (p.type === 'text' || p.type === 'number') {
+                        entry.value = p.state == null ? '' : String(p.state);
+                    } else if (p.type === 'group' && Array.isArray(p.children)) {
+                        var inc = [];
+                        var exc = [];
+                        var hasTri = false;
+                        for (var c = 0; c < p.children.length; c++) {
+                            var ch = p.children[c];
+                            if (!ch) continue;
+                            var cv = ch.key != null ? String(ch.key) : String(ch.name || '');
+                            if (ch.type === 'tristate') {
+                                hasTri = true;
+                                if (ch.state === 1) inc.push(cv);
+                                else if (ch.state === 2) exc.push(cv);
+                            } else if (ch.type === 'checkbox' && ch.state) {
+                                inc.push(cv);
+                            }
+                        }
+                        entry.value = hasTri ? { include: inc, exclude: exc } : inc;
+                    }
+                }
+                return out;
+            })()
+        """.trimIndent()
+    }
+
+    fun filters(params: JsonObject): JsonObject {
+        val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
+            return buildJsonObject {
+                put("mediaType", "novel")
+                put("supportsLatest", true)
+                put("filters", buildJsonArray {})
+            }
+        }
+        val meta = runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull()
+        val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
+        val res = runCatching {
+            evalPluginCall(
+                script,
+                scriptUrl,
+                """
+                __noxCallResult((function() {
+                    var p = __noxPlugin();
+                    var f = (p && p.filters) ? p.filters : {};
+                    var out = [];
+                    var idx = 0;
+                    for (var k in f) {
+                        if (!Object.prototype.hasOwnProperty.call(f, k)) continue;
+                        var item = f[k] || {};
+                        var t = String(item.type || 'Text');
+                        var opts = Array.isArray(item.options) ? item.options.map(function(o) {
+                            return { label: String((o && o.label) || o || ''), value: String((o && o.value != null) ? o.value : (o && o.label) || o || '') };
+                        }) : [];
+                        if (t.toLowerCase() === 'picker' && opts.length > 0) {
+                            var selIdx = 0;
+                            for (var j = 0; j < opts.length; j++) {
+                                if (opts[j].value === String(item.value == null ? '' : item.value)) { selIdx = j; break; }
+                            }
+                            out.push({ index: idx++, key: String(k), name: String(item.label || k), type: 'select', state: selIdx, values: opts.map(function(o) { return o.label; }) });
+                        } else if (t.toLowerCase() === 'checkbox' && opts.length > 0) {
+                            var curList = Array.isArray(item.value) ? item.value.map(String) : [];
+                            var children = opts.map(function(o, ci) {
+                                return { index: ci, key: o.value, name: o.label, type: 'checkbox', state: curList.indexOf(o.value) >= 0 };
+                            });
+                            out.push({ index: idx++, key: String(k), name: String(item.label || k), type: 'group', children: children });
+                        } else if (t.toLowerCase() === 'xcheckbox' && opts.length > 0) {
+                            var incList = (item.value && Array.isArray(item.value.include)) ? item.value.include.map(String) : [];
+                            var excList = (item.value && Array.isArray(item.value.exclude)) ? item.value.exclude.map(String) : [];
+                            var triChildren = opts.map(function(o, ci) {
+                                var st = incList.indexOf(o.value) >= 0 ? 1 : (excList.indexOf(o.value) >= 0 ? 2 : 0);
+                                return { index: ci, key: o.value, name: o.label, type: 'tristate', state: st };
+                            });
+                            out.push({ index: idx++, key: String(k), name: String(item.label || k), type: 'group', children: triChildren });
+                        } else if (t.toLowerCase() === 'switch') {
+                            out.push({ index: idx++, key: String(k), name: String(item.label || k), type: 'switch', state: Boolean(item.value) });
+                        } else {
+                            out.push({ index: idx++, key: String(k), name: String(item.label || k), type: 'text', state: item.value == null ? '' : String(item.value) });
+                        }
+                    }
+                    return out;
+                })());
+                """.trimIndent(),
+                pluginIdKey,
+            )
+        }.getOrNull()
+        val arr = (res?.get("value") as? JsonArray) ?: buildJsonArray {}
+        return buildJsonObject {
+            put("mediaType", "novel")
+            put("supportsLatest", true)
+            put("filters", arr)
+        }
+    }
+
+    fun popular(params: JsonObject): JsonObject = popularInternal(params, showLatest = false)
+
+    fun latest(params: JsonObject): JsonObject = popularInternal(params, showLatest = true)
+
+    private fun popularInternal(params: JsonObject, showLatest: Boolean): JsonObject {
         val page = params["page"]?.jsonPrimitive?.intOrNull ?: 1
         val siteHint = params["site"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val filterPatches = params["filters"] as? JsonArray
+        val filtersJs = buildMergedNovelFiltersJs(filterPatches)
         var loadError: String? = null
         val (script, scriptUrl) = runCatching { loadPluginScript(params) }.getOrElse {
             loadError = it.message ?: it.javaClass.simpleName
@@ -1878,7 +2004,7 @@ object NovelRuntime {
         val meta = if (script.isNotBlank()) runCatching { evalPluginCall(script, scriptUrl, "__noxGetMeta();") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: siteHint).trimEnd('/')
 
-        // 1. Primary: Execute real LNReader plugin JS popularNovels(page, { showLatestNovels: false, filters })
+        // 1. Primary: Execute real LNReader plugin JS popularNovels(page, { showLatestNovels, filters })
         var rhinoError: String? = loadError
         val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: scriptUrl
         if (script.isNotBlank()) {
@@ -1886,7 +2012,7 @@ object NovelRuntime {
                 val res = evalPluginCall(
                     script,
                     scriptUrl,
-                    "__noxCallResult(__noxPlugin().popularNovels($page, { showLatestNovels: false, filters: (__noxPlugin().filters || {}) }));",
+                    "__noxCallResult(__noxPlugin().popularNovels($page, { showLatestNovels: $showLatest, filters: $filtersJs }));",
                     pluginIdKey,
                 )
                 val err = res["__noxErr"]?.jsonPrimitive?.contentOrNull
@@ -1917,6 +2043,7 @@ object NovelRuntime {
                                 put("id", meta?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty())
                                 put("name", meta?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty())
                                 put("site", site)
+                                put("supportsLatest", true)
                                 put("hasNextPage", novels.size >= 5)
                                 put("runtime", "rhino-lnreader-js")
                                 put("novels", buildJsonArray { for (n in novels) add(n) })
@@ -1945,6 +2072,7 @@ object NovelRuntime {
             put("id", meta?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty())
             put("name", meta?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty())
             put("site", site)
+            put("supportsLatest", true)
             put("hasNextPage", fallbackNovels.size >= 5)
             put("runtime", "jsoup-fallback")
             if (rhinoError != null) put("rhinoError", rhinoError.take(240))
@@ -1970,10 +2098,11 @@ object NovelRuntime {
         if (script.isNotBlank()) {
             try {
                 val escaped = Json.encodeToString(JsonPrimitive(query))
+                val filtersJs = buildMergedNovelFiltersJs(params["filters"] as? JsonArray)
                 val res = evalPluginCall(
                     script,
                     scriptUrl,
-                    "__noxCallResult(__noxPlugin().searchNovels($escaped, $page, { filters: (__noxPlugin().filters || {}) }));",
+                    "__noxCallResult(__noxPlugin().searchNovels($escaped, $page, { filters: $filtersJs }));",
                     pluginIdKey,
                 )
                 val err = res["__noxErr"]?.jsonPrimitive?.contentOrNull

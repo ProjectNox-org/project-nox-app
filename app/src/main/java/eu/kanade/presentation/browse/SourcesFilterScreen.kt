@@ -19,8 +19,19 @@ import eu.kanade.tachiyomi.ui.browse.source.SourcesFilterViewModel
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.domain.source.model.Source
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.browse_media_anime
+import tachiyomi.i18n.browse_media_novel
+import tachiyomi.i18n.browse_media_streaming
+import tachiyomi.i18n.browse_reset_defaults
+import tachiyomi.i18n.browse_sort_action
+import tachiyomi.i18n.browse_sort_language
+import tachiyomi.i18n.browse_sort_prefix
+import tachiyomi.i18n.browse_sources_filter_title_fmt
 import tachiyomi.i18n.label_sources
 import tachiyomi.i18n.source_filter_empty_screen
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -37,29 +48,31 @@ fun SourcesFilterScreen(
 ) {
     val sortLabel = when (state.sortMode) {
         "name_desc" -> "Z → A"
-        "lang_asc" -> "Idioma"
+        "lang_asc" -> stringResource(MR.strings.browse_sort_language)
         else -> "A → Z"
     }
+    val baseSourcesTitle = stringResource(MR.strings.label_sources)
     val title = when (state.category) {
-        SourceFilterCategory.ANIME -> "${stringResource(MR.strings.label_sources)} — Animes"
-        SourceFilterCategory.NOVEL -> "${stringResource(MR.strings.label_sources)} — Light Novels"
-        SourceFilterCategory.STREAMING -> "${stringResource(MR.strings.label_sources)} — Streaming"
-        SourceFilterCategory.MANGA -> stringResource(MR.strings.label_sources)
+        SourceFilterCategory.ANIME -> stringResource(MR.strings.browse_sources_filter_title_fmt, baseSourcesTitle, stringResource(MR.strings.browse_media_anime))
+        SourceFilterCategory.NOVEL -> stringResource(MR.strings.browse_sources_filter_title_fmt, baseSourcesTitle, stringResource(MR.strings.browse_media_novel))
+        SourceFilterCategory.STREAMING -> stringResource(MR.strings.browse_sources_filter_title_fmt, baseSourcesTitle, stringResource(MR.strings.browse_media_streaming))
+        SourceFilterCategory.MANGA -> baseSourcesTitle
     }
     Scaffold(
+        containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
                 title = title,
-                subtitle = "Ordem: $sortLabel",
+                subtitle = stringResource(MR.strings.browse_sort_prefix, sortLabel),
                 navigateUp = navigateUp,
                 actions = {
                     AppBar.Action(
-                        title = "Ordenar ($sortLabel)",
+                        title = stringResource(MR.strings.browse_sort_action, sortLabel),
                         icon = Icons.Outlined.SortByAlpha,
                         onClick = onCycleSort,
                     )
                     AppBar.Action(
-                        title = "Restaurar padrões",
+                        title = stringResource(MR.strings.browse_reset_defaults),
                         icon = Icons.Outlined.RestartAlt,
                         onClick = onResetDefaults,
                     )
