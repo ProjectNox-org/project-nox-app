@@ -1,11 +1,27 @@
 package android.graphics;
 
 public class Paint {
+    public enum Align {
+        LEFT,
+        CENTER,
+        RIGHT
+    }
+
+    public static class FontMetrics {
+        public float top;
+        public float ascent;
+        public float descent;
+        public float bottom;
+        public float leading;
+    }
+
     private float textSize = 14f;
     private int color = Color.BLACK;
     private Typeface typeface = Typeface.DEFAULT;
     private boolean antiAlias = true;
     private ColorFilter colorFilter;
+    private Align align = Align.LEFT;
+    private Shader shader;
 
     public Paint() {}
     public Paint(int flags) {}
@@ -39,6 +55,21 @@ public class Paint {
     public ColorFilter setColorFilter(ColorFilter filter) {
         this.colorFilter = filter;
         return filter;
+    }
+    public Align getTextAlign() { return align; }
+    public void setTextAlign(Align align) { this.align = align != null ? align : Align.LEFT; }
+    public Shader getShader() { return shader; }
+    public Shader setShader(Shader shader) {
+        this.shader = shader;
+        return shader;
+    }
+    public FontMetrics getFontMetrics() {
+        FontMetrics fm = new FontMetrics();
+        fm.ascent = -textSize * 0.8f;
+        fm.top = -textSize;
+        fm.descent = textSize * 0.2f;
+        fm.bottom = textSize * 0.25f;
+        return fm;
     }
     public boolean hasGlyph(String string) {
         if (string == null || string.isEmpty()) return false;

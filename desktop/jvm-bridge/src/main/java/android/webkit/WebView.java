@@ -160,4 +160,15 @@ public class WebView extends ViewGroup {
         WebViewRpcBridge.unregisterView(this);
         WebViewRpcBridge.destroy(instanceId, profileKey);
     }
+
+    /**
+     * Non-blocking variant safe to call from the stdin RPC reader thread (`cancel_request`)
+     * or shutdown paths without deadlocking on `wvRespId`.
+     */
+    public void destroyNonBlocking() {
+        if (destroyed) return;
+        destroyed = true;
+        WebViewRpcBridge.unregisterView(this);
+        WebViewRpcBridge.destroyFireAndForget(instanceId, profileKey);
+    }
 }
