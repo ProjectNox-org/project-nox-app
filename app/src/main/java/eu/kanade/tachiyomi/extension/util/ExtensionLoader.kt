@@ -14,7 +14,6 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.copyAndSetReadOnlyTo
-import eu.kanade.tachiyomi.util.storage.installStagedFile
 import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -178,7 +177,7 @@ internal object ExtensionLoader {
         val privateDir = getPrivateExtensionDir(context).apply { mkdirs() }
         val target = File(privateDir, "$pkgName.$PRIVATE_EXTENSION_EXTENSION")
         return try {
-            installStagedFile(target, file.readBytes(), readOnly = true)
+            installStagedFromFile(file, target, readOnly = true)
             if (notifyBroadcast) {
                 if (currentExtension != null) {
                     ExtensionInstallReceiver.notifyReplaced(context, pkgName)
@@ -190,6 +189,63 @@ internal object ExtensionLoader {
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to copy extension file." }
             null
+        }
+    }
+
+    private fun installStagedFromFile(source: File, target: File, readOnly: Boolean) {
+        require(source.isFile && source.length() > 0L) { "Empty extension file" }
+        if (target.isDirectory) throw java.io.IOException("Target is a directory: ${target.name}")
+        target.parentFile?.mkdirs()
+        val temp = File.createTempFile("ext-stage-", ".tmp", target.parentFile)
+        val backup = File(target.parentFile, "${target.name}.bak")
+        try {
+            source.inputStream().use { input ->
+                java.io.FileOutputStream(temp).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    out.fd.sync()
+                    check(total == source.length()) { "Incomplete staged copy for ${target.name}" }
+                }
+            }
+            if (readOnly) check(temp.setReadOnly()) { "Unable to mark extension file read-only" }
+            val hadExisting = target.exists()
+            if (hadExisting) {
+                backup.delete()
+                check(target.renameTo(backup)) { "Unable to back up existing extension ${target.name}" }
+            }
+            try {
+                val moved = runCatching {
+                    java.nio.file.Files.move(
+                        temp.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    true
+                }.getOrElse {
+                    java.nio.file.Files.move(
+                        temp.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    true
+                }
+                check(moved && target.exists())
+                if (hadExisting) backup.delete()
+            } catch (e: Throwable) {
+                if (hadExisting && backup.exists() && !target.exists()) {
+                    backup.renameTo(target)
+                }
+                throw e
+            }
+        } finally {
+            temp.delete()
         }
     }
 

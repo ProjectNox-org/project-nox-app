@@ -205,22 +205,7 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
                 is ConfigurableSource -> source.setupPreferenceScreen(sourceScreen)
                 is eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource -> source.setupPreferenceScreen(sourceScreen)
             }
-            sourceScreen.forEach { pref ->
-                pref.isIconSpaceReserved = false
-                pref.isSingleLineTitle = false
-                if (pref is DialogPreference && pref.dialogTitle.isNullOrEmpty()) {
-                    pref.dialogTitle = pref.title
-                }
-
-                // Apply incognito IME for EditTextPreference
-                if (pref is EditTextPreference) {
-                    val setListener = pref.getOnBindEditTextListener()
-                    pref.setOnBindEditTextListener {
-                        setListener?.onBindEditText(it)
-                        it.setIncognito(lifecycleScope)
-                    }
-                }
-            }
+            configurePreferenceTree(sourceScreen)
         }
 
         val solverrPreferences = Injekt.get<SourcePreferences>()
@@ -243,7 +228,52 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
         }
         sourceScreen.addPreference(solverrSwitch)
 
+        if (sourcePref != null) {
+            val resetPref = androidx.preference.Preference(requireContext()).apply {
+                key = "nox_reset_source_prefs_$sourceId"
+                title = "Redefinir preferências da fonte"
+                summary = "Restaura todas as opções desta fonte para os valores padrão"
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                isPersistent = false
+                setOnPreferenceClickListener {
+                    androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                        .setTitle("Redefinir preferências?")
+                        .setMessage("Todas as preferências individuais desta fonte serão restauradas para o padrão.")
+                        .setPositiveButton("Redefinir") { _, _ ->
+                            sourcePref.edit().clear().apply()
+                            preferenceScreen = populateScreen()
+                            requireContext().toast("Preferências da fonte redefinidas.")
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                    true
+                }
+            }
+            sourceScreen.addPreference(resetPref)
+        }
+
         return sourceScreen
+    }
+
+    private fun configurePreferenceTree(group: androidx.preference.PreferenceGroup) {
+        group.forEach { pref ->
+            pref.isIconSpaceReserved = false
+            pref.isSingleLineTitle = false
+            if (pref is DialogPreference && pref.dialogTitle.isNullOrEmpty()) {
+                pref.dialogTitle = pref.title
+            }
+            if (pref is EditTextPreference) {
+                val setListener = pref.getOnBindEditTextListener()
+                pref.setOnBindEditTextListener {
+                    setListener?.onBindEditText(it)
+                    it.setIncognito(lifecycleScope)
+                }
+            }
+            if (pref is androidx.preference.PreferenceGroup) {
+                configurePreferenceTree(pref)
+            }
+        }
     }
 
     private fun bindOfficialNoxAdultPreferences(sourceScreen: PreferenceScreen) {

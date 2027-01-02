@@ -76,7 +76,13 @@ object Cs3ArchiveValidator {
                 count++
                 require(count <= MAX_ENTRIES) { "CS3 archive exceeds max entry count ($MAX_ENTRIES)" }
                 val name = entry.name
-                require(!name.startsWith("/") && !name.contains("..")) {
+                require(
+                    !name.contains('\u0000') &&
+                        !name.contains('\\') &&
+                        !name.startsWith("/") &&
+                        !Regex("^[A-Za-z]:").containsMatchIn(name) &&
+                        !name.split('/').any { it == ".." },
+                ) {
                     "Unsafe ZIP entry path (ZIP Slip blocked): $name"
                 }
                 if (entry.isDirectory) continue
@@ -84,9 +90,8 @@ object Cs3ArchiveValidator {
                     name.equals("classes.dex", ignoreCase = true) || name.matches(Regex("^classes\\d+\\.dex$")) -> hasDex = true
                     name.startsWith("lib/") && name.endsWith(".so") -> hasNativeLibs = true
                     name.equals("manifest.json", ignoreCase = true) -> {
-                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
-                        require(bytes.size <= MAX_MANIFEST_BYTES) { "CS3 manifest.json exceeds limit" }
-                        manifestJson = bytes.toString(StandardCharsets.UTF_8)
+                        val bytes = zip.getInputStream(entry).use { readCapped(it, MAX_MANIFEST_BYTES) }
+                        manifestJson = bytes.toString(StandardCharsets.UTF_8).removePrefix("\uFEFF")
                     }
                 }
             }
@@ -120,6 +125,20 @@ object Cs3ArchiveValidator {
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
+
+    private fun readCapped(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            require(total <= maxBytes) { "CS3 manifest.json exceeds limit" }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
 }
 
 class CloudStreamRepoParser(
@@ -143,10 +162,16 @@ class CloudStreamRepoParser(
                 ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
                 .orEmpty()
             require(pluginLists.isNotEmpty()) { "CloudStream repo.json missing pluginLists" }
-            val plugins = pluginLists.flatMap { listUrl ->
-                val safeListUrl = ExternalUrlGuard.normalizeAndValidate(listUrl)
-                parsePluginsArray(safeUrl, getBounded(safeListUrl))
+            val plugins = mutableListOf<CloudStreamPluginEntry>()
+            var lastErr: Throwable? = null
+            for (listUrl in pluginLists) {
+                runCatching {
+                    val safeListUrl = ExternalUrlGuard.normalizeAndValidate(listUrl)
+                    parsePluginsArray(safeUrl, getBounded(safeListUrl))
+                }.onSuccess { plugins.addAll(it) }
+                    .onFailure { lastErr = it }
             }
+            if (plugins.isEmpty() && lastErr != null) throw lastErr!!
             CloudStreamRepoManifest(name = name, description = desc, repoUrl = safeUrl, pluginLists = pluginLists, plugins = plugins)
         } else {
             val plugins = parsePluginsArray(safeUrl, trimmed)
@@ -160,7 +185,7 @@ class CloudStreamRepoParser(
     }
 
     fun parsePluginsArray(repoUrl: String, body: String): List<CloudStreamPluginEntry> {
-        val arr = json.parseToJsonElement(body).jsonArray
+        val arr = json.parseToJsonElement(body.removePrefix("\uFEFF")).jsonArray
         return arr.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
             val internalName = obj["internalName"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
@@ -172,7 +197,7 @@ class CloudStreamRepoParser(
             val authors = (obj["authors"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
             val status = obj["status"]?.jsonPrimitive?.intOrNull ?: 1
             val isNsfw = tvTypes.any { it.equals("NSFW", ignoreCase = true) }
-            val safePluginUrl = ExternalUrlGuard.normalizeAndValidate(url)
+            val safePluginUrl = runCatching { ExternalUrlGuard.normalizeAndValidate(url) }.getOrNull() ?: return@mapNotNull null
             CloudStreamPluginEntry(
                 internalName = internalName,
                 name = name,
@@ -192,10 +217,24 @@ class CloudStreamRepoParser(
         val req = Request.Builder().url(url).get().build()
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} fetching CloudStream $url")
-            val bytes = resp.body.bytes()
-            require(bytes.size <= ExternalUrlGuard.MAX_MANIFEST_BYTES) { "CloudStream manifest exceeds size limit" }
-            require(!ExternalUrlGuard.isHtmlOrXmlPayload(bytes)) { "Received HTML/XML instead of CloudStream JSON" }
-            return bytes.toString(StandardCharsets.UTF_8)
+            val maxBytes = ExternalUrlGuard.MAX_MANIFEST_BYTES
+            val out = java.io.ByteArrayOutputStream()
+            resp.body.byteStream().use { input ->
+                val buf = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= maxBytes) { "CloudStream manifest exceeds size limit" }
+                    out.write(buf, 0, n)
+                }
+            }
+            val bytes = out.toByteArray()
+            val offset = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) 3 else 0
+            val cleanBytes = if (offset > 0) bytes.copyOfRange(offset, bytes.size) else bytes
+            require(!ExternalUrlGuard.isHtmlOrXmlPayload(cleanBytes)) { "Received HTML/XML instead of CloudStream JSON" }
+            return cleanBytes.toString(StandardCharsets.UTF_8)
         }
     }
 }

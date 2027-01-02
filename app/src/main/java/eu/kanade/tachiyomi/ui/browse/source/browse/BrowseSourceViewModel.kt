@@ -505,6 +505,18 @@ class BrowseSourceViewModel(
                         break@filter
                     }
                 }
+            } else if (sourceFilter is AnimeFilter.Group<*>) {
+                for (filter in sourceFilter.state) {
+                    if (filter is AnimeFilter<*> && filter.name.equals(genreName, true)) {
+                        when (filter) {
+                            is AnimeFilter.TriState -> filter.state = 1
+                            is AnimeFilter.CheckBox -> filter.state = true
+                            else -> {}
+                        }
+                        genreExists = true
+                        break@filter
+                    }
+                }
             } else if (sourceFilter is SourceModelFilter.Select<*>) {
                 val index = sourceFilter.values.filterIsInstance<String>()
                     .indexOfFirst { it.equals(genreName, true) }
