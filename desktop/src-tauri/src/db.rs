@@ -426,6 +426,7 @@ impl AppDb {
                 author TEXT,
                 cover_url TEXT,
                 original_cover_url TEXT,
+                has_custom_cover INTEGER NOT NULL DEFAULT 0,
                 category TEXT NOT NULL DEFAULT 'Default',
                 favorite INTEGER NOT NULL DEFAULT 1,
                 chapters_read INTEGER NOT NULL DEFAULT 0,
@@ -709,6 +710,12 @@ impl AppDb {
         // R22: idempotent migration for repo enable/disable toggle without bumping DB_SCHEMA_VERSION
         let _ = conn.execute(
             "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        // R23.1/R24 (D-18): ensure cover-protection columns exist even on DBs already stamped at DB_SCHEMA_VERSION
+        let _ = conn.execute("ALTER TABLE library_items ADD COLUMN original_cover_url TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE library_items ADD COLUMN has_custom_cover INTEGER NOT NULL DEFAULT 0",
             [],
         );
         let db = Self {
@@ -6909,6 +6916,56 @@ mod tests {
         let reset = reopened.reset_library_item_cover(&base.stable_id).unwrap();
         assert_eq!(reset.cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
         assert!(!reopened.is_custom_cover(&base.stable_id));
+    }
+
+    #[test]
+    fn r24_migrates_missing_has_custom_cover_on_v6_db_before_upsert() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("legacy_v6_no_cover_cols.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE library_items (
+                    stable_id TEXT PRIMARY KEY,
+                    content_type TEXT NOT NULL,
+                    source_id INTEGER NOT NULL,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    cover_url TEXT,
+                    category TEXT NOT NULL DEFAULT 'Default',
+                    favorite INTEGER NOT NULL DEFAULT 1,
+                    chapters_read INTEGER NOT NULL DEFAULT 0,
+                    chapters_total INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        }
+        let db = AppDb::open(&db_path).unwrap();
+        let item = LibraryItemDto {
+            stable_id: "streaming:stremio:com.nox.lab.full:lab_series_01".to_string(),
+            content_type: "streaming".to_string(),
+            source_id: nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::Stremio,
+                "stremio:com.nox.lab.full",
+            ),
+            url: "stremio://com.nox.lab.full/series/lab_series_01".to_string(),
+            title: "Série Controle Temporada Zero".to_string(),
+            author: Some("Lab Full".to_string()),
+            cover_url: Some("https://example.invalid/poster.png".to_string()),
+            original_cover_url: Some("https://example.invalid/poster.png".to_string()),
+            category: "Default".to_string(),
+            favorite: true,
+            chapters_read: 0,
+            chapters_total: 102,
+            updated_at: "2027-01-02T09:55:00Z".to_string(),
+        };
+        db.upsert_library_item(&item).expect("upsert must succeed after idempotent v6 migration");
+        let items = db.list_library_items(Some("streaming")).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].content_type, "streaming");
     }
 }
 
