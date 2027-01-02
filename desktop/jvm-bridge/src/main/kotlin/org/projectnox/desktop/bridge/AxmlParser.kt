@@ -17,8 +17,8 @@ data class AxmlMetadata(
 )
 
 /**
- * Minimal binary AndroidManifest.xml (AXML) parser — extracts package, version, and
- * tachiyomi/tachiyomix meta-data without requiring aapt2 at runtime.
+ * Hardened binary AndroidManifest.xml (AXML) parser — extracts package, 64-bit versionCode,
+ * and tachiyomi/aniyomi/tachiyomix meta-data without requiring aapt2 at runtime.
  */
 object AxmlParser {
     private const val RES_STRING_POOL_TYPE = 0x0001
@@ -28,6 +28,8 @@ object AxmlParser {
     private const val TYPE_INT_HEX = 0x11
     private const val TYPE_INT_BOOLEAN = 0x12
     private const val TYPE_FLOAT = 0x04
+    private const val MAX_STRING_COUNT = 200_000
+    private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
     fun parse(data: ByteArray): AxmlMetadata {
         val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
@@ -35,11 +37,13 @@ object AxmlParser {
         val fileType = buf.short.toInt() and 0xFFFF
         if (fileType != 0x0003) return AxmlMetadata() // RES_XML_TYPE
         buf.short // headerSize
-        val totalSize = buf.int
+        val totalSize = minOf(buf.int, data.size)
+        if (totalSize < 8) return AxmlMetadata()
 
         var strings: List<String> = emptyList()
         var packageName = ""
-        var versionCode = 0L
+        var versionCodeLow: Long = 0L
+        var versionCodeMajor: Long = 0L
         var versionName = ""
         var appLabel = ""
         var iconResId = 0
@@ -49,16 +53,16 @@ object AxmlParser {
         var contentWarning = 0
         var extLib = ""
 
-        while (buf.position() + 8 <= minOf(totalSize, data.size)) {
+        while (buf.position() + 8 <= totalSize) {
             val chunkStart = buf.position()
             val chunkType = buf.short.toInt() and 0xFFFF
             val headerSize = buf.short.toInt() and 0xFFFF
             val chunkSize = buf.int
-            if (chunkSize < 8 || chunkStart + chunkSize > data.size) break
+            if (chunkSize < 8 || chunkStart + chunkSize > data.size || chunkStart + chunkSize <= chunkStart) break
 
             when (chunkType) {
                 RES_STRING_POOL_TYPE -> {
-                    strings = parseStringPool(data, chunkStart)
+                    strings = parseStringPool(data, chunkStart, chunkSize)
                 }
                 RES_XML_START_ELEMENT_TYPE -> {
                     val elemPos = chunkStart + headerSize
@@ -74,15 +78,16 @@ object AxmlParser {
                         val attrs = mutableMapOf<String, Any>()
                         var aPos = elemPos + attrStart
                         for (i in 0 until attrCount) {
-                            if (aPos + 20 > chunkStart + chunkSize) break
+                            if (aPos < chunkStart || aPos + 20 > chunkStart + chunkSize) break
                             buf.position(aPos)
-                            buf.int // ns
+                            val nsIdx = buf.int
                             val aNameIdx = buf.int
                             val rawValueIdx = buf.int
                             buf.short // valueSize
                             buf.get() // res0
                             val dataType = buf.get().toInt() and 0xFF
                             val dataVal = buf.int
+                            val aNs = if (nsIdx >= 0 && nsIdx < strings.size) strings[nsIdx] else ""
                             val aName = strings.getOrElse(aNameIdx) { "" }
                             val value: Any = when {
                                 rawValueIdx >= 0 && rawValueIdx < strings.size -> strings[rawValueIdx]
@@ -92,7 +97,12 @@ object AxmlParser {
                                 dataType == TYPE_FLOAT -> java.lang.Float.intBitsToFloat(dataVal).toString()
                                 else -> dataVal.toString()
                             }
-                            attrs[aName] = value
+                            if (aNs.isEmpty() || aNs == ANDROID_NS) {
+                                attrs[aName] = value
+                            } else {
+                                attrs["$aNs:$aName"] = value
+                                attrs.putIfAbsent(aName, value)
+                            }
                             aPos += maxOf(attrSize, 20)
                         }
 
@@ -101,8 +111,11 @@ object AxmlParser {
                                 packageName = attrs["package"]?.toString() ?: packageName
                                 versionName = attrs["versionName"]?.toString() ?: versionName
                                 val vc = attrs["versionCode"]
-                                if (vc is Number) versionCode = vc.toLong()
-                                else if (vc is String) versionCode = vc.toLongOrNull() ?: versionCode
+                                if (vc is Number) versionCodeLow = vc.toInt().toLong() and 0xFFFF_FFFFL
+                                else if (vc is String) versionCodeLow = vc.toLongOrNull()?.and(0xFFFF_FFFFL) ?: versionCodeLow
+                                val vcm = attrs["versionCodeMajor"]
+                                if (vcm is Number) versionCodeMajor = vcm.toInt().toLong() and 0xFFFF_FFFFL
+                                else if (vcm is String) versionCodeMajor = vcm.toLongOrNull()?.and(0xFFFF_FFFFL) ?: versionCodeMajor
                             }
                             "application" -> {
                                 appLabel = attrs["label"]?.toString() ?: appLabel
@@ -120,10 +133,22 @@ object AxmlParser {
                                 val k = attrs["name"]?.toString() ?: ""
                                 val v = attrs["value"]
                                 when (k) {
-                                    "tachiyomi.extension.class", "tachiyomi.animeextension.class" -> extClass = v?.toString() ?: extClass
-                                    "tachiyomi.extension.nsfw", "tachiyomi.animeextension.nsfw" -> nsfw = (v as? Number)?.toInt() ?: v?.toString()?.toIntOrNull() ?: nsfw
-                                    "tachiyomix.contentWarning" -> contentWarning = (v as? Number)?.toInt() ?: v?.toString()?.toIntOrNull() ?: contentWarning
-                                    "tachiyomix.extensionLib" -> extLib = v?.toString() ?: extLib
+                                    "tachiyomi.extension.class", "tachiyomi.animeextension.class",
+                                    "aniyomi.animeextension.class", "tachiyomi.extension.factory",
+                                    "tachiyomi.animeextension.factory", "aniyomi.animeextension.factory" -> {
+                                        val s = v?.toString()?.trim().orEmpty()
+                                        if (s.isNotEmpty() && extClass.isEmpty()) extClass = s
+                                    }
+                                    "tachiyomi.extension.nsfw", "tachiyomi.animeextension.nsfw" ->
+                                        nsfw = (v as? Number)?.toInt() ?: v?.toString()?.toIntOrNull() ?: nsfw
+                                    "tachiyomix.contentWarning", "aniyomix.contentWarning" ->
+                                        contentWarning = maxOf(
+                                            contentWarning,
+                                            (v as? Number)?.toInt() ?: v?.toString()?.toIntOrNull() ?: 0,
+                                        )
+                                    "tachiyomix.extensionLib", "aniyomi.animeextension.libVersion",
+                                    "tachiyomi.animeextension.libVersion" ->
+                                        extLib = v?.toString()?.takeIf { it.isNotBlank() } ?: extLib
                                 }
                             }
                         }
@@ -133,9 +158,10 @@ object AxmlParser {
             buf.position(chunkStart + chunkSize)
         }
 
+        val combinedVersionCode = (versionCodeMajor shl 32) or versionCodeLow
         return AxmlMetadata(
             packageName = packageName,
-            versionCode = versionCode,
+            versionCode = combinedVersionCode,
             versionName = versionName,
             appLabel = appLabel,
             iconResId = iconResId,
@@ -147,59 +173,72 @@ object AxmlParser {
         )
     }
 
-    private fun parseStringPool(data: ByteArray, start: Int): List<String> {
+    private fun parseStringPool(data: ByteArray, start: Int, chunkSize: Int): List<String> {
+        if (chunkSize < 28 || start + 28 > data.size) return emptyList()
         val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
         buf.position(start + 8)
-        val stringCount = buf.int
+        val rawStringCount = buf.int
+        if (rawStringCount <= 0) return emptyList()
+        val offsetsAvail = maxOf(0, (chunkSize - 28) / 4)
+        val stringCount = minOf(rawStringCount, MAX_STRING_COUNT, offsetsAvail)
         buf.int // styleCount
         val flags = buf.int
         val stringsStart = buf.int
         buf.int // stylesStart
+        if (stringsStart < 0 || start + stringsStart > data.size) return emptyList()
         val isUtf8 = (flags and (1 shl 8)) != 0
         val offsetsPos = start + 28
         val poolBase = start + stringsStart
+        val chunkEnd = minOf(start + chunkSize, data.size)
 
-        val result = ArrayList<String>(stringCount)
+        val result = ArrayList<String>(minOf(stringCount, 4096))
         for (i in 0 until stringCount) {
-            if (offsetsPos + i * 4 + 4 > data.size) break
+            if (offsetsPos + i * 4 + 4 > chunkEnd) break
             buf.position(offsetsPos + i * 4)
             val strOffset = buf.int
             val p = poolBase + strOffset
-            if (p < 0 || p >= data.size) {
+            if (strOffset < 0 || p < poolBase || p >= chunkEnd) {
                 result.add("")
                 continue
             }
-            val s = if (isUtf8) readUtf8(data, p) else readUtf16(data, p)
+            val s = if (isUtf8) readUtf8(data, p, chunkEnd) else readUtf16(data, p, chunkEnd)
             result.add(s)
         }
         return result
     }
 
-    private fun readUtf8(data: ByteArray, offset: Int): String {
+    private fun readUtf8(data: ByteArray, offset: Int, limit: Int): String {
         var pos = offset
-        // Skip char length
+        if (pos >= limit) return ""
         val c1 = data[pos++].toInt() and 0xFF
-        if ((c1 and 0x80) != 0) pos++
-        // Read byte length
+        if ((c1 and 0x80) != 0) {
+            if (pos >= limit) return ""
+            pos++
+        }
+        if (pos >= limit) return ""
         var bLen = data[pos++].toInt() and 0xFF
         if ((bLen and 0x80) != 0) {
+            if (pos >= limit) return ""
             val b2 = data[pos++].toInt() and 0xFF
             bLen = ((bLen and 0x7F) shl 8) or b2
         }
-        val end = minOf(pos + bLen, data.size)
-        return String(data, pos, maxOf(0, end - pos), Charsets.UTF_8)
+        if (pos >= limit || bLen <= 0) return ""
+        val end = minOf(pos + bLen, limit)
+        return String(data, pos, end - pos, Charsets.UTF_8)
     }
 
-    private fun readUtf16(data: ByteArray, offset: Int): String {
-        val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-        buf.position(offset)
+    private fun readUtf16(data: ByteArray, offset: Int, limit: Int): String {
+        if (offset + 2 > limit) return ""
+        val buf = ByteBuffer.wrap(data, offset, limit - offset).order(ByteOrder.LITTLE_ENDIAN)
         if (buf.remaining() < 2) return ""
         var cLen = buf.short.toInt() and 0xFFFF
         if ((cLen and 0x8000) != 0) {
+            if (buf.remaining() < 2) return ""
             val c2 = buf.short.toInt() and 0xFFFF
             cLen = ((cLen and 0x7FFF) shl 16) or c2
         }
-        val byteLen = minOf(cLen * 2, buf.remaining())
+        if (cLen <= 0) return ""
+        val byteLen = minOf(cLen * 2L, buf.remaining().toLong()).toInt()
         val bytes = ByteArray(maxOf(0, byteLen))
         buf.get(bytes)
         return String(bytes, Charsets.UTF_16LE)

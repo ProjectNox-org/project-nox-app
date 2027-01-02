@@ -11,6 +11,10 @@ public class Preference {
     private CharSequence title;
     private CharSequence summary;
     private Object defaultValue;
+    private boolean enabled = true;
+    private boolean visible = true;
+    private CharSequence dialogTitle;
+    private CharSequence dialogMessage;
     private OnPreferenceChangeListener changeListener;
 
     public Preference(Context context) { this.context = context; }
@@ -25,10 +29,14 @@ public class Preference {
     public Object getDefaultValue() { return defaultValue; }
     public void setOnPreferenceChangeListener(OnPreferenceChangeListener l) { this.changeListener = l; }
     public OnPreferenceChangeListener getOnPreferenceChangeListener() { return changeListener; }
-    public void setEnabled(boolean enabled) {}
-    public void setVisible(boolean visible) {}
-    public void setDialogTitle(CharSequence title) {}
-    public void setDialogMessage(CharSequence msg) {}
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public boolean isVisible() { return visible; }
+    public void setVisible(boolean visible) { this.visible = visible; }
+    public CharSequence getDialogTitle() { return dialogTitle; }
+    public void setDialogTitle(CharSequence title) { this.dialogTitle = title; }
+    public CharSequence getDialogMessage() { return dialogMessage; }
+    public void setDialogMessage(CharSequence msg) { this.dialogMessage = msg; }
     public void setSummaryProvider(Object provider) {}
 
     public interface OnPreferenceChangeListener {

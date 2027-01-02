@@ -7,6 +7,8 @@ import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
@@ -78,12 +80,18 @@ private val outLock = Any()
 internal val loadedSources = ConcurrentHashMap<Long, Source>()
 internal val loadedAnimeSources = ConcurrentHashMap<Long, AnimeSource>()
 private val classLoaders = CopyOnWriteArrayList<URLClassLoader>()
+private val classLoadersByJar = ConcurrentHashMap<String, URLClassLoader>()
+private val mangaSourceIdsByJar = ConcurrentHashMap<String, CopyOnWriteArrayList<Long>>()
+private val animeSourceIdsByJar = ConcurrentHashMap<String, CopyOnWriteArrayList<Long>>()
+@Volatile private var bridgeDataDir: File = File(System.getProperty("user.home") ?: ".", ".nox-bridge")
+@Volatile private var bridgeNetwork: NetworkHelper? = null
 private val MEDIA_RPC_METHODS = setOf("fetch_cover", "fetch_image", "fetch_page_image")
 private val INLINE_RPC_METHODS = setOf("ping", "keiyoushi_status", "cancel_request")
 internal const val DEFAULT_HOSTER_CONCURRENCY = 4
 internal const val DEFAULT_HOSTER_TIMEOUT_MS = 12_000L
 internal const val DEFAULT_VIDEO_RESOLVE_TIMEOUT_MS = 6_000L
 private const val ANIME_VIDEOS_CACHE_TTL_MS = 300_000L
+private const val ANIME_VIDEOS_CACHE_MAX_ENTRIES = 256
 private const val VIDEO_PREFERRED_GRACE_MS = 250L
 
 private data class AnimeVideosCacheEntry(
@@ -91,7 +99,12 @@ private data class AnimeVideosCacheEntry(
     val expiresAtMs: Long,
 )
 
-private val animeVideosCache = ConcurrentHashMap<String, AnimeVideosCacheEntry>()
+private val animeVideosCache = java.util.Collections.synchronizedMap(
+    object : java.util.LinkedHashMap<String, AnimeVideosCacheEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnimeVideosCacheEntry>?): Boolean =
+            size > ANIME_VIDEOS_CACHE_MAX_ENTRIES
+    }
+)
 private val animeVideosFlights = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<JsonObject>>()
 private val videoResolveCounter = AtomicInteger(1)
 private val videoResolvePool = Executors.newFixedThreadPool(8) { r ->
@@ -115,7 +128,7 @@ private fun classifyBridgeError(t: Throwable): Pair<String, String> {
     }
     var cur: Throwable? = t
     var depth = 0
-    while (cur != null && depth < 6) {
+    while (cur != null && depth < 12) {
         val msg = cur.message.orEmpty()
         val low = msg.lowercase()
         when {
@@ -123,11 +136,18 @@ private fun classifyBridgeError(t: Throwable): Pair<String, String> {
                 return "SOURCE_TIMEOUT" to "Tempo limite excedido ao acessar a fonte (${msg.take(240)})"
             cur is java.net.UnknownHostException ->
                 return "SOURCE_DNS_FAILED" to "Falha de DNS ao resolver o servidor da fonte (${msg.take(240)})"
+            cur is javax.net.ssl.SSLException ->
+                return "SOURCE_TLS_FAILED" to "Falha TLS/SSL ao conectar à fonte (${msg.take(240)})"
+            cur is OutOfMemoryError ->
+                return "SOURCE_OOM" to "Memória insuficiente no worker JVM ao executar a fonte (${msg.take(180)})"
+            cur is LinkageError ->
+                return "SOURCE_INCOMPATIBLE_RUNTIME" to "Incompatibilidade de API/bytecode da extensão (${cur::class.simpleName}: ${msg.take(220)})"
             cur is eu.kanade.tachiyomi.network.HttpException -> {
                 val c = cur.code
                 val code = when {
                     c == 401 -> "SOURCE_AUTH_REQUIRED"
-                    c == 403 && (low.contains("cloudflare") || low.contains("challenge")) -> "SOURCE_CLOUDFLARE_INTERACTIVE"
+                    (c == 403 || c == 503) && (low.contains("cloudflare") || low.contains("challenge") || low.contains("just a moment")) ->
+                        "SOURCE_CLOUDFLARE_INTERACTIVE"
                     c == 451 -> "SOURCE_GEO_BLOCKED"
                     c in 400..499 -> "SOURCE_HTTP_4XX"
                     c in 500..599 -> "SOURCE_HTTP_5XX"
@@ -135,6 +155,13 @@ private fun classifyBridgeError(t: Throwable): Pair<String, String> {
                 }
                 return code to "HTTP $c: ${msg.take(240)}"
             }
+            cur is java.io.IOException && cur !is java.io.FileNotFoundException &&
+                (low.contains("verifyerror") || low.contains("linkageerror") ||
+                    low.contains("nosuchmethoderror") || low.contains("noclassdeffounderror") ||
+                    low.contains("incompatibleclasschangeerror")) ->
+                return "SOURCE_INCOMPATIBLE_RUNTIME" to "Incompatibilidade de bytecode/API da extensão (${msg.take(240)})"
+            cur is java.io.IOException && cur !is java.io.FileNotFoundException ->
+                return "SOURCE_IO_FAILED" to "Erro de rede/I/O ao acessar a fonte (${cur::class.simpleName}: ${msg.take(220)})"
             cur is eu.kanade.tachiyomi.network.CloudflareChallengeException ->
                 return "SOURCE_CLOUDFLARE_INTERACTIVE" to msg.take(280)
             low.contains("source_cloudflare_interactive") ||
@@ -225,8 +252,47 @@ fun main(args: Array<String>) {
     }
 }
 
+private fun shutdownBridgeResources(
+    generalPool: java.util.concurrent.ExecutorService,
+    mediaPool: java.util.concurrent.ExecutorService,
+    watchdog: java.util.concurrent.ScheduledExecutorService,
+    gracefulMs: Long,
+) {
+    activeRequests.values.forEach { it.cancelAll() }
+    activeRequests.clear()
+    generalPool.shutdown()
+    mediaPool.shutdown()
+    hosterPool.shutdown()
+    videoResolvePool.shutdown()
+    if (gracefulMs > 0L) {
+        val deadline = System.currentTimeMillis() + gracefulMs
+        runCatching { generalPool.awaitTermination((deadline - System.currentTimeMillis()).coerceAtLeast(1L), TimeUnit.MILLISECONDS) }
+        runCatching { mediaPool.awaitTermination((deadline - System.currentTimeMillis()).coerceAtLeast(1L), TimeUnit.MILLISECONDS) }
+        runCatching { hosterPool.awaitTermination((deadline - System.currentTimeMillis()).coerceAtLeast(1L), TimeUnit.MILLISECONDS) }
+        runCatching { videoResolvePool.awaitTermination((deadline - System.currentTimeMillis()).coerceAtLeast(1L), TimeUnit.MILLISECONDS) }
+    }
+    generalPool.shutdownNow()
+    mediaPool.shutdownNow()
+    hosterPool.shutdownNow()
+    videoResolvePool.shutdownNow()
+    watchdog.shutdownNow()
+    runCatching {
+        bridgeNetwork?.client?.let { c ->
+            c.dispatcher.executorService.shutdownNow()
+            c.connectionPool.evictAll()
+        }
+    }
+    classLoaders.forEach { cl -> runCatching { cl.close() } }
+    classLoaders.clear()
+    classLoadersByJar.clear()
+    mangaSourceIdsByJar.clear()
+    animeSourceIdsByJar.clear()
+}
+
 private fun serve(dataDir: File, idleSec: Long) {
     dataDir.mkdirs()
+    bridgeDataDir = dataDir
+    System.setProperty("nox.bridge.data.dir", dataDir.absolutePath)
     // Optional Conscrypt TLS provider (safe fallback to JSSE if sandbox blocks native library loading)
     runCatching {
         val provider = org.conscrypt.Conscrypt.newProvider()
@@ -240,6 +306,7 @@ private fun serve(dataDir: File, idleSec: Long) {
     DesktopCookieJar.init(File(dataDir, "files/cookies.json"))
     val app = Application(dataDir)
     val network = NetworkHelper()
+    bridgeNetwork = network
     val extJson = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -253,6 +320,16 @@ private fun serve(dataDir: File, idleSec: Long) {
         kotlinx.serialization.protobuf.ProtoBuf.Default,
     )
 
+    // Separate bounded lanes so slow cover/image fetches never starve catalog/search/episode/video RPCs
+    val generalCounter = AtomicInteger(1)
+    val generalPool = Executors.newFixedThreadPool(6) { r ->
+        Thread(r, "nox-rpc-${generalCounter.getAndIncrement()}").apply { isDaemon = true }
+    }
+    val mediaCounter = AtomicInteger(1)
+    val mediaPool = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "nox-media-${mediaCounter.getAndIncrement()}").apply { isDaemon = true }
+    }
+
     // Idle watchdog so the JVM helper never lingers indefinitely
     val watchdog = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "nox-idle-watchdog").apply { isDaemon = true }
@@ -262,19 +339,10 @@ private fun serve(dataDir: File, idleSec: Long) {
             val idleMs = System.currentTimeMillis() - lastActivity.get()
             if (inFlight.get() == 0 && idleMs > idleSec * 1000L) {
                 System.err.println("[BRIDGE] Idle timeout (${idleSec}s) reached, shutting down.")
+                shutdownBridgeResources(generalPool, mediaPool, watchdog, 500L)
                 exitProcess(0)
             }
         }, 10, 10, TimeUnit.SECONDS)
-    }
-
-    // Separate bounded lanes so slow cover/image fetches never starve catalog/search/episode/video RPCs
-    val generalCounter = AtomicInteger(1)
-    val generalPool = Executors.newFixedThreadPool(6) { r ->
-        Thread(r, "nox-rpc-${generalCounter.getAndIncrement()}").apply { isDaemon = true }
-    }
-    val mediaCounter = AtomicInteger(1)
-    val mediaPool = Executors.newFixedThreadPool(4) { r ->
-        Thread(r, "nox-media-${mediaCounter.getAndIncrement()}").apply { isDaemon = true }
     }
 
     fun dispatchRpc(
@@ -369,29 +437,8 @@ private fun serve(dataDir: File, idleSec: Long) {
             val params = req["params"] as? JsonObject ?: JsonObject(emptyMap())
 
             if (method == "shutdown") {
-                activeRequests.values.forEach { it.cancelAll() }
-                activeRequests.clear()
                 writeJson(out, okJson(id, buildJsonObject { put("bye", true) }))
-                generalPool.shutdown()
-                mediaPool.shutdown()
-                hosterPool.shutdown()
-                val deadline = System.currentTimeMillis() + 2000L
-                runCatching {
-                    val rem = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                    generalPool.awaitTermination(rem, TimeUnit.MILLISECONDS)
-                }
-                runCatching {
-                    val rem = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                    mediaPool.awaitTermination(rem, TimeUnit.MILLISECONDS)
-                }
-                runCatching {
-                    val rem = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                    hosterPool.awaitTermination(rem, TimeUnit.MILLISECONDS)
-                }
-                generalPool.shutdownNow()
-                mediaPool.shutdownNow()
-                hosterPool.shutdownNow()
-                watchdog.shutdownNow()
+                shutdownBridgeResources(generalPool, mediaPool, watchdog, 1500L)
                 exitProcess(0)
             }
 
@@ -417,18 +464,8 @@ private fun serve(dataDir: File, idleSec: Long) {
         }
     } finally {
         android.webkit.WebViewRpcBridge.failAllStdio("Bridge shutting down")
-        activeRequests.values.forEach { it.cancelAll() }
-        activeRequests.clear()
-        generalPool.shutdown()
-        mediaPool.shutdown()
-        hosterPool.shutdown()
-        runCatching { generalPool.awaitTermination(1000L, TimeUnit.MILLISECONDS) }
-        runCatching { mediaPool.awaitTermination(1000L, TimeUnit.MILLISECONDS) }
-        runCatching { hosterPool.awaitTermination(1000L, TimeUnit.MILLISECONDS) }
-        generalPool.shutdownNow()
-        mediaPool.shutdownNow()
-        hosterPool.shutdownNow()
-        watchdog.shutdownNow()
+        shutdownBridgeResources(generalPool, mediaPool, watchdog, 500L)
+        exitProcess(0)
     }
 }
 
@@ -455,6 +492,7 @@ private fun handleCommand(method: String, params: JsonObject): JsonElement = whe
     }
     "cancel_request" -> cancelRequest(params)
     "load_extension" -> loadExtension(params)
+    "unload_extension" -> unloadExtension(params)
     "manga_popular" -> mangaPopular(params)
     "manga_latest" -> mangaLatest(params)
     "search_manga" -> searchManga(params)
@@ -473,12 +511,13 @@ private fun handleCommand(method: String, params: JsonObject): JsonElement = whe
     "fetch_cover" -> fetchCover(params)
     "get_source_preferences" -> getSourcePreferencesRpc(params)
     "set_source_preference" -> setSourcePreferenceRpc(params)
+    "reset_source_preferences" -> resetSourcePreferencesRpc(params)
     "get_cookies" -> getCookiesRpc(params)
     "set_cookies" -> setCookiesRpc(params)
     "clear_cookies" -> clearCookiesRpc(params)
     "set_nox_host_auth" -> setNoxHostAuthRpc(params)
     "clear_nox_host_auth" -> clearNoxHostAuthRpc(params)
-    "cs3_load" -> cs3Load(params, Application(File(System.getProperty("java.io.tmpdir"), "nox-cs3-data")))
+    "cs3_load" -> cs3Load(params, Application(File(bridgeDataDir, "cs3-data").apply { mkdirs() }))
     "cs3_provider_info" -> cs3ProviderInfo(params)
     "cs3_home" -> cs3Home(params)
     "cs3_search" -> cs3Search(params)
@@ -590,78 +629,179 @@ private fun cancelRequest(params: JsonObject): JsonObject {
     }
 }
 
+private fun purgeVideoCacheForSources(sourceIds: Collection<Long>) {
+    if (sourceIds.isEmpty()) return
+    val prefixes = sourceIds.map { "$it::" }
+    synchronized(animeVideosCache) {
+        val it = animeVideosCache.entries.iterator()
+        while (it.hasNext()) {
+            val k = it.next().key
+            if (prefixes.any { p -> k.startsWith(p) }) {
+                it.remove()
+            }
+        }
+    }
+}
+
+private fun unloadExtensionByKey(jarKey: String): Pair<Int, Boolean> {
+    var removedSources = 0
+    mangaSourceIdsByJar.remove(jarKey)?.let { ids ->
+        for (sid in ids) {
+            if (loadedSources.remove(sid) != null) removedSources++
+        }
+    }
+    animeSourceIdsByJar.remove(jarKey)?.let { ids ->
+        for (sid in ids) {
+            if (loadedAnimeSources.remove(sid) != null) removedSources++
+        }
+        purgeVideoCacheForSources(ids)
+    }
+    val cl = classLoadersByJar.remove(jarKey)
+    val closed = if (cl != null) {
+        classLoaders.remove(cl)
+        runCatching { cl.close() }
+        true
+    } else {
+        false
+    }
+    return removedSources to closed
+}
+
+private fun unloadExtension(params: JsonObject): JsonObject {
+    val jarPath = params["jarPath"]?.jsonPrimitive?.content?.trim().orEmpty()
+    val pkgHint = params["packageName"]?.jsonPrimitive?.content?.trim().orEmpty()
+    val targetKeys = linkedSetOf<String>()
+    if (jarPath.isNotEmpty()) {
+        val f = File(jarPath)
+        targetKeys.add(runCatching { f.canonicalPath }.getOrElse { f.absolutePath })
+    }
+    if (targetKeys.isEmpty() && pkgHint.isNotEmpty()) {
+        val fileToken = pkgHint.lowercase()
+        classLoadersByJar.keys
+            .filter { File(it).name.lowercase().contains(fileToken) }
+            .forEach { targetKeys.add(it) }
+    }
+    var removed = 0
+    var closed = false
+    for (k in targetKeys) {
+        val (r, c) = unloadExtensionByKey(k)
+        removed += r
+        if (c) closed = true
+    }
+    return buildJsonObject {
+        put("ok", true)
+        put("unloadedSources", removed)
+        put("closedClassLoader", closed)
+        put("loadedMangaSources", loadedSources.size)
+        put("loadedAnimeSources", loadedAnimeSources.size)
+    }
+}
+
 private fun loadExtension(params: JsonObject): JsonObject {
     val jarPath = params["jarPath"]?.jsonPrimitive?.content
         ?: throw IllegalArgumentException("Missing jarPath")
     val pkgNameRaw = params["packageName"]?.jsonPrimitive?.content ?: ""
     val extClassRaw = params["extensionClass"]?.jsonPrimitive?.content
         ?: throw IllegalArgumentException("Missing extensionClass")
-    val (pkgName, extClass) = resolveExtensionClassName(pkgNameRaw, extClassRaw, jarPath)
 
     val jarFile = File(jarPath)
     require(jarFile.isFile) { "Extension JAR not found: $jarPath" }
+    val jarKey = runCatching { jarFile.canonicalPath }.getOrElse { jarFile.absolutePath }
+
+    // Replace any previously loaded instance for this exact JAR path so updates never leak sources/classloaders.
+    if (classLoadersByJar.containsKey(jarKey)) {
+        unloadExtensionByKey(jarKey)
+    }
+
+    val rawClasses = extClassRaw
+        .split(';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    val resolvedPairs = if (rawClasses.isEmpty()) {
+        listOf(resolveExtensionClassName(pkgNameRaw, extClassRaw, jarPath))
+    } else {
+        rawClasses.map { resolveExtensionClassName(pkgNameRaw, it, jarPath) }.distinctBy { it.second }
+    }
+    val pkgName = resolvedPairs.first().first
 
     val cl = SafeRegexClassLoader(arrayOf(jarFile.toURI().toURL()), HttpSource::class.java.classLoader)
     classLoaders.add(cl)
+    classLoadersByJar[jarKey] = cl
+    val mangaIds = CopyOnWriteArrayList<Long>()
+    val animeIds = CopyOnWriteArrayList<Long>()
+    mangaSourceIdsByJar[jarKey] = mangaIds
+    animeSourceIdsByJar[jarKey] = animeIds
 
-    val cls = Class.forName(extClass, true, cl)
-    val instance = cls.getDeclaredConstructor().newInstance()
     val arr = buildJsonArray {
-        when (instance) {
-            is SourceFactory -> {
-                for (s in instance.createSources()) {
-                    loadedSources[s.id] = s
-                    add(buildJsonObject {
-                        put("id", s.id.toString())
-                        put("name", s.name)
-                        put("lang", s.lang)
-                        put("mediaType", "manga")
-                        put("baseUrl", if (s is HttpSource) s.baseUrl else "")
-                        put("supportsLatest", (s as? CatalogueSource)?.supportsLatest ?: s.supportsLatest)
-                    })
+        try {
+            for ((_, extClass) in resolvedPairs) {
+                val cls = Class.forName(extClass, true, cl)
+                val instance = cls.getDeclaredConstructor().newInstance()
+                when (instance) {
+                    is SourceFactory -> {
+                        for (s in instance.createSources()) {
+                            loadedSources[s.id] = s
+                            mangaIds.add(s.id)
+                            add(buildJsonObject {
+                                put("id", s.id.toString())
+                                put("name", s.name)
+                                put("lang", s.lang)
+                                put("mediaType", "manga")
+                                put("baseUrl", if (s is HttpSource) s.baseUrl else "")
+                                put("supportsLatest", (s as? CatalogueSource)?.supportsLatest ?: s.supportsLatest)
+                            })
+                        }
+                    }
+                    is Source -> {
+                        loadedSources[instance.id] = instance
+                        mangaIds.add(instance.id)
+                        add(buildJsonObject {
+                            put("id", instance.id.toString())
+                            put("name", instance.name)
+                            put("lang", instance.lang)
+                            put("mediaType", "manga")
+                            put("baseUrl", if (instance is HttpSource) instance.baseUrl else "")
+                            put("supportsLatest", (instance as? CatalogueSource)?.supportsLatest ?: instance.supportsLatest)
+                        })
+                    }
+                    is AnimeSourceFactory -> {
+                        for (s in instance.createSources()) {
+                            loadedAnimeSources[s.id] = s
+                            animeIds.add(s.id)
+                            add(buildJsonObject {
+                                put("id", s.id.toString())
+                                put("name", s.name)
+                                put("lang", s.lang)
+                                put("mediaType", "anime")
+                                put("baseUrl", if (s is AnimeHttpSource) s.baseUrl else "")
+                                put("supportsLatest", (s as? AnimeCatalogueSource)?.supportsLatest ?: false)
+                            })
+                        }
+                    }
+                    is AnimeSource -> {
+                        loadedAnimeSources[instance.id] = instance
+                        animeIds.add(instance.id)
+                        add(buildJsonObject {
+                            put("id", instance.id.toString())
+                            put("name", instance.name)
+                            put("lang", instance.lang)
+                            put("mediaType", "anime")
+                            put("baseUrl", if (instance is AnimeHttpSource) instance.baseUrl else "")
+                            put("supportsLatest", (instance as? AnimeCatalogueSource)?.supportsLatest ?: false)
+                        })
+                    }
+                    else -> throw IllegalArgumentException("Class $extClass does not implement Source, SourceFactory, AnimeSource, or AnimeSourceFactory")
                 }
             }
-            is Source -> {
-                loadedSources[instance.id] = instance
-                add(buildJsonObject {
-                    put("id", instance.id.toString())
-                    put("name", instance.name)
-                    put("lang", instance.lang)
-                    put("mediaType", "manga")
-                    put("baseUrl", if (instance is HttpSource) instance.baseUrl else "")
-                    put("supportsLatest", (instance as? CatalogueSource)?.supportsLatest ?: instance.supportsLatest)
-                })
-            }
-            is AnimeSourceFactory -> {
-                for (s in instance.createSources()) {
-                    loadedAnimeSources[s.id] = s
-                    add(buildJsonObject {
-                        put("id", s.id.toString())
-                        put("name", s.name)
-                        put("lang", s.lang)
-                        put("mediaType", "anime")
-                        put("baseUrl", if (s is AnimeHttpSource) s.baseUrl else "")
-                        put("supportsLatest", (s as? AnimeCatalogueSource)?.supportsLatest ?: false)
-                    })
-                }
-            }
-            is AnimeSource -> {
-                loadedAnimeSources[instance.id] = instance
-                add(buildJsonObject {
-                    put("id", instance.id.toString())
-                    put("name", instance.name)
-                    put("lang", instance.lang)
-                    put("mediaType", "anime")
-                    put("baseUrl", if (instance is AnimeHttpSource) instance.baseUrl else "")
-                    put("supportsLatest", (instance as? AnimeCatalogueSource)?.supportsLatest ?: false)
-                })
-            }
-            else -> throw IllegalArgumentException("Class $extClass does not implement Source, SourceFactory, AnimeSource, or AnimeSourceFactory")
+        } catch (t: Throwable) {
+            unloadExtensionByKey(jarKey)
+            throw t
         }
     }
     return buildJsonObject {
         put("packageName", pkgName)
-        put("extensionClass", extClass)
+        put("extensionClass", resolvedPairs.joinToString(";") { it.second })
         put("sources", arr)
     }
 }
@@ -706,6 +846,7 @@ private fun animePopular(params: JsonObject): JsonObject {
     val res = runBlocking { cat.getPopularAnime(page) }
     return buildJsonObject {
         put("hasNextPage", res.hasNextPage)
+        put("supportsLatest", cat.supportsLatest)
         put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base)) })
     }
 }
@@ -1507,7 +1648,7 @@ private fun serializeAnimeFilter(index: Int, f: AnimeFilter<*>): JsonObject? = r
     }
 }.getOrNull()
 
-private fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
+internal fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
     patches.forEachIndexed { pos, el ->
         val obj = el as? JsonObject ?: return@forEachIndexed
         val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: pos
@@ -1519,9 +1660,13 @@ private fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
                     if (f.values.isNotEmpty()) f.state = v.coerceIn(0, f.values.lastIndex)
                 }
                 is Filter.Text -> {
-                    val p = obj["state"] as? JsonPrimitive ?: return@runCatching
-                    if (p is JsonNull) return@runCatching
-                    f.state = p.content
+                    val raw = obj["state"]
+                    if (raw == null || raw is JsonNull) {
+                        f.state = ""
+                    } else {
+                        val p = raw as? JsonPrimitive ?: return@runCatching
+                        f.state = p.content
+                    }
                 }
                 is Filter.CheckBox -> {
                     val v = (obj["state"] as? JsonPrimitive)?.booleanOrNull ?: return@runCatching
@@ -1553,7 +1698,7 @@ private fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
     }
 }
 
-private fun applyAnimeFilterPatches(list: List<*>, patches: JsonArray) {
+internal fun applyAnimeFilterPatches(list: List<*>, patches: JsonArray) {
     patches.forEachIndexed { pos, el ->
         val obj = el as? JsonObject ?: return@forEachIndexed
         val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: pos
@@ -1565,9 +1710,13 @@ private fun applyAnimeFilterPatches(list: List<*>, patches: JsonArray) {
                     if (f.values.isNotEmpty()) f.state = v.coerceIn(0, f.values.lastIndex)
                 }
                 is AnimeFilter.Text -> {
-                    val p = obj["state"] as? JsonPrimitive ?: return@runCatching
-                    if (p is JsonNull) return@runCatching
-                    f.state = p.content
+                    val raw = obj["state"]
+                    if (raw == null || raw is JsonNull) {
+                        f.state = ""
+                    } else {
+                        val p = raw as? JsonPrimitive ?: return@runCatching
+                        f.state = p.content
+                    }
                 }
                 is AnimeFilter.CheckBox -> {
                     val v = (obj["state"] as? JsonPrimitive)?.booleanOrNull ?: return@runCatching
@@ -1899,9 +2048,10 @@ internal fun fetchCover(params: JsonObject): JsonObject {
             .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .writeTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
             .build()
-        else -> okhttp3.OkHttpClient.Builder()
-            .dns(eu.kanade.tachiyomi.network.NoxDns)
-            .cookieJar(eu.kanade.tachiyomi.network.DesktopCookieJar)
+        else -> (bridgeNetwork?.client?.newBuilder()
+            ?: okhttp3.OkHttpClient.Builder()
+                .dns(eu.kanade.tachiyomi.network.NoxDns)
+                .cookieJar(eu.kanade.tachiyomi.network.DesktopCookieJar))
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
@@ -2045,101 +2195,136 @@ private fun getSourcePreferencesRpc(params: JsonObject): JsonObject {
         val sid = params["sourceId"]?.jsonPrimitive?.content ?: "?"
         System.err.println("[BRIDGE] setupPreferenceScreen error for source $sid: ${err::class.simpleName}: ${err.message}")
     }
+    fun appendPrefJson(
+        out: kotlinx.serialization.json.JsonArrayBuilder,
+        p: Preference,
+        categoryTitle: String,
+    ) {
+        if (p is PreferenceCategory || p is PreferenceGroup) {
+            val groupTitle = p.title?.toString()?.ifBlank { categoryTitle } ?: categoryTitle
+            val children = (p as PreferenceGroup).preferences
+            for (child in children) {
+                appendPrefJson(out, child, groupTitle)
+            }
+            return
+        }
+        val key = p.key ?: return
+        val title = p.title?.toString() ?: key
+        val summary = p.summary?.toString() ?: ""
+        val defaultVal = p.defaultValue
+        when (p) {
+            is SwitchPreferenceCompat -> {
+                val defBool = (defaultVal as? Boolean) ?: p.isChecked
+                val cur = prefs.getBoolean(key, defBool)
+                out.add(buildJsonObject {
+                    put("key", key)
+                    put("type", "switch")
+                    put("title", title)
+                    put("summary", summary)
+                    if (categoryTitle.isNotEmpty()) put("group", categoryTitle)
+                    put("enabled", p.isEnabled)
+                    put("visible", p.isVisible)
+                    put("value", cur)
+                    put("defaultValue", defBool)
+                })
+            }
+            is CheckBoxPreference -> {
+                val defBool = (defaultVal as? Boolean) ?: p.isChecked
+                val cur = prefs.getBoolean(key, defBool)
+                out.add(buildJsonObject {
+                    put("key", key)
+                    put("type", "checkbox")
+                    put("title", title)
+                    put("summary", summary)
+                    if (categoryTitle.isNotEmpty()) put("group", categoryTitle)
+                    put("enabled", p.isEnabled)
+                    put("visible", p.isVisible)
+                    put("value", cur)
+                    put("defaultValue", defBool)
+                })
+            }
+            is EditTextPreference -> {
+                val defStr = (defaultVal as? String) ?: (p.text ?: "")
+                val cur = prefs.getString(key, defStr) ?: defStr
+                val editText = android.widget.EditText()
+                runCatching { p.onBindEditTextListener?.onBindEditText(editText) }
+                val it = editText.inputType
+                val variation = it and 0x00000ff0
+                val isNumberPassword = (it and 0x0000000f) == 0x00000002 && variation == 0x00000010
+                val lowerKey = "$key $title".lowercase()
+                val isPassword = variation == 0x00000080 || variation == 0x00000090 ||
+                    variation == 0x000000e0 || isNumberPassword ||
+                    lowerKey.contains("pass") || lowerKey.contains("senha") || lowerKey.contains("token") || lowerKey.contains("secret")
+                out.add(buildJsonObject {
+                    put("key", key)
+                    put("type", "edit_text")
+                    put("title", title)
+                    put("summary", if (isPassword && cur.isNotEmpty()) "••••••••" else summary)
+                    if (categoryTitle.isNotEmpty()) put("group", categoryTitle)
+                    put("enabled", p.isEnabled)
+                    put("visible", p.isVisible)
+                    // Never return plaintext password values back over general listing if masked
+                    put("value", if (isPassword) "" else cur)
+                    put("hasValue", cur.isNotEmpty())
+                    put("defaultValue", if (isPassword) "" else defStr)
+                    put("isPassword", isPassword)
+                })
+            }
+            is ListPreference -> {
+                val entries = p.entries?.map { it.toString() }.orEmpty()
+                val entryValues = p.entryValues?.map { it.toString() }.orEmpty()
+                val defStr = (defaultVal as? String) ?: (p.value ?: entryValues.firstOrNull().orEmpty())
+                val cur = prefs.getString(key, defStr) ?: defStr
+                out.add(buildJsonObject {
+                    put("key", key)
+                    put("type", "list")
+                    put("title", title)
+                    put("summary", summary)
+                    if (categoryTitle.isNotEmpty()) put("group", categoryTitle)
+                    put("enabled", p.isEnabled)
+                    put("visible", p.isVisible)
+                    put("value", cur)
+                    put("defaultValue", defStr)
+                    put("entries", buildJsonArray { entries.forEach { add(JsonPrimitive(it)) } })
+                    put("entryValues", buildJsonArray { entryValues.forEach { add(JsonPrimitive(it)) } })
+                })
+            }
+            is MultiSelectListPreference -> {
+                val entries = p.entries?.map { it.toString() }.orEmpty()
+                val entryValues = p.entryValues?.map { it.toString() }.orEmpty()
+                @Suppress("UNCHECKED_CAST")
+                val defSet = (defaultVal as? Set<String>) ?: p.values ?: emptySet()
+                val cur = prefs.getStringSet(key, defSet) ?: defSet
+                out.add(buildJsonObject {
+                    put("key", key)
+                    put("type", "multi_select")
+                    put("title", title)
+                    put("summary", summary)
+                    if (categoryTitle.isNotEmpty()) put("group", categoryTitle)
+                    put("enabled", p.isEnabled)
+                    put("visible", p.isVisible)
+                    put("value", buildJsonArray { cur.forEach { add(JsonPrimitive(it)) } })
+                    put("defaultValue", buildJsonArray { defSet.forEach { add(JsonPrimitive(it)) } })
+                    put("entries", buildJsonArray { entries.forEach { add(JsonPrimitive(it)) } })
+                    put("entryValues", buildJsonArray { entryValues.forEach { add(JsonPrimitive(it)) } })
+                })
+            }
+            else -> {
+                out.add(buildJsonObject {
+                    put("key", key)
+                    put("type", "action")
+                    put("title", title)
+                    put("summary", summary)
+                    if (categoryTitle.isNotEmpty()) put("group", categoryTitle)
+                    put("enabled", p.isEnabled)
+                    put("visible", p.isVisible)
+                })
+            }
+        }
+    }
     val arr = buildJsonArray {
         for (p in screen.preferences) {
-            val key = p.key ?: continue
-            val title = p.title?.toString() ?: key
-            val summary = p.summary?.toString() ?: ""
-            val defaultVal = p.defaultValue
-            when (p) {
-                is SwitchPreferenceCompat -> {
-                    val defBool = (defaultVal as? Boolean) ?: p.isChecked
-                    val cur = prefs.getBoolean(key, defBool)
-                    add(buildJsonObject {
-                        put("key", key)
-                        put("type", "switch")
-                        put("title", title)
-                        put("summary", summary)
-                        put("value", cur)
-                        put("defaultValue", defBool)
-                    })
-                }
-                is CheckBoxPreference -> {
-                    val defBool = (defaultVal as? Boolean) ?: p.isChecked
-                    val cur = prefs.getBoolean(key, defBool)
-                    add(buildJsonObject {
-                        put("key", key)
-                        put("type", "checkbox")
-                        put("title", title)
-                        put("summary", summary)
-                        put("value", cur)
-                        put("defaultValue", defBool)
-                    })
-                }
-                is EditTextPreference -> {
-                    val defStr = (defaultVal as? String) ?: (p.text ?: "")
-                    val cur = prefs.getString(key, defStr) ?: defStr
-                    val editText = android.widget.EditText()
-                    runCatching { p.onBindEditTextListener?.onBindEditText(editText) }
-                    val it = editText.inputType
-                    val lowerKey = "$key $title".lowercase()
-                    val isPassword = (it and 0x00000080) != 0 || (it and 0x00000090) != 0 ||
-                        (it and 0x000000e0) != 0 ||
-                        lowerKey.contains("pass") || lowerKey.contains("senha") || lowerKey.contains("token") || lowerKey.contains("secret")
-                    add(buildJsonObject {
-                        put("key", key)
-                        put("type", "edit_text")
-                        put("title", title)
-                        put("summary", if (isPassword && cur.isNotEmpty()) "••••••••" else summary)
-                        // Never return plaintext password values back over general listing if masked
-                        put("value", if (isPassword) "" else cur)
-                        put("hasValue", cur.isNotEmpty())
-                        put("defaultValue", if (isPassword) "" else defStr)
-                        put("isPassword", isPassword)
-                    })
-                }
-                is ListPreference -> {
-                    val entries = p.entries?.map { it.toString() }.orEmpty()
-                    val entryValues = p.entryValues?.map { it.toString() }.orEmpty()
-                    val defStr = (defaultVal as? String) ?: (p.value ?: entryValues.firstOrNull().orEmpty())
-                    val cur = prefs.getString(key, defStr) ?: defStr
-                    add(buildJsonObject {
-                        put("key", key)
-                        put("type", "list")
-                        put("title", title)
-                        put("summary", summary)
-                        put("value", cur)
-                        put("defaultValue", defStr)
-                        put("entries", buildJsonArray { entries.forEach { add(JsonPrimitive(it)) } })
-                        put("entryValues", buildJsonArray { entryValues.forEach { add(JsonPrimitive(it)) } })
-                    })
-                }
-                is MultiSelectListPreference -> {
-                    val entries = p.entries?.map { it.toString() }.orEmpty()
-                    val entryValues = p.entryValues?.map { it.toString() }.orEmpty()
-                    @Suppress("UNCHECKED_CAST")
-                    val defSet = (defaultVal as? Set<String>) ?: p.values ?: emptySet()
-                    val cur = prefs.getStringSet(key, defSet) ?: defSet
-                    add(buildJsonObject {
-                        put("key", key)
-                        put("type", "multi_select")
-                        put("title", title)
-                        put("summary", summary)
-                        put("value", buildJsonArray { cur.forEach { add(JsonPrimitive(it)) } })
-                        put("defaultValue", buildJsonArray { defSet.forEach { add(JsonPrimitive(it)) } })
-                        put("entries", buildJsonArray { entries.forEach { add(JsonPrimitive(it)) } })
-                        put("entryValues", buildJsonArray { entryValues.forEach { add(JsonPrimitive(it)) } })
-                    })
-                }
-                else -> {
-                    add(buildJsonObject {
-                        put("key", key)
-                        put("type", "action")
-                        put("title", title)
-                        put("summary", summary)
-                    })
-                }
-            }
+            appendPrefJson(this, p, "")
         }
     }
     return buildJsonObject {
@@ -2147,6 +2332,16 @@ private fun getSourcePreferencesRpc(params: JsonObject): JsonObject {
         put("baseUrl", baseUrl)
         put("preferences", arr)
     }
+}
+
+private fun findPreferenceRecursive(group: PreferenceGroup, key: String): Preference? {
+    for (p in group.preferences) {
+        if (p.key == key) return p
+        if (p is PreferenceGroup) {
+            findPreferenceRecursive(p, key)?.let { return it }
+        }
+    }
+    return null
 }
 
 private fun setSourcePreferenceRpc(params: JsonObject): JsonObject {
@@ -2173,7 +2368,7 @@ private fun setSourcePreferenceRpc(params: JsonObject): JsonObject {
             is ConfigurableAnimeSource -> source.setupPreferenceScreen(screen)
         }
     }
-    val prefObj: Preference? = screen.preferences.firstOrNull { it.key == key }
+    val prefObj: Preference? = findPreferenceRecursive(screen, key)
     val newValObj: Any = when (type) {
         "switch", "checkbox", "boolean" -> valueEl.jsonPrimitive.booleanOrNull ?: false
         "multi_select" -> (valueEl as? JsonArray)?.map { it.jsonPrimitive.content }?.toSet() ?: emptySet<String>()
@@ -2193,6 +2388,32 @@ private fun setSourcePreferenceRpc(params: JsonObject): JsonObject {
         put("ok", true)
         put("allowed", allowed)
         put("key", key)
+    }
+}
+
+private fun resetSourcePreferencesRpc(params: JsonObject): JsonObject {
+    val source = resolveSourceByMedia(params)
+    val isCfgManga = source is ConfigurableSource
+    val isCfgAnime = source is ConfigurableAnimeSource
+    if (!isCfgManga && !isCfgAnime) {
+        val sid = params["sourceId"]?.jsonPrimitive?.content ?: "?"
+        return buildJsonObject {
+            put("ok", true)
+            put("reset", false)
+            put("reason", "Source $sid is not configurable")
+        }
+    }
+    val prefs = when (source) {
+        is ConfigurableSource -> source.getSourcePreferences()
+        is ConfigurableAnimeSource -> source.getSourcePreferences()
+        else -> throw IllegalStateException("Unreachable")
+    }
+    val editor = prefs.edit()
+    editor.clear()
+    editor.apply()
+    return buildJsonObject {
+        put("ok", true)
+        put("reset", true)
     }
 }
 
@@ -2552,24 +2773,24 @@ private fun cs3LoadDetails(params: JsonObject): JsonObject {
         put("episodes", buildJsonArray {
             if (detail is com.lagradost.cloudstream3.AnimeLoadResponse) {
                 for ((dub, eps) in detail.episodes) {
-                    for (ep in eps) {
+                    eps.forEachIndexed { idx, ep ->
                         add(buildJsonObject {
                             put("data", ep.data)
                             put("name", ep.name ?: "")
                             put("season", ep.season ?: 1)
-                            put("episode", ep.episode ?: 1)
+                            put("episode", ep.episode ?: (idx + 1))
                             put("posterUrl", ep.posterUrl ?: "")
                             put("dubStatus", dub.name)
                         })
                     }
                 }
             } else if (detail is com.lagradost.cloudstream3.TvSeriesLoadResponse) {
-                for (ep in detail.episodes) {
+                detail.episodes.forEachIndexed { idx, ep ->
                     add(buildJsonObject {
                         put("data", ep.data)
                         put("name", ep.name ?: "")
                         put("season", ep.season ?: 1)
-                        put("episode", ep.episode ?: 1)
+                        put("episode", ep.episode ?: (idx + 1))
                         put("posterUrl", ep.posterUrl ?: "")
                     })
                 }

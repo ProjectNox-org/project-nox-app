@@ -94,6 +94,37 @@
   let secondaryHexError = $state('');
   let primarySaveTimer: ReturnType<typeof setTimeout> | null = null;
   let secondarySaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let ambientStripEl: HTMLDivElement | undefined = $state();
+  let visiblePreviewIds = $state<Set<number>>(new Set());
+  let appearanceScrollPaused = $state(false);
+  $effect(() => {
+    const strip = ambientStripEl;
+    if (!strip || typeof window === 'undefined') return;
+    const onScrollAct = (e: Event) => {
+      appearanceScrollPaused = Boolean((e as CustomEvent).detail);
+    };
+    window.addEventListener('nox-scroll-active', onScrollAct);
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver((entries) => {
+        const next = new Set(visiblePreviewIds);
+        let changed = false;
+        for (const ent of entries) {
+          const id = Number((ent.target as HTMLElement).dataset.effectId || '0');
+          if (!id) continue;
+          if (ent.isIntersecting && !next.has(id)) { next.add(id); changed = true; }
+          else if (!ent.isIntersecting && next.has(id)) { next.delete(id); changed = true; }
+        }
+        if (changed) visiblePreviewIds = next;
+      }, { rootMargin: '80px 0px' });
+      for (const el of strip.querySelectorAll('[data-effect-id]')) io.observe(el);
+    }
+    return () => {
+      window.removeEventListener('nox-scroll-active', onScrollAct);
+      io?.disconnect();
+    };
+  });
+
   let bgStyle = $state('NOX_COSMIC');
   let bgAnimEnabled = $state(true);
   let customBgPath = $state('');
@@ -1048,12 +1079,12 @@
 
   <!-- 5.4 Efeitos de fundo + 5.5 Configurações dos efeitos disponíveis -->
   <div class="group-label">{t.apBgEffects || 'Efeitos de fundo'}</div>
-  <div class="bg-strip">
+  <div class="bg-strip" bind:this={ambientStripEl}>
     {#each AMBIENT_EFFECTS as eff (eff.id)}
-      <button type="button" class="bg-card ambient-card" class:selected={ambientEffect === eff.id} onclick={() => { ambientEffect = eff.id; save('ui.ambientEffect', eff.id); }}>
+      <button type="button" class="bg-card ambient-card" data-effect-id={eff.id} class:selected={ambientEffect === eff.id} onclick={() => { ambientEffect = eff.id; save('ui.ambientEffect', eff.id); }}>
         <div class="bg-swatch ambient-preview">
           {#if eff.id > 0}
-            <AmbientOverlay effectId={eff.id} intensity={ambientIntensity} preview={true} />
+            <AmbientOverlay effectId={eff.id} intensity={ambientIntensity} preview={true} paused={appearanceScrollPaused || !visiblePreviewIds.has(eff.id)} />
           {/if}
         </div>
         <span>{eff.name}</span>

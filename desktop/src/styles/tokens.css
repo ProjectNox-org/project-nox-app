@@ -663,7 +663,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   overflow-y: scroll;
   overflow-x: hidden;
   scrollbar-gutter: stable both-edges;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   padding: 6px clamp(16px, 2.2vw, 36px) 40px;
+}
+.content-scroll.reader-occluded {
+  visibility: hidden;
+  content-visibility: hidden;
 }
 .app.navpos-bottom_floating.nav-visible .content-scroll {
   padding-bottom: max(var(--nox-nav-clearance), 160px);
@@ -1976,15 +1982,9 @@ input[type="radio"]:disabled {
   user-select: none;
 }
 
-/* AD2-01: pause heavy backdrop blur during active scroll for smooth 60-144+ Hz */
-.app.scrolling .nox-nav,
-.app.scrolling .surface-card,
-.app.scrolling .wd-hero,
-.app.scrolling .wd-action-btn,
-.app.scrolling .hero-card {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
+/* R21.1: Avoid root-level backdrop-filter teardown/rebuild thrash during active scroll.
+ * Scroll fluidity is preserved by pausing background canvases via `nox-scroll-active`,
+ * eliminating per-card blurs, and keeping GPU compositor layers stable. */
 
 /* AD2-14: persistent incognito banner */
 .incognito-banner {

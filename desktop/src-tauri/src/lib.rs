@@ -41,7 +41,7 @@ use crate::integrations::{
     DiscordIpcManager, DiscordIpcStatusSnapshot, DiscordPresencePayload, SanitizedDiscordActivity,
 };
 use crate::local_source::{
-    ensure_canonical_under_root, list_archive_entries_safe, sanitize_novel_html,
+    list_archive_entries_safe, sanitize_novel_html,
     scan_unified_local_folder, LocalItem,
 };
 use crate::mpv_ffi::{EmbeddedMpvController, EmbeddedPlayerStatus};
@@ -97,6 +97,7 @@ struct AppState {
     in_flight_downloads: Arc<tokio::sync::Mutex<std::collections::HashSet<String>>>,
     bridge_only_cover_sources: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     meta_in_flight: Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Notify>>>>,
+    pkg_locks: Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     update_cancel: Arc<AtomicBool>,
     ext_batch_cancel: Arc<AtomicBool>,
     discord_oauth_cancel: Arc<AtomicBool>,
@@ -150,7 +151,11 @@ fn extract_cover_hash(raw: &str) -> Option<&str> {
         "noxthumb://",
     ] {
         if let Some(rest) = t.strip_prefix(prefix) {
-            let k = rest.split('/').next().unwrap_or(rest).trim();
+            let k = rest
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or(rest)
+                .trim();
             if !k.is_empty() && k.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Some(k);
             }
@@ -244,6 +249,43 @@ fn trust_origin_for(repo_url: &str, pkg_name: &str) -> String {
     format!("{host}:{pkg_name}")
 }
 
+async fn acquire_pkg_lock(state: &AppState, pkg_name: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = {
+        let mut map = state.pkg_locks.lock().await;
+        map.entry(pkg_name.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    };
+    lock.lock_owned().await
+}
+
+async fn remove_file_retry(path: &std::path::Path) {
+    for attempt in 0..5 {
+        if !path.exists() {
+            return;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            return;
+        }
+        if attempt < 4 {
+            tokio::time::sleep(std::time::Duration::from_millis(80 * (attempt + 1))).await;
+        }
+    }
+}
+
+fn is_empty_catalog_payload(val: &Value) -> bool {
+    if let Some(arr) = val.get("mangas").and_then(|v| v.as_array()) {
+        return arr.is_empty();
+    }
+    if let Some(arr) = val.get("animes").and_then(|v| v.as_array()) {
+        return arr.is_empty();
+    }
+    if let Some(arr) = val.get("novels").and_then(|v| v.as_array()) {
+        return arr.is_empty();
+    }
+    false
+}
+
 #[tauri::command]
 async fn add_or_fetch_repo(
     state: State<'_, AppState>,
@@ -256,19 +298,24 @@ async fn add_or_fetch_repo(
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(25);
     let catalog = fetch_catalog_for_media(&url, &mt, timeout).await?;
+    let resolved_mt = if catalog.media_type.trim().is_empty() {
+        mt
+    } else {
+        catalog.media_type.clone()
+    };
     state.db.upsert_repo_full(
         &catalog.repo_url,
         &catalog.name,
         &catalog.format,
         &catalog.signing_key,
-        &mt,
+        &resolved_mt,
         catalog.extension_count,
     )?;
     if let Ok(json_str) = serde_json::to_string(&catalog) {
         state.cache.record_category_event("repo_catalogs", false, true, json_str.len() as u64);
         let _ = state
             .db
-            .save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+            .save_repo_catalog_cache(&catalog.repo_url, &resolved_mt, &json_str);
     }
     Ok(catalog)
 }
@@ -325,17 +372,22 @@ async fn edit_extension_repo(
         } else {
             final_name = catalog.name.clone();
         }
-        state.db.update_repo_meta(&trimmed_old, &catalog.repo_url, &final_name, &mt)?;
+        let effective_mt = if !catalog.media_type.trim().is_empty() {
+            catalog.media_type.clone()
+        } else {
+            mt.clone()
+        };
+        state.db.update_repo_meta(&trimmed_old, &catalog.repo_url, &final_name, &effective_mt)?;
         state.db.upsert_repo_full(
             &catalog.repo_url,
             &final_name,
             &catalog.format,
             &catalog.signing_key,
-            &mt,
+            &effective_mt,
             catalog.extension_count,
         )?;
         if let Ok(json_str) = serde_json::to_string(&catalog) {
-            let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+            let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &effective_mt, &json_str);
         }
     } else {
         state.db.update_repo_meta(&trimmed_old, &existing.url, &final_name, &mt)?;
@@ -364,16 +416,21 @@ async fn refresh_extension_repo(
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(25);
     let catalog = fetch_catalog_for_media(&url, &mt, timeout).await?;
+    let effective_mt = if !catalog.media_type.trim().is_empty() {
+        catalog.media_type.clone()
+    } else {
+        mt.clone()
+    };
     state.db.upsert_repo_full(
         &catalog.repo_url,
         &catalog.name,
         &catalog.format,
         &catalog.signing_key,
-        &mt,
+        &effective_mt,
         catalog.extension_count,
     )?;
     if let Ok(json_str) = serde_json::to_string(&catalog) {
-        let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+        let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &effective_mt, &json_str);
     }
     Ok(catalog)
 }
@@ -412,16 +469,21 @@ async fn import_extension_repos(
         }
         match fetch_catalog_for_media(&trimmed, &mt, timeout).await {
             Ok(catalog) => {
+                let effective_mt = if !catalog.media_type.trim().is_empty() {
+                    catalog.media_type.clone()
+                } else {
+                    mt.clone()
+                };
                 let _ = state.db.upsert_repo_full(
                     &catalog.repo_url,
                     &catalog.name,
                     &catalog.format,
                     &catalog.signing_key,
-                    &mt,
+                    &effective_mt,
                     catalog.extension_count,
                 );
                 if let Ok(json_str) = serde_json::to_string(&catalog) {
-                    let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+                    let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &effective_mt, &json_str);
                 }
                 added.push(catalog.name);
             }
@@ -521,6 +583,7 @@ async fn perform_safe_novel_js_update(
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
         .collect::<String>();
 
+    let parsed_url = crate::repo::validate_repo_url(&entry.apk_url)?;
     let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -531,18 +594,26 @@ async fn perform_safe_novel_js_update(
         .user_agent("ProjectNox-Desktop/0.4.1")
         .build()
         .map_err(|e| format!("Erro criando cliente HTTP para atualização JS: {e}"))?;
-    let resp = client
-        .get(&entry.apk_url)
+    let mut resp = client
+        .get(parsed_url)
         .send()
         .await
         .map_err(|e| format!("Falha ao baixar atualização JS: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("Falha ao baixar atualização JS: HTTP {}", resp.status().as_u16()));
     }
-    let bytes = resp
-        .bytes()
+    const MAX_NOVEL_JS_BYTES: usize = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("Erro lendo corpo do plugin JS: {e}"))?;
+        .map_err(|e| format!("Erro lendo corpo do plugin JS: {e}"))?
+    {
+        if bytes.len() + chunk.len() > MAX_NOVEL_JS_BYTES {
+            return Err("Plugin de novel excede o limite de segurança (8 MB).".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     validate_novel_js_bytes(&bytes)?;
 
     use sha2::{Digest, Sha256};
@@ -555,10 +626,12 @@ async fn perform_safe_novel_js_update(
     if let Some(parent) = final_js.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Erro criando pasta do plugin: {e}"))?;
     }
-    let staging_js = final_js.with_file_name(format!("{safe_pkg}.staging.js"));
-    let backup_js = final_js.with_file_name(format!("{safe_pkg}.bak.js"));
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let staging_js = final_js.with_file_name(format!("{safe_pkg}.staging.{nonce}.js"));
+    let backup_js = final_js.with_file_name(format!("{safe_pkg}.bak.{nonce}.js"));
     std::fs::write(&staging_js, &bytes).map_err(|e| format!("Erro gravando staging JS: {e}"))?;
 
+    state.bridge.unload_worker("__novel_rhino__").await;
     let had_backup = if final_js.is_file() {
         let _ = std::fs::remove_file(&backup_js);
         std::fs::rename(&final_js, &backup_js).is_ok()
@@ -572,8 +645,6 @@ async fn perform_safe_novel_js_update(
         let _ = std::fs::remove_file(&staging_js);
         return Err(format!("Swap atômico JS falhou (versão anterior mantida): {e}"));
     }
-    let _ = std::fs::remove_file(&backup_js);
-    state.bridge.unload_worker("__novel_rhino__").await;
 
     let sources = if !entry.sources.is_empty() {
         entry.sources
@@ -599,7 +670,7 @@ async fn perform_safe_novel_js_update(
         icon_path: persisted_icon_path,
         media_type: "novel".to_string(),
         is_nsfw: entry.is_nsfw,
-        bridge_sha256: state.bridge.bridge_sha256.clone(),
+        bridge_sha256: state.bridge.current_bridge_sha256(),
         converter_version: 2,
         signature_sha256: "NOVEL_REPO".to_string(),
         is_debuggable: false,
@@ -607,7 +678,15 @@ async fn perform_safe_novel_js_update(
         sources,
         installed_at: chrono::Utc::now().to_rfc3339(),
     };
-    state.db.upsert_extension(&installed)?;
+    if let Err(db_err) = state.db.upsert_extension(&installed) {
+        if had_backup {
+            let _ = std::fs::rename(&backup_js, &final_js);
+        } else {
+            let _ = std::fs::remove_file(&final_js);
+        }
+        return Err(format!("Falha persistindo atualização JS no SQLite (rollback restaurado): {db_err}"));
+    }
+    let _ = std::fs::remove_file(&backup_js);
     Ok(installed)
 }
 
@@ -616,6 +695,7 @@ async fn perform_safe_extension_update(
     repo_url: String,
     entry: RepoExtension,
 ) -> Result<InstalledExtension, String> {
+    let _pkg_guard = acquire_pkg_lock(state, &entry.pkg_name).await;
     if is_novel_js_extension(&entry) {
         return perform_safe_novel_js_update(state, repo_url, entry).await;
     }
@@ -628,7 +708,13 @@ async fn perform_safe_extension_update(
     let res = state.bridge.ensure_resources()?;
     let res = &res;
 
-    let trust_origin = trust_origin_for(&repo_url, &entry.pkg_name);
+    let existing_opt = state.db.get_extension(&entry.pkg_name).ok();
+    // Preserve existing trust_origin so updates from mirror repos with same signing key never orphan prefs/cookies.
+    let trust_origin = existing_opt
+        .as_ref()
+        .map(|e| e.trust_origin.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| trust_origin_for(&repo_url, &entry.pkg_name));
     let repo_signing_key = state
         .db
         .list_repos(None)
@@ -637,8 +723,8 @@ async fn perform_safe_extension_update(
         .find(|r| r.url == repo_url)
         .map(|r| r.signing_key)
         .unwrap_or_default();
-    if let Ok(existing) = state.db.get_extension(&entry.pkg_name) {
-        if !crate::db::is_installed_compatible_with_repo(&existing, &repo_url, &repo_signing_key) {
+    if let Some(ref existing) = existing_opt {
+        if !crate::db::is_installed_compatible_with_repo(existing, &repo_url, &repo_signing_key) {
             return Err(format!(
                 "SIGNATURE_CONFLICT::Já existe uma versão local/de desenvolvimento ou com assinatura diferente instalada para \"{}\". Remova a versão atual manualmente antes de instalar a versão oficial.",
                 entry.name
@@ -649,7 +735,8 @@ async fn perform_safe_extension_update(
     let tmp_dir = state.data_root.join("tmp").join(&origin_hash);
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Erro criando tmp: {e}"))?;
 
-    let apk_path = tmp_dir.join("update.apk");
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let apk_path = tmp_dir.join(format!("update_{nonce}.apk"));
     let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -664,13 +751,14 @@ async fn perform_safe_extension_update(
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
         .collect::<String>();
 
-    let staging_jar_name = format!("{safe_pkg}.staging.jar");
-    let staging_meta_name = format!("{safe_pkg}.staging.meta.json");
+    let staging_jar_name = format!("{safe_pkg}.staging.{nonce}.jar");
+    let staging_meta_name = format!("{safe_pkg}.staging.{nonce}.meta.json");
     let final_jar_name = format!("{safe_pkg}.jar");
     let final_meta_name = format!("{safe_pkg}.meta.json");
-    let backup_jar_name = format!("{safe_pkg}.bak.jar");
+    let backup_jar_name = format!("{safe_pkg}.bak.{nonce}.jar");
+    let backup_meta_name = format!("{safe_pkg}.bak.{nonce}.meta.json");
 
-    // 1. Convert inside sandbox into staging files (leaves currently installed JAR untouched!)
+    // 1. Convert inside sandbox into staging files (leaves currently installed JAR & cached APK untouched!)
     #[cfg(target_os = "windows")]
     {
         let res_c = res.clone();
@@ -683,8 +771,12 @@ async fn perform_safe_extension_update(
         })
         .await
         .map_err(|e| format!("Falha thread conversão AppContainer: {e}"))?;
-        let _ = std::fs::remove_file(&apk_path);
-        conv?;
+        if let Err(e) = conv {
+            let _ = std::fs::remove_file(&apk_path);
+            let _ = std::fs::remove_file(ext_dir.join(&staging_jar_name));
+            let _ = std::fs::remove_file(ext_dir.join(&staging_meta_name));
+            return Err(e);
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -712,9 +804,6 @@ async fn perform_safe_extension_update(
                 stderr.chars().take(360).collect::<String>()
             ));
         }
-        let cached_apk = ext_dir.join(format!("{safe_pkg}.apk"));
-        let _ = std::fs::copy(&apk_path, &cached_apk);
-        let _ = std::fs::remove_file(&apk_path);
     }
 
     let staging_jar = ext_dir.join(&staging_jar_name);
@@ -722,25 +811,34 @@ async fn perform_safe_extension_update(
     let final_jar = ext_dir.join(&final_jar_name);
     let final_meta = ext_dir.join(&final_meta_name);
     let backup_jar = ext_dir.join(&backup_jar_name);
+    let backup_meta = ext_dir.join(&backup_meta_name);
 
     let meta_raw = std::fs::read_to_string(&staging_meta).map_err(|e| {
+        let _ = std::fs::remove_file(&apk_path);
         let _ = std::fs::remove_file(&staging_jar);
         let _ = std::fs::remove_file(&staging_meta);
         format!("Erro lendo metadados staging: {e}")
     })?;
     let meta: ConvertedMeta = serde_json::from_str(&meta_raw).map_err(|e| {
+        let _ = std::fs::remove_file(&apk_path);
         let _ = std::fs::remove_file(&staging_jar);
         let _ = std::fs::remove_file(&staging_meta);
         format!("Metadados staging inválidos: {e}")
     })?;
 
     // 2. Verify new version loads cleanly under strict JDK 21 `-Xverify:all` BEFORE swapping!
-    let verify_origin = format!("{trust_origin}:verify-staging");
+    let verify_origin = format!("{trust_origin}:verify-staging-{nonce}");
     let verify_dir = state.bridge.ext_jars_dir(&BridgeManager::origin_hash(&verify_origin));
     let _ = std::fs::create_dir_all(&verify_dir);
     let verify_jar_name = format!("{safe_pkg}.verify.jar");
     let verify_jar_path = verify_dir.join(&verify_jar_name);
-    std::fs::copy(&staging_jar, &verify_jar_path).map_err(|e| format!("Erro preparando staging verify: {e}"))?;
+    std::fs::copy(&staging_jar, &verify_jar_path).map_err(|e| {
+        let _ = std::fs::remove_file(&apk_path);
+        let _ = std::fs::remove_file(&staging_jar);
+        let _ = std::fs::remove_file(&staging_meta);
+        let _ = std::fs::remove_dir_all(&verify_dir);
+        format!("Erro preparando staging verify: {e}")
+    })?;
     let load_check = state
         .bridge
         .ensure_loaded_and_call(
@@ -753,37 +851,50 @@ async fn perform_safe_extension_update(
         )
         .await;
     state.bridge.unload_worker(&verify_origin).await;
-    let _ = std::fs::remove_file(&verify_jar_path);
+    let _ = std::fs::remove_dir_all(&verify_dir);
     if let Err(e) = load_check {
+        let _ = std::fs::remove_file(&apk_path);
         let _ = std::fs::remove_file(&staging_jar);
         let _ = std::fs::remove_file(&staging_meta);
         return Err(format!("Verificação estrita da nova versão falhou (versão anterior mantida): {e}"));
     }
 
     // 3. Unload running worker for this origin so swap never hits file locks (esp. Windows),
-    //    backup old JAR, atomically swap, and rollback if rename fails.
+    //    backup old JAR + meta, atomically swap, keep backups until DB commit succeeds!
     state.bridge.unload_worker(&trust_origin).await;
-    let had_backup = if final_jar.is_file() {
+    let had_backup_jar = if final_jar.is_file() {
         let _ = std::fs::remove_file(&backup_jar);
         std::fs::rename(&final_jar, &backup_jar).is_ok()
     } else {
         false
     };
+    let had_backup_meta = if final_meta.is_file() {
+        let _ = std::fs::remove_file(&backup_meta);
+        std::fs::rename(&final_meta, &backup_meta).is_ok()
+    } else {
+        false
+    };
     if let Err(e) = std::fs::rename(&staging_jar, &final_jar) {
-        if had_backup {
+        if had_backup_jar {
             let _ = std::fs::rename(&backup_jar, &final_jar);
         }
+        if had_backup_meta {
+            let _ = std::fs::rename(&backup_meta, &final_meta);
+        }
+        let _ = std::fs::remove_file(&apk_path);
         let _ = std::fs::remove_file(&staging_meta);
         return Err(format!("Swap atômico falhou (rollback restaurado): {e}"));
     }
     let _ = std::fs::rename(&staging_meta, &final_meta);
-    let _ = std::fs::remove_file(&backup_jar);
 
-    // 4. Refresh persisted icon (preserving preferences/cookies/library/history in sandbox data_dir & SQLite!)
+    // 4. Refresh persisted icon & APK cache ONLY after verification + swap succeeded.
+    let cached_apk = ext_dir.join(format!("{safe_pkg}.apk"));
+    let _ = std::fs::copy(&apk_path, &cached_apk);
+    let _ = std::fs::remove_file(&apk_path);
+
     let icons_dir = state.data_root.join("icons");
     let _ = std::fs::create_dir_all(&icons_dir);
-    let existing = state.db.get_extension(&meta.package_name).ok();
-    let mut persisted_icon_path = existing.as_ref().map(|e| e.icon_path.clone()).unwrap_or_default();
+    let mut persisted_icon_path = existing_opt.as_ref().map(|e| e.icon_path.clone()).unwrap_or_default();
     if let Some(ref extracted) = meta.icon_path {
         let mapped = if let Some(rel) = extracted.strip_prefix("/out/") {
             ext_dir.join(rel)
@@ -802,7 +913,21 @@ async fn perform_safe_extension_update(
     let sources: Vec<RepoSource> = if !entry.sources.is_empty() {
         entry.sources
     } else {
-        existing.map(|e| e.sources).unwrap_or_default()
+        let fetched = fetch_sources_from_bridge(
+            state,
+            &trust_origin,
+            &final_jar_name,
+            &final_jar,
+            &meta.package_name,
+            &meta.extension_class,
+            &entry.name,
+        )
+        .await;
+        if !fetched.is_empty() {
+            fetched
+        } else {
+            existing_opt.as_ref().map(|e| e.sources.clone()).unwrap_or_default()
+        }
     };
 
     let resolved_media = infer_extension_media_type(&meta.package_name, &repo_url, &meta.extension_class, &entry.media_type);
@@ -821,8 +946,8 @@ async fn perform_safe_extension_update(
         icon_path: persisted_icon_path,
         media_type: resolved_media,
         is_nsfw: resolved_nsfw,
-        bridge_sha256: if !state.bridge.bridge_sha256.is_empty() {
-            state.bridge.bridge_sha256.clone()
+        bridge_sha256: if !state.bridge.current_bridge_sha256().is_empty() {
+            state.bridge.current_bridge_sha256()
         } else {
             meta.bridge_sha256
         },
@@ -833,7 +958,17 @@ async fn perform_safe_extension_update(
         sources,
         installed_at: chrono::Utc::now().to_rfc3339(),
     };
-    state.db.upsert_extension(&installed)?;
+    if let Err(db_err) = state.db.upsert_extension(&installed) {
+        if had_backup_jar {
+            let _ = std::fs::rename(&backup_jar, &final_jar);
+        }
+        if had_backup_meta {
+            let _ = std::fs::rename(&backup_meta, &final_meta);
+        }
+        return Err(format!("Falha persistindo atualização no SQLite (rollback restaurado): {db_err}"));
+    }
+    let _ = std::fs::remove_file(&backup_jar);
+    let _ = std::fs::remove_file(&backup_meta);
     Ok(installed)
 }
 
@@ -842,24 +977,37 @@ async fn check_extension_updates(
     state: State<'_, AppState>,
     refresh_repos: bool,
 ) -> Result<Vec<ExtensionUpdateDto>, String> {
+    let repos_snapshot = state.db.list_repos(None)?;
+    let disabled_repo_urls: std::collections::HashSet<String> = repos_snapshot
+        .iter()
+        .filter(|r| !r.enabled)
+        .map(|r| r.url.trim().trim_end_matches('/').to_string())
+        .collect();
     if refresh_repos {
-        let repos = state.db.list_repos(None)?;
         let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(20);
-        for r in repos {
+        for r in &repos_snapshot {
+            if !r.enabled {
+                continue;
+            }
             if let Ok(cat) = fetch_catalog_for_media(&r.url, &r.media_type, timeout).await {
+                let effective_mt = if !cat.media_type.trim().is_empty() {
+                    cat.media_type.as_str()
+                } else {
+                    r.media_type.as_str()
+                };
                 let _ = state.db.upsert_repo_full(
                     &cat.repo_url,
                     &cat.name,
                     &cat.format,
                     &cat.signing_key,
-                    &r.media_type,
+                    effective_mt,
                     cat.extension_count,
                 );
                 if let Ok(js) = serde_json::to_string(&cat) {
-                    let _ = state.db.save_repo_catalog_cache(&cat.repo_url, &r.media_type, &js);
+                    let _ = state.db.save_repo_catalog_cache(&cat.repo_url, effective_mt, &js);
                 }
             } else {
                 startup_guard::log_step(&state.data_root, "repo_refresh_err", &r.url);
@@ -868,30 +1016,34 @@ async fn check_extension_updates(
     }
     let installed = state.db.list_extensions()?;
     let catalogs_raw = state.db.load_repo_catalog_caches(None)?;
-    let mut best_by_pkg: std::collections::HashMap<String, (String, String, RepoExtension)> =
+    let mut candidates_by_pkg: std::collections::HashMap<String, Vec<(String, String, RepoExtension)>> =
         std::collections::HashMap::new();
     for raw in catalogs_raw {
         if let Ok(cat) = serde_json::from_str::<RepoCatalog>(&raw) {
+            if disabled_repo_urls.contains(cat.repo_url.trim().trim_end_matches('/')) {
+                continue;
+            }
             for ext in cat.extensions {
-                let replace = best_by_pkg
-                    .get(&ext.pkg_name)
-                    .map(|(_, _, cur)| ext.version_code > cur.version_code)
-                    .unwrap_or(true);
-                if replace {
-                    best_by_pkg.insert(
-                        ext.pkg_name.clone(),
-                        (cat.repo_url.clone(), cat.signing_key.clone(), ext),
-                    );
-                }
+                candidates_by_pkg
+                    .entry(ext.pkg_name.clone())
+                    .or_default()
+                    .push((cat.repo_url.clone(), cat.signing_key.clone(), ext));
             }
         }
     }
     let mut updates = Vec::new();
     for inst in installed {
-        if let Some((repo_url, repo_sig, avail)) = best_by_pkg.get(&inst.pkg_name) {
-            if !crate::db::is_installed_compatible_with_repo(&inst, repo_url, repo_sig) {
-                continue;
-            }
+        // Filter by signing/origin compatibility BEFORE picking highest version (prevents multi-repo shadowing).
+        let Some(cands) = candidates_by_pkg.get(&inst.pkg_name) else {
+            continue;
+        };
+        let best_compatible = cands
+            .iter()
+            .filter(|(repo_url, repo_sig, _)| {
+                crate::db::is_installed_compatible_with_repo(&inst, repo_url, repo_sig)
+            })
+            .max_by_key(|(_, _, ext)| ext.version_code);
+        if let Some((repo_url, _repo_sig, avail)) = best_compatible {
             if is_extension_update_available(
                 inst.version_code,
                 &inst.version_name,
@@ -1259,19 +1411,24 @@ fn get_chapter_progress(
 }
 
 #[tauri::command]
-fn upsert_chapter_progress(app: tauri::AppHandle, state: State<'_, AppState>, progress: ChapterProgressDto) -> Result<(), String> {
-    // R10-AD2-14: Backend defensive gate — never persist reading/playback progress in Incognito Mode.
-    if is_incognito_setting_on(&state.db) {
-        return Ok(());
-    }
-    let mut normalized = progress;
-    if normalized.source_pkg.trim().is_empty() {
-        normalized.source_pkg = "local".to_string();
-    }
-    state.db.upsert_chapter_progress(&normalized)?;
-    let _ = state.db.recompute_library_chapters_read(&normalized.content_type, &normalized.manga_url, false);
-    emit_new_achievements(&app, &state.db);
-    Ok(())
+async fn upsert_chapter_progress(app: tauri::AppHandle, state: State<'_, AppState>, progress: ChapterProgressDto) -> Result<(), String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        // R10-AD2-14: Backend defensive gate — never persist reading/playback progress in Incognito Mode.
+        if is_incognito_setting_on(&db) {
+            return Ok(());
+        }
+        let mut normalized = progress;
+        if normalized.source_pkg.trim().is_empty() {
+            normalized.source_pkg = "local".to_string();
+        }
+        db.upsert_chapter_progress(&normalized)?;
+        let _ = db.recompute_library_chapters_read(&normalized.content_type, &normalized.manga_url, false);
+        emit_new_achievements(&app, &db);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Falha salvando progresso do capítulo: {e}"))?
 }
 
 #[tauri::command]
@@ -1383,8 +1540,34 @@ fn set_work_fetch_interval(state: State<'_, AppState>, work_key: String, days: O
     state.db.set_setting(&format!("work.fetchInterval.{work_key}"), &val)
 }
 
+fn validate_cover_bytes(bytes: &[u8]) -> Result<&'static str, String> {
+    if bytes.len() < 32 || bytes.len() > 20 * 1024 * 1024 {
+        return Err(format!("Tamanho inválido para capa ({} bytes)", bytes.len()));
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(96)]).to_ascii_lowercase();
+    if head.contains("<!doctype") || head.contains("<html") {
+        return Err("Servidor retornou HTML em vez de imagem".into());
+    }
+    let detected = crate::cache::detect_image_mime(bytes);
+    if detected == "application/octet-stream" {
+        return Err("Bytes recebidos não correspondem a uma imagem suportada".into());
+    }
+    if detected != "image/avif" && GlobalCacheManager::image_dimensions_header(bytes).is_none() {
+        return Err("Imagem corrompida ou truncada".into());
+    }
+    Ok(detected)
+}
+
+fn library_item_to_json(item: LibraryItemDto, has_custom_cover: bool) -> Value {
+    let mut v = serde_json::to_value(item).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("hasCustomCover".to_string(), Value::Bool(has_custom_cover));
+    }
+    v
+}
+
 #[tauri::command]
-fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, suggested_name: String) -> Result<String, String> {
+async fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, suggested_name: String) -> Result<String, String> {
     let clean_name: String = suggested_name
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
@@ -1395,32 +1578,41 @@ fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, sugges
     let out_dir = crate::storage::effective_downloads_root(&cfg).join("covers");
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("Falha ao criar pasta de capas: {e}"))?;
     let trimmed = cover_url.trim();
-    if let Some(key) = trimmed
-        .strip_prefix("noxcover://localhost/")
-        .or_else(|| trimmed.strip_prefix("http://noxcover.localhost/"))
-        .or_else(|| trimmed.strip_prefix("noxcover://"))
-        .or_else(|| trimmed.strip_prefix("noxthumb://localhost/"))
-        .or_else(|| trimmed.strip_prefix("http://noxthumb.localhost/"))
-        .or_else(|| trimmed.strip_prefix("noxthumb://"))
-    {
-        if let Some(blob) = state
-            .cache
-            .get_sync("covers", key)
-            .or_else(|| state.cache.get_sync("thumbs", key))
-        {
-            let ext = match blob.mime.as_str() {
-                "image/png" => "png",
-                "image/webp" => "webp",
-                "image/gif" => "gif",
-                "image/avif" => "avif",
-                _ => "jpg",
-            };
-            let dest = out_dir.join(format!("{stem}.{ext}"));
-            std::fs::write(&dest, &blob.bytes).map_err(|e| format!("Erro salvando capa: {e}"))?;
-            return Ok(dest.to_string_lossy().to_string());
+    // R23.1: Always strip ?v=/# fragments and save ONLY full-resolution bytes from `covers/` (never silently downgrade to `thumbs`).
+    let blob_opt: Option<CachedBlob> = if let Some(key) = extract_cover_hash(trimmed) {
+        state.cache.get_sync("covers", key)
+    } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let resp = state
+            .http_client
+            .get(trimmed)
+            .timeout(std::time::Duration::from_secs(12))
+            .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .header("Accept", "image/avif,image/webp,image/png,image/*,*/*;q=0.8")
+            .send()
+            .await
+            .map_err(|e| format!("Falha ao baixar capa original: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Falha ao baixar capa original: HTTP {}", resp.status()));
         }
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let mime = validate_cover_bytes(&bytes)?.to_string();
+        Some(CachedBlob { mime, bytes })
+    } else {
+        None
+    };
+    if let Some(blob) = blob_opt {
+        let ext = match blob.mime.as_str() {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            "image/avif" => "avif",
+            _ => "jpg",
+        };
+        let dest = out_dir.join(format!("{stem}.{ext}"));
+        std::fs::write(&dest, &blob.bytes).map_err(|e| format!("Erro salvando capa: {e}"))?;
+        return Ok(dest.to_string_lossy().to_string());
     }
-    Err("Não foi possível localizar os bytes desta capa em cache para salvar.".into())
+    Err("Não foi possível localizar os bytes originais em resolução integral desta capa para salvar.".into())
 }
 
 #[tauri::command]
@@ -1541,9 +1733,10 @@ fn is_novel_js_extension(entry: &RepoExtension) -> bool {
 }
 
 async fn fetch_sources_from_bridge(
-    state: &State<'_, AppState>,
+    state: &AppState,
     trust_origin: &str,
     jar_name: &str,
+    #[cfg_attr(target_os = "linux", allow(unused_variables))]
     jar_path: &std::path::Path,
     pkg_name: &str,
     ext_class: &str,
@@ -1610,6 +1803,7 @@ async fn install_extension(
     repo_url: String,
     entry: RepoExtension,
 ) -> Result<InstalledExtension, String> {
+    let _pkg_guard = acquire_pkg_lock(&state, &entry.pkg_name).await;
     if !state.bridge.sandbox.available {
         return Err(format!(
             "Execução de extensões bloqueada (fail-closed): {}",
@@ -1619,7 +1813,12 @@ async fn install_extension(
     let res = state.bridge.ensure_resources()?;
     let res = &res;
 
-    let trust_origin = trust_origin_for(&repo_url, &entry.pkg_name);
+    let existing_opt = state.db.get_extension(&entry.pkg_name).ok();
+    let trust_origin = existing_opt
+        .as_ref()
+        .map(|e| e.trust_origin.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| trust_origin_for(&repo_url, &entry.pkg_name));
     let repo_signing_key = state
         .db
         .list_repos(None)
@@ -1628,8 +1827,8 @@ async fn install_extension(
         .find(|r| r.url == repo_url)
         .map(|r| r.signing_key)
         .unwrap_or_default();
-    if let Ok(existing) = state.db.get_extension(&entry.pkg_name) {
-        if !crate::db::is_installed_compatible_with_repo(&existing, &repo_url, &repo_signing_key) {
+    if let Some(ref existing) = existing_opt {
+        if !crate::db::is_installed_compatible_with_repo(existing, &repo_url, &repo_signing_key) {
             return Err(format!(
                 "SIGNATURE_CONFLICT::Já existe uma versão local/de desenvolvimento ou com assinatura diferente instalada para \"{}\". Remova a versão atual manualmente antes de instalar a versão oficial.",
                 entry.name
@@ -1639,6 +1838,7 @@ async fn install_extension(
     let origin_hash = BridgeManager::origin_hash(&trust_origin);
     let tmp_dir = state.data_root.join("tmp").join(&origin_hash);
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Erro criando tmp: {e}"))?;
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
 
     let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
         .ok()
@@ -1652,16 +1852,17 @@ async fn install_extension(
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
         .collect::<String>();
 
-    // LNReader Light Novel plugins are JS scripts (not Android APKs). Persist directly with repo_url = plugin URL.
+    // LNReader Light Novel plugins are JS scripts (not Android APKs). Validate URL, bound size, write atomically.
     if is_novel_js_extension(&entry) {
+        let parsed_url = crate::repo::validate_repo_url(&entry.apk_url)?;
         let client = reqwest::Client::builder()
             .dns_resolver(std::sync::Arc::new(crate::dns_resolver::NoxDnsResolver))
             .timeout(std::time::Duration::from_secs(timeout))
             .user_agent("ProjectNox-Desktop/0.4.1")
             .build()
             .map_err(|e| format!("Erro criando cliente HTTP para plugin JS: {e}"))?;
-        let resp = client
-            .get(&entry.apk_url)
+        let mut resp = client
+            .get(parsed_url)
             .send()
             .await
             .map_err(|e| format!("Falha ao baixar plugin de novel: {e}"))?;
@@ -1671,31 +1872,40 @@ async fn install_extension(
                 resp.status().as_u16()
             ));
         }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Erro lendo corpo do plugin JS: {e}"))?;
-        if bytes.len() < 64 {
-            return Err(format!(
-                "Plugin de novel inválido/vazio ({} bytes).",
-                bytes.len()
-            ));
+        const MAX_NOVEL_JS_BYTES: usize = 8 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Erro lendo plugin JS: {e}"))? {
+            if bytes.len() + chunk.len() > MAX_NOVEL_JS_BYTES {
+                return Err("Plugin de novel excede o limite de segurança (8 MB).".into());
+            }
+            bytes.extend_from_slice(&chunk);
         }
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(64)])
-            .trim_start()
-            .to_ascii_lowercase();
-        if head.starts_with("<!doctype") || head.starts_with("<html") {
-            return Err("Plugin de novel inválido (resposta HTML recebida em vez de JS).".into());
-        }
+        validate_novel_js_bytes(&bytes)?;
         use sha2::{Digest, Sha256};
         let js_sha = hex::encode(Sha256::digest(&bytes));
         let js_path = ext_dir.join(format!("{safe_pkg}.js"));
-        std::fs::write(&js_path, &bytes)
-            .map_err(|e| format!("Erro salvando plugin JS em disco: {e}"))?;
+        let staging_js = ext_dir.join(format!("{safe_pkg}.staging.{nonce}.js"));
+        let backup_js = ext_dir.join(format!("{safe_pkg}.bak.{nonce}.js"));
+        std::fs::write(&staging_js, &bytes)
+            .map_err(|e| format!("Erro gravando staging JS em disco: {e}"))?;
+        let had_backup = if js_path.is_file() {
+            let _ = std::fs::remove_file(&backup_js);
+            std::fs::rename(&js_path, &backup_js).is_ok()
+        } else {
+            false
+        };
+        if let Err(e) = std::fs::rename(&staging_js, &js_path) {
+            if had_backup {
+                let _ = std::fs::rename(&backup_js, &js_path);
+            }
+            let _ = std::fs::remove_file(&staging_js);
+            return Err(format!("Falha ao instalar plugin JS atomicamente: {e}"));
+        }
+        state.bridge.unload_worker("__novel_rhino__").await;
 
         let icons_dir = state.data_root.join("icons");
         let _ = std::fs::create_dir_all(&icons_dir);
-        let mut persisted_icon_path = String::new();
+        let mut persisted_icon_path = existing_opt.as_ref().map(|e| e.icon_path.clone()).unwrap_or_default();
         if !entry.icon_url.is_empty() {
             let cache_dir = state.data_root.join("cache").join("icons");
             if let Ok(data_url) = fetch_icon_data_url_cached(&entry.icon_url, Some(&cache_dir), 15).await {
@@ -1729,7 +1939,7 @@ async fn install_extension(
             icon_path: persisted_icon_path,
             media_type: "novel".to_string(),
             is_nsfw: entry.is_nsfw,
-            bridge_sha256: state.bridge.bridge_sha256.clone(),
+            bridge_sha256: state.bridge.current_bridge_sha256(),
             converter_version: 2,
             signature_sha256: "NOVEL_REPO".to_string(),
             is_debuggable: false,
@@ -1737,30 +1947,44 @@ async fn install_extension(
             sources: entry.sources,
             installed_at: chrono::Utc::now().to_rfc3339(),
         };
-        state.db.upsert_extension(&installed)?;
+        if let Err(db_err) = state.db.upsert_extension(&installed) {
+            if had_backup {
+                let _ = std::fs::rename(&backup_js, &js_path);
+            } else {
+                let _ = std::fs::remove_file(&js_path);
+            }
+            return Err(db_err);
+        }
+        let _ = std::fs::remove_file(&backup_js);
         return Ok(installed);
     }
 
-    let apk_path = tmp_dir.join("input.apk");
+    let apk_path = tmp_dir.join(format!("input_{nonce}.apk"));
     let apk_sha = download_apk_to_file(&entry.apk_url, &apk_path, timeout).await?;
+    let staging_jar_name = format!("{safe_pkg}.staging.{nonce}.jar");
+    let staging_meta_name = format!("{safe_pkg}.staging.{nonce}.meta.json");
     let jar_name = format!("{safe_pkg}.jar");
     let meta_name = format!("{safe_pkg}.meta.json");
 
-    // Offline sandboxed conversion (Linux bubblewrap --unshare-net; Windows AppContainer 0 capabilities)
+    // Offline sandboxed conversion into staging files (never overwrites live JAR on Windows/Linux before verify).
     #[cfg(target_os = "windows")]
     {
         let res_c = res.clone();
         let apk_c = apk_path.clone();
         let ext_c = ext_dir.clone();
-        let jn = jar_name.clone();
-        let mn = meta_name.clone();
+        let jn = staging_jar_name.clone();
+        let mn = staging_meta_name.clone();
         let conv = tokio::task::spawn_blocking(move || {
             crate::win_appcontainer::run_convert_in_appcontainer(&res_c, &apk_c, &ext_c, &jn, &mn)
         })
         .await
         .map_err(|e| format!("Falha thread conversão AppContainer: {e}"))?;
-        let _ = std::fs::remove_file(&apk_path);
-        conv?;
+        if let Err(e) = conv {
+            let _ = std::fs::remove_file(&apk_path);
+            let _ = std::fs::remove_file(ext_dir.join(&staging_jar_name));
+            let _ = std::fs::remove_file(ext_dir.join(&staging_meta_name));
+            return Err(e);
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -1769,8 +1993,8 @@ async fn install_extension(
             &state.bridge.sandbox,
             &apk_path,
             &ext_dir,
-            &jar_name,
-            &meta_name,
+            &staging_jar_name,
+            &staging_meta_name,
         )?;
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let out = cmd
@@ -1779,6 +2003,8 @@ async fn install_extension(
             .map_err(|e| format!("Falha ao executar conversor DEX→JAR isolado: {e}"))?;
         if !out.status.success() {
             let _ = std::fs::remove_file(&apk_path);
+            let _ = std::fs::remove_file(ext_dir.join(&staging_jar_name));
+            let _ = std::fs::remove_file(ext_dir.join(&staging_meta_name));
             let stderr = String::from_utf8_lossy(&out.stderr);
             return Err(format!(
                 "Conversão DEX→JAR falhou (exit {:?}): {}",
@@ -1786,46 +2012,113 @@ async fn install_extension(
                 stderr.chars().take(400).collect::<String>()
             ));
         }
-        let cached_apk = ext_dir.join(format!("{safe_pkg}.apk"));
-        let _ = std::fs::copy(&apk_path, &cached_apk);
-        let _ = std::fs::remove_file(&apk_path);
     }
 
-    let meta_path = ext_dir.join(&meta_name);
-    let meta_raw = std::fs::read_to_string(&meta_path)
-        .map_err(|e| format!("Erro lendo metadados da extensão convertida: {e}"))?;
-    let meta: ConvertedMeta = serde_json::from_str(&meta_raw)
-        .map_err(|e| format!("Metadados inválidos: {e}"))?;
+    let staging_jar = ext_dir.join(&staging_jar_name);
+    let staging_meta = ext_dir.join(&staging_meta_name);
+    let meta_raw = std::fs::read_to_string(&staging_meta).map_err(|e| {
+        let _ = std::fs::remove_file(&apk_path);
+        let _ = std::fs::remove_file(&staging_jar);
+        let _ = std::fs::remove_file(&staging_meta);
+        format!("Erro lendo metadados da extensão convertida: {e}")
+    })?;
+    let meta: ConvertedMeta = serde_json::from_str(&meta_raw).map_err(|e| {
+        let _ = std::fs::remove_file(&apk_path);
+        let _ = std::fs::remove_file(&staging_jar);
+        let _ = std::fs::remove_file(&staging_meta);
+        format!("Metadados inválidos: {e}")
+    })?;
     let jar_path = ext_dir.join(&jar_name);
+    let meta_path = ext_dir.join(&meta_name);
+    let backup_jar = ext_dir.join(format!("{safe_pkg}.bak.{nonce}.jar"));
+    let backup_meta = ext_dir.join(format!("{safe_pkg}.bak.{nonce}.meta.json"));
 
-    // Load inside isolated worker and read exact runtime source.id list
+    // Unload any active worker for this origin before swapping JAR (prevents Windows sharing violation).
+    state.bridge.unload_worker(&trust_origin).await;
+    let had_backup_jar = if jar_path.is_file() {
+        let _ = std::fs::remove_file(&backup_jar);
+        std::fs::rename(&jar_path, &backup_jar).is_ok()
+    } else {
+        false
+    };
+    let had_backup_meta = if meta_path.is_file() {
+        let _ = std::fs::remove_file(&backup_meta);
+        std::fs::rename(&meta_path, &backup_meta).is_ok()
+    } else {
+        false
+    };
+    if let Err(e) = std::fs::rename(&staging_jar, &jar_path) {
+        if had_backup_jar {
+            let _ = std::fs::rename(&backup_jar, &jar_path);
+        }
+        if had_backup_meta {
+            let _ = std::fs::rename(&backup_meta, &meta_path);
+        }
+        let _ = std::fs::remove_file(&apk_path);
+        let _ = std::fs::remove_file(&staging_meta);
+        return Err(format!("Falha no swap atômico da extensão: {e}"));
+    }
+    let _ = std::fs::rename(&staging_meta, &meta_path);
+
+    // Load ONCE inside isolated worker and read exact runtime source.id list directly (no duplicate URLClassLoader).
+    #[cfg(target_os = "linux")]
+    let container_jar = format!("/ext/{jar_name}");
+    #[cfg(not(target_os = "linux"))]
+    let container_jar = jar_path.to_string_lossy().to_string();
     let load_res = state
         .bridge
-        .ensure_loaded_and_call(
+        .call_rpc(
             &trust_origin,
-            &jar_name,
-            &meta.package_name,
-            &meta.extension_class,
-            "ping",
-            json!({}),
+            "load_extension",
+            json!({
+                "jarPath": container_jar,
+                "packageName": meta.package_name,
+                "extensionClass": meta.extension_class
+            }),
         )
-        .await?;
-    let _ = load_res;
+        .await;
+    let load_val = match load_res {
+        Ok(v) => v,
+        Err(e) => {
+            state.bridge.unload_worker(&trust_origin).await;
+            if had_backup_jar {
+                let _ = std::fs::rename(&backup_jar, &jar_path);
+            } else {
+                let _ = std::fs::remove_file(&jar_path);
+            }
+            if had_backup_meta {
+                let _ = std::fs::rename(&backup_meta, &meta_path);
+            } else {
+                let _ = std::fs::remove_file(&meta_path);
+            }
+            let _ = std::fs::remove_file(&apk_path);
+            return Err(e);
+        }
+    };
 
-    // Fetch exact sources from bridge so IDs match Android bit-for-bit and never persist empty sources.
+    let cached_apk = ext_dir.join(format!("{safe_pkg}.apk"));
+    let _ = std::fs::copy(&apk_path, &cached_apk);
+    let _ = std::fs::remove_file(&apk_path);
+
     let sources: Vec<RepoSource> = if !entry.sources.is_empty() {
         entry.sources
     } else {
-        fetch_sources_from_bridge(
-            &state,
-            &trust_origin,
-            &jar_name,
-            &jar_path,
-            &meta.package_name,
-            &meta.extension_class,
-            &entry.name,
-        )
-        .await
+        load_val
+            .get("sources")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| {
+                        let id = s.get("id")?.as_str()?.to_string();
+                        let name = s.get("name").and_then(|v| v.as_str()).unwrap_or(&entry.name).to_string();
+                        let lang = s.get("lang").and_then(|v| v.as_str()).unwrap_or("all").to_string();
+                        let base_url = s.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let supports_latest = s.get("supportsLatest").and_then(|v| v.as_bool());
+                        Some(RepoSource { id, name, lang, base_url, supports_latest })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
     };
 
     // Persist local icon so Fontes/Busca/Favoritos/Historico NEVER fall back to generic icon.
@@ -1914,7 +2207,21 @@ async fn install_extension(
         sources,
         installed_at: chrono::Utc::now().to_rfc3339(),
     };
-    state.db.upsert_extension(&installed)?;
+    if let Err(db_err) = state.db.upsert_extension(&installed) {
+        if had_backup_jar {
+            let _ = std::fs::rename(&backup_jar, &jar_path);
+        } else {
+            let _ = std::fs::remove_file(&jar_path);
+        }
+        if had_backup_meta {
+            let _ = std::fs::rename(&backup_meta, &meta_path);
+        } else {
+            let _ = std::fs::remove_file(&meta_path);
+        }
+        return Err(db_err);
+    }
+    let _ = std::fs::remove_file(&backup_jar);
+    let _ = std::fs::remove_file(&backup_meta);
     Ok(installed)
 }
 
@@ -1936,10 +2243,13 @@ async fn import_local_extension(
     let forced_media = media_type.unwrap_or_default().to_ascii_lowercase();
 
     if ext_lower == "js" || forced_media == "novel" {
-        let bytes = std::fs::read(&src).map_err(|e| format!("Erro lendo plugin JS: {e}"))?;
-        if bytes.len() < 32 {
-            return Err("Plugin JS inválido ou muito curto.".into());
+        const MAX_NOVEL_JS_BYTES: u64 = 8 * 1024 * 1024;
+        let meta_fs = std::fs::metadata(&src).map_err(|e| format!("Erro lendo metadados do JS: {e}"))?;
+        if meta_fs.len() > MAX_NOVEL_JS_BYTES {
+            return Err("Plugin JS local excede o limite de segurança (8 MB).".into());
         }
+        let bytes = std::fs::read(&src).map_err(|e| format!("Erro lendo plugin JS: {e}"))?;
+        validate_novel_js_bytes(&bytes)?;
         use sha2::{Digest, Sha256};
         let js_sha = hex::encode(Sha256::digest(&bytes));
         let stem = src
@@ -1949,21 +2259,6 @@ async fn import_local_extension(
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
             .collect::<String>();
-        let pkg_name = format!("novel.{stem}");
-        if let Ok(existing) = state.db.get_extension(&pkg_name) {
-            if existing.install_origin != "manual_local" {
-                return Err(format!(
-                    "SIGNATURE_CONFLICT::Já existe a versão oficial instalada para \"{}\". Remova a versão instalada manualmente antes de importar este plugin local.",
-                    existing.name
-                ));
-            }
-        }
-        let trust_origin = format!("local:{pkg_name}");
-        let origin_hash = BridgeManager::origin_hash(&trust_origin);
-        let ext_dir = state.bridge.ext_jars_dir(&origin_hash);
-        std::fs::create_dir_all(&ext_dir).map_err(|e| format!("Erro criando dir ext: {e}"))?;
-        let dest_js = ext_dir.join(format!("{stem}.js"));
-        std::fs::write(&dest_js, &bytes).map_err(|e| format!("Erro salvando plugin JS: {e}"))?;
         let js_text = String::from_utf8_lossy(&bytes);
         let extract_field = |key: &str| -> Option<String> {
             for line in js_text.lines() {
@@ -1991,8 +2286,46 @@ async fn import_local_extension(
             }
             None
         };
-        let ext_id = extract_field("id").unwrap_or_else(|| stem.clone());
-        let ext_name = extract_field("name").unwrap_or_else(|| stem.clone());
+        let raw_ext_id = extract_field("id").unwrap_or_else(|| stem.clone());
+        let ext_id: String = raw_ext_id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let ext_id = if ext_id.is_empty() { stem.clone() } else { ext_id };
+        let pkg_name = format!("novel.{ext_id}");
+        let _pkg_guard = acquire_pkg_lock(&state, &pkg_name).await;
+        if let Ok(existing) = state.db.get_extension(&pkg_name) {
+            if existing.install_origin != "manual_local" {
+                return Err(format!(
+                    "SIGNATURE_CONFLICT::Já existe a versão oficial instalada para \"{}\". Remova a versão instalada manualmente antes de importar este plugin local.",
+                    existing.name
+                ));
+            }
+        }
+        let trust_origin = format!("local:{pkg_name}");
+        let origin_hash = BridgeManager::origin_hash(&trust_origin);
+        let ext_dir = state.bridge.ext_jars_dir(&origin_hash);
+        std::fs::create_dir_all(&ext_dir).map_err(|e| format!("Erro criando dir ext: {e}"))?;
+        let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let dest_js = ext_dir.join(format!("{ext_id}.js"));
+        let staging_js = ext_dir.join(format!("{ext_id}.staging.{nonce}.js"));
+        let backup_js = ext_dir.join(format!("{ext_id}.bak.{nonce}.js"));
+        std::fs::write(&staging_js, &bytes).map_err(|e| format!("Erro salvando staging JS: {e}"))?;
+        state.bridge.unload_worker("__novel_rhino__").await;
+        let had_backup = if dest_js.is_file() {
+            let _ = std::fs::remove_file(&backup_js);
+            std::fs::rename(&dest_js, &backup_js).is_ok()
+        } else {
+            false
+        };
+        if let Err(e) = std::fs::rename(&staging_js, &dest_js) {
+            if had_backup {
+                let _ = std::fs::rename(&backup_js, &dest_js);
+            }
+            let _ = std::fs::remove_file(&staging_js);
+            return Err(format!("Swap atômico do plugin JS local falhou: {e}"));
+        }
+        let ext_name = extract_field("name").unwrap_or_else(|| ext_id.clone());
         let ext_site = extract_field("site").unwrap_or_default();
         let ext_lang = extract_field("lang").unwrap_or_else(|| "all".into());
         let installed = InstalledExtension {
@@ -2009,7 +2342,7 @@ async fn import_local_extension(
             icon_path: String::new(),
             media_type: "novel".into(),
             is_nsfw: false,
-            bridge_sha256: state.bridge.bridge_sha256.clone(),
+            bridge_sha256: state.bridge.current_bridge_sha256(),
             converter_version: 2,
             signature_sha256: String::new(),
             is_debuggable: true,
@@ -2023,7 +2356,15 @@ async fn import_local_extension(
             }],
             installed_at: chrono::Utc::now().to_rfc3339(),
         };
-        state.db.upsert_extension(&installed)?;
+        if let Err(db_err) = state.db.upsert_extension(&installed) {
+            if had_backup {
+                let _ = std::fs::rename(&backup_js, &dest_js);
+            } else {
+                let _ = std::fs::remove_file(&dest_js);
+            }
+            return Err(db_err);
+        }
+        let _ = std::fs::remove_file(&backup_js);
         return Ok(installed);
     }
 
@@ -2045,7 +2386,8 @@ async fn import_local_extension(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
         .collect::<String>();
-    let tmp_dir = state.data_root.join("tmp").join(format!("manual_{stem}"));
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let tmp_dir = state.data_root.join("tmp").join(format!("manual_{stem}_{nonce}"));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Erro criando tmp: {e}"))?;
     let local_apk = tmp_dir.join("manual.apk");
     std::fs::copy(&src, &local_apk).map_err(|e| format!("Erro copiando APK: {e}"))?;
@@ -2076,10 +2418,15 @@ async fn import_local_extension(
             return Err(format!("Conversão falhou: {}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>()));
         }
     }
-    let meta_raw = std::fs::read_to_string(tmp_dir.join(&meta_name))
-        .map_err(|e| format!("Metadados ausentes: {e}"))?;
-    let meta: ConvertedMeta = serde_json::from_str(&meta_raw)
-        .map_err(|e| format!("Metadados inválidos: {e}"))?;
+    let meta_raw = std::fs::read_to_string(tmp_dir.join(&meta_name)).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        format!("Metadados ausentes: {e}")
+    })?;
+    let meta: ConvertedMeta = serde_json::from_str(&meta_raw).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        format!("Metadados inválidos: {e}")
+    })?;
+    let _pkg_guard = acquire_pkg_lock(&state, &meta.package_name).await;
     if let Ok(existing) = state.db.get_extension(&meta.package_name) {
         let same_sig = !existing.signature_sha256.is_empty()
             && !meta.signing_cert_sha256.is_empty()
@@ -2095,7 +2442,10 @@ async fn import_local_extension(
     let trust_origin = format!("local:{}", meta.package_name);
     let origin_hash = BridgeManager::origin_hash(&trust_origin);
     let ext_dir = state.bridge.ext_jars_dir(&origin_hash);
-    std::fs::create_dir_all(&ext_dir).map_err(|e| format!("Erro criando dir ext: {e}"))?;
+    std::fs::create_dir_all(&ext_dir).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        format!("Erro criando dir ext: {e}")
+    })?;
     let safe_pkg: String = meta
         .package_name
         .chars()
@@ -2103,8 +2453,45 @@ async fn import_local_extension(
         .collect();
     let final_jar = ext_dir.join(format!("{safe_pkg}.jar"));
     let final_meta = ext_dir.join(format!("{safe_pkg}.meta.json"));
-    std::fs::copy(tmp_dir.join(&jar_name), &final_jar).map_err(|e| format!("Erro copiando jar: {e}"))?;
-    std::fs::copy(tmp_dir.join(&meta_name), &final_meta).map_err(|e| format!("Erro copiando meta: {e}"))?;
+    let staging_jar = ext_dir.join(format!("{safe_pkg}.staging.{nonce}.jar"));
+    let staging_meta = ext_dir.join(format!("{safe_pkg}.staging.{nonce}.meta.json"));
+    let backup_jar = ext_dir.join(format!("{safe_pkg}.bak.{nonce}.jar"));
+    let backup_meta = ext_dir.join(format!("{safe_pkg}.bak.{nonce}.meta.json"));
+    std::fs::copy(tmp_dir.join(&jar_name), &staging_jar).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        format!("Erro copiando jar staging: {e}")
+    })?;
+    std::fs::copy(tmp_dir.join(&meta_name), &staging_meta).map_err(|e| {
+        let _ = std::fs::remove_file(&staging_jar);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        format!("Erro copiando meta staging: {e}")
+    })?;
+    state.bridge.unload_worker(&trust_origin).await;
+    let had_backup_jar = if final_jar.is_file() {
+        let _ = std::fs::remove_file(&backup_jar);
+        std::fs::rename(&final_jar, &backup_jar).is_ok()
+    } else {
+        false
+    };
+    let had_backup_meta = if final_meta.is_file() {
+        let _ = std::fs::remove_file(&backup_meta);
+        std::fs::rename(&final_meta, &backup_meta).is_ok()
+    } else {
+        false
+    };
+    if let Err(e) = std::fs::rename(&staging_jar, &final_jar) {
+        if had_backup_jar {
+            let _ = std::fs::rename(&backup_jar, &final_jar);
+        }
+        if had_backup_meta {
+            let _ = std::fs::rename(&backup_meta, &final_meta);
+        }
+        let _ = std::fs::remove_file(&staging_jar);
+        let _ = std::fs::remove_file(&staging_meta);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(format!("Swap atômico do APK local falhou: {e}"));
+    }
+    let _ = std::fs::rename(&staging_meta, &final_meta);
     let _ = std::fs::copy(&local_apk, ext_dir.join(format!("{safe_pkg}.apk")));
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
@@ -2158,7 +2545,7 @@ async fn import_local_extension(
         icon_path: String::new(),
         media_type: resolved_media,
         is_nsfw: meta.nsfw != 0 || meta.content_warning >= 2,
-        bridge_sha256: state.bridge.bridge_sha256.clone(),
+        bridge_sha256: state.bridge.current_bridge_sha256(),
         converter_version: meta.converter_version.max(2),
         signature_sha256: meta.signing_cert_sha256,
         is_debuggable: meta.is_debuggable,
@@ -2166,25 +2553,54 @@ async fn import_local_extension(
         sources: local_sources,
         installed_at: chrono::Utc::now().to_rfc3339(),
     };
-    state.db.upsert_extension(&installed)?;
+    if let Err(db_err) = state.db.upsert_extension(&installed) {
+        if had_backup_jar {
+            let _ = std::fs::rename(&backup_jar, &final_jar);
+        } else {
+            let _ = std::fs::remove_file(&final_jar);
+        }
+        if had_backup_meta {
+            let _ = std::fs::rename(&backup_meta, &final_meta);
+        } else {
+            let _ = std::fs::remove_file(&final_meta);
+        }
+        return Err(db_err);
+    }
+    let _ = std::fs::remove_file(&backup_jar);
+    let _ = std::fs::remove_file(&backup_meta);
     Ok(installed)
 }
 
 #[tauri::command]
-fn remove_extension(state: State<'_, AppState>, pkg_name: String) -> Result<(), String> {
-    if let Ok(ext) = state.db.get_extension(&pkg_name) {
-        let _ = std::fs::remove_file(&ext.jar_path);
-        if !ext.icon_path.is_empty() {
-            let _ = std::fs::remove_file(&ext.icon_path);
-        }
-    }
+async fn remove_extension(state: State<'_, AppState>, pkg_name: String) -> Result<(), String> {
+    let _pkg_guard = acquire_pkg_lock(&state, &pkg_name).await;
     let safe_pkg: String = pkg_name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
         .collect();
+    if let Ok(ext) = state.db.get_extension(&pkg_name) {
+        // Unload active JVM worker BEFORE deleting files so Windows never fails with sharing violation.
+        if ext.media_type.eq_ignore_ascii_case("novel") || ext.ext_class == "novel-js" {
+            state.bridge.unload_worker("__novel_rhino__").await;
+        } else if !ext.trust_origin.is_empty() {
+            state.bridge.unload_worker(&ext.trust_origin).await;
+        }
+        let jar_p = std::path::PathBuf::from(&ext.jar_path);
+        remove_file_retry(&jar_p).await;
+        if let Some(parent) = jar_p.parent() {
+            remove_file_retry(&parent.join(format!("{safe_pkg}.meta.json"))).await;
+            remove_file_retry(&parent.join(format!("{safe_pkg}.apk"))).await;
+            for old_ext in ["png", "webp", "jpg", "jpeg"] {
+                remove_file_retry(&parent.join(format!("{safe_pkg}.icon.{old_ext}"))).await;
+            }
+        }
+        if !ext.icon_path.is_empty() {
+            remove_file_retry(std::path::Path::new(&ext.icon_path)).await;
+        }
+    }
     let icons_dir = state.data_root.join("icons");
     for old_ext in ["png", "webp", "jpg", "jpeg"] {
-        let _ = std::fs::remove_file(icons_dir.join(format!("{safe_pkg}.{old_ext}")));
+        remove_file_retry(&icons_dir.join(format!("{safe_pkg}.{old_ext}"))).await;
     }
     state.db.remove_extension(&pkg_name)
 }
@@ -2626,18 +3042,22 @@ async fn call_with_metadata_cache_swr_timeout(
     }
     match res {
         Ok(val) => {
-            if let Ok(payload_str) = serde_json::to_string(&val) {
-                let _ = state.db.set_metadata_cache(cache_key, kind, &payload_str, ttl_sec);
-                state.cache.record_category_event(metric_cat, false, true, payload_str.len() as u64);
+            if !is_empty_catalog_payload(&val) {
+                if let Ok(payload_str) = serde_json::to_string(&val) {
+                    let _ = state.db.set_metadata_cache(cache_key, kind, &payload_str, ttl_sec);
+                    state.cache.record_category_event(metric_cat, false, true, payload_str.len() as u64);
+                }
             }
             Ok(val)
         }
         Err(err) => {
-            if let Some((payload, _, _)) = cached {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&payload) {
-                    if !parsed.is_null() {
-                        state.cache.record_category_event(metric_cat, true, true, payload.len() as u64);
-                        return Ok(parsed);
+            if !force_refresh {
+                if let Some((payload, _, _)) = cached {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(&payload) {
+                        if !parsed.is_null() {
+                            state.cache.record_category_event(metric_cat, true, true, payload.len() as u64);
+                            return Ok(parsed);
+                        }
                     }
                 }
             }
@@ -2978,12 +3398,12 @@ async fn open_offline_chapter_refs(
             return Err(format!("Capítulo offline não encontrado: {}", p.display()));
         }
         let mut refs = Vec::new();
-        if p.is_file()
-            && p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("cbz"))
-                .unwrap_or(false)
-        {
+        let p_ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if p.is_file() && matches!(p_ext.as_str(), "cbz" | "zip") {
             let mtime = std::fs::metadata(p)
                 .ok()
                 .and_then(|m| m.modified().ok())
@@ -2991,7 +3411,7 @@ async fn open_offline_chapter_refs(
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
-            let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("CBZ inválido: {e}"))?;
+            let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("Arquivo CBZ/ZIP inválido: {e}"))?;
             let mut names = Vec::new();
             for i in 0..zip.len() {
                 if let Ok(e) = zip.by_index(i) {
@@ -3000,12 +3420,12 @@ async fn open_offline_chapter_refs(
                         .extension()
                         .and_then(|x| x.to_str())
                         .unwrap_or("");
-                    if !e.is_dir() && reader_http::is_supported_image_ext(ext) && !n.contains("..") {
+                    if !e.is_dir() && reader_http::is_supported_image_ext(ext) && !n.contains("..") && !n.starts_with('/') && !n.contains('\\') {
                         names.push(n);
                     }
                 }
             }
-            names.sort();
+            names.sort_by(|a, b| nox_core_domain::natural_cmp(a, b));
             let cbz_pb = p.to_path_buf();
             for (idx, n) in names.into_iter().enumerate() {
                 let key = GlobalCacheManager::hash_key("offline_cbz", &format!("{path}\n{mtime}\n{n}"));
@@ -3043,7 +3463,12 @@ async fn open_offline_chapter_refs(
                     files.push(fp);
                 }
             }
-            files.sort();
+            files.sort_by(|a, b| {
+                nox_core_domain::natural_cmp(
+                    &a.file_name().unwrap_or_default().to_string_lossy(),
+                    &b.file_name().unwrap_or_default().to_string_lossy(),
+                )
+            });
             for (idx, fp) in files.into_iter().enumerate() {
                 let fname = fp.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let mtime = std::fs::metadata(&fp)
@@ -3274,22 +3699,7 @@ async fn resolve_cover_url(
             }
         }
         let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-        if bytes.len() < 32 || bytes.len() > 20 * 1024 * 1024 {
-            return Err(format!("Tamanho inválido para capa ({} bytes)", bytes.len()));
-        }
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(96)]).to_ascii_lowercase();
-        if head.contains("<!doctype") || head.contains("<html") {
-            return Err("Servidor retornou HTML em vez de imagem".into());
-        }
-        let detected = crate::cache::detect_image_mime(&bytes);
-        if detected == "application/octet-stream" {
-            return Err("Bytes recebidos não correspondem a uma imagem suportada".into());
-        }
-        // R21: Validate image header integrity (AVIF is validated by magic bytes since image crate lacks AVIF decoder).
-        if detected != "image/avif" && GlobalCacheManager::image_dimensions_header(&bytes).is_none() {
-            return Err("Imagem corrompida ou truncada".into());
-        }
-        let mime = detected.to_string();
+        let mime = validate_cover_bytes(&bytes)?.to_string();
         Ok::<CachedBlob, String>(CachedBlob { mime, bytes })
     };
 
@@ -3312,10 +3722,10 @@ async fn resolve_cover_url(
                     None
                 } else {
                     call_ext(&state, &pkg_name, "fetch_cover", json!({ "sourceId": source_id, "url": clean_url, "mediaType": ext_mt })).await.ok().and_then(|val| {
-                        let mime = val.get("mime").and_then(|v| v.as_str()).unwrap_or("image/jpeg").to_string();
                         let b64 = val.get("dataBase64").and_then(|v| v.as_str()).unwrap_or("");
                         let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-                        if bytes.len() >= 32 { Some((mime, bytes)) } else { None }
+                        let mime = validate_cover_bytes(&bytes).ok()?.to_string();
+                        Some((mime, bytes))
                     })
                 }
             }
@@ -3350,14 +3760,11 @@ async fn resolve_cover_url(
             async move {
                 let try_bridge_cover = || async {
                     let val = call_ext(st, &pkg, "fetch_cover", json!({ "sourceId": sid, "url": u, "mediaType": mt })).await?;
-                    let mime = val.get("mime").and_then(|v| v.as_str()).unwrap_or("image/jpeg").to_string();
                     let b64 = val.get("dataBase64").and_then(|v| v.as_str()).unwrap_or("");
                     let bytes = base64::engine::general_purpose::STANDARD
                         .decode(b64)
                         .map_err(|e| format!("Capa inválida: {e}"))?;
-                    if bytes.is_empty() {
-                        return Err("Capa retornada vazia pelo bridge".into());
-                    }
+                    let mime = validate_cover_bytes(&bytes)?.to_string();
                     Ok::<CachedBlob, String>(CachedBlob { mime, bytes })
                 };
 
@@ -3478,13 +3885,39 @@ async fn set_source_preference(
     value: Value,
 ) -> Result<Value, String> {
     let mt = state.db.get_extension(&pkg_name).ok().map(|e| e.media_type).unwrap_or_else(|| "manga".into());
-    call_ext(
+    let res = call_ext(
         &state,
         &pkg_name,
         "set_source_preference",
         json!({ "sourceId": source_id, "mediaType": mt, "key": key, "type": pref_type, "value": value }),
     )
-    .await
+    .await?;
+    // Changing mirror/quality/language/NSFW prefs must invalidate stale cached catalogs/details.
+    let _ = state.db.clear_metadata_cache();
+    Ok(res)
+}
+
+#[tauri::command]
+async fn reset_source_preferences(
+    state: State<'_, AppState>,
+    pkg_name: String,
+    source_id: String,
+) -> Result<Value, String> {
+    let mt = state
+        .db
+        .get_extension(&pkg_name)
+        .ok()
+        .map(|e| e.media_type)
+        .unwrap_or_else(|| "manga".into());
+    let res = call_ext(
+        &state,
+        &pkg_name,
+        "reset_source_preferences",
+        json!({ "sourceId": source_id, "mediaType": mt }),
+    )
+    .await?;
+    let _ = state.db.clear_metadata_cache();
+    Ok(res)
 }
 
 #[tauri::command]
@@ -3719,58 +4152,129 @@ async fn pick_image_as_data_url(
 }
 
 #[tauri::command]
-fn load_local_image_data_url(path: String) -> Result<String, String> {
-    let p = std::path::Path::new(&path);
-    if !p.is_file() {
+async fn resolve_local_image_http(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    if path.trim().is_empty() {
         return Ok(String::new());
     }
-    let bytes = match std::fs::read(p) {
-        Ok(b) => b,
-        Err(_) => return Ok(String::new()),
-    };
-    if bytes.is_empty() || bytes.len() > 24 * 1024 * 1024 {
-        return Ok(String::new());
-    }
-    let mime = if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        let valid = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes))
-            .ok()
-            .and_then(|d| {
-                use image::AnimationDecoder;
-                d.into_frames().next().and_then(|r| r.ok())
-            })
-            .is_some();
-        if !valid {
+    let data_root = state.data_root.clone();
+    let rh = state.reader_http.clone();
+    tokio::task::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.is_file() {
             return Ok(String::new());
         }
-        "image/gif"
-    } else if bytes.starts_with(b"\x89PNG") {
-        if image::load_from_memory(&bytes).is_err() {
+        let base_dir = PathBuf::from(&crate::storage::load_config(&data_root).base_dir);
+        let allowed_roots = vec![data_root, base_dir];
+        let safe_path = match crate::local_source::ensure_canonical_under_any_root(&allowed_roots, p) {
+            Ok(sp) => sp,
+            Err(_) => return Ok(String::new()),
+        };
+        let ext = safe_path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if !reader_http::is_supported_image_ext(ext) {
             return Ok(String::new());
         }
-        "image/png"
-    } else if bytes.starts_with(b"\xFF\xD8\xFF") {
-        if image::load_from_memory(&bytes).is_err() {
+        let meta = std::fs::metadata(&safe_path).ok();
+        let mtime_ms = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        if len == 0 || len > 24 * 1024 * 1024 {
             return Ok(String::new());
         }
-        "image/jpeg"
-    } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
-        if image::load_from_memory(&bytes).is_err() {
-            return Ok(String::new());
-        }
-        "image/webp"
-    } else {
-        return Ok(String::new());
-    };
-    use base64::Engine;
-    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+        let key = crate::cache::GlobalCacheManager::hash_key(
+            "local_img",
+            &format!("{}:{len}:{mtime_ms}", safe_path.to_string_lossy()),
+        );
+        let mime = reader_http::mime_for_ext(ext).to_string();
+        let src = reader_http::OfflinePageSource::File {
+            path: safe_path,
+            mime,
+        };
+        let dto = rh.register_offline_page(0, String::new(), &key, src, None, || None::<std::io::Empty>);
+        Ok(dto.url)
+    })
+    .await
+    .map_err(|e| format!("Falha interna ao registrar imagem local: {e}"))?
 }
 
 #[tauri::command]
-fn remove_local_image(path: String) -> Result<(), String> {
+async fn load_local_image_data_url(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    if path.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let data_root = state.data_root.clone();
+    tokio::task::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.is_file() {
+            return Ok(String::new());
+        }
+        let base_dir = PathBuf::from(&crate::storage::load_config(&data_root).base_dir);
+        let allowed_roots = vec![data_root, base_dir];
+        let safe_path = match crate::local_source::ensure_canonical_under_any_root(&allowed_roots, p) {
+            Ok(sp) => sp,
+            Err(_) => return Ok(String::new()),
+        };
+        let bytes = match std::fs::read(&safe_path) {
+            Ok(b) => b,
+            Err(_) => return Ok(String::new()),
+        };
+        if bytes.is_empty() || bytes.len() > 24 * 1024 * 1024 {
+            return Ok(String::new());
+        }
+        let mime = if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            let valid = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes))
+                .ok()
+                .and_then(|d| {
+                    use image::AnimationDecoder;
+                    d.into_frames().next().and_then(|r| r.ok())
+                })
+                .is_some();
+            if !valid {
+                return Ok(String::new());
+            }
+            "image/gif"
+        } else if bytes.starts_with(b"\x89PNG") {
+            if image::load_from_memory(&bytes).is_err() {
+                return Ok(String::new());
+            }
+            "image/png"
+        } else if bytes.starts_with(b"\xFF\xD8\xFF") {
+            if image::load_from_memory(&bytes).is_err() {
+                return Ok(String::new());
+            }
+            "image/jpeg"
+        } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+            if image::load_from_memory(&bytes).is_err() {
+                return Ok(String::new());
+            }
+            "image/webp"
+        } else {
+            return Ok(String::new());
+        };
+        use base64::Engine;
+        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+    })
+    .await
+    .map_err(|e| format!("Falha carregando imagem local: {e}"))?
+}
+
+#[tauri::command]
+fn remove_local_image(state: State<'_, AppState>, path: String) -> Result<(), String> {
     if !path.is_empty() {
         let p = std::path::Path::new(&path);
         if p.is_file() {
-            let _ = std::fs::remove_file(p);
+            // Security invariant: NEVER delete arbitrary files or user originals outside app-managed image dirs.
+            let allowed_roots = vec![
+                state.data_root.join("profile"),
+                state.data_root.join("covers"),
+                state.data_root.join("cache"),
+                state.data_root.join("icons"),
+            ];
+            let safe = crate::local_source::ensure_canonical_under_any_root(&allowed_roots, p)?;
+            let _ = std::fs::remove_file(safe);
         }
     }
     Ok(())
@@ -4683,14 +5187,29 @@ fn list_library_inner(state: &AppState, content_type: Option<&str>) -> Result<Ve
 }
 
 #[tauri::command]
-fn list_library(state: State<'_, AppState>, content_type: Option<String>) -> Result<Vec<LibraryItemDto>, String> {
-    list_library_inner(&state, content_type.as_deref())
+fn list_library(state: State<'_, AppState>, content_type: Option<String>) -> Result<Vec<Value>, String> {
+    let custom_ids = state.db.list_custom_cover_ids().unwrap_or_default();
+    let items = list_library_inner(&state, content_type.as_deref())?;
+    Ok(items
+        .into_iter()
+        .map(|it| {
+            let hc = custom_ids.contains(&it.stable_id);
+            library_item_to_json(it, hc)
+        })
+        .collect())
 }
 
 #[tauri::command]
 fn bootstrap_app_state(state: State<'_, AppState>) -> Result<Value, String> {
     let settings = state.db.get_all_settings()?;
-    let library = list_library_inner(&state, None)?;
+    let custom_ids = state.db.list_custom_cover_ids().unwrap_or_default();
+    let library: Vec<Value> = list_library_inner(&state, None)?
+        .into_iter()
+        .map(|it| {
+            let hc = custom_ids.contains(&it.stable_id);
+            library_item_to_json(it, hc)
+        })
+        .collect();
     let extensions = state.db.list_extensions_by_media(None)?;
     let repos = state.db.list_repos(None)?;
     Ok(json!({
@@ -4707,12 +5226,18 @@ async fn cancel_bridge_request(
     method: Option<String>,
     tag: Option<String>,
 ) -> Result<usize, String> {
-    let _ = tag;
     let method_filter = method
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    Ok(state.bridge.cancel_active_requests(method_filter).await)
+    let tag_filter = tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    Ok(state
+        .bridge
+        .cancel_active_requests_tagged(method_filter, tag_filter)
+        .await)
 }
 
 #[tauri::command]
@@ -4722,15 +5247,16 @@ fn edit_library_item_metadata(
     title: String,
     author: Option<String>,
     category: Option<String>,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     let mut updated = state.db.edit_library_item_metadata(
         &stable_id,
         &title,
         author.as_deref(),
         category.as_deref(),
     )?;
+    let has_custom = state.db.is_custom_cover(&updated.stable_id);
     updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    Ok(library_item_to_json(updated, has_custom))
 }
 
 #[tauri::command]
@@ -4738,7 +5264,7 @@ fn set_library_custom_cover(
     state: State<'_, AppState>,
     stable_id: String,
     file_path: String,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let clean_path = file_path.trim();
     if clean_path.is_empty() {
@@ -4749,15 +5275,12 @@ fn set_library_custom_cover(
         return Err("Arquivo de capa inválido ou excede 20 MB.".into());
     }
     let bytes = std::fs::read(clean_path).map_err(|e| format!("Erro lendo imagem: {e}"))?;
-    let mime = crate::cache::detect_image_mime(&bytes);
-    if mime == "application/octet-stream" {
-        return Err("Formato de imagem não suportado.".into());
-    }
+    let mime = validate_cover_bytes(&bytes)?;
     if mime != "image/avif" {
-        let (w, h) = GlobalCacheManager::image_dimensions_header(&bytes)
-            .ok_or_else(|| "Imagem corrompida ou ilegível.".to_string())?;
-        if (w as u64) * (h as u64) > 40_000_000 {
-            return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+        if let Some((w, h)) = GlobalCacheManager::image_dimensions_header(&bytes) {
+            if (w as u64) * (h as u64) > 40_000_000 {
+                return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+            }
         }
     }
     // Content-addressed key automatically busts WebKit/WebView2 caches on cover replacement.
@@ -4765,8 +5288,8 @@ fn set_library_custom_cover(
     state.cache.put_cover_with_thumb(&key, mime, &bytes)?;
     let nox_uri = format!("noxcover://{key}");
     let mut updated = state.db.update_library_item_cover(&stable_id, &nox_uri)?;
-    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), false);
+    Ok(library_item_to_json(updated, true))
 }
 
 #[tauri::command]
@@ -4774,7 +5297,7 @@ fn set_library_custom_cover_data_url(
     state: State<'_, AppState>,
     stable_id: String,
     data_url: String,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     use base64::Engine as _;
     use sha2::{Digest, Sha256};
     let trimmed = data_url.trim();
@@ -4785,36 +5308,132 @@ fn set_library_custom_cover_data_url(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64_part.trim())
         .map_err(|e| format!("Falha ao decodificar imagem: {e}"))?;
-    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
-        return Err("Arquivo de capa inválido ou excede 20 MB.".into());
-    }
-    let mime = crate::cache::detect_image_mime(&bytes);
-    if mime == "application/octet-stream" {
-        return Err("Formato de imagem não suportado.".into());
-    }
+    let mime = validate_cover_bytes(&bytes)?;
     if mime != "image/avif" {
-        let (w, h) = GlobalCacheManager::image_dimensions_header(&bytes)
-            .ok_or_else(|| "Imagem corrompida ou ilegível.".to_string())?;
-        if (w as u64) * (h as u64) > 40_000_000 {
-            return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+        if let Some((w, h)) = GlobalCacheManager::image_dimensions_header(&bytes) {
+            if (w as u64) * (h as u64) > 40_000_000 {
+                return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+            }
         }
     }
     let key = hex::encode(Sha256::digest(&bytes));
     state.cache.put_cover_with_thumb(&key, mime, &bytes)?;
     let nox_uri = format!("noxcover://{key}");
     let mut updated = state.db.update_library_item_cover(&stable_id, &nox_uri)?;
-    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), false);
+    Ok(library_item_to_json(updated, true))
 }
 
 #[tauri::command]
 fn reset_library_custom_cover(
     state: State<'_, AppState>,
     stable_id: String,
-) -> Result<LibraryItemDto, String> {
+) -> Result<Value, String> {
     let mut updated = state.db.reset_library_item_cover(&stable_id)?;
-    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
-    Ok(updated)
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), false);
+    Ok(library_item_to_json(updated, false))
+}
+
+#[tauri::command]
+async fn upgrade_work_cover_if_better(
+    state: State<'_, AppState>,
+    stable_id: Option<String>,
+    pkg_name: String,
+    source_id: String,
+    current_cover_url: Option<String>,
+    candidate_cover_url: String,
+    referer: Option<String>,
+) -> Result<Value, String> {
+    let cand = candidate_cover_url.trim().to_string();
+    if cand.is_empty() {
+        return Ok(json!({ "upgraded": false }));
+    }
+    if let Some(ref sid_key) = stable_id {
+        if !sid_key.is_empty() && state.db.is_custom_cover(sid_key) {
+            return Ok(json!({ "upgraded": false, "skippedCustom": true }));
+        }
+    }
+    let prev_key = current_cover_url.as_deref().and_then(|u| {
+        extract_cover_hash(u)
+            .map(str::to_string)
+            .or_else(|| {
+                let t = u.trim();
+                if t.is_empty() { None } else { Some(GlobalCacheManager::hash_key(&source_id, t)) }
+            })
+    });
+    let prev_dims = prev_key.as_deref().and_then(|k| state.cache.cover_dimensions(k));
+    let prev_area = prev_dims.map(|(w, h)| (w as u64) * (h as u64)).unwrap_or(0);
+
+    let resolved_url = resolve_cover_url(
+        state.clone(),
+        pkg_name,
+        source_id.clone(),
+        cand.clone(),
+        Some(false),
+        Some(true),
+        referer,
+    )
+    .await?;
+    let cand_key = extract_cover_hash(&resolved_url).map(str::to_string);
+    let cand_dims = cand_key.as_deref().and_then(|k| state.cache.cover_dimensions(k));
+    let cand_area = cand_dims.map(|(w, h)| (w as u64) * (h as u64)).unwrap_or(0);
+    let is_upgrade = cand_area > prev_area || (prev_area == 0 && cand_key.is_some());
+
+    let mut updated_item_json = Value::Null;
+    if is_upgrade {
+        if let (Some(ref sid_key), Some(ref ck)) = (&stable_id, &cand_key) {
+            if !sid_key.is_empty() {
+                let db_cover = format!("noxcover://{ck}");
+                let orig_http = if cand.starts_with("http://") || cand.starts_with("https://") {
+                    Some(cand.as_str())
+                } else {
+                    None
+                };
+                if let Ok(Some(mut dto)) = state.db.upgrade_library_item_source_cover(sid_key, &db_cover, orig_http) {
+                    dto.cover_url = hydrate_cover_for_ui(dto.cover_url.take(), false);
+                    updated_item_json = library_item_to_json(dto, false);
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "upgraded": is_upgrade,
+        "coverUrl": resolved_url,
+        "width": cand_dims.map(|d| d.0),
+        "height": cand_dims.map(|d| d.1),
+        "prevWidth": prev_dims.map(|d| d.0),
+        "prevHeight": prev_dims.map(|d| d.1),
+        "updatedItem": updated_item_json,
+    }))
+}
+
+#[tauri::command]
+fn get_cover_info(state: State<'_, AppState>, cover_url: String) -> Result<Value, String> {
+    let trimmed = cover_url.trim();
+    let Some(key) = extract_cover_hash(trimmed) else {
+        return Ok(json!({ "found": false, "raw": trimmed }));
+    };
+    let full = state.cache.cover_metadata("covers", key);
+    let thumb = state.cache.cover_metadata("thumbs", key);
+    let is_thumb_req = trimmed.contains("noxthumb");
+    let chosen = if is_thumb_req { thumb.as_ref().or(full.as_ref()) } else { full.as_ref().or(thumb.as_ref()) };
+    Ok(json!({
+        "found": chosen.is_some(),
+        "key": key,
+        "requestedBucket": if is_thumb_req { "thumbs" } else { "covers" },
+        "width": chosen.map(|x| x.0),
+        "height": chosen.map(|x| x.1),
+        "bytes": chosen.map(|x| x.2),
+        "mime": chosen.map(|x| x.3.clone()),
+        "hasFull": full.is_some(),
+        "fullWidth": full.as_ref().map(|x| x.0),
+        "fullHeight": full.as_ref().map(|x| x.1),
+        "fullBytes": full.as_ref().map(|x| x.2),
+        "hasThumb": thumb.is_some(),
+        "thumbWidth": thumb.as_ref().map(|x| x.0),
+        "thumbHeight": thumb.as_ref().map(|x| x.1),
+        "thumbBytes": thumb.as_ref().map(|x| x.2),
+    }))
 }
 
 #[tauri::command]
@@ -4998,6 +5617,7 @@ async fn run_nuvio_js(source: String, call_expr: String) -> Result<Value, String
 }
 
 fn plugin_entry_to_dto(e: ExternalRepoPluginEntry) -> ExternalRepoPluginDto {
+    let sid = e.source_id;
     ExternalRepoPluginDto {
         id: e.id,
         repo_id: e.repo_id,
@@ -5015,7 +5635,8 @@ fn plugin_entry_to_dto(e: ExternalRepoPluginEntry) -> ExternalRepoPluginDto {
         file_size: e.file_size,
         status: e.status,
         is_nsfw: e.is_nsfw,
-        source_id: e.source_id,
+        source_id: sid,
+        source_id_str: sid.to_string(),
     }
 }
 
@@ -5098,21 +5719,24 @@ async fn install_external_plugin(
     }
     let plugins_dir = state.data_root.join("external_plugins");
     std::fs::create_dir_all(&plugins_dir).map_err(|e| e.to_string())?;
-    let safe_name = crate::storage::sanitize_segment(&entry.internal_name);
+    let id_hash = BridgeManager::origin_hash(&entry.id);
+    let safe_name = format!("{}_{}", crate::storage::sanitize_segment(&entry.internal_name), &id_hash[..8.min(id_hash.len())]);
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
 
     let (local_path, plugin_class, provider_names, has_main_page, supports_search, is_resolver_only, supported_types, main_pages) = if entry.format == "CloudStream" {
         let cs3_path = plugins_dir.join(format!("{safe_name}.cs3"));
-        std::fs::write(&cs3_path, &bytes).map_err(|e| e.to_string())?;
-        let info = validate_cs3_archive(&cs3_path).map_err(|e| {
-            let _ = std::fs::remove_file(&cs3_path);
+        let staging_cs3 = plugins_dir.join(format!("{safe_name}.staging.{nonce}.cs3"));
+        std::fs::write(&staging_cs3, &bytes).map_err(|e| e.to_string())?;
+        let info = validate_cs3_archive(&staging_cs3).map_err(|e| {
+            let _ = std::fs::remove_file(&staging_cs3);
             e.to_string()
         })?;
         if info.has_native_libs {
-            let _ = std::fs::remove_file(&cs3_path);
+            let _ = std::fs::remove_file(&staging_cs3);
             return Err("Plugin .cs3 contém bibliotecas nativas (.so) e foi bloqueado pelo sandbox.".into());
         }
-        let load_res = load_cs3_into_bridge(&state, &cs3_path, &info).await.map_err(|e| {
-            let _ = std::fs::remove_file(&cs3_path);
+        let load_res = load_cs3_into_bridge(&state, &staging_cs3, &info).await.map_err(|e| {
+            let _ = std::fs::remove_file(&staging_cs3);
             e
         })?;
         let pa = load_res
@@ -5122,7 +5746,7 @@ async fn install_external_plugin(
             .filter(|a| !a.is_empty())
             .or_else(|| load_res.get("providers").and_then(|x| x.as_array()));
         let Some(arr) = pa.filter(|a| !a.is_empty()) else {
-            let _ = std::fs::remove_file(&cs3_path);
+            let _ = std::fs::remove_file(&staging_cs3);
             return Err(format!(
                 "O plugin {} foi baixado, mas não registrou nenhum provedor compatível.",
                 entry.name
@@ -5148,12 +5772,33 @@ async fn install_external_plugin(
             .cloned()
             .unwrap_or_default();
         let pnames = if names.is_empty() { vec![entry.name.clone()] } else { names };
+        let bak_cs3 = plugins_dir.join(format!("{safe_name}.bak.{nonce}.cs3"));
+        let had_bak = cs3_path.is_file() && std::fs::rename(&cs3_path, &bak_cs3).is_ok();
+        if let Err(e) = std::fs::rename(&staging_cs3, &cs3_path) {
+            if had_bak {
+                let _ = std::fs::rename(&bak_cs3, &cs3_path);
+            }
+            let _ = std::fs::remove_file(&staging_cs3);
+            return Err(format!("Falha substituindo plugin .cs3 (versão anterior mantida): {e}"));
+        }
+        let _ = std::fs::remove_file(&bak_cs3);
         (cs3_path.to_string_lossy().into_owned(), info.plugin_class_name, pnames, has_mp, sup_search, resolver_only, sup_types, main_pgs)
     } else if entry.format == "Nuvio JS" {
         let src = String::from_utf8_lossy(&bytes).into_owned();
         validate_nuvio_js_source(&src).map_err(|e| e.to_string())?;
         let js_path = plugins_dir.join(format!("{safe_name}.js"));
-        std::fs::write(&js_path, src.as_bytes()).map_err(|e| e.to_string())?;
+        let staging_js = plugins_dir.join(format!("{safe_name}.staging.{nonce}.js"));
+        std::fs::write(&staging_js, src.as_bytes()).map_err(|e| e.to_string())?;
+        let bak_js = plugins_dir.join(format!("{safe_name}.bak.{nonce}.js"));
+        let had_bak = js_path.is_file() && std::fs::rename(&js_path, &bak_js).is_ok();
+        if let Err(e) = std::fs::rename(&staging_js, &js_path) {
+            if had_bak {
+                let _ = std::fs::rename(&bak_js, &js_path);
+            }
+            let _ = std::fs::remove_file(&staging_js);
+            return Err(format!("Falha substituindo plugin Nuvio JS: {e}"));
+        }
+        let _ = std::fs::remove_file(&bak_js);
         let has_catalog = src.contains("getCatalog") || src.contains("getHome");
         let has_search = src.contains("function search") || src.contains("search:") || src.contains("search =");
         let resolver_only = !has_catalog && !has_search;
@@ -5179,6 +5824,7 @@ async fn install_external_plugin(
         description: entry.description,
         enabled: true,
         source_id: entry.source_id,
+        source_id_str: entry.source_id.to_string(),
         installed_at: chrono::Utc::now().to_rfc3339(),
         has_main_page,
         supports_search,
@@ -5231,7 +5877,9 @@ async fn check_external_plugin_updates(state: State<'_, AppState>) -> Result<Vec
     let mut updates = Vec::new();
     for inst in installed {
         if let Some(avail) = cached.iter().find(|c| c.id == inst.id || (c.repo_id == inst.repo_id && c.internal_name == inst.internal_name)) {
-            if avail.version != inst.version {
+            let inst_vc = inst.version.trim().parse::<i64>().unwrap_or(0);
+            let avail_vc = avail.version.trim().parse::<i64>().unwrap_or(0);
+            if is_extension_update_available(inst_vc, &inst.version, avail_vc, &avail.version) {
                 updates.push(json!({
                     "id": inst.id,
                     "repoId": inst.repo_id,
@@ -5252,10 +5900,10 @@ async fn load_cs3_into_bridge(
     info: &nox_core_external::ValidatedCs3,
 ) -> Result<Value, String> {
     let res = state.bridge.ensure_resources()?;
-    let sandbox = crate::sandbox::check_sandbox();
-    if !sandbox.available {
-        return Err(sandbox.detail);
+    if !state.bridge.sandbox.available {
+        return Err(state.bridge.sandbox.detail.clone());
     }
+    let cur_bridge_sha = state.bridge.current_bridge_sha256();
     let origin = format!("cs3:{}", info.plugin_class_name);
     let origin_hash = BridgeManager::origin_hash(&origin);
     let out_dir = state.bridge.ext_jars_dir(&origin_hash);
@@ -5271,10 +5919,13 @@ async fn load_cs3_into_bridge(
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .map(|m| {
                 m.get("apkSha256").and_then(|v| v.as_str()).unwrap_or("") == info.sha256
-                    && m.get("bridgeSha256").and_then(|v| v.as_str()).unwrap_or("") == state.bridge.bridge_sha256
+                    && (cur_bridge_sha.is_empty()
+                        || m.get("bridgeSha256").and_then(|v| v.as_str()).unwrap_or("") == cur_bridge_sha)
             })
             .unwrap_or(false);
     if !jar_cache_valid {
+        // Unload active worker before overwriting plugin.jar to avoid Windows file locks.
+        state.bridge.unload_worker(&origin).await;
         #[cfg(target_os = "windows")]
         {
             let res_c = res.clone();
@@ -5288,7 +5939,7 @@ async fn load_cs3_into_bridge(
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let mut cmd = build_convert_command(&res, &sandbox, cs3_path, &out_dir, jar_name, meta_name)?;
+            let mut cmd = build_convert_command(&res, &state.bridge.sandbox, cs3_path, &out_dir, jar_name, meta_name)?;
             cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
             let output = cmd.output().await.map_err(|e| format!("Falha convertendo .cs3: {e}"))?;
             if !output.status.success() {
@@ -5924,15 +6575,25 @@ async fn mpv_prewarm(state: State<'_, AppState>) -> Result<bool, String> {
 fn scan_local_folder(state: State<'_, AppState>, custom_path: Option<String>) -> Result<Vec<LocalItem>, String> {
     if let Some(p) = custom_path {
         let root = PathBuf::from(p);
-        std::fs::create_dir_all(&root).ok();
+        if !root.exists() {
+            return Err("Pasta local configurada não está disponível.".into());
+        }
         return scan_unified_local_folder(&root);
     }
     let base = PathBuf::from(&crate::storage::load_config(&state.data_root).base_dir);
+    if !base.exists() || !base.is_dir() {
+        return Err(format!(
+            "Armazenamento local indisponível ou desconectado: {}",
+            base.display()
+        ));
+    }
     let mut seen = std::collections::HashSet::new();
     let mut all = Vec::new();
-    for sub in ["local", "localanime", "localnovel"] {
+    for sub in ["local", "localanime", "localnovel", "localstreaming"] {
         let dir = base.join(sub);
-        std::fs::create_dir_all(&dir).ok();
+        if !dir.exists() {
+            let _ = std::fs::create_dir(&dir);
+        }
         if let Ok(items) = scan_unified_local_folder(&dir) {
             for item in items {
                 if seen.insert(item.path.clone()) {
@@ -5941,16 +6602,27 @@ fn scan_local_folder(state: State<'_, AppState>, custom_path: Option<String>) ->
             }
         }
     }
-    all.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    all.sort_by(|a, b| {
+        nox_core_domain::natural_cmp(
+            a.work_title.as_deref().unwrap_or(&a.title),
+            b.work_title.as_deref().unwrap_or(&b.title),
+        )
+        .then_with(|| nox_core_domain::natural_cmp(&a.title, &b.title))
+    });
     Ok(all)
 }
 
 #[tauri::command]
-fn list_local_archive(state: State<'_, AppState>, path: String, root_override: Option<String>) -> Result<Vec<String>, String> {
-    let root = root_override
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(&crate::storage::load_config(&state.data_root).base_dir).join("local"));
-    let safe = ensure_canonical_under_root(&root, std::path::Path::new(&path))?;
+fn list_local_archive(state: State<'_, AppState>, path: String, _root_override: Option<String>) -> Result<Vec<String>, String> {
+    // Always enforce canonical containment under configured local media roots (ignore untrusted root_override).
+    let base = PathBuf::from(&crate::storage::load_config(&state.data_root).base_dir);
+    let allowed_roots = vec![
+        base.join("local"),
+        base.join("localanime"),
+        base.join("localnovel"),
+        base.join("localstreaming"),
+    ];
+    let safe = crate::local_source::ensure_canonical_under_any_root(&allowed_roots, std::path::Path::new(&path))?;
     list_archive_entries_safe(&safe)
 }
 
@@ -8254,23 +8926,28 @@ fn get_app_setting(state: State<'_, AppState>, key: String) -> Result<Option<Str
 }
 
 #[tauri::command]
-fn set_app_setting(state: State<'_, AppState>, key: String, value_json: String) -> Result<(), String> {
-    let canonical = if key == "reader.splitDoublePages" {
-        "reader.dualPageSplit".to_string()
-    } else {
-        key
-    };
-    state.db.set_setting(&canonical, &value_json)?;
-    if canonical == "network.dohProvider" {
-        if let Ok(p) = serde_json::from_str::<i32>(&value_json) {
-            crate::dns_resolver::set_doh_provider(p);
+async fn set_app_setting(state: State<'_, AppState>, key: String, value_json: String) -> Result<(), String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let canonical = if key == "reader.splitDoublePages" {
+            "reader.dualPageSplit".to_string()
+        } else {
+            key
+        };
+        db.set_setting(&canonical, &value_json)?;
+        if canonical == "network.dohProvider" {
+            if let Ok(p) = serde_json::from_str::<i32>(&value_json) {
+                crate::dns_resolver::set_doh_provider(p);
+            }
+        } else if canonical == "network.defaultUserAgent" {
+            if let Ok(ua) = serde_json::from_str::<String>(&value_json) {
+                crate::dns_resolver::set_default_user_agent(ua);
+            }
         }
-    } else if canonical == "network.defaultUserAgent" {
-        if let Ok(ua) = serde_json::from_str::<String>(&value_json) {
-            crate::dns_resolver::set_default_user_agent(ua);
-        }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Falha salvando configuração: {e}"))?
 }
 
 #[tauri::command]
@@ -9120,14 +9797,18 @@ fn inspect_local_ebook(state: State<'_, AppState>, path: String) -> Result<nox_c
 }
 
 #[tauri::command]
-fn read_ebook_chapter(
+async fn read_ebook_chapter(
     state: State<'_, AppState>,
     path: String,
     chapter_index: usize,
 ) -> Result<nox_core_ebook::EbookChapter, String> {
     let cache_root = state.data_root.join("ebook_cache");
-    nox_core_ebook::load_ebook_chapter(std::path::Path::new(&path), chapter_index, &cache_root)
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        nox_core_ebook::load_ebook_chapter(std::path::Path::new(&path), chapter_index, &cache_root)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Falha ao ler capítulo do ebook: {e}"))?
 }
 
 #[tauri::command]
@@ -9200,18 +9881,25 @@ fn import_local_book(
     if src_canon.is_none() || std::fs::canonicalize(&dest_path).ok() != src_canon {
         std::fs::copy(src, &dest_path).map_err(|e| format!("Erro copiando livro original: {e}"))?;
     }
-    let dest_str = dest_path.to_string_lossy().to_string();
+    let dest_str = crate::local_source::strip_verbatim_prefix(&dest_path);
     let cover_url = meta.cover_path.clone();
     if add_to_library {
+        let portable_roots = nox_core_domain::paths::LocalPathRoots {
+            base: base_dir.to_string_lossy().into_owned(),
+            downloads: base_dir.join("downloads").to_string_lossy().into_owned(),
+            profile: state.data_root.join("profile").to_string_lossy().into_owned(),
+            backups: base_dir.join("autobackup").to_string_lossy().into_owned(),
+        };
+        let portable_url = nox_core_domain::paths::normalize_cross_platform_path(&dest_str, Some(&portable_roots));
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        h.update(dest_str.as_bytes());
+        h.update(portable_url.as_bytes());
         let id_hex = hex::encode(h.finalize());
         let dto = LibraryItemDto {
             stable_id: format!("local:novel:{}", &id_hex[..16]),
             content_type: "novel".into(),
             source_id: 0,
-            url: dest_str.clone(),
+            url: portable_url,
             title: if meta.title.trim().is_empty() { stem } else { meta.title.clone() },
             author: if meta.author.trim().is_empty() { None } else { Some(meta.author.clone()) },
             cover_url: cover_url.clone(),
@@ -9293,11 +9981,8 @@ pub fn run() {
             eprintln!("[NOX] Legacy history repair completed: {summary}");
         }
     }
-    if let Ok(vac) = db.maybe_vacuum_if_needed(&db_path) {
-        if vac.get("vacuumed").and_then(|v| v.as_bool()) == Some(true) {
-            eprintln!("[NOX] Conditional VACUUM completed: {vac}");
-        }
-    }
+    let db_for_bg_maint = db.clone();
+    let db_path_for_bg_maint = db_path.clone();
     if let Ok(all_settings) = db.get_all_settings() {
         apply_network_settings(&all_settings);
     }
@@ -9331,7 +10016,6 @@ pub fn run() {
     mpv.set_shaders_dir(data_root.join("components").join("anime4k-shaders"));
     let ocr = Arc::new(DesktopOcrService::with_vault_dir(data_root.join("vault")));
     let tdlib = Arc::new(telegram::TdlibClient::new(data_root.join("tdlib_session")));
-    let _ = db.mark_interrupted_tg_jobs_queued();
     let tg_cloud_rt = Arc::new(telegram_cloud::TelegramCloudRuntime::new());
     let torrent = Arc::new(nox_core_torrent::TorrentSessionManager::new(data_root.join("torrent_cache")));
     let torrent_for_exit = torrent.clone();
@@ -9393,6 +10077,16 @@ pub fn run() {
                 }
             }
             sync_for_setup.start_background();
+            let db_bg = db_for_bg_maint.clone();
+            let db_path_bg = db_path_for_bg_maint.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = db_bg.mark_interrupted_tg_jobs_queued();
+                if let Ok(vac) = db_bg.maybe_vacuum_if_needed(&db_path_bg) {
+                    if vac.get("vacuumed").and_then(|v| v.as_bool()) == Some(true) {
+                        eprintln!("[NOX] Conditional VACUUM completed: {vac}");
+                    }
+                }
+            });
             if let Some(l) = reader_http_listener_opt.take() {
                 reader_http_for_setup.spawn_accept_loop(l);
             }
@@ -9608,6 +10302,7 @@ pub fn run() {
             in_flight_downloads,
             bridge_only_cover_sources,
             meta_in_flight,
+            pkg_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             update_cancel,
             ext_batch_cancel,
             discord_oauth_cancel: discord_oauth_cancel_flag,
@@ -9665,6 +10360,7 @@ pub fn run() {
             resolve_cover_url,
             get_source_preferences,
             set_source_preference,
+            reset_source_preferences,
             open_source_webview,
             source_webview_action,
             sync_webview_cookies,
@@ -9685,6 +10381,8 @@ pub fn run() {
             set_library_custom_cover,
             set_library_custom_cover_data_url,
             reset_library_custom_cover,
+            upgrade_work_cover_if_better,
+            get_cover_info,
             remove_library_item,
             find_library_duplicates,
             migrate_library_work,
@@ -9917,6 +10615,7 @@ pub fn run() {
             showcase_record_metric,
             save_local_perf_diagnostic,
             pick_image_as_data_url,
+            resolve_local_image_http,
             load_local_image_data_url,
             remove_local_image,
             anime_popular,
@@ -10235,12 +10934,23 @@ mod tests {
         assert_eq!(extract_cover_hash(&format!("http://noxthumb.localhost/{hash}")), Some(hash));
         assert_eq!(extract_cover_hash(&format!("  noxcover://{hash}/extra  ")), Some(hash));
         assert_eq!(extract_cover_hash(&format!("noxthumb://{hash}")), Some(hash));
+        assert_eq!(extract_cover_hash(&format!("noxcover://localhost/{hash}?v=98765")), Some(hash));
+        assert_eq!(extract_cover_hash(&format!("http://noxcover.localhost/{hash}?v=42#top")), Some(hash));
 
         assert_eq!(extract_cover_hash("noxcover://localhost/"), None);
         assert_eq!(extract_cover_hash("noxcover://not-hex"), None);
         assert_eq!(extract_cover_hash("https://example.com/cover.jpg"), None);
         assert_eq!(extract_cover_hash("data:image/png;base64,AAAA"), None);
         assert_eq!(extract_cover_hash(""), None);
+    }
+
+    #[test]
+    fn validate_cover_bytes_rejects_html_and_corrupt_and_accepts_png() {
+        assert!(validate_cover_bytes(b"<!doctype html><html><body>blocked</body></html>").is_err());
+        assert!(validate_cover_bytes(b"tiny").is_err());
+        assert!(validate_cover_bytes(&vec![0xFFu8; 64]).is_err());
+        let valid_png = make_test_png(100, 150, [147, 51, 234]);
+        assert_eq!(validate_cover_bytes(&valid_png).unwrap(), "image/png");
     }
 
     #[test]

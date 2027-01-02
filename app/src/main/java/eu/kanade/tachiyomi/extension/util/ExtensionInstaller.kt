@@ -18,12 +18,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
@@ -59,6 +59,13 @@ internal class ExtensionInstaller(
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
+            .followSslRedirects(false)
+            .addNetworkInterceptor { chain ->
+                if (!isAllowedDownloadUrl(chain.request().url.toString())) {
+                    throw java.io.IOException("Redirect URL não permitida (somente HTTPS, sem credenciais)")
+                }
+                chain.proceed(chain.request())
+            }
             .apply {
                 interceptors().removeAll { it.javaClass.name.contains("Cloudflare", ignoreCase = true) }
             }
@@ -99,6 +106,9 @@ internal class ExtensionInstaller(
                         return@withLock
                     }
                     step.value = InstallStep.Downloading
+                    if (!isAllowedDownloadUrl(url)) {
+                        throw IllegalArgumentException("URL de extensão não permitida (somente HTTPS)")
+                    }
                     val request = Request.Builder().url(url).build()
                     val call = httpClient.newCall(request)
                     activeCall = call
@@ -107,11 +117,28 @@ internal class ExtensionInstaller(
                         if (!response.isSuccessful) {
                             throw Exception("Failed to download extension (${response.code})")
                         }
+                        val declaredLen = response.body.contentLength()
+                        if (declaredLen > MAX_EXTENSION_APK_BYTES) {
+                            throw IllegalArgumentException("Extensão excede o limite de segurança (64 MiB)")
+                        }
                         response.body.byteStream().use { input ->
                             tmpFile.outputStream().use { output ->
-                                input.copyTo(output)
+                                val buf = ByteArray(64 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > MAX_EXTENSION_APK_BYTES) {
+                                        throw IllegalArgumentException("Download da extensão excede 64 MiB")
+                                    }
+                                    output.write(buf, 0, n)
+                                }
                             }
                         }
+                    }
+                    if (!hasZipMagic(tmpFile)) {
+                        throw IllegalArgumentException("Arquivo baixado não é um pacote APK/ZIP válido")
                     }
 
                     if (activeTokens[canonicalPkg] != token) {
@@ -149,16 +176,9 @@ internal class ExtensionInstaller(
 
         activeJobs[canonicalPkg] = launchedJob
 
+        // Do NOT cancel launchedJob when a UI collector detaches (tab switch / rotation).
+        // Explicit cancellations go through cancelInstall(canonicalPkg).
         return step.asStateFlow()
-            .onCompletion {
-                if (activeTokens[canonicalPkg] == token) {
-                    activeCalls.remove(canonicalPkg)?.cancel()
-                    activeTokens.remove(canonicalPkg, token)
-                }
-                activeJobs.remove(canonicalPkg, launchedJob)
-                activeSteps.remove(downloadId, step)
-                launchedJob.cancel()
-            }
     }
 
     /**
@@ -255,7 +275,33 @@ internal class ExtensionInstaller(
     companion object {
         const val APK_MIME = "application/vnd.android.package-archive"
         const val EXTRA_DOWNLOAD_ID = "ExtensionInstaller.extra.DOWNLOAD_ID"
+        private const val MAX_EXTENSION_APK_BYTES = 64L * 1024L * 1024L
         private val SOURCE_SUFFIX_REGEX = Regex("""--?\d+$""")
+
+        fun isAllowedDownloadUrl(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return false
+            if (trimmed.any { ch -> ch.isWhitespace() || ch.code < 0x20 || ch.code == 0x7F }) return false
+            val schemeEnd = trimmed.indexOf("://")
+            if (schemeEnd <= 0) return false
+            val scheme = trimmed.substring(0, schemeEnd).lowercase()
+            if (scheme != "https" && scheme != "http") return false
+            val parsed = trimmed.toHttpUrlOrNull() ?: return false
+            if (parsed.host.isBlank()) return false
+            if (parsed.port !in 1..65535) return false
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+            val host = parsed.host.lowercase()
+            val loopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+            return parsed.isHttps || (!parsed.isHttps && loopback)
+        }
+
+        fun hasZipMagic(file: File): Boolean {
+            if (!file.isFile || file.length() < 4L) return false
+            val magic = ByteArray(4)
+            file.inputStream().use { if (it.read(magic) < 4) return false }
+            return magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte() &&
+                magic[2] == 0x03.toByte() && magic[3] == 0x04.toByte()
+        }
 
         fun canonicalPackageKey(pkgName: String): String {
             val stripped = pkgName.replace(SOURCE_SUFFIX_REGEX, "")

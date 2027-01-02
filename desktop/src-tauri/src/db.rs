@@ -249,7 +249,9 @@ pub fn is_extension_update_available(inst_vc: i64, inst_vn: &str, avail_vc: i64,
     let av = avail_vn.trim();
     if !iv.is_empty() && !av.is_empty() {
         if iv == av {
-            return false;
+            // For non-Aniyomi codes, a higher versionCode with identical versionName can still be a hotfix.
+            let is_aniyomi_pair = avail_vc >= 100_000 && inst_vc < 100_000 && (avail_vc % 100_000) == inst_vc;
+            return !is_aniyomi_pair && avail_vc > inst_vc;
         }
         // Compare semantic dot components with zero-padding (e.g. "1.2" vs "1.2.1", "1.0.9" vs "1.0.10")
         if let (Some(ip), Some(ap)) = (parse_semver_parts(iv), parse_semver_parts(av)) {
@@ -261,7 +263,15 @@ pub fn is_extension_update_available(inst_vc: i64, inst_vn: &str, avail_vc: i64,
                     return a_val > i_val;
                 }
             }
-            return false;
+            // Same numeric core: prerelease (e.g. "1.4.2-beta") sorts below release ("1.4.2").
+            let i_pre = iv.split_once('-').map(|(_, r)| r.split('+').next().unwrap_or(r));
+            let a_pre = av.split_once('-').map(|(_, r)| r.split('+').next().unwrap_or(r));
+            return match (i_pre, a_pre) {
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some(ipr), Some(apr)) => apr > ipr,
+                (None, None) => false,
+            };
         }
     }
     if avail_vc <= inst_vc {
@@ -598,6 +608,7 @@ impl AppDb {
             let _ = conn.execute("ALTER TABLE installed_external_plugins ADD COLUMN supported_types_json TEXT NOT NULL DEFAULT '[]'", []);
             let _ = conn.execute("ALTER TABLE installed_external_plugins ADD COLUMN main_pages_json TEXT NOT NULL DEFAULT '[]'", []);
             let _ = conn.execute("ALTER TABLE library_items ADD COLUMN original_cover_url TEXT", []);
+            let _ = conn.execute("ALTER TABLE library_items ADD COLUMN has_custom_cover INTEGER NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE extension_repos ADD COLUMN media_type TEXT NOT NULL DEFAULT 'manga'", []);
             let _ = conn.execute("ALTER TABLE extension_repos ADD COLUMN extension_count INTEGER NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN icon_url TEXT NOT NULL DEFAULT ''", []);
@@ -606,12 +617,8 @@ impl AppDb {
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN bridge_sha256 TEXT NOT NULL DEFAULT ''", []);
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN converter_version INTEGER NOT NULL DEFAULT 0", []);
-            let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN signature_sha256 TEXT NOT NULL DEFAULT ''", []);
-            let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_debuggable INTEGER NOT NULL DEFAULT 0", []);
-            let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN install_origin TEXT NOT NULL DEFAULT 'repo'", []);
             let _ = conn.execute("ALTER TABLE reading_history ADD COLUMN position_sec REAL NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE reading_history ADD COLUMN duration_sec REAL NOT NULL DEFAULT 0", []);
-            // Create index on migrated column only after ALTER TABLE succeeds on legacy DBs
             let _ = conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ext_media_pkg ON installed_extensions(media_type, pkg_name)",
                 [],
@@ -695,14 +702,20 @@ impl AppDb {
             );
             let _ = conn.execute_batch(&format!("PRAGMA user_version = {DB_SCHEMA_VERSION};"));
         }
+        // Always ensure Adendo 11 columns exist even on DBs already at DB_SCHEMA_VERSION (runs once on open, not per upsert).
+        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN signature_sha256 TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_debuggable INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN install_origin TEXT NOT NULL DEFAULT 'repo'", []);
         // R22: idempotent migration for repo enable/disable toggle without bumping DB_SCHEMA_VERSION
         let _ = conn.execute(
             "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
             [],
         );
-        Ok(Self {
+        let db = Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
-        })
+        };
+        let _ = db.migrate_external_source_ids_sha256_to_md5();
+        Ok(db)
     }
 
     pub fn upsert_repo(
@@ -1918,10 +1931,6 @@ impl AppDb {
             serde_json::to_string(&ext.sources).map_err(|e| format!("JSON error: {e}"))?;
         let media = infer_extension_media_type(&ext.pkg_name, &ext.repo_url, &ext.ext_class, &ext.media_type);
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
-        // Ensure Adendo 11 columns exist even on DBs already at current user_version
-        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN signature_sha256 TEXT NOT NULL DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_debuggable INTEGER NOT NULL DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN install_origin TEXT NOT NULL DEFAULT 'repo'", []);
         conn.execute(
             "INSERT INTO installed_extensions (
                 pkg_name, name, version_name, version_code, apk_sha256,
@@ -2028,10 +2037,46 @@ impl AppDb {
     }
 
     pub fn get_extension(&self, pkg_name: &str) -> Result<InstalledExtension, String> {
-        self.list_extensions()?
-            .into_iter()
-            .find(|e| e.pkg_name == pkg_name)
-            .ok_or_else(|| format!("Extensão não instalada: {pkg_name}"))
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.query_row(
+            "SELECT pkg_name, name, version_name, version_code, apk_sha256,
+                    trust_origin, jar_path, ext_class, repo_url, sources_json, installed_at,
+                    icon_url, icon_path, media_type, is_nsfw, bridge_sha256, converter_version,
+                    signature_sha256, is_debuggable, install_origin
+             FROM installed_extensions WHERE pkg_name = ?1 LIMIT 1",
+            params![pkg_name],
+            |row| {
+                let sj: String = row.get(9)?;
+                let sources: Vec<RepoSource> = serde_json::from_str(&sj).unwrap_or_default();
+                let pkg_name: String = row.get(0)?;
+                let repo_url: String = row.get(8)?;
+                let ext_class: String = row.get(7)?;
+                let raw_media: String = row.get(13).unwrap_or_else(|_| "manga".into());
+                Ok(InstalledExtension {
+                    media_type: infer_extension_media_type(&pkg_name, &repo_url, &ext_class, &raw_media),
+                    pkg_name,
+                    name: row.get(1)?,
+                    version_name: row.get(2)?,
+                    version_code: row.get(3)?,
+                    apk_sha256: row.get(4)?,
+                    trust_origin: row.get(5)?,
+                    jar_path: row.get(6)?,
+                    ext_class,
+                    repo_url,
+                    sources,
+                    installed_at: row.get(10)?,
+                    icon_url: row.get(11).unwrap_or_default(),
+                    icon_path: row.get(12).unwrap_or_default(),
+                    is_nsfw: row.get::<_, i64>(14).unwrap_or(0) != 0,
+                    bridge_sha256: row.get(15).unwrap_or_default(),
+                    converter_version: row.get(16).unwrap_or(0),
+                    signature_sha256: row.get(17).unwrap_or_default(),
+                    is_debuggable: row.get::<_, i64>(18).unwrap_or(0) != 0,
+                    install_origin: row.get::<_, String>(19).unwrap_or_else(|_| "repo".into()),
+                })
+            },
+        )
+        .map_err(|_| format!("Extensão não instalada: {pkg_name}"))
     }
 
     pub fn remove_extension(&self, pkg_name: &str) -> Result<(), String> {
@@ -2075,8 +2120,9 @@ impl AppDb {
                 category, favorite, chapters_read, chapters_total, updated_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT(stable_id) DO UPDATE SET
-                title=?5, author=?6, cover_url=?7,
-                original_cover_url=COALESCE(NULLIF(?8, ''), library_items.original_cover_url),
+                title=?5, author=?6,
+                cover_url=CASE WHEN library_items.has_custom_cover = 1 THEN library_items.cover_url ELSE ?7 END,
+                original_cover_url=CASE WHEN library_items.has_custom_cover = 1 THEN library_items.original_cover_url ELSE COALESCE(NULLIF(?8, ''), library_items.original_cover_url) END,
                 category=?9, favorite=?10, chapters_read=?11, chapters_total=?12, updated_at=?13",
             params![
                 item.stable_id,
@@ -2190,7 +2236,7 @@ impl AppDb {
             .filter(|s| !s.trim().is_empty())
             .or_else(|| current.cover_url.clone().filter(|s| !s.trim().is_empty()));
         conn.execute(
-            "UPDATE library_items SET cover_url=?1, original_cover_url=COALESCE(NULLIF(original_cover_url, ''), ?2), updated_at=?3 WHERE stable_id=?4",
+            "UPDATE library_items SET cover_url=?1, original_cover_url=COALESCE(NULLIF(original_cover_url, ''), ?2), has_custom_cover=1, updated_at=?3 WHERE stable_id=?4",
             params![new_cover_url, preserved_original, now, stable_id],
         )
         .map_err(|e| format!("Erro atualizando capa da obra: {e}"))?;
@@ -2234,7 +2280,7 @@ impl AppDb {
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| "Esta obra não possui capa original salva para restaurar.".to_string())?;
         conn.execute(
-            "UPDATE library_items SET cover_url=?1, updated_at=?2 WHERE stable_id=?3",
+            "UPDATE library_items SET cover_url=?1, has_custom_cover=0, updated_at=?2 WHERE stable_id=?3",
             params![restored, now, stable_id],
         )
         .map_err(|e| format!("Erro restaurando capa original: {e}"))?;
@@ -2243,6 +2289,93 @@ impl AppDb {
             updated_at: now,
             ..current
         })
+    }
+
+    /// Upgrades a library item's source cover ONLY when it exists and does NOT have a user custom cover.
+    pub fn upgrade_library_item_source_cover(
+        &self,
+        stable_id: &str,
+        new_cover_url: &str,
+        new_original_url: Option<&str>,
+    ) -> Result<Option<LibraryItemDto>, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let row_res = conn.query_row(
+            "SELECT stable_id, content_type, source_id, url, title, author, cover_url, category, favorite, chapters_read, chapters_total, updated_at, original_cover_url, COALESCE(has_custom_cover, 0) FROM library_items WHERE stable_id=?1",
+            params![stable_id],
+            |r| {
+                Ok((
+                    LibraryItemDto {
+                        stable_id: r.get(0)?,
+                        content_type: r.get(1)?,
+                        source_id: r.get(2)?,
+                        url: r.get(3)?,
+                        title: r.get(4)?,
+                        author: r.get(5)?,
+                        cover_url: r.get(6)?,
+                        original_cover_url: r.get(12)?,
+                        category: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0,
+                        chapters_read: r.get(9)?,
+                        chapters_total: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    },
+                    r.get::<_, i64>(13)? != 0,
+                ))
+            },
+        );
+        let (current, has_custom) = match row_res {
+            Ok(v) => v,
+            Err(_) => return Ok(None),
+        };
+        if has_custom {
+            return Ok(None);
+        }
+        let next_orig = new_original_url
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::to_string)
+            .or_else(|| current.original_cover_url.clone());
+        conn.execute(
+            "UPDATE library_items SET cover_url=?1, original_cover_url=?2, updated_at=?3 WHERE stable_id=?4 AND COALESCE(has_custom_cover, 0) = 0",
+            params![new_cover_url, next_orig, now, stable_id],
+        )
+        .map_err(|e| format!("Erro atualizando capa de maior resolução: {e}"))?;
+        Ok(Some(LibraryItemDto {
+            cover_url: Some(new_cover_url.to_string()),
+            original_cover_url: next_orig,
+            updated_at: now,
+            ..current
+        }))
+    }
+
+    pub fn list_custom_cover_ids(&self) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let mut stmt = conn
+            .prepare("SELECT stable_id FROM library_items WHERE COALESCE(has_custom_cover, 0) = 1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        let mut out = std::collections::HashSet::new();
+        for r in rows {
+            out.insert(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn is_custom_cover(&self, stable_id: &str) -> bool {
+        self.conn
+            .lock()
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(has_custom_cover, 0) FROM library_items WHERE stable_id=?1",
+                    params![stable_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .ok()
+            })
+            .map(|v| v != 0)
+            .unwrap_or(false)
     }
 
     pub fn list_library_items(&self, content_type: Option<&str>) -> Result<Vec<LibraryItemDto>, String> {
@@ -2493,6 +2626,373 @@ impl AppDb {
         Ok(())
     }
 
+    /// Atomic, idempotent PC-R26-02 migration converting legacy SHA-256 external source IDs
+    /// (and SHA-256-derived `nuvio:`/`cloudstream:` repo/plugin IDs) to MD5 IDs matching Android
+    /// `ExternalSourceId.compute`. Ambiguous conflicts are skipped without clobbering any row.
+    pub fn migrate_external_source_ids_sha256_to_md5(&self) -> Result<ExternalSourceMigrationReport, String> {
+        let mut report = ExternalSourceMigrationReport::default();
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("Erro iniciando transação de migração PC-R26-02: {e}"))?;
+
+        let already: Option<String> = tx
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key='migration.r26_1_ext_source_id_md5_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if matches!(already.as_deref(), Some("true") | Some("\"true\"")) {
+            report.skipped = true;
+            return Ok(report);
+        }
+
+        use nox_core_external::{
+            compute_external_source_id, compute_legacy_sha256_external_source_id, ExternalRepoFormat,
+        };
+        use std::collections::{BTreeMap, HashMap, HashSet};
+
+        // Load existing repos
+        let repos: Vec<(String, String, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, format, url FROM external_repos")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let repo_urls: HashMap<String, String> = repos.iter().map(|(id, _, u)| (id.clone(), u.clone())).collect();
+        let existing_repo_ids: HashSet<String> = repos.iter().map(|(id, _, _)| id.clone()).collect();
+
+        // Candidate repo_id remaps (nuvio:<sha256> -> nuvio:<md5>, cloudstream:<sha256> -> cloudstream:<md5>)
+        let mut repo_id_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut source_id_map: BTreeMap<i64, i64> = BTreeMap::new();
+
+        for (rid, fmt, url) in &repos {
+            let fl = fmt.trim().to_ascii_lowercase();
+            if fl == "stremio" {
+                if let Some(raw_id) = rid.strip_prefix("stremio:") {
+                    let old_sid = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Stremio, raw_id);
+                    let new_sid = compute_external_source_id(ExternalRepoFormat::Stremio, raw_id);
+                    if old_sid != new_sid {
+                        source_id_map.insert(old_sid, new_sid);
+                    }
+                }
+            } else if fl == "nuvio js" || fl == "nuvio_js" {
+                let old_h = compute_legacy_sha256_external_source_id(ExternalRepoFormat::NuvioJs, url);
+                let new_h = compute_external_source_id(ExternalRepoFormat::NuvioJs, url);
+                if rid == &format!("nuvio:{old_h}") && old_h != new_h {
+                    let new_rid = format!("nuvio:{new_h}");
+                    if existing_repo_ids.contains(&new_rid) {
+                        report.conflicts.push(format!("external_repos:{rid}->{new_rid}"));
+                    } else {
+                        repo_id_map.insert(rid.clone(), new_rid);
+                    }
+                }
+            } else if fl == "cloudstream" {
+                let old_h = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Cloudstream, url);
+                let new_h = compute_external_source_id(ExternalRepoFormat::Cloudstream, url);
+                if rid == &format!("cloudstream:{old_h}") && old_h != new_h {
+                    let new_rid = format!("cloudstream:{new_h}");
+                    if existing_repo_ids.contains(&new_rid) {
+                        report.conflicts.push(format!("external_repos:{rid}->{new_rid}"));
+                    } else {
+                        repo_id_map.insert(rid.clone(), new_rid);
+                    }
+                }
+            }
+        }
+
+        // Gather existing plugin/cache rows to build source_id_map and conflict-checked id remaps
+        let installed_rows: Vec<(String, String, String, String, i64)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, repo_id, format, internal_name, source_id FROM installed_external_plugins")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let cache_rows: Vec<(String, String, String, String, i64)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, repo_id, format, internal_name, source_id FROM external_repo_catalog_cache")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let existing_inst_ids: HashSet<String> = installed_rows.iter().map(|r| r.0.clone()).collect();
+        let existing_cache_ids: HashSet<String> = cache_rows.iter().map(|r| r.0.clone()).collect();
+        let existing_inst_sids: HashSet<i64> = installed_rows.iter().map(|r| r.4).collect();
+        let existing_cache_sids: HashSet<i64> = cache_rows.iter().map(|r| r.4).collect();
+        let existing_lib_sids: HashSet<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT DISTINCT source_id FROM library_items WHERE source_id < 0")
+                .map_err(|e| e.to_string())?;
+            let collected = stmt
+                .query_map([], |r| r.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(|x| x.ok())
+                .collect();
+            collected
+        };
+
+        let mut blocked_source_ids: HashSet<i64> = HashSet::new();
+        for (_, rid, fmt, internal_name, current_sid) in installed_rows.iter().chain(cache_rows.iter()) {
+            let Some(repo_url) = repo_urls.get(rid) else { continue };
+            let ext_fmt = match fmt.trim().to_ascii_lowercase().as_str() {
+                "cloudstream" => ExternalRepoFormat::Cloudstream,
+                "nuvio js" | "nuvio_js" => ExternalRepoFormat::NuvioJs,
+                "stremio" => ExternalRepoFormat::Stremio,
+                _ => continue,
+            };
+            let key = if ext_fmt == ExternalRepoFormat::Stremio {
+                internal_name.to_string()
+            } else {
+                format!("{}:{}", repo_url.to_lowercase(), internal_name)
+            };
+            let old_sid = compute_legacy_sha256_external_source_id(ext_fmt, &key);
+            let new_sid = compute_external_source_id(ext_fmt, &key);
+            if *current_sid == old_sid && old_sid != new_sid {
+                // Conflict check: if another row already owns new_sid without being the same entity, skip.
+                if existing_inst_sids.contains(&new_sid)
+                    || existing_cache_sids.contains(&new_sid)
+                    || existing_lib_sids.contains(&new_sid)
+                {
+                    let same_already = installed_rows.iter().any(|r| r.4 == new_sid && r.3 == *internal_name)
+                        || cache_rows.iter().any(|r| r.4 == new_sid && r.3 == *internal_name);
+                    if !same_already {
+                        blocked_source_ids.insert(old_sid);
+                        report.conflicts.push(format!("source_id:{old_sid}->{new_sid}"));
+                        continue;
+                    }
+                    // Duplicate already migrated target row exists: block clobbering.
+                    blocked_source_ids.insert(old_sid);
+                    report.conflicts.push(format!("source_id_dup:{old_sid}->{new_sid}"));
+                    continue;
+                }
+                source_id_map.insert(old_sid, new_sid);
+            }
+        }
+        // Check Stremio conflicts against library_items / plugins / cache
+        let stremio_olds: Vec<(i64, i64)> = source_id_map.iter().map(|(&o, &n)| (o, n)).collect();
+        for (old_sid, new_sid) in stremio_olds {
+            if blocked_source_ids.contains(&old_sid) {
+                source_id_map.remove(&old_sid);
+                continue;
+            }
+            if existing_lib_sids.contains(&new_sid) {
+                source_id_map.remove(&old_sid);
+                report.conflicts.push(format!("library_items_conflict:{old_sid}->{new_sid}"));
+            }
+        }
+
+        // Remap external_repos, installed_external_plugins, external_repo_catalog_cache repo_id + plugin id
+        let mut plugin_id_map: BTreeMap<String, String> = BTreeMap::new();
+        for (old_rid, new_rid) in &repo_id_map {
+            tx.execute(
+                "UPDATE external_repos SET id = ?2 WHERE id = ?1",
+                params![old_rid, new_rid],
+            )
+            .map_err(|e| e.to_string())?;
+            report.repos_updated += 1;
+        }
+        for (pid, rid, _, _, _) in &installed_rows {
+            if let Some(new_rid) = repo_id_map.get(rid) {
+                let new_pid = pid.replace(&format!(":{rid}:"), &format!(":{new_rid}:"));
+                if new_pid != *pid && !existing_inst_ids.contains(&new_pid) {
+                    tx.execute(
+                        "UPDATE installed_external_plugins SET id = ?2, repo_id = ?3 WHERE id = ?1",
+                        params![pid, new_pid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    plugin_id_map.insert(pid.clone(), new_pid);
+                } else {
+                    tx.execute(
+                        "UPDATE installed_external_plugins SET repo_id = ?2 WHERE id = ?1",
+                        params![pid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        for (cid, rid, _, _, _) in &cache_rows {
+            if let Some(new_rid) = repo_id_map.get(rid) {
+                let new_cid = cid.replace(&format!(":{rid}:"), &format!(":{new_rid}:"));
+                if new_cid != *cid && !existing_cache_ids.contains(&new_cid) {
+                    tx.execute(
+                        "UPDATE external_repo_catalog_cache SET id = ?2, repo_id = ?3 WHERE id = ?1",
+                        params![cid, new_cid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    plugin_id_map.entry(cid.clone()).or_insert(new_cid);
+                } else {
+                    tx.execute(
+                        "UPDATE external_repo_catalog_cache SET repo_id = ?2 WHERE id = ?1",
+                        params![cid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+
+        // Remap numeric source_id across all tables
+        for (&old_sid, &new_sid) in &source_id_map {
+            let old_s = old_sid.to_string();
+            let new_s = new_sid.to_string();
+            report.plugins_updated += tx
+                .execute(
+                    "UPDATE installed_external_plugins SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.cache_updated += tx
+                .execute(
+                    "UPDATE external_repo_catalog_cache SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.library_updated += tx
+                .execute(
+                    "UPDATE library_items SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.history_updated += tx
+                .execute(
+                    "UPDATE reading_history SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_s, new_s],
+                )
+                .map_err(|e| e.to_string())?;
+            report.updates_updated += tx
+                .execute(
+                    "UPDATE library_updates SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.downloads_updated += tx
+                .execute(
+                    "UPDATE download_queue SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_s, new_s],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+
+        // Remap JSON settings (`src.pinned.*`, `src.filter.hidden.*`, `browse.lastUsedSource.*`, `feed.savedSearches`)
+        if !source_id_map.is_empty() || !plugin_id_map.is_empty() {
+            let sid_str_map: HashMap<String, String> = source_id_map
+                .iter()
+                .map(|(o, n)| (o.to_string(), n.to_string()))
+                .collect();
+            let remap_str = |s: &str| -> Option<String> {
+                sid_str_map.get(s).or_else(|| plugin_id_map.get(s)).cloned()
+            };
+            let setting_rows: Vec<(String, String)> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT key, value_json FROM app_settings
+                         WHERE key LIKE 'src.pinned.%'
+                            OR key LIKE 'src.filter.hidden.%'
+                            OR key LIKE 'browse.lastUsedSource.%'
+                            OR key = 'browse.pinnedSources'
+                            OR key = 'browse.disabledSources'
+                            OR key = 'feed.savedSearches'",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let collected = stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|x| x.ok())
+                    .collect();
+                collected
+            };
+            for (k, raw_v) in setting_rows {
+                let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw_v) else {
+                    continue;
+                };
+                let mut changed = false;
+                if let Some(arr) = val.as_array_mut() {
+                    if k == "feed.savedSearches" {
+                        for entry in arr.iter_mut() {
+                            if let Some(obj) = entry.as_object_mut() {
+                                if let Some(sv) = obj.get("sourceId").and_then(|x| x.as_str()).map(str::to_string) {
+                                    if let Some(nv) = remap_str(&sv) {
+                                        obj.insert("sourceId".to_string(), serde_json::Value::String(nv));
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for item in arr.iter_mut() {
+                            if let Some(s) = item.as_str().map(str::to_string) {
+                                if let Some(ns) = remap_str(&s) {
+                                    *item = serde_json::Value::String(ns);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                } else if let Some(s) = val.as_str() {
+                    if let Some(ns) = remap_str(s) {
+                        val = serde_json::Value::String(ns);
+                        changed = true;
+                    }
+                } else if let Some(obj) = val.as_object_mut() {
+                    for v in obj.values_mut() {
+                        if let Some(arr) = v.as_array_mut() {
+                            for item in arr.iter_mut() {
+                                if let Some(s) = item.as_str().map(str::to_string) {
+                                    if let Some(ns) = remap_str(&s) {
+                                        *item = serde_json::Value::String(ns);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    let next_json = serde_json::to_string(&val).map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "UPDATE app_settings SET value_json = ?2 WHERE key = ?1",
+                        params![k, next_json],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    report.settings_updated += 1;
+                }
+            }
+        }
+
+        // Persist lossless alias map (protected by `migration.` prefix) and completion marker
+        if !source_id_map.is_empty() || !plugin_id_map.is_empty() || !repo_id_map.is_empty() {
+            let alias_obj = serde_json::json!({
+                "sourceIds": source_id_map.iter().map(|(o, n)| (o.to_string(), n.to_string())).collect::<BTreeMap<_, _>>(),
+                "repoIds": repo_id_map,
+                "pluginIds": plugin_id_map,
+                "conflicts": report.conflicts,
+            });
+            let alias_json = serde_json::to_string(&alias_obj).map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('migration.r26_1_ext_source_id_alias_map', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![alias_json],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute(
+            "INSERT INTO app_settings (key, value_json) VALUES ('migration.r26_1_ext_source_id_md5_v1', 'true')
+             ON CONFLICT(key) DO UPDATE SET value_json = 'true'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(report)
+    }
+
     pub fn replace_external_repo_cache(
         &self,
         repo_id: &str,
@@ -2507,7 +3007,7 @@ impl AppDb {
             let tv_json = serde_json::to_string(&it.tv_types).unwrap_or_else(|_| "[]".into());
             let au_json = serde_json::to_string(&it.authors).unwrap_or_else(|_| "[]".into());
             tx.execute(
-                "INSERT INTO external_repo_catalog_cache (id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id, updated_at)
+                "INSERT OR REPLACE INTO external_repo_catalog_cache (id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id, updated_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 params![
                     it.id, repo_id, it.format, it.internal_name, it.name, it.version, it.url,
@@ -2530,14 +3030,20 @@ impl AppDb {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         let mut out = Vec::new();
         let sql = if repo_id.is_some() {
-            "SELECT id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id FROM external_repo_catalog_cache WHERE repo_id=?1 ORDER BY name ASC"
+            "SELECT c.id, c.repo_id, c.format, c.internal_name, c.name, c.version, c.url, c.icon_url, c.description, c.language, c.tv_types_json, c.authors_json, c.file_hash, c.file_size, c.status, c.is_nsfw, c.source_id
+             FROM external_repo_catalog_cache c WHERE c.repo_id=?1 ORDER BY c.name ASC"
         } else {
-            "SELECT id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id FROM external_repo_catalog_cache ORDER BY name ASC"
+            "SELECT c.id, c.repo_id, c.format, c.internal_name, c.name, c.version, c.url, c.icon_url, c.description, c.language, c.tv_types_json, c.authors_json, c.file_hash, c.file_size, c.status, c.is_nsfw, c.source_id
+             FROM external_repo_catalog_cache c
+             LEFT JOIN external_repos r ON r.id = c.repo_id
+             WHERE COALESCE(r.enabled, 1) != 0
+             ORDER BY c.name ASC"
         };
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
         let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<ExternalRepoPluginDto> {
             let tv_s: String = r.get(10)?;
             let au_s: String = r.get(11)?;
+            let sid: i64 = r.get(16)?;
             Ok(ExternalRepoPluginDto {
                 id: r.get(0)?,
                 repo_id: r.get(1)?,
@@ -2555,7 +3061,8 @@ impl AppDb {
                 file_size: r.get::<_, i64>(13)?.max(0) as u64,
                 status: r.get(14)?,
                 is_nsfw: r.get::<_, i64>(15)? != 0,
-                source_id: r.get(16)?,
+                source_id: sid,
+                source_id_str: sid.to_string(),
             })
         };
         let rows = if let Some(rid) = repo_id {
@@ -2601,6 +3108,7 @@ impl AppDb {
                 let prov_s: String = r.get(9)?;
                 let types_s: String = r.get(20).unwrap_or_else(|_| "[]".into());
                 let pages_s: String = r.get(21).unwrap_or_else(|_| "[]".into());
+                let sid: i64 = r.get(15)?;
                 Ok(InstalledExternalPluginDto {
                     id: r.get(0)?,
                     repo_id: r.get(1)?,
@@ -2617,7 +3125,8 @@ impl AppDb {
                     icon_url: r.get(12)?,
                     description: r.get(13)?,
                     enabled: r.get::<_, i64>(14)? != 0,
-                    source_id: r.get(15)?,
+                    source_id: sid,
+                    source_id_str: sid.to_string(),
                     installed_at: r.get(16)?,
                     has_main_page: r.get::<_, i64>(17).unwrap_or(1) != 0,
                     supports_search: r.get::<_, i64>(18).unwrap_or(1) != 0,
@@ -2772,7 +3281,9 @@ impl AppDb {
                    'storage.onboardingDone',
                    'app.installationId',
                    'app.donationCampaignShown',
-                   'ui.categoryCustomizationPopupShown'
+                   'ui.categoryCustomizationPopupShown',
+                   'extensions.reinstall_queue',
+                   'extensions.reinstall_external_queue'
                  )
                  AND key NOT LIKE 'migration.%'",
                 [],
@@ -3200,10 +3711,37 @@ impl AppDb {
             .iter()
             .map(sanitize_ext_for_backup)
             .collect();
+        let installed_external_plugins: Vec<serde_json::Value> = self
+            .list_installed_external_plugins()?
+            .into_iter()
+            .map(|p| {
+                serde_json::json!({
+                    "id": p.id,
+                    "repoId": p.repo_id,
+                    "format": p.format,
+                    "internalName": p.internal_name,
+                    "name": p.name,
+                    "version": p.version,
+                    "sourceUrl": nox_core_domain::sanitize_repo_url(&p.source_url).unwrap_or_default(),
+                    "pluginClass": p.plugin_class,
+                    "providerNames": p.provider_names,
+                    "language": p.language,
+                    "iconUrl": p.icon_url,
+                    "description": p.description,
+                    "enabled": p.enabled,
+                    "sourceId": p.source_id,
+                    "sourceIdStr": p.source_id.to_string(),
+                })
+            })
+            .collect();
         let tracker_accounts = self.list_tracker_accounts()?;
         let roots = data_root.map(LocalPathTokenRoots::from_data_root);
         let mut settings = self.get_all_settings()?;
-        settings.retain(|k, _| !Self::is_secret_setting_key(k) && !k.starts_with("sync.last_outbound_"));
+        settings.retain(|k, _| {
+            !Self::is_secret_setting_key(k)
+                && !k.starts_with("sync.last_outbound_")
+                && !k.starts_with("migration.r26_1_ext_source_id_")
+        });
         if let Some(ref r) = roots {
             for (k, v) in settings.iter_mut() {
                 *v = r.normalize_value(k, v);
@@ -3220,6 +3758,7 @@ impl AppDb {
             "repos": repos,
             "externalRepos": external_repos,
             "installedExtensions": installed_extensions,
+            "installedExternalPlugins": installed_external_plugins,
             "trackerAccounts": tracker_accounts,
             "settings": settings,
         }))
@@ -3683,6 +4222,67 @@ impl AppDb {
                 }
             }
         }
+        let mut restored_external_plugins_queued = 0usize;
+        if let Some(arr) = payload.get("installedExternalPlugins").and_then(|v| v.as_array()) {
+            let local_real_ext: HashSet<String> = self
+                .list_installed_external_plugins()?
+                .into_iter()
+                .filter(|p| {
+                    p.format.eq_ignore_ascii_case("stremio")
+                        || (!p.local_path.trim().is_empty() && Path::new(&p.local_path).is_file())
+                })
+                .map(|p| p.id)
+                .collect();
+            let mut ext_queue: Vec<serde_json::Value> = self
+                .get_setting("extensions.reinstall_external_queue")?
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let mut seen_ids: HashSet<String> = ext_queue
+                .iter()
+                .filter_map(|e| e.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .collect();
+            let mut ext_queue_changed = false;
+            for v in arr {
+                let Some(id) = v.get("id").and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty()) else {
+                    continue;
+                };
+                if local_real_ext.contains(id) {
+                    continue;
+                }
+                let mut entry = v.clone();
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert("localPath".into(), serde_json::json!(""));
+                    obj.insert("status".into(), serde_json::json!("synced_pending"));
+                    if let Some(su) = obj.get("sourceUrl").and_then(|x| x.as_str()).map(|s| s.to_string()) {
+                        obj.insert(
+                            "sourceUrl".into(),
+                            serde_json::json!(nox_core_domain::sanitize_repo_url(&su).unwrap_or_default()),
+                        );
+                    }
+                    if !obj.contains_key("sourceIdStr") {
+                        if let Some(sid) = obj.get("sourceId").and_then(|x| x.as_i64()) {
+                            obj.insert("sourceIdStr".into(), serde_json::json!(sid.to_string()));
+                        }
+                    }
+                }
+                if seen_ids.insert(id.to_string()) {
+                    ext_queue.push(entry);
+                    restored_external_plugins_queued += 1;
+                    ext_queue_changed = true;
+                } else if let Some(slot) = ext_queue.iter_mut().find(|e| e.get("id").and_then(|x| x.as_str()) == Some(id)) {
+                    if *slot != entry {
+                        *slot = entry;
+                        restored_external_plugins_queued += 1;
+                        ext_queue_changed = true;
+                    }
+                }
+            }
+            if ext_queue_changed {
+                if let Ok(js) = serde_json::to_string(&ext_queue) {
+                    let _ = self.set_setting("extensions.reinstall_external_queue", &js);
+                }
+            }
+        }
         let mut restored_tracker_accounts = 0usize;
         if let Some(arr) = payload.get("trackerAccounts").and_then(|v| v.as_array()) {
             let existing_conn: HashMap<String, bool> = self
@@ -3728,6 +4328,7 @@ impl AppDb {
             "restoredRepos": restored_repos,
             "restoredExternalRepos": restored_ext_repos,
             "restoredExtensionsQueued": restored_extensions_queued,
+            "restoredExternalPluginsQueued": restored_external_plugins_queued,
             "restoredTrackerAccounts": restored_tracker_accounts,
             "restoredSettings": restored_settings,
             "skippedForeignPaths": skipped_foreign_paths,
@@ -3941,6 +4542,8 @@ pub struct ExternalRepoPluginDto {
     pub status: i64,
     pub is_nsfw: bool,
     pub source_id: i64,
+    #[serde(default)]
+    pub source_id_str: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3989,6 +4592,8 @@ pub struct InstalledExternalPluginDto {
     pub description: String,
     pub enabled: bool,
     pub source_id: i64,
+    #[serde(default)]
+    pub source_id_str: String,
     pub installed_at: String,
     #[serde(default = "default_true_bool")]
     pub has_main_page: bool,
@@ -5291,6 +5896,7 @@ mod tests {
             description: "demo".into(),
             enabled: true,
             source_id: 99,
+            source_id_str: "99".into(),
             installed_at: "2026-12-28T00:00:00Z".into(),
             has_main_page: false,
             supports_search: true,
@@ -5745,6 +6351,182 @@ mod tests {
     }
 
     #[test]
+    fn r26_extension_update_semver_prerelease_hotfix_and_aniyomi() {
+        assert!(is_extension_update_available(10, "1.4.2-beta", 10, "1.4.2"));
+        assert!(!is_extension_update_available(10, "1.4.2", 10, "1.4.2-beta"));
+        assert!(is_extension_update_available(10, "1.4.2-alpha", 10, "1.4.2-beta"));
+        assert!(is_extension_update_available(10, "1.4.2", 11, "1.4.2"));
+        assert!(!is_extension_update_available(10, "1.4.2", 10, "1.4.2"));
+        // Aniyomi offset pair (100_000 + inst_vc) must NOT trigger spurious update for identical version_name.
+        assert!(!is_extension_update_available(123, "1.4.2", 100_123, "1.4.2"));
+    }
+
+    #[test]
+    fn r26_get_extension_indexed_and_v6_schema_missing_adendo11_cols() {
+        let tmp = TempDir::new().unwrap();
+        let db_path = tmp.path().join("r26_v6_legacy.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE installed_extensions (
+                    pkg_name TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    version_name TEXT NOT NULL,
+                    version_code INTEGER NOT NULL,
+                    apk_sha256 TEXT NOT NULL,
+                    trust_origin TEXT NOT NULL,
+                    jar_path TEXT NOT NULL,
+                    ext_class TEXT NOT NULL,
+                    repo_url TEXT NOT NULL,
+                    sources_json TEXT NOT NULL,
+                    installed_at TEXT NOT NULL,
+                    icon_url TEXT NOT NULL DEFAULT '',
+                    icon_path TEXT NOT NULL DEFAULT '',
+                    media_type TEXT NOT NULL DEFAULT 'manga',
+                    is_nsfw INTEGER NOT NULL DEFAULT 0,
+                    bridge_sha256 TEXT NOT NULL DEFAULT '',
+                    converter_version INTEGER NOT NULL DEFAULT 0
+                );
+                PRAGMA user_version = {DB_SCHEMA_VERSION};"
+            ))
+            .unwrap();
+        }
+        let db = AppDb::open(&db_path).unwrap();
+        let ext = InstalledExtension {
+            pkg_name: "eu.kanade.tachiyomi.extension.ptbr.r26lab".into(),
+            name: "R26 Lab".into(),
+            version_name: "1.4.0".into(),
+            version_code: 4,
+            apk_sha256: "abc".into(),
+            trust_origin: "https://example.invalid/repo".into(),
+            jar_path: "/tmp/r26.jar".into(),
+            ext_class: "eu.kanade.R26Lab".into(),
+            repo_url: "https://example.invalid/index.min.json".into(),
+            icon_url: String::new(),
+            icon_path: String::new(),
+            media_type: "manga".into(),
+            is_nsfw: false,
+            bridge_sha256: "b1".into(),
+            converter_version: 2,
+            signature_sha256: "SIG123".into(),
+            is_debuggable: false,
+            install_origin: "repo".into(),
+            sources: vec![RepoSource {
+                id: "9007199254740993".into(),
+                name: "R26 Src".into(),
+                lang: "pt-BR".into(),
+                base_url: "https://src.example.invalid".into(),
+                supports_latest: None,
+            }],
+            installed_at: "2027-01-01T00:00:00Z".into(),
+        };
+        db.upsert_extension(&ext).unwrap();
+        let got = db.get_extension(&ext.pkg_name).unwrap();
+        assert_eq!(got.signature_sha256, "SIG123");
+        assert_eq!(got.install_origin, "repo");
+        assert_eq!(got.sources[0].id, "9007199254740993");
+        assert!(db.get_extension("does.not.exist").is_err());
+    }
+
+    #[test]
+    fn r26_external_source_id_str_backup_restore_and_reset_preservation() {
+        let tmp = TempDir::new().unwrap();
+        let src_db = AppDb::open(&tmp.path().join("src.db")).unwrap();
+        let big_pos: i64 = 9_007_199_254_740_993;
+        let big_neg: i64 = i64::MIN + 1_234_567;
+        src_db
+            .upsert_external_repo(&ExternalRepoDto {
+                id: "repo-r26".into(),
+                name: "R26 Ext Repo".into(),
+                format: "cloudstream".into(),
+                url: "https://example.invalid/repo%20pt-BR/plugins.json".into(),
+                enabled: true,
+                item_count: 1,
+                added_at: "2027-01-01T00:00:00Z".into(),
+            })
+            .unwrap();
+        src_db
+            .replace_external_repo_cache(
+                "repo-r26",
+                &[ExternalRepoPluginDto {
+                    id: "p-big".into(),
+                    repo_id: "repo-r26".into(),
+                    format: "cloudstream".into(),
+                    internal_name: "BigId".into(),
+                    name: "Big ID Plugin".into(),
+                    version: "1".into(),
+                    url: "https://example.invalid/p.cs3".into(),
+                    icon_url: String::new(),
+                    description: String::new(),
+                    language: "pt-BR".into(),
+                    tv_types: vec!["Anime".into()],
+                    authors: vec![],
+                    file_hash: String::new(),
+                    file_size: 1,
+                    status: 1,
+                    is_nsfw: false,
+                    source_id: big_pos,
+                    source_id_str: String::new(),
+                }],
+            )
+            .unwrap();
+        let cached = src_db.list_external_repo_cache(None).unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].source_id, big_pos);
+        assert_eq!(cached[0].source_id_str, big_pos.to_string());
+
+        // Installed external plugin with negative 64-bit source_id > JS safe integer range
+        let fake_plugin_file = tmp.path().join("kept.cs3");
+        std::fs::write(&fake_plugin_file, b"cs3").unwrap();
+        src_db
+            .upsert_installed_external_plugin(&InstalledExternalPluginDto {
+                id: "ext-neg".into(),
+                repo_id: "repo-r26".into(),
+                format: "cloudstream".into(),
+                internal_name: "Neg".into(),
+                name: "Neg Plugin".into(),
+                version: "2".into(),
+                source_url: "https://example.invalid/neg%20one.cs3".into(),
+                local_path: fake_plugin_file.to_string_lossy().into(),
+                plugin_class: "com.r26.Neg".into(),
+                provider_names: vec!["Neg".into()],
+                sha256: "abc".into(),
+                language: "pt-BR".into(),
+                icon_url: String::new(),
+                description: String::new(),
+                enabled: true,
+                source_id: big_neg,
+                source_id_str: String::new(),
+                installed_at: "2027-01-01T00:00:00Z".into(),
+                has_main_page: true,
+                supports_search: true,
+                is_resolver_only: false,
+                supported_types: vec![],
+                main_pages: vec![],
+            })
+            .unwrap();
+        let list = src_db.list_installed_external_plugins().unwrap();
+        assert_eq!(list[0].source_id_str, big_neg.to_string());
+
+        // Export -> import into fresh DB queues external plugin without fabricating localPath
+        let payload = src_db.export_backup_payload().unwrap();
+        assert_eq!(payload["installedExternalPlugins"][0]["sourceIdStr"].as_str(), Some(big_neg.to_string().as_str()));
+
+        let dst_path = tmp.path().join("dst.db");
+        let dst_db = AppDb::open(&dst_path).unwrap();
+        let res = dst_db.import_backup_payload(&payload, &dst_path).unwrap();
+        assert_eq!(res["restoredExternalPluginsQueued"].as_u64(), Some(1));
+        assert!(dst_db.list_installed_external_plugins().unwrap().is_empty());
+
+        dst_db.set_setting("extensions.reinstall_queue", r#"[{"pkgName":"a.b"}]"#).unwrap();
+        dst_db.set_setting("ui.theme", "amoled").unwrap();
+        dst_db.reset_app_settings_to_defaults().unwrap();
+        assert!(dst_db.get_setting("ui.theme").unwrap().is_none());
+        assert!(dst_db.get_setting("extensions.reinstall_queue").unwrap().is_some());
+        assert!(dst_db.get_setting("extensions.reinstall_external_queue").unwrap().is_some());
+    }
+
+    #[test]
     fn r23_chapter_read_unread_batch_and_local_source_id_persist() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("r23_test.db");
@@ -5869,6 +6651,210 @@ mod tests {
         let removed = db.delete_history_item_all("manga", "pkg.m", "/w/0").unwrap();
         assert_eq!(removed, 1);
     }
+
+    #[test]
+    fn r26_1_pc_r26_02_external_source_id_md5_migration_is_atomic_conflict_safe_and_idempotent() {
+        use nox_core_external::{
+            compute_external_source_id, compute_legacy_sha256_external_source_id, ExternalRepoFormat,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("mig.db");
+
+        // 1. Fresh DB sets marker immediately and skips on re-run
+        {
+            let fresh = AppDb::open(&dir.path().join("fresh.db")).unwrap();
+            assert_eq!(fresh.get_setting("migration.r26_1_ext_source_id_md5_v1").unwrap().as_deref(), Some("true"));
+            let rep = fresh.migrate_external_source_ids_sha256_to_md5().unwrap();
+            assert!(rep.skipped);
+        }
+
+        // 2. Legacy SHA-256 DB across Stremio + CloudStream + Nuvio + Manga/Anime/Novel tables
+        let st_key = "com.linvo.cinemeta";
+        let st_old = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Stremio, st_key);
+        let st_new = compute_external_source_id(ExternalRepoFormat::Stremio, st_key);
+
+        let cs_url = "https://example.invalid/cs3.json";
+        let cs_repo_old = format!("cloudstream:{}", compute_legacy_sha256_external_source_id(ExternalRepoFormat::Cloudstream, cs_url));
+        let cs_repo_new = format!("cloudstream:{}", compute_external_source_id(ExternalRepoFormat::Cloudstream, cs_url));
+        let cs_old = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Cloudstream, &format!("{}:MyCs3", cs_url));
+        let cs_new = compute_external_source_id(ExternalRepoFormat::Cloudstream, &format!("{}:MyCs3", cs_url));
+        let cs_pid_old = format!("cs3:{cs_repo_old}:mycs3");
+        let cs_pid_new = format!("cs3:{cs_repo_new}:mycs3");
+
+        let nv_url = "https://example.invalid/nuvio.json";
+        let nv_repo_old = format!("nuvio:{}", compute_legacy_sha256_external_source_id(ExternalRepoFormat::NuvioJs, nv_url));
+        let nv_old = compute_legacy_sha256_external_source_id(ExternalRepoFormat::NuvioJs, &format!("{}:MyProvider", nv_url));
+        let nv_new = compute_external_source_id(ExternalRepoFormat::NuvioJs, &format!("{}:MyProvider", nv_url));
+
+        let db = AppDb::open(&db_path).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("DELETE FROM app_settings WHERE key='migration.r26_1_ext_source_id_md5_v1'", []).unwrap();
+            conn.execute(
+                "INSERT INTO external_repos (id, name, format, url, enabled, item_count, added_at) VALUES (?1, 'Cinemeta', 'Stremio', 'https://example.invalid/manifest.json', 1, 1, '2027-01-01')",
+                params![format!("stremio:{st_key}")],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO external_repos (id, name, format, url, enabled, item_count, added_at) VALUES (?1, 'CS Repo', 'CloudStream', ?2, 1, 1, '2027-01-01')",
+                params![cs_repo_old, cs_url],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO external_repos (id, name, format, url, enabled, item_count, added_at) VALUES (?1, 'NV Repo', 'Nuvio JS', ?2, 1, 1, '2027-01-01')",
+                params![nv_repo_old, nv_url],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO installed_external_plugins (id, repo_id, format, internal_name, name, version, source_url, source_id, installed_at) VALUES (?1, ?2, 'CloudStream', 'MyCs3', 'MyCs3', '1', 'https://example.invalid/a.cs3', ?3, '2027-01-01')",
+                params![cs_pid_old, cs_repo_old, cs_old],
+            ).unwrap();
+            // Seed a conflicting row occupying nv_new in library_items to confirm conflict guard never clobbers!
+            conn.execute(
+                "INSERT INTO installed_external_plugins (id, repo_id, format, internal_name, name, version, source_url, source_id, installed_at) VALUES ('nv:conflict', ?1, 'Nuvio JS', 'MyProvider', 'MyProvider', '1', 'https://example.invalid/p.js', ?2, '2027-01-01')",
+                params![nv_repo_old, nv_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at) VALUES ('lib-conflict', 'streaming', ?1, 'https://example.invalid/conflict', 'Conflict', 'Default', 1, 0, 1, '2027-01-01')",
+                params![nv_new],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO external_repo_catalog_cache (id, repo_id, format, internal_name, name, version, url, source_id, updated_at) VALUES (?1, ?2, 'CloudStream', 'MyCs3', 'MyCs3', '1', 'https://example.invalid/a.cs3', ?3, '2027-01-01')",
+                params![cs_pid_old, cs_repo_old, cs_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at) VALUES ('lib-st', 'streaming', ?1, 'stremio://tt123', 'Movie', 'Default', 1, 0, 1, '2027-01-01')",
+                params![st_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at) VALUES ('lib-manga', 'manga', 42, '/m/1', 'Manga', 'Default', 1, 2, 10, '2027-01-01')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO reading_history (content_type, manga_title, manga_url, chapter_name, chapter_url, source_pkg, source_id, read_at) VALUES ('streaming', 'Movie', 'stremio://tt123', 'Play', 'stremio://tt123/p', 'stremio', ?1, '2027-01-01')",
+                params![st_old.to_string()],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_updates (id, content_type, source_id, work_url, work_title, chapter_url, chapter_name, fetched_at) VALUES ('u1', 'streaming', ?1, 'w', 'W', 'c', 'Ep 1', '2027-01-01')",
+                params![cs_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO download_queue (id, media_type, source_id, updated_at) VALUES ('d1', 'streaming', ?1, '2027-01-01')",
+                params![cs_old.to_string()],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('src.pinned.streaming', ?1)",
+                params![serde_json::to_string(&vec![cs_pid_old.clone(), st_old.to_string()]).unwrap()],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('feed.savedSearches', ?1)",
+                params![serde_json::json!([{"id":"s1","mediaType":"streaming","sourceId": cs_old.to_string()}]).to_string()],
+            ).unwrap();
+        }
+
+        // Run migration
+        let r1 = db.migrate_external_source_ids_sha256_to_md5().unwrap();
+        assert!(!r1.skipped);
+        assert!(r1.repos_updated >= 1);
+        assert!(r1.plugins_updated >= 1);
+        assert!(r1.library_updated >= 1);
+        assert!(r1.history_updated >= 1);
+        assert!(r1.updates_updated >= 1);
+        assert!(r1.downloads_updated >= 1);
+        assert!(r1.settings_updated >= 2);
+        assert!(r1.conflicts.iter().any(|c| c.contains(&nv_new.to_string())), "expected conflict detection on nv_new: {:?}", r1.conflicts);
+
+        // Verify exact migrated values & untouched Manga + conflicting row
+        {
+            let conn = db.conn.lock().unwrap();
+            let lib_st: i64 = conn.query_row("SELECT source_id FROM library_items WHERE stable_id='lib-st'", [], |r| r.get(0)).unwrap();
+            assert_eq!(lib_st, st_new);
+            let lib_manga: i64 = conn.query_row("SELECT source_id FROM library_items WHERE stable_id='lib-manga'", [], |r| r.get(0)).unwrap();
+            assert_eq!(lib_manga, 42);
+            let hist_st: String = conn.query_row("SELECT source_id FROM reading_history LIMIT 1", [], |r| r.get(0)).unwrap();
+            assert_eq!(hist_st, st_new.to_string());
+            let upd_cs: i64 = conn.query_row("SELECT source_id FROM library_updates WHERE id='u1'", [], |r| r.get(0)).unwrap();
+            assert_eq!(upd_cs, cs_new);
+            let dl_cs: String = conn.query_row("SELECT source_id FROM download_queue WHERE id='d1'", [], |r| r.get(0)).unwrap();
+            assert_eq!(dl_cs, cs_new.to_string());
+            let inst_cs: (String, i64) = conn.query_row("SELECT id, source_id FROM installed_external_plugins WHERE internal_name='MyCs3'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!(inst_cs, (cs_pid_new.clone(), cs_new));
+            let conflict_nv: i64 = conn.query_row("SELECT source_id FROM installed_external_plugins WHERE id='nv:conflict'", [], |r| r.get(0)).unwrap();
+            assert_eq!(conflict_nv, nv_old, "conflicting legacy row must NOT be clobbered");
+        }
+
+        // Settings remapped & alias map preserved across reset
+        let pinned = db.get_setting("src.pinned.streaming").unwrap().unwrap();
+        assert!(pinned.contains(&cs_pid_new) && pinned.contains(&st_new.to_string()));
+        let saved = db.get_setting("feed.savedSearches").unwrap().unwrap();
+        assert!(saved.contains(&cs_new.to_string()));
+        let _ = db.reset_app_settings_to_defaults().unwrap();
+        assert_eq!(db.get_setting("migration.r26_1_ext_source_id_md5_v1").unwrap().as_deref(), Some("true"));
+        assert!(db.get_setting("migration.r26_1_ext_source_id_alias_map").unwrap().is_some());
+
+        // Re-running and reopening is strictly idempotent
+        let r2 = db.migrate_external_source_ids_sha256_to_md5().unwrap();
+        assert!(r2.skipped);
+        drop(db);
+        let reopened = AppDb::open(&db_path).unwrap();
+        assert_eq!(reopened.get_setting("migration.r26_1_ext_source_id_md5_v1").unwrap().as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn r23_1_has_custom_cover_protects_custom_and_clears_on_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("r23_1_cover.db");
+        let db = AppDb::open(&db_path).unwrap();
+        let base = LibraryItemDto {
+            stable_id: "manga:1:/m/solo".into(),
+            content_type: "manga".into(),
+            source_id: 1,
+            url: "/m/solo".into(),
+            title: "Solo".into(),
+            author: None,
+            cover_url: Some("https://cdn.example/cat_small.jpg".into()),
+            original_cover_url: Some("https://cdn.example/cat_small.jpg".into()),
+            category: "Default".into(),
+            favorite: true,
+            chapters_read: 0,
+            chapters_total: 10,
+            updated_at: "2027-01-01T00:00:00Z".into(),
+        };
+        db.upsert_library_item(&base).unwrap();
+        assert!(!db.is_custom_cover(&base.stable_id));
+
+        // Source upgrade works when has_custom_cover == 0
+        let up = db
+            .upgrade_library_item_source_cover(&base.stable_id, "noxcover://abcd", Some("https://cdn.example/det_hd.jpg"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(up.cover_url.as_deref(), Some("noxcover://abcd"));
+        assert_eq!(up.original_cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
+
+        // Setting custom cover marks has_custom_cover = 1
+        db.update_library_item_cover(&base.stable_id, "noxcover://deadbeef").unwrap();
+        assert!(db.is_custom_cover(&base.stable_id));
+        assert!(db.list_custom_cover_ids().unwrap().contains(&base.stable_id));
+
+        // upsert_library_item & upgrade_library_item_source_cover must NOT overwrite custom cover
+        let mut stale = base.clone();
+        stale.cover_url = Some("https://cdn.example/other.jpg".into());
+        db.upsert_library_item(&stale).unwrap();
+        assert!(db
+            .upgrade_library_item_source_cover(&base.stable_id, "noxcover://9999", Some("https://cdn.example/new.jpg"))
+            .unwrap()
+            .is_none());
+        drop(db);
+
+        // Reopen preserves has_custom_cover & custom cover_url
+        let reopened = AppDb::open(&db_path).unwrap();
+        assert!(reopened.is_custom_cover(&base.stable_id));
+        let item = reopened.list_library_items(Some("manga")).unwrap().remove(0);
+        assert_eq!(item.cover_url.as_deref(), Some("noxcover://deadbeef"));
+        assert_eq!(item.original_cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
+
+        // Reset restores original_cover_url and clears has_custom_cover
+        let reset = reopened.reset_library_item_cover(&base.stable_id).unwrap();
+        assert_eq!(reset.cover_url.as_deref(), Some("https://cdn.example/det_hd.jpg"));
+        assert!(!reopened.is_custom_cover(&base.stable_id));
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5899,4 +6885,19 @@ pub struct LibraryUpdateDto {
     pub is_read: bool,
     #[serde(default)]
     pub is_bookmarked: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSourceMigrationReport {
+    pub skipped: bool,
+    pub repos_updated: usize,
+    pub plugins_updated: usize,
+    pub cache_updated: usize,
+    pub library_updated: usize,
+    pub history_updated: usize,
+    pub updates_updated: usize,
+    pub downloads_updated: usize,
+    pub settings_updated: usize,
+    pub conflicts: Vec<String>,
 }

@@ -45,34 +45,37 @@ class LocalCoverManager(
         val isLocalNovel = entryUrl.startsWith(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX)
         val urlKey = safeCoverKey(entryUrl).lowercase()
         val nameKey = safeCoverKey(entryName).lowercase()
+        val legacyUrlKey = legacySafeCoverKey(entryUrl).lowercase()
+        val legacyNameKey = legacySafeCoverKey(entryName).lowercase()
         if (isLocalNovel) {
             if (novelCoversIndex != null) {
-                return novelCoversIndex[urlKey] ?: novelCoversIndex[nameKey]
+                return novelCoversIndex[urlKey]
+                    ?: novelCoversIndex[nameKey]
+                    ?: novelCoversIndex[legacyUrlKey]
+                    ?: novelCoversIndex[legacyNameKey]
             }
             val novelCoversDir = fileSystem.getLocalNovelDirectory()?.findFile(".covers")
             if (novelCoversDir != null) {
                 novelCoversDir.listFiles().orEmpty()
                     .filter {
-                        it.isFile && (
-                            it.nameWithoutExtension.equals(safeCoverKey(entryUrl), ignoreCase = true) ||
-                                it.nameWithoutExtension.equals(safeCoverKey(entryName), ignoreCase = true)
-                            )
+                        val n = it.nameWithoutExtension?.lowercase().orEmpty()
+                        it.isFile && (n == urlKey || n == nameKey || n == legacyUrlKey || n == legacyNameKey)
                     }
                     .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
                     ?.let { return it }
             }
         }
         if (coversIndex != null) {
-            return coversIndex[urlKey] ?: coversIndex[nameKey]
+            return coversIndex[urlKey]
+                ?: coversIndex[nameKey]
+                ?: coversIndex[legacyUrlKey]
+                ?: coversIndex[legacyNameKey]
         }
         val coversDir = fileSystem.getBaseDirectory()?.findFile(".covers") ?: return null
-        val safeKey = safeCoverKey(entryName)
         return coversDir.listFiles().orEmpty()
             .filter {
-                it.isFile && (
-                    it.nameWithoutExtension.equals(safeCoverKey(entryUrl), ignoreCase = true) ||
-                        it.nameWithoutExtension.equals(safeKey, ignoreCase = true)
-                    )
+                val n = it.nameWithoutExtension?.lowercase().orEmpty()
+                it.isFile && (n == urlKey || n == nameKey || n == legacyUrlKey || n == legacyNameKey)
             }
             .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
     }
@@ -82,6 +85,8 @@ class LocalCoverManager(
 
         val safeKey = safeCoverKey(mangaUrl)
         val rawNovelKey = safeCoverKey(mangaUrl.removePrefix(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX))
+        val legacyKey = legacySafeCoverKey(mangaUrl)
+        val legacyRawNovelKey = legacySafeCoverKey(mangaUrl.removePrefix(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX))
         val candidateDirs = buildList {
             if (mangaUrl.startsWith(LocalSourceFileSystem.LOCAL_NOVEL_URL_PREFIX)) {
                 fileSystem.getLocalNovelDirectory()?.findFile(".covers")?.let(::add)
@@ -91,9 +96,12 @@ class LocalCoverManager(
         for (coversDir in candidateDirs) {
             val match = coversDir.listFiles().orEmpty()
                 .filter {
+                    val n = it.nameWithoutExtension.orEmpty()
                     it.isFile && (
-                        it.nameWithoutExtension.equals(safeKey, ignoreCase = true) ||
-                            it.nameWithoutExtension.equals(rawNovelKey, ignoreCase = true)
+                        n.equals(safeKey, ignoreCase = true) ||
+                            n.equals(rawNovelKey, ignoreCase = true) ||
+                            n.equals(legacyKey, ignoreCase = true) ||
+                            n.equals(legacyRawNovelKey, ignoreCase = true)
                         )
                 }
                 .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
@@ -147,8 +155,22 @@ class LocalCoverManager(
         }
     }
 
-    private fun safeCoverKey(mangaUrl: String): String {
+    private fun legacySafeCoverKey(mangaUrl: String): String {
         return mangaUrl.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    }
+
+    private fun safeCoverKey(mangaUrl: String): String {
+        val sanitized = legacySafeCoverKey(mangaUrl)
+        val needsHash = sanitized != mangaUrl || sanitized.length > 48
+        if (!needsHash) return sanitized
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(mangaUrl.toByteArray(Charsets.UTF_8))
+        val suffix = buildString(12) {
+            for (i in 0 until 6) {
+                append(String.format("%02x", digest[i].toInt() and 0xFF))
+            }
+        }
+        return "${sanitized.take(48)}_$suffix"
     }
 }
 

@@ -88,29 +88,11 @@ class SourceRepositoryImpl(
     }
 
     private fun isAnimeSource(source: Source): Boolean {
-        if (source is eu.kanade.tachiyomi.animesource.AnimeSource) return true
-        val clazz = source.javaClass
-        if (clazz.name.contains("anime", ignoreCase = true)) return true
-        var current: Class<*>? = clazz
-        while (current != null && current != Any::class.java) {
-            if (current.name.contains("anime", ignoreCase = true)) return true
-            if (current.interfaces.any { it.name.contains("anime", ignoreCase = true) }) return true
-            current = current.superclass
-        }
-        return false
+        return source is eu.kanade.tachiyomi.animesource.AnimeSource
     }
 
     private fun isNovelSource(source: Source): Boolean {
-        if (source is eu.kanade.tachiyomi.source.INovelSource) return true
-        val clazz = source.javaClass
-        if (clazz.name.contains("novel", ignoreCase = true)) return true
-        var current: Class<*>? = clazz
-        while (current != null && current != Any::class.java) {
-            if (current.name.contains("novel", ignoreCase = true)) return true
-            if (current.interfaces.any { it.name.contains("novel", ignoreCase = true) }) return true
-            current = current.superclass
-        }
-        return false
+        return source is eu.kanade.tachiyomi.source.INovelSource
     }
 
     private fun mapSourceToDomainSource(source: Source): DomainSource = DomainSource(

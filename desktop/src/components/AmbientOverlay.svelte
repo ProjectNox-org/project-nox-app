@@ -151,8 +151,18 @@
     return [147, 51, 234];
   }
 
+  let scrollPaused = $state(false);
   $effect(() => {
-    const nextPaused = paused || (!preview && systemReduceMotion);
+    if (preview || typeof window === 'undefined') return;
+    const onScrollAct = (e: Event) => {
+      scrollPaused = Boolean((e as CustomEvent).detail);
+    };
+    window.addEventListener('nox-scroll-active', onScrollAct);
+    return () => window.removeEventListener('nox-scroll-active', onScrollAct);
+  });
+
+  $effect(() => {
+    const nextPaused = paused || (!preview && (systemReduceMotion || scrollPaused));
     ambientIsPaused = nextPaused;
     if (!preview && typeof window !== 'undefined') {
       const w = window as any;

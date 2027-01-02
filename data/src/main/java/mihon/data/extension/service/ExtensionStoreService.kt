@@ -60,12 +60,62 @@ class ExtensionStoreService(
         return Result.failure(Exception("Not found"))
     }
 
-    private suspend fun fetchSingle(indexUrl: String): Result<ExtensionStore> = withContext(Dispatchers.IO) {
-        var updatedIndexUrl: String = indexUrl
+    private fun isAllowedStoreUrl(url: String): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        if (parsed.isHttps) return true
+        return parsed.host.equals("127.0.0.1", ignoreCase = true) ||
+            parsed.host.equals("localhost", ignoreCase = true) ||
+            parsed.host == "::1"
+    }
+
+    private fun peekFirstNonWhitespaceByte(source: BufferedSource): Byte {
+        val peeked = source.peek()
+        peeked.request(64)
+        var skipped = 0
+        while (skipped < 64 && !peeked.exhausted()) {
+            val b = peeked.readByte()
+            // Skip UTF-8 BOM (EF BB BF) and ASCII whitespace before magic-byte dispatch
+            if (skipped == 0 && b == 0xEF.toByte()) {
+                if (peeked.request(2)) {
+                    val b2 = peeked.readByte()
+                    val b3 = peeked.readByte()
+                    if (b2 == 0xBB.toByte() && b3 == 0xBF.toByte()) {
+                        skipped += 3
+                        continue
+                    }
+                    return b
+                }
+                return b
+            }
+            if (b == 0x20.toByte() || b == 0x09.toByte() || b == 0x0A.toByte() || b == 0x0D.toByte()) {
+                skipped++
+                continue
+            }
+            return b
+        }
+        return 0
+    }
+
+    private suspend fun fetchSingle(
+        indexUrl: String,
+        depth: Int = 0,
+        visited: Set<String> = emptySet(),
+    ): Result<ExtensionStore> = withContext(Dispatchers.IO) {
+        if (depth > 2) {
+            return@withContext Result.failure(IllegalArgumentException("Too many repository redirects (index_v2 cycle)"))
+        }
+        val normKey = indexUrl.trim()
+        if (!isAllowedStoreUrl(normKey)) {
+            return@withContext Result.failure(IllegalArgumentException("Repository URL must use HTTPS"))
+        }
+        if (normKey in visited) {
+            return@withContext Result.failure(IllegalArgumentException("Repository redirect cycle detected"))
+        }
+        var updatedIndexUrl: String = normKey
         try {
             val response = network.client.newCall(GET(updatedIndexUrl)).awaitSuccess()
             val store = response.body.source().decompressIfGzipped().use { source ->
-                val networkStore = when (source.peek().readByte()) {
+                val networkStore = when (peekFirstNonWhitespaceByte(source)) {
                     // "<..." HTML/XML response (e.g. captive portal / 404 HTML page)
                     0x3C.toByte() -> throw IllegalArgumentException(
                         "Received HTML/XML instead of a valid extension store or novel catalog",
@@ -89,18 +139,32 @@ class ExtensionStoreService(
                         if (!indexUrl.substringBefore('?').endsWith("/index.min.json") && !indexUrl.substringBefore('?').endsWith("/anime_index.min.json")) {
                             throw IllegalArgumentException("Provided legacy store url is not valid")
                         }
+                        val isAnimeLegacy = indexUrl.substringBefore('?').endsWith("/anime_index.min.json")
                         updatedIndexUrl = indexUrl
                             .replace("/anime_index.min.json", "/repo.json")
                             .replace("/index.min.json", "/repo.json")
                         runCatching {
                             network.client.newCall(GET(updatedIndexUrl)).awaitSuccess().body.source().use {
-                                json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it)
+                                val legacy = json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it)
+                                // Preserve explicit anime_index.min.json extensionListUrl when repo.json has no index_v2
+                                if (isAnimeLegacy && legacy.indexV2 == null) {
+                                    NetworkExtensionStore(
+                                        name = legacy.meta.name.ifBlank { "Anime Extensions" },
+                                        badgeLabel = legacy.meta.shortName.orEmpty().ifBlank { "Anime" },
+                                        signingKey = legacy.meta.signingKeyFingerprint,
+                                        contact = NetworkExtensionStore.Contact(website = legacy.meta.website, discord = null),
+                                        extensionList = null,
+                                        extensionListUrl = indexUrl,
+                                    )
+                                } else {
+                                    legacy
+                                }
                             }
                         }.getOrElse {
                             updatedIndexUrl = indexUrl
                             NetworkExtensionStore(
-                                name = if (indexUrl.endsWith("/anime_index.min.json")) "Anime Extensions" else "Manga Extensions",
-                                badgeLabel = if (indexUrl.endsWith("/anime_index.min.json")) "Anime" else "Manga",
+                                name = if (isAnimeLegacy) "Anime Extensions" else "Manga Extensions",
+                                badgeLabel = if (isAnimeLegacy) "Anime" else "Manga",
                                 signingKey = "",
                                 contact = NetworkExtensionStore.Contact(website = indexUrl.substringBeforeLast("/"), discord = null),
                                 extensionList = null,
@@ -118,7 +182,7 @@ class ExtensionStoreService(
                 }
 
                 if (networkStore is NetworkLegacyExtensionRepo && networkStore.indexV2 != null) {
-                    return@withContext fetchSingle(networkStore.indexV2)
+                    return@withContext fetchSingle(networkStore.indexV2, depth + 1, visited + normKey)
                 }
 
                 val baseStore = networkStore.toExtensionStore(updatedIndexUrl)
@@ -191,29 +255,41 @@ class ExtensionStoreService(
         try {
             val extensions = if (store.extensionListUrl != null) {
                 val listUrl = store.extensionListUrl!!
+                if (!isAllowedStoreUrl(listUrl)) {
+                    throw IllegalArgumentException("Extension list URL must use HTTPS")
+                }
                 val response = network.client.newCall(GET(listUrl)).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
-                    when (source.peek().readByte()) {
+                    val raw = readBytesCapped(source, MAX_PROTO_STORE_BYTES)
+                    val buf = okio.Buffer().write(raw)
+                    when (peekFirstNonWhitespaceByte(buf)) {
+                        0x3C.toByte() -> throw IllegalArgumentException("Received HTML/XML instead of extension list")
                         // "[..."
                         0x5B.toByte() -> {
                             val storeBaseUrl = listUrl.substringBeforeLast("/")
-                            json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(source)
+                            json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(buf)
                                 .map { it.toAvailableExtension(store, storeBaseUrl) }
                         }
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(source)
+                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(buf)
                             .toAvailableExtensions(store)
-                        else -> decodeProtoExtensionList(readBytesCapped(source, MAX_PROTO_STORE_BYTES), hintUrl)
+                        else -> decodeProtoExtensionList(raw, hintUrl)
                             .toAvailableExtensions(store)
                     }
                 }
             } else if (!store.isLegacy) {
+                if (!isAllowedStoreUrl(store.indexUrl)) {
+                    throw IllegalArgumentException("Repository URL must use HTTPS")
+                }
                 val response = network.client.newCall(GET(store.indexUrl)).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
-                    val decoded = when (source.peek().readByte()) {
+                    val raw = readBytesCapped(source, MAX_PROTO_STORE_BYTES)
+                    val buf = okio.Buffer().write(raw)
+                    val decoded = when (peekFirstNonWhitespaceByte(buf)) {
+                        0x3C.toByte() -> throw IllegalArgumentException("Received HTML/XML instead of extension catalog")
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
-                        else -> decodeProtoStore(readBytesCapped(source, MAX_PROTO_STORE_BYTES), hintUrl)
+                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(buf)
+                        else -> decodeProtoStore(raw, hintUrl)
                     }
                     (decoded as? NetworkExtensionStore)
                         ?.extensionList
@@ -222,9 +298,18 @@ class ExtensionStoreService(
                 }
             } else {
                 val storeBaseUrl = store.indexUrl.removeSuffix("/repo.json")
-                val response = network.client.newCall(GET("$storeBaseUrl/index.min.json")).awaitSuccess()
-                response.body.source().use { source ->
-                    json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(source)
+                val listUrl = "$storeBaseUrl/index.min.json"
+                if (!isAllowedStoreUrl(listUrl)) {
+                    throw IllegalArgumentException("Repository URL must use HTTPS")
+                }
+                val response = network.client.newCall(GET(listUrl)).awaitSuccess()
+                response.body.source().decompressIfGzipped().use { source ->
+                    val raw = readBytesCapped(source, MAX_PROTO_STORE_BYTES)
+                    val buf = okio.Buffer().write(raw)
+                    if (peekFirstNonWhitespaceByte(buf) == 0x3C.toByte()) {
+                        throw IllegalArgumentException("Received HTML/XML instead of legacy extension list")
+                    }
+                    json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(buf)
                         .map { it.toAvailableExtension(store, storeBaseUrl) }
                 }
             }

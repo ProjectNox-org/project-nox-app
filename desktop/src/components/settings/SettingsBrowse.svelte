@@ -83,9 +83,7 @@
             .filter((s) => (s as any).mediaType === media || !(s as any).mediaType)
             .map((s) => s.id);
           const scoped = list.filter((id) => mediaIds.includes(id));
-          if (scoped.length > 0 || list.length === 0) {
-            await invoke('set_app_setting', { key: `${prefix}${media}`, valueJson: JSON.stringify(scoped) }).catch(() => {});
-          }
+          await invoke('set_app_setting', { key: `${prefix}${media}`, valueJson: JSON.stringify(scoped) }).catch(() => {});
         }
       }
       window.dispatchEvent(new CustomEvent('nox-browse-pref-changed', { detail: { key, value: val } }));

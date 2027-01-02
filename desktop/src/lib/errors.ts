@@ -27,14 +27,20 @@ export interface FriendlyError {
 
 export function sanitizeTechnical(raw: string): string {
   return String(raw || '')
-    .replace(/https?:\/\/[^@\s]+@/gi, 'https://[redacted]@')
-    .replace(/cookie\s*[:=]\s*[^\s;]+/gi, 'cookie=[redacted]')
-    .replace(/password\s*[:=]\s*[^\s;,]+/gi, 'password=[redacted]')
-    .replace(/senha\s*[:=]\s*[^\s;,]+/gi, 'senha=[redacted]')
-    .replace(/bearer\s+[a-z0-9._\-]+/gi, 'Bearer [redacted]')
-    .replace(/token\s*[:=]\s*[^\s;,]+/gi, 'token=[redacted]')
-    .replace(/api[_-]?key\s*[:=]\s*[^\s;,]+/gi, 'api_key=[redacted]')
-    .replace(/api[_-]?hash\s*[:=]\s*[^\s;,]+/gi, 'api_hash=[redacted]')
+    .replace(/https?:\/\/[^@\s/]+@/gi, 'https://[redacted]@')
+    .replace(/^(authorization|set-cookie|cookie)\s*:\s*[^\r\n]+/gim, '$1: [redacted]')
+    .replace(/\bbearer\s+[^\s,;"'&]+/gi, 'Bearer [redacted]')
+    .replace(
+      /([?&;])(secret|sig|auth|token|api[_-]?key|api[_-]?hash|password|senha|cookie|authorization|bearer)=([^&#\s"']*)/gi,
+      '$1$2=[redacted]',
+    )
+    .replace(
+      /("?\b(?:secret|sig|auth|token|api[_-]?key|api[_-]?hash|password|senha|cookie|set-cookie|authorization|bearer)\b"?)\s*([:=])\s*(?:"[^"]*"|'[^']*'|[^\s,;&"'\r\n}]*)/gi,
+      (_m, key: string, sep: string) => (key.startsWith('"') ? `${key}${sep}"[redacted]"` : `${key}${sep}[redacted]`),
+    )
+    .replace(/^\s*at\s+[\w.$<>]+\([^\r\n]*\)\s*$/gm, '')
+    .replace(/[\r\n]{3,}/g, '\n\n')
+    .trim()
     .slice(0, 1200);
 }
 

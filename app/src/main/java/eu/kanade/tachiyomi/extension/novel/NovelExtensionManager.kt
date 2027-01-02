@@ -59,6 +59,7 @@ class NovelExtensionManager(
     private var availablePluginsMap: Map<String, NovelPlugin> = emptyMap()
     private var pluginsByStoreUrl: Map<String, List<NovelPlugin>> = emptyMap()
     private val stateMutex = Mutex()
+    private val pluginMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     private val queuePrefs by lazy {
         app.getSharedPreferences("nox_novel_batch_queue", android.content.Context.MODE_PRIVATE)
     }
@@ -103,9 +104,7 @@ class NovelExtensionManager(
             } else {
                 NovelPlugin(id, name = id, url = "", lang = "", isLocalDev = true)
             }
-            val sha = runCatching {
-                eu.kanade.tachiyomi.util.lang.Hash.sha256(file.readBytes())
-            }.getOrDefault("")
+            val sha = runCatching { sha256File(file) }.getOrDefault("")
             val repoLower = rawPlugin.repoUrl.orEmpty().trim().lowercase()
             val inferredLocalDev = rawPlugin.isLocalDev ||
                 repoLower.startsWith("local:") ||
@@ -254,39 +253,89 @@ class NovelExtensionManager(
         }
     }
 
+    private fun sha256File(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isAllowedScriptUrl(raw: String): Boolean {
+        val uri = runCatching { java.net.URI.create(raw.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isBlank()) return false
+        val loopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        return scheme == "https" || (scheme == "http" && loopback)
+    }
+
+    private fun readUtf8Capped(response: okhttp3.Response, maxBytes: Long): String {
+        val declared = response.body.contentLength()
+        if (declared > maxBytes) {
+            throw IllegalArgumentException("Script de novel excede limite de segurança (${maxBytes / (1024 * 1024)} MiB)")
+        }
+        val out = java.io.ByteArrayOutputStream()
+        response.body.byteStream().use { input ->
+            val buf = ByteArray(32 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("Script de novel excede limite de segurança (${maxBytes / (1024 * 1024)} MiB)")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        val raw = out.toByteArray()
+        val offset = if (raw.size >= 3 && raw[0] == 0xEF.toByte() && raw[1] == 0xBB.toByte() && raw[2] == 0xBF.toByte()) 3 else 0
+        return String(raw, offset, raw.size - offset, Charsets.UTF_8)
+    }
+
     suspend fun installPluginSuspend(
         plugin: NovelPlugin,
         deferReload: Boolean = false,
     ): Result<NovelPlugin> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (!plugin.isLocalDev && checkLocalDevConflict(plugin) != null) {
-                throw IllegalStateException("Conflito com versão local/dev instalada para ${plugin.name}")
-            }
-            val pluginToInstall = stateMutex.withLock {
-                availablePluginsMap[availableNovelPluginKey(plugin.id, plugin.repoUrl)] ?: plugin
-            }
-            val targetFile = resolveSafePluginFile(pluginToInstall.id, "js")
-            val metaFile = resolveSafePluginFile(pluginToInstall.id, "json")
-            require(pluginToInstall.url.startsWith("http://") || pluginToInstall.url.startsWith("https://")) {
-                "URL inválida para ${pluginToInstall.name}"
-            }
-            val response = network.client.newCall(GET(pluginToInstall.url)).awaitSuccess()
-            val code = response.body.string()
-            validateNovelPluginScript(code)
-            val sha = eu.kanade.tachiyomi.util.lang.Hash.sha256(code.toByteArray(Charsets.UTF_8))
-            val stamped = pluginToInstall.copy(isLocalDev = false, contentSha256 = sha)
-            val metaJson = json.encodeToString(stamped)
-            eu.kanade.tachiyomi.util.storage.installNovelFiles(targetFile, metaFile, code, metaJson)
-            if (!deferReload) {
-                stateMutex.withLock {
-                    loadInstalledExtensions()
-                    reconcileInstalledWithAvailableCache()
+        val pMutex = pluginMutexes.getOrPut(plugin.id.trim().lowercase()) { Mutex() }
+        pMutex.withLock {
+            runCatching {
+                if (!plugin.isLocalDev && checkLocalDevConflict(plugin) != null) {
+                    throw IllegalStateException("Conflito com versão local/dev instalada para ${plugin.name}")
                 }
+                val pluginToInstall = stateMutex.withLock {
+                    availablePluginsMap[availableNovelPluginKey(plugin.id, plugin.repoUrl)] ?: plugin
+                }
+                val targetFile = resolveSafePluginFile(pluginToInstall.id, "js")
+                val metaFile = resolveSafePluginFile(pluginToInstall.id, "json")
+                require(isAllowedScriptUrl(pluginToInstall.url)) {
+                    "URL inválida para ${pluginToInstall.name} (somente HTTPS)"
+                }
+                val code = network.client.newCall(GET(pluginToInstall.url)).awaitSuccess().use { response ->
+                    readUtf8Capped(response, 8L * 1024L * 1024L)
+                }
+                validateNovelPluginScript(code)
+                val sha = eu.kanade.tachiyomi.util.lang.Hash.sha256(code.toByteArray(Charsets.UTF_8))
+                val stamped = pluginToInstall.copy(isLocalDev = false, contentSha256 = sha)
+                val metaJson = json.encodeToString(stamped)
+                eu.kanade.tachiyomi.util.storage.installNovelFiles(targetFile, metaFile, code, metaJson)
+                if (!deferReload) {
+                    stateMutex.withLock {
+                        loadInstalledExtensions()
+                        reconcileInstalledWithAvailableCache()
+                    }
+                }
+                stamped
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                logcat(LogPriority.ERROR, e) { "Failed to install novel plugin ${plugin.name}" }
             }
-            stamped
-        }.onFailure { e ->
-            if (e is CancellationException) throw e
-            logcat(LogPriority.ERROR, e) { "Failed to install novel plugin ${plugin.name}" }
         }
     }
 
@@ -334,25 +383,33 @@ class NovelExtensionManager(
 
     suspend fun uninstallPluginSuspend(pluginId: String, deferReload: Boolean = false): Result<Unit> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                require(pluginId.isNotBlank() && !pluginId.startsWith("local", ignoreCase = true)) {
-                    "Plugin local protegido"
-                }
-                val targetFile = resolveSafePluginFile(pluginId, "js")
-                if (targetFile.exists() && !targetFile.delete()) {
-                    throw java.io.IOException("Não foi possível remover ${targetFile.name}")
-                }
-                val metaFile = resolveSafePluginFile(pluginId, "json")
-                if (metaFile.exists() && !metaFile.delete()) {
-                    throw java.io.IOException("Não foi possível remover ${metaFile.name}")
-                }
-                if (!deferReload) {
-                    stateMutex.withLock {
-                        loadInstalledExtensions()
-                        reconcileInstalledWithAvailableCache()
+            val pMutex = pluginMutexes.getOrPut(pluginId.trim().lowercase()) { Mutex() }
+            pMutex.withLock {
+                runCatching {
+                    val clean = pluginId.trim()
+                    require(
+                        clean.isNotBlank() &&
+                            !clean.equals("local", ignoreCase = true) &&
+                            !clean.equals("localnovel", ignoreCase = true),
+                    ) {
+                        "Plugin local protegido"
                     }
+                    val targetFile = resolveSafePluginFile(clean, "js")
+                    if (targetFile.exists() && !targetFile.delete()) {
+                        throw java.io.IOException("Não foi possível remover ${targetFile.name}")
+                    }
+                    val metaFile = resolveSafePluginFile(clean, "json")
+                    if (metaFile.exists() && !metaFile.delete()) {
+                        throw java.io.IOException("Não foi possível remover ${metaFile.name}")
+                    }
+                    if (!deferReload) {
+                        stateMutex.withLock {
+                            loadInstalledExtensions()
+                            reconcileInstalledWithAvailableCache()
+                        }
+                    }
+                    Unit
                 }
-                Unit
             }
         }
 }

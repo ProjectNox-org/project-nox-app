@@ -79,10 +79,7 @@ internal fun isAnimeExtension(extension: Extension): Boolean {
         return true
     }
     if (extension is Extension.Installed &&
-        extension.sources.any {
-            it is eu.kanade.tachiyomi.animesource.AnimeSource ||
-                it.javaClass.name.contains("anime", ignoreCase = true)
-        }
+        extension.sources.any { it is eu.kanade.tachiyomi.animesource.AnimeSource }
     ) {
         return true
     }

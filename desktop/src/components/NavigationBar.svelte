@@ -34,6 +34,16 @@
   const isTadami = $derived(layoutStyle === 'Tadami');
   const isFloating = $derived(position === 'bottom_floating' && (layoutStyle === 'Nox' || layoutStyle === 'Tadami'));
   const alwaysShowLabel = $derived(true);
+  let scrollLight = $state(false);
+
+  $effect(() => {
+    const onScrollState = (e: Event) => {
+      const next = Boolean((e as CustomEvent<boolean>).detail);
+      if (next !== scrollLight) scrollLight = next;
+    };
+    window.addEventListener('nox-scroll-active', onScrollState);
+    return () => window.removeEventListener('nox-scroll-active', onScrollState);
+  });
 
   function handleNavKeydown(e: KeyboardEvent, tabId: NavTab) {
     if ((e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') && active === tabId) {
@@ -54,8 +64,10 @@
   class:tadami={isTadami}
   class:docked={!isFloating && position === 'bottom_floating'}
   class:nav-hidden={hidden}
+  class:scroll-light={scrollLight}
   aria-label={ariaLabel}
 >
+  <span class="nav-glass-blur" aria-hidden="true"></span>
   <div class="nav-inner">
     {#each items as item (item.id)}
       <button
@@ -84,8 +96,28 @@
 <style>
   .nox-nav {
     z-index: 40;
+    isolation: isolate;
     transition: transform 220ms cubic-bezier(0.2, 0, 0, 1), opacity 180ms cubic-bezier(0.2, 0, 0, 1);
     will-change: transform, opacity;
+  }
+
+  .nav-glass-blur {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    z-index: -1;
+    pointer-events: none;
+    backdrop-filter: blur(var(--glass-blur, 18px));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 18px));
+  }
+
+  .nox-nav.scroll-light .nav-glass-blur,
+  :global(.app[data-glass-enabled="false"]) .nav-glass-blur {
+    display: none;
+  }
+
+  .nox-nav.scroll-light {
+    background: color-mix(in srgb, var(--surface-high, #150e24) 90%, transparent) !important;
   }
 
   .nav-bottom-scrim {
@@ -115,8 +147,6 @@
     border-radius: 34px;
     background: var(--nav-bg);
     background-image: var(--glass-sheen, none);
-    backdrop-filter: blur(var(--glass-blur, 18px));
-    -webkit-backdrop-filter: blur(var(--glass-blur, 18px));
     border: 1px solid var(--glass-border, rgba(var(--primary-rgb, 147, 51, 234), 0.42));
     box-shadow: var(--shadow-pop), 0 0 0 1px rgba(var(--primary-rgb, 147, 51, 234), 0.16) inset;
     padding: 0 10px;
@@ -167,8 +197,6 @@
     border-radius: 28px;
     background: var(--glass-bg, var(--nav-bg));
     background-image: var(--glass-sheen, none);
-    backdrop-filter: blur(var(--glass-blur, 16px));
-    -webkit-backdrop-filter: blur(var(--glass-blur, 16px));
     border: 1px solid var(--glass-border, rgba(var(--primary-rgb, 147, 51, 234), 0.36));
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.50);
     padding: 0 10px;
@@ -187,8 +215,6 @@
     transform: translateY(-50%);
     background: var(--glass-bg, var(--nav-bg));
     background-image: var(--glass-sheen, none);
-    backdrop-filter: blur(var(--glass-blur, 16px));
-    -webkit-backdrop-filter: blur(var(--glass-blur, 16px));
     border: 1px solid var(--glass-border, rgba(var(--primary-rgb, 147, 51, 234), 0.32));
     border-radius: 28px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50);
@@ -206,6 +232,10 @@
     background-image: none;
     border-color: rgba(255, 255, 255, 0.14);
     box-shadow: var(--shadow-pop);
+  }
+  :global(.theme-amoled) .nox-nav.scroll-light {
+    background: var(--nav-bg) !important;
+    background-image: none;
   }
 
   /* Inner layout */

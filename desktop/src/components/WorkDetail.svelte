@@ -61,6 +61,9 @@
     sourceBaseUrl: string;
     sourceLang?: string;
     coverSrc: string;
+    originalCoverUrl?: string;
+    hasCustomCover?: boolean;
+    onCoverError?: () => void;
     inLibrary: boolean;
     stableId?: string;
     categories?: string[];
@@ -109,7 +112,7 @@
     onFilterChange: (v: string) => void;
     onToggleSort: () => void;
     onSelectRecommendation?: (item: any) => void;
-    onCoverChanged?: (newCoverUrl: string | null) => void;
+    onCoverChanged?: (payload: any) => void;
     onNotify: (msg: string, kind?: 'ok' | 'err' | 'info') => void;
   }
 
@@ -122,6 +125,9 @@
     sourceBaseUrl,
     sourceLang = '',
     coverSrc,
+    originalCoverUrl = '',
+    hasCustomCover = false,
+    onCoverError,
     inLibrary,
     stableId = '',
     categories = [],
@@ -243,9 +249,74 @@
   let lastDetailStyleProp = $state<WorkDetailStyle | null>(null);
   let heroEl = $state<HTMLDivElement | null>(null);
   let shellEl = $state<HTMLDivElement | null>(null);
+  let leftPaneEl = $state<HTMLElement | null>(null);
+  let effW = $state(1280);
+  let effH = $state(720);
+  const isTwoCol = $derived(effW >= 1100 && effH >= 600);
+  const isShortEff = $derived(isTwoCol && effH <= 780);
+  const isSingleCompactH = $derived(!isTwoCol && effH <= 680);
+  let leftPaneOverflowBottom = $state(false);
   let pullPx = $state(0);
   let touchPullActive = false;
   let touchStartY = 0;
+
+  function updateEffectiveViewport() {
+    if (typeof window === 'undefined') return;
+    const zRaw = parseFloat(getComputedStyle(document.documentElement).zoom || '1');
+    const z = Number.isFinite(zRaw) && zRaw > 0.2 ? zRaw : 1;
+    effW = (window.innerWidth || 1280) / z;
+    effH = (window.innerHeight || 720) / z;
+  }
+
+  function updateLeftPaneOverflow() {
+    const el = leftPaneEl;
+    if (!el || !isTwoCol) {
+      leftPaneOverflowBottom = false;
+      return;
+    }
+    leftPaneOverflowBottom = el.scrollHeight > el.clientHeight + 4 && el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+  }
+
+  $effect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      updateEffectiveViewport();
+      requestAnimationFrame(updateLeftPaneOverflow);
+    };
+    const onPref = (ev: Event) => {
+      const k = (ev as CustomEvent)?.detail?.key;
+      if (!k || k === 'ui.scaleMode' || k === 'ui.workDetailStyle' || k === 'ui.navPosition') {
+        requestAnimationFrame(() => {
+          updateEffectiveViewport();
+          requestAnimationFrame(updateLeftPaneOverflow);
+        });
+      }
+    };
+    updateEffectiveViewport();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('nox-appearance-pref-changed', onPref);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('nox-appearance-pref-changed', onPref);
+    };
+  });
+
+  $effect(() => {
+    const el = leftPaneEl;
+    void isTwoCol;
+    void synopsisExpanded;
+    void workDetailKey;
+    void workNotes;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      requestAnimationFrame(updateLeftPaneOverflow);
+      return;
+    }
+    const ro = new ResizeObserver(() => requestAnimationFrame(updateLeftPaneOverflow));
+    ro.observe(el);
+    if (heroEl) ro.observe(heroEl);
+    requestAnimationFrame(updateLeftPaneOverflow);
+    return () => ro.disconnect();
+  });
 
   // Keep detailStyle synced whenever Settings updates the prop
   $effect(() => {
@@ -1162,7 +1233,7 @@
   ]);
 </script>
 
-<div class="wd-shell" bind:this={shellEl}>
+<div class="wd-shell" class:is-single-col={!isTwoCol} class:is-short-eff={isShortEff} class:is-compact-h={isSingleCompactH} bind:this={shellEl}>
   {#if pullPx > 12}
     <div class="ptr-pill" style={`opacity:${Math.min(1, pullPx / 64)}`}>
       <span class="ptr-spin" class:ready={pullPx >= 72}></span>
@@ -1229,9 +1300,9 @@
     </div>
   </div>
 
-  <!-- Adaptive Two-Column Editorial Layout on >= 1120px (matches Android MangaScreenLargeImpl TwoPanelBox) -->
-  <div class="wd-layout">
-    <aside class="wd-left-pane">
+  <!-- Adaptive Two-Column Editorial Layout driven by effective (zoom-aware) viewport width/height -->
+  <div class="wd-layout" class:is-two-col={isTwoCol}>
+    <aside class="wd-left-pane" class:has-overflow-bottom={isTwoCol && leftPaneOverflowBottom} bind:this={leftPaneEl} onscroll={updateLeftPaneOverflow}>
       <div
         class="wd-hero"
         class:style-nox={activeDetailStyle === 'nox'}
@@ -1272,9 +1343,11 @@
                   coverAspectClass = ratio > 1.25 ? 'landscape' : ratio > 0.88 ? 'square' : 'portrait';
                 }}
                 onerror={() => {
-                  if (!coverFallbackFull && effectiveCoverSrc.includes('noxthumb')) {
-                    coverFallbackFull = effectiveCoverSrc.replace('noxthumb', 'noxcover');
+                  if (!coverFallbackFull && originalCoverUrl && /^https?:\/\//i.test(originalCoverUrl) && originalCoverUrl !== effectiveCoverSrc) {
+                    coverFallbackFull = originalCoverUrl;
+                    onCoverError?.();
                   } else {
+                    onCoverError?.();
                     coverBroken = true;
                   }
                 }}
@@ -1450,11 +1523,11 @@
             <!-- Safe Sanitized Synopsis (plain text only, preserves Unicode/emojis/RTL) -->
             {#if cleanSynopsis}
               <div class="wd-synopsis-box">
-                <p class="wd-synopsis" class:expanded={synopsisExpanded} dir="auto">
+                <p class="wd-synopsis" class:expanded={synopsisExpanded} class:is-clamped={!synopsisExpanded && cleanSynopsis.length > 140} dir="auto">
                   {synopsisExpanded || cleanSynopsis.length <= 320 ? cleanSynopsis : cleanSynopsis.slice(0, 320) + '…'}
                 </p>
                 <div class="wd-synopsis-actions">
-                  {#if cleanSynopsis.length > 320}
+                  {#if cleanSynopsis.length > 140}
                     <button type="button" class="btn btn-ghost btn-sm" onclick={() => (synopsisExpanded = !synopsisExpanded)}>
                       {synopsisExpanded ? 'Mostrar menos' : 'Mostrar mais'}
                     </button>
@@ -2142,9 +2215,9 @@
   coverSrc={effectiveCoverSrc}
   {inLibrary}
   {stableId}
-  isCustomCover={Boolean(work?.originalCoverUrl && work?.coverUrl && work.originalCoverUrl !== work.coverUrl)}
+  isCustomCover={Boolean(hasCustomCover)}
   onClose={() => (coverLightboxOpen = false)}
-  onCoverChanged={(url) => onCoverChanged?.(url)}
+  onCoverChanged={(payload) => onCoverChanged?.(payload)}
   {onNotify}
 />
 
@@ -2157,7 +2230,7 @@
 />
 
 <style>
-  .wd-shell { width: 100%; max-width: 1520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 184px; }
+  .wd-shell { width: 100%; max-width: 1520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; }
   .wd-topbar { display: flex; justify-content: flex-end; align-items: center; }
   .wd-topbar-actions { display: flex; gap: 6px; align-items: center; }
   .wd-menu-anchor, .wd-tag-anchor { position: relative; }
@@ -2196,37 +2269,48 @@
   .wd-popover button:focus-visible { outline: 2px solid var(--accent, #fbbf24); outline-offset: -2px; }
   .wd-ctx-backdrop { position: fixed; inset: 0; z-index: 890; }
 
+  .wd-shell.is-single-col { padding-bottom: calc(var(--nox-nav-clearance, 128px) + 16px); }
   .wd-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
-  @media (min-width: 1120px) {
-    .wd-layout { grid-template-columns: minmax(340px, 410px) minmax(0, 1fr); gap: 24px; }
-    .wd-left-pane { position: sticky; top: 8px; max-height: calc(100vh - 224px); overflow-y: auto; padding-bottom: 14px; scrollbar-width: thin; }
-    .wd-hero-inner { flex-direction: column; flex-wrap: nowrap; align-items: center; text-align: center; padding: 14px 16px; gap: 10px; }
-    .wd-cover-zoom-btn { align-self: center; margin-inline: auto; }
-    .wd-info { align-items: center; width: 100%; gap: 7px; }
-    .wd-byline, .wd-pills, .wd-tags, .wd-primary-cta-row, .wd-action-row, .wd-synopsis-actions { justify-content: center; }
-    .wd-synopsis { text-align: start; }
-    .wd-meta-grid { text-align: start; }
-    .wd-hero.style-compact .wd-hero-inner { flex-direction: row; flex-wrap: nowrap; align-items: flex-start; text-align: start; }
-    .wd-hero.style-compact .wd-cover-zoom-btn { margin-inline: 0; align-self: flex-start; width: 78px; }
-    .wd-hero.style-compact .wd-info { align-items: flex-start; min-width: 0; }
-    .wd-hero.style-compact .wd-byline,
-    .wd-hero.style-compact .wd-pills,
-    .wd-hero.style-compact .wd-tags,
-    .wd-hero.style-compact .wd-primary-cta-row,
-    .wd-hero.style-compact .wd-action-row,
-    .wd-hero.style-compact .wd-synopsis-actions { justify-content: flex-start; }
+  .wd-layout.is-two-col { grid-template-columns: minmax(340px, 410px) minmax(0, 1fr); gap: 24px; }
+  .wd-layout.is-two-col .wd-left-pane {
+    position: sticky;
+    top: 8px;
+    max-height: calc(100dvh - 168px);
+    overflow-y: auto;
+    border-radius: 22px;
+    padding-bottom: 4px;
+    scroll-padding-bottom: 20px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
   }
-  @media (min-width: 1120px) and (max-height: 780px) {
-    .wd-hero-inner { padding: 11px 14px; gap: 7px; }
-    .wd-hero.style-cinematic .wd-hero-inner { padding-top: 22px; }
-    .wd-cover-zoom-btn { width: 108px; }
-    .wd-cover-zoom-btn.aspect-landscape { width: min(210px, 76%); }
-    .wd-title { font-size: clamp(1.06rem, 1.5vw, 1.28rem); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .wd-info { gap: 5px; }
-    .wd-action-row { padding: 3px; gap: 2px; }
-    .wd-action-btn { height: 30px; padding: 0 9px 0 4px; font-size: 0.74rem; }
-    .wd-act-icon { width: 22px; height: 22px; }
+  :global(.app.navpos-bottom_floating.nav-visible:not(.short-viewport)) .wd-layout.is-two-col .wd-left-pane {
+    max-height: calc(100dvh - 148px - var(--nox-nav-float-height, 76px) - var(--nox-nav-float-bottom, 16px) - 16px);
+    padding-bottom: 4px;
   }
+  .wd-layout.is-two-col .wd-left-pane.has-overflow-bottom {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+  }
+  .wd-layout.is-two-col .wd-hero-inner { flex-direction: column; flex-wrap: nowrap; align-items: center; text-align: center; padding: 14px 16px; gap: 10px; }
+  .wd-layout.is-two-col .wd-cover-zoom-btn { align-self: center; margin-inline: auto; }
+  .wd-layout.is-two-col .wd-info { align-items: center; width: 100%; gap: 7px; }
+  .wd-layout.is-two-col .wd-byline,
+  .wd-layout.is-two-col .wd-pills,
+  .wd-layout.is-two-col .wd-tags,
+  .wd-layout.is-two-col .wd-primary-cta-row,
+  .wd-layout.is-two-col .wd-action-row,
+  .wd-layout.is-two-col .wd-synopsis-actions { justify-content: center; }
+  .wd-layout.is-two-col .wd-synopsis { text-align: start; }
+  .wd-layout.is-two-col .wd-meta-grid { text-align: start; }
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-hero-inner { flex-direction: row; flex-wrap: nowrap; align-items: flex-start; text-align: start; }
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-cover-zoom-btn { margin-inline: 0; align-self: flex-start; width: 78px; }
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-info { align-items: flex-start; min-width: 0; }
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-byline,
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-pills,
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-tags,
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-primary-cta-row,
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-action-row,
+  .wd-layout.is-two-col .wd-hero.style-compact .wd-synopsis-actions { justify-content: flex-start; }
 
   .wd-hero {
     position: relative;
@@ -2356,6 +2440,7 @@
 
   .wd-synopsis-box { width: 100%; display: flex; flex-direction: column; gap: 4px; }
   .wd-synopsis { margin: 0; font-size: 0.9rem; line-height: 1.56; color: rgba(245, 243, 255, 0.92); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wd-synopsis.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .wd-synopsis-actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .wd-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 
@@ -2432,27 +2517,39 @@
   :global(.app.theme-light) .wd-rec-cover { background: linear-gradient(145deg, var(--primary-container), var(--surface)); color: var(--primary); }
   :global(.app[data-glass-enabled="false"]) .wd-hero { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--surface-high); }
 
-  /* Placed after base rules so CSS cascade wins on short desktop viewports (e.g. 1200x700 / 1280x720)! */
-  @media (min-width: 1120px) and (max-height: 780px) {
-    .wd-left-pane { max-height: calc(100vh - 196px); padding-bottom: 10px; }
-    .wd-hero-inner { padding: 10px 14px; gap: 6px; }
-    .wd-hero.style-cinematic .wd-cine-banner { max-height: 82px; border-bottom: 1px solid rgba(var(--accent-rgb, 251, 191, 36), 0.32); }
-    .wd-hero.style-cinematic .wd-hero-inner { padding-top: 18px; }
-    .wd-cover-zoom-btn { width: 96px; }
-    .wd-cover-zoom-btn.aspect-landscape { width: min(192px, 72%); }
-    .wd-hero.style-compact .wd-cover-zoom-btn { width: 72px; }
-    .wd-title { font-size: clamp(1.02rem, 1.4vw, 1.2rem); line-height: 1.18; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .wd-alt-titles { font-size: 0.74rem; }
-    .wd-byline { font-size: 0.8rem; }
-    .wd-pills { gap: 4px; }
-    .wd-pill { padding: 2px 8px; font-size: 0.7rem; }
-    .wd-info { gap: 5px; }
-    .wd-primary-cta-row { gap: 8px; }
-    .wd-primary-cta-row :global(.btn) { padding: 5px 12px; font-size: 0.8rem; }
-    .wd-action-row { padding: 2px; gap: 2px; }
-    .wd-action-btn { height: 28px; padding: 0 8px 0 3px; font-size: 0.72rem; gap: 4px; }
-    .wd-act-icon { width: 20px; height: 20px; }
-  }
+  :global(.app.navpos-bottom_floating.nav-visible .content-scroll) { scroll-padding-bottom: var(--nox-nav-clearance, 128px); }
+
+  /* Placed after base rules so CSS cascade wins on short effective desktop viewports (1280x720, 1366x768) and zoom-scaled single-col! */
+  .wd-shell.is-short-eff .wd-hero-inner { padding: 9px 12px; gap: 5px; }
+  .wd-shell.is-short-eff .wd-hero.style-cinematic .wd-cine-banner { max-height: 76px; border-bottom: 1px solid rgba(var(--accent-rgb, 251, 191, 36), 0.32); }
+  .wd-shell.is-short-eff .wd-hero.style-cinematic .wd-hero-inner { padding-top: 16px; }
+  .wd-shell.is-short-eff .wd-cover-zoom-btn { width: 84px; }
+  .wd-shell.is-short-eff .wd-cover-zoom-btn.aspect-landscape { width: min(176px, 70%); }
+  .wd-shell.is-short-eff .wd-hero.style-compact .wd-cover-zoom-btn { width: 68px; }
+  .wd-shell.is-short-eff .wd-title { font-size: clamp(0.98rem, 1.3vw, 1.14rem); line-height: 1.16; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .wd-shell.is-short-eff .wd-alt-titles { font-size: 0.72rem; }
+  .wd-shell.is-short-eff .wd-byline { font-size: 0.76rem; }
+  .wd-shell.is-short-eff .wd-pills { gap: 4px; }
+  .wd-shell.is-short-eff .wd-pill { padding: 1px 7px; font-size: 0.68rem; }
+  .wd-shell.is-short-eff .wd-info { gap: 4px; }
+  .wd-shell.is-short-eff .wd-primary-cta-row { gap: 6px; }
+  .wd-shell.is-short-eff .wd-primary-cta-row :global(.btn) { padding: 4px 11px; font-size: 0.78rem; }
+  .wd-shell.is-short-eff .wd-action-row { padding: 2px; gap: 2px; }
+  .wd-shell.is-short-eff .wd-action-btn { height: 26px; padding: 0 7px 0 3px; font-size: 0.7rem; gap: 4px; }
+  .wd-shell.is-short-eff .wd-act-icon { width: 18px; height: 18px; }
+  .wd-shell.is-short-eff .wd-synopsis { font-size: 0.8rem; line-height: 1.38; }
+  .wd-shell.is-short-eff .wd-synopsis.is-clamped { -webkit-line-clamp: 2; }
+  .wd-shell.is-short-eff .wd-synopsis-actions :global(.btn) { padding: 2px 8px; font-size: 0.72rem; }
+  .wd-shell.is-short-eff .wd-tags { gap: 4px; }
+  .wd-shell.is-short-eff .wd-tags :global(.chip) { padding: 2px 8px; font-size: 0.7rem; }
+
+  .wd-shell.is-compact-h .wd-hero-inner { padding: 12px 14px; gap: 10px; }
+  .wd-shell.is-compact-h .wd-cover-zoom-btn { width: 128px; }
+  .wd-shell.is-compact-h .wd-info { gap: 6px; }
+  .wd-shell.is-compact-h .wd-synopsis { font-size: 0.82rem; line-height: 1.4; }
+  .wd-shell.is-compact-h .wd-synopsis.is-clamped { -webkit-line-clamp: 2; }
+  .wd-shell.is-compact-h .wd-action-btn { height: 30px; padding: 0 8px 0 4px; font-size: 0.74rem; }
+  .wd-shell.is-compact-h .wd-act-icon { width: 22px; height: 22px; }
 
   @media (max-width: 600px) {
     .hide-xs { display: none; }

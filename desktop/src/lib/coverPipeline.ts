@@ -2,6 +2,31 @@
 // Handles both Linux (noxcover://localhost/<k>) and Windows WebView2 (http://noxcover.localhost/<k>) URIs.
 
 export const FULL_RES_PIXEL_THRESHOLD = 680;
+export const FULL_RES_HEIGHT_THRESHOLD = 1020;
+export const FULL_RES_HYSTERESIS_RATIO = 0.90;
+
+export function stripCoverQuery(url: string): string {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  const q = s.indexOf('?');
+  const h = s.indexOf('#');
+  let cut = s.length;
+  if (q >= 0 && q < cut) cut = q;
+  if (h >= 0 && h < cut) cut = h;
+  return s.slice(0, cut);
+}
+
+/**
+ * Picks the canonical cover source for WorkDetail & Lightbox:
+ * - User custom cover ALWAYS wins when `hasCustomCover` is true.
+ * - Otherwise prefer the latest `thumbnailUrl` (possibly upgraded from detail fetch),
+ *   then `coverUrl`, and fall back to `originalCoverUrl` only when newer fields are absent.
+ */
+export function selectWorkDetailCoverSource(work: any): string {
+  if (!work) return '';
+  if (work.hasCustomCover && work.coverUrl) return String(work.coverUrl);
+  return String(work.thumbnailUrl || work.coverUrl || work.originalCoverUrl || '');
+}
 
 export function rewriteThumbToCoverUrl(url: string): string {
   return String(url || '')
@@ -22,13 +47,25 @@ export function isPlatformThumbUri(url: string): boolean {
 
 /**
  * Promotes grid/card covers to full-res `noxcover://` whenever the rendered physical
- * pixel width exceeds `FULL_RES_PIXEL_THRESHOLD` (e.g., 1-3 manual cols on 1440p/4K or 150-200% scale).
+ * pixel width exceeds `FULL_RES_PIXEL_THRESHOLD` OR rendered height exceeds
+ * `FULL_RES_HEIGHT_THRESHOLD` (tall covers/posters), with hysteresis when already full-res
+ * to prevent flip-flopping during live window resizes.
  */
-export function shouldUseFullResCover(cardCssWidth: number, dpr = 1, uiScale = 1): boolean {
+export function shouldUseFullResCover(
+  cardCssWidth: number,
+  dpr = 1,
+  uiScale = 1,
+  cardCssHeight = 0,
+  currentlyFull = false,
+): boolean {
   const w = Number.isFinite(cardCssWidth) && cardCssWidth > 0 ? cardCssWidth : 0;
+  const h = Number.isFinite(cardCssHeight) && cardCssHeight > 0 ? cardCssHeight : 0;
   const d = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
   const s = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : 1;
-  return w * d * s > FULL_RES_PIXEL_THRESHOLD;
+  const factor = currentlyFull ? FULL_RES_HYSTERESIS_RATIO : 1;
+  const effW = w * d * s;
+  const effH = h * d * s;
+  return effW > FULL_RES_PIXEL_THRESHOLD * factor || effH > FULL_RES_HEIGHT_THRESHOLD * factor;
 }
 
 export type CoverFallbackStep = 'none' | 'try_full' | 'try_original' | 'give_up';

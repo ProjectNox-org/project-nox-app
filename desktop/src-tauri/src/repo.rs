@@ -295,14 +295,17 @@ pub fn validate_repo_url(raw: &str) -> Result<Url, String> {
     if trimmed.is_empty() {
         return Err("URL inválida: campo vazio.".to_string());
     }
-    if trimmed.chars().any(|c| c.is_whitespace()) {
-        return Err("URL inválida: contém espaços não codificados (use %20).".to_string());
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL inválida: contém caracteres de controle ou espaços não codificados (use %20).".to_string());
     }
     let parsed = Url::parse(trimmed).map_err(|e| format!("URL inválida: {e}"))?;
     match parsed.scheme() {
         "https" => {
             if parsed.host_str().is_none_or(|h| h.trim().is_empty()) {
                 return Err("URL inválida: host ausente.".to_string());
+            }
+            if !parsed.username().is_empty() || parsed.password().is_some() {
+                return Err("URL inválida: credenciais embutidas (user:pass@) não são permitidas.".to_string());
             }
             Ok(parsed)
         }
@@ -365,12 +368,43 @@ fn dedup_extensions(exts: Vec<RepoExtension>) -> Vec<RepoExtension> {
     out
 }
 
+fn validate_redirect_target(url: &Url) -> Result<(), String> {
+    if url.as_str().chars().any(|c| c.is_control()) {
+        return Err("Redirecionamento bloqueado: caracteres de controle não são permitidos.".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Redirecionamento bloqueado: credenciais embutidas não são permitidas.".to_string());
+    }
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let is_loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]");
+    match url.scheme() {
+        "https" if !host.is_empty() => Ok(()),
+        "http" if is_loopback => Ok(()),
+        other => Err(format!(
+            "Redirecionamento bloqueado ({other}): somente HTTPS (ou loopback de teste) é permitido."
+        )),
+    }
+}
+
+fn repo_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("Muitos redirecionamentos (máximo 10).");
+        }
+        match validate_redirect_target(attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(msg) => attempt.error(msg),
+        }
+    })
+}
+
 pub fn shared_http_client() -> Result<reqwest::Client, String> {
     if let Some(c) = SHARED_HTTP.get() {
         return Ok(c.clone());
     }
     let client = reqwest::Client::builder()
         .dns_resolver(std::sync::Arc::new(crate::dns_resolver::NoxDnsResolver))
+        .redirect(repo_redirect_policy())
         .timeout(Duration::from_secs(25))
         .connect_timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(12)
@@ -387,6 +421,7 @@ pub fn build_http_client(timeout_sec: u64) -> Result<reqwest::Client, String> {
     }
     reqwest::Client::builder()
         .dns_resolver(std::sync::Arc::new(crate::dns_resolver::NoxDnsResolver))
+        .redirect(repo_redirect_policy())
         .timeout(Duration::from_secs(timeout_sec))
         .connect_timeout(Duration::from_secs(timeout_sec.min(15)))
         .user_agent("ProjectNoxDesktop/0.4.1")
@@ -448,8 +483,29 @@ fn maybe_decompress_gzip(raw: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
+}
+
 fn first_non_ws(bytes: &[u8]) -> Option<u8> {
-    bytes.iter().copied().find(|b| !b.is_ascii_whitespace())
+    strip_utf8_bom(bytes)
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+}
+
+fn parse_novel_version_code(ver: &str) -> i64 {
+    let clean = ver.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next().unwrap_or(clean);
+    let mut parts = core.split('.');
+    let major = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 999);
+    let minor = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 999);
+    let patch = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 999);
+    major
+        .saturating_mul(1_000_000)
+        .saturating_add(minor.saturating_mul(1_000))
+        .saturating_add(patch)
+        .max(1)
 }
 
 fn pb_store_to_extensions(
@@ -644,7 +700,24 @@ pub async fn fetch_catalog_for_media(
     media_type: &str,
     timeout_sec: u64,
 ) -> Result<RepoCatalog, String> {
+    let mut visited = std::collections::HashSet::new();
+    fetch_catalog_for_media_inner(raw_url, media_type, timeout_sec, 0, &mut visited).await
+}
+
+async fn fetch_catalog_for_media_inner(
+    raw_url: &str,
+    media_type: &str,
+    timeout_sec: u64,
+    depth: usize,
+    visited: &mut std::collections::HashSet<String>,
+) -> Result<RepoCatalog, String> {
+    if depth > 2 {
+        return Err("Profundidade máxima de redirecionamento index_v2 excedida.".into());
+    }
     let parsed = validate_repo_url(raw_url)?;
+    if !visited.insert(parsed.as_str().to_string()) {
+        return Err("Referência index_v2 circular detectada em repo.json.".into());
+    }
     let client = build_http_client(timeout_sec)?;
     let resp = get_with_retry(&client, &parsed).await?;
     if !resp.status().is_success() {
@@ -660,8 +733,9 @@ pub async fn fetch_catalog_for_media(
         ));
     }
     let raw = read_bounded(resp, MAX_CATALOG_BYTES).await?;
-    let payload = maybe_decompress_gzip(&raw)?;
-    let first = first_non_ws(&payload).ok_or("Catálogo vazio.")?;
+    let payload_owned = maybe_decompress_gzip(&raw)?;
+    let payload = strip_utf8_bom(&payload_owned);
+    let first = first_non_ws(payload).ok_or("Catálogo vazio.")?;
 
     if first == b'<' {
         return Err("Recebido HTML/XML em vez de catálogo válido (index.min.json, plugins.min.json ou index.pb).".into());
@@ -683,11 +757,7 @@ pub async fn fetch_catalog_for_media(
                     .map(|n| {
                         let lang = canonicalize_lang(&n.lang);
                         let pkg = format!("novel.{}", n.id.trim().replace('/', "."));
-                        let vc = n
-                            .version
-                            .split('.')
-                            .filter_map(|p| p.parse::<i64>().ok())
-                            .fold(0i64, |acc, x| acc.saturating_mul(1000).saturating_add(x));
+                        let vc = parse_novel_version_code(&n.version);
                         RepoExtension {
                             name: if n.name.is_empty() { n.id.clone() } else { n.name.clone() },
                             pkg_name: pkg.clone(),
@@ -724,8 +794,11 @@ pub async fn fetch_catalog_for_media(
                 });
             }
         }
-        let legacy: Vec<LegacyExtension> = serde_json::from_slice(&payload)
+        let legacy: Vec<LegacyExtension> = serde_json::from_slice(payload)
             .map_err(|e| format!("JSON de catálogo inválido: {e}"))?;
+        if legacy.is_empty() {
+            return Err("Catálogo legado vazio (nenhuma extensão listada); cache anterior preservado.".into());
+        }
         let base = parsed
             .as_str()
             .rsplit_once('/')
@@ -889,7 +962,14 @@ pub async fn fetch_catalog_for_media(
                 {
                     return Err("Referência index_v2 circular ou inválida em repo.json.".into());
                 }
-                return Box::pin(fetch_catalog_for_media(next_url.as_str(), media_type, timeout_sec)).await;
+                return Box::pin(fetch_catalog_for_media_inner(
+                    next_url.as_str(),
+                    media_type,
+                    timeout_sec,
+                    depth + 1,
+                    visited,
+                ))
+                .await;
             }
         }
         return Err("Objeto JSON inesperado; informe URL de index.min.json ou index.pb.".into());
@@ -917,20 +997,20 @@ pub async fn fetch_catalog_for_media(
     };
 
     let (name, badge_label, signing_key, mut extensions, ext_list_url, is_aniyomi_schema) = if hint_anime {
-        if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload.as_slice()) {
+        if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload) {
             (n, b, sk, exts, lu, true)
-        } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload.as_slice()) {
+        } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload) {
             (n, b, sk, exts, lu, false)
         } else {
-            let err_a = AniyomiPbStore::decode(payload.as_slice()).err().map(|e| e.to_string()).unwrap_or_default();
+            let err_a = AniyomiPbStore::decode(payload).err().map(|e| e.to_string()).unwrap_or_default();
             return Err(format!("Protobuf index.pb inválido (Aniyomi/Mihon): {err_a}"));
         }
-    } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload.as_slice()) {
+    } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload) {
         (n, b, sk, exts, lu, false)
-    } else if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload.as_slice()) {
+    } else if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload) {
         (n, b, sk, exts, lu, true)
     } else {
-        let err_m = PbStore::decode(payload.as_slice()).err().map(|e| e.to_string()).unwrap_or_default();
+        let err_m = PbStore::decode(payload).err().map(|e| e.to_string()).unwrap_or_default();
         return Err(format!("Protobuf index.pb inválido: {err_m}"));
     };
 
@@ -1095,33 +1175,7 @@ impl Drop for PartFileGuard {
 }
 
 fn redact_snippet_secrets(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    let sensitive_keys = ["token=", "sig=", "key=", "secret=", "password=", "auth="];
-    while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        let mut next_match: Option<(usize, usize)> = None;
-        for pat in sensitive_keys {
-            if let Some(pos) = lower.find(pat) {
-                if next_match.map_or(true, |(best, _)| pos < best) {
-                    next_match = Some((pos, pat.len()));
-                }
-            }
-        }
-        if let Some((pos, pat_len)) = next_match {
-            out.push_str(&rest[..pos + pat_len]);
-            out.push_str("[redacted]");
-            let after = &rest[pos + pat_len..];
-            let end = after
-                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | '<' | '>' | ',' | ';'))
-                .unwrap_or(after.len());
-            rest = &after[end..];
-        } else {
-            out.push_str(rest);
-            break;
-        }
-    }
-    out
+    crate::dns_resolver::redact_sensitive_text(raw)
 }
 
 fn sanitize_error_snippet(head: &[u8], content_type: &str) -> Option<String> {
@@ -1274,13 +1328,25 @@ fn validate_zip_file_sync(path: &Path, require_apk_entries: bool) -> Result<(), 
 
 #[cfg(windows)]
 fn atomic_replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if !dst.exists() {
+        return std::fs::rename(src, dst);
+    }
+    let backup = dst.with_extension(
+        dst.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!("{e}.bak_replace"))
+            .unwrap_or_else(|| "bak_replace".to_string()),
+    );
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(dst, &backup)?;
     match std::fs::rename(src, dst) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            if dst.exists() {
-                let _ = std::fs::remove_file(dst);
-            }
-            std::fs::rename(src, dst)
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::rename(&backup, dst);
+            Err(err)
         }
     }
 }
@@ -1919,10 +1985,12 @@ mod tests {
 
     #[test]
     fn validate_repo_url_preserves_percent_encoding_and_rejects_invalid() {
-        let encoded = "https://example.com/repo%20name/index.min.json?v=1&lang=pt%2DBR";
+        let encoded = "https://example.com/repo%20name/caf%C3%A9/index.min.json?v=1&lang=pt%2DBR";
         let ok = validate_repo_url(encoded).unwrap();
         assert!(ok.as_str().contains("repo%20name"), "percent-encoding must not be double-encoded or dropped: {ok}");
+        assert!(ok.as_str().contains("caf%C3%A9"), "%C3%A9 must be preserved verbatim: {ok}");
         assert!(!ok.as_str().contains("%2520"), "must never double-encode %20: {ok}");
+        assert!(!ok.as_str().contains("%25C3"), "must never double-encode %C3%A9: {ok}");
 
         let uni = "https://example.com/catálogo/extensões/index.pb?tag=日本語";
         let ok_uni = validate_repo_url(uni).unwrap();
@@ -1934,12 +2002,75 @@ mod tests {
         assert!(validate_repo_url("").is_err());
         assert!(validate_repo_url("http://insecure.example.com/index.pb").is_err());
         assert!(validate_repo_url("https://example.com/with space/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\tb/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\rb/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\nb/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\x00b/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\x7fb/index.pb").is_err());
+        assert!(validate_repo_url("https://user:pass@example.com/index.pb").is_err());
         assert!(validate_repo_url("javascript:alert(1)").is_err());
+
+        assert_eq!(first_non_ws(b"\xEF\xBB\xBF  [{\""), Some(b'['));
+        assert_eq!(parse_novel_version_code("1.2"), 1_002_000);
+        assert_eq!(parse_novel_version_code("1.2.0"), 1_002_000);
+        assert_eq!(parse_novel_version_code("v1.2.3-beta"), 1_002_003);
 
         let with_creds = Url::parse("https://user:secretpass@example.com/repo/index.pb?token=topsecret").unwrap();
         let sanitized = sanitize_url_for_error(&with_creds);
         assert!(!sanitized.contains("secretpass"), "password leaked: {sanitized}");
         assert!(!sanitized.contains("topsecret"), "token leaked: {sanitized}");
         assert_eq!(sanitized, "https://example.com/repo/index.pb");
+
+        let snippet = redact_snippet_secrets(
+            "secret=S1 sig=S2 auth=S3 token=S4 api_key=S5 api_hash=S6 password=S7 senha=S8 cookie=S9 Authorization: Basic S10 Bearer S11",
+        );
+        for leaked in ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11"] {
+            assert!(!snippet.contains(leaked), "snippet leaked {leaked}: {snippet}");
+        }
+    }
+
+    #[tokio::test]
+    async fn repo_redirect_policy_blocks_remote_http_downgrade_and_credentials() {
+        let https_ok = Url::parse("https://cdn.example.invalid/index.pb").unwrap();
+        assert!(validate_redirect_target(&https_ok).is_ok());
+        let loopback_ok = Url::parse("http://127.0.0.1:8080/index.pb").unwrap();
+        assert!(validate_redirect_target(&loopback_ok).is_ok());
+        let ipv6_loopback_ok = Url::parse("http://[::1]:8080/index.pb").unwrap();
+        assert!(validate_redirect_target(&ipv6_loopback_ok).is_ok());
+
+        let downgrade = Url::parse("http://remote.example.invalid/evil.pb").unwrap();
+        assert!(validate_redirect_target(&downgrade).is_err());
+        let creds = Url::parse("https://user:pass@cdn.example.invalid/index.pb").unwrap();
+        assert!(validate_redirect_target(&creds).is_err());
+        let file_url = Url::parse("file:///etc/passwd").unwrap();
+        assert!(validate_redirect_target(&file_url).is_err());
+
+        // End-to-end redirect test against a local loopback server redirecting to remote HTTP
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: http://remote.example.invalid/evil.pb\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let client = reqwest::Client::builder()
+            .redirect(repo_redirect_policy())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let target = Url::parse(&format!("http://127.0.0.1:{port}/repo.json")).unwrap();
+        let err = client.get(target).send().await.expect_err("redirect to remote http must fail");
+        let msg = format!("{err:?}");
+        assert!(
+            msg.contains("Redirecionamento bloqueado"),
+            "expected redirect policy rejection, got: {msg}"
+        );
+        let _ = handle.join();
     }
 }

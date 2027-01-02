@@ -31,7 +31,15 @@ class NovelSourcesViewModel(
     private val getEnabledNovelSources: GetEnabledNovelSources = Injekt.get(),
     private val toggleSource: ToggleSource = Injekt.get(),
     private val toggleSourcePin: ToggleSourcePin = Injekt.get(),
-) : StateViewModel<SourcesViewModel.State>(SourcesViewModel.State()) {
+) : StateViewModel<SourcesViewModel.State>(
+    run {
+        val immediate = runCatching { getEnabledNovelSources.snapshot() }.getOrDefault(emptyList())
+        SourcesViewModel.State(
+            isLoading = false,
+            items = SourcesViewModel.groupSourcesUiModels(immediate),
+        )
+    },
+) {
 
     private val _events = Channel<SourcesViewModel.Event>(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()

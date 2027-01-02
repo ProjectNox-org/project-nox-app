@@ -11,6 +11,7 @@ import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Pins
 import tachiyomi.domain.source.model.Source
 import tachiyomi.domain.source.repository.SourceRepository
+import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -18,6 +19,7 @@ import uy.kohesive.injekt.api.get
 class GetEnabledNovelSources(
     private val repository: SourceRepository = Injekt.get(),
     private val preferences: SourcePreferences = Injekt.get(),
+    private val sourceManager: SourceManager = Injekt.get(),
     private val extensionManager: ExtensionManager = Injekt.get(),
 ) {
 
@@ -50,33 +52,83 @@ class GetEnabledNovelSources(
             @Suppress("UNCHECKED_CAST")
             val sources = values[7] as List<Source>
             val allowsNsfw = resolveAllowsNsfw(ratingOrdinal, preferences)
-            val comparator = when (sortMode) {
-                "name_desc" -> compareByDescending<Source, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
-                "lang_asc" -> compareBy<Source, String>(LocaleHelper.comparator) { LocaleHelper.canonicalizeLanguageCode(it.lang) }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-                else -> compareBy<Source, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
-            }
-            sources
-                .filter { it.isNovel || it.id == LocalSource.ID }
-                .filter { allowsNsfw || it.id !in nsfwSourceIds }
-                .filter {
-                    it.id == LocalSource.ID ||
-                        SourceLanguageMatcher.matchesInstalledSource(it.lang, enabledLanguages)
-                }
-                .filterNot { it.id.toString() in disabledSources }
-                .distinctBy { it.id }
-                .sortedWith(comparator)
-                .flatMap {
-                    val flag = if ("${it.id}" in pinnedSourceIds) Pins.pinned else Pins.unpinned
-                    val source = it.copy(pin = flag)
-                    val toFlatten = mutableListOf(source)
-                    if (source.id == lastUsedSource) {
-                        toFlatten.add(source.copy(isUsedLast = true, pin = source.pin - Pin.Actual))
-                    }
-                    toFlatten
-                }
+            formatEnabledNovelSources(
+                sources = sources,
+                pinnedSourceIds = pinnedSourceIds,
+                enabledLanguages = enabledLanguages,
+                disabledSources = disabledSources,
+                sortMode = sortMode,
+                lastUsedSource = lastUsedSource,
+                allowsNsfw = allowsNsfw,
+                nsfwSourceIds = nsfwSourceIds,
+            )
         }
             .distinctUntilChanged()
+    }
+
+    fun snapshot(): List<Source> {
+        val domainSources = sourceManager.getAll().map { src ->
+            val clazz = src.javaClass
+            val isNovel = src is eu.kanade.tachiyomi.novelsource.NovelSource ||
+                src is eu.kanade.tachiyomi.source.INovelSource ||
+                clazz.name.contains("novel", ignoreCase = true)
+            Source(
+                id = src.id,
+                lang = src.lang,
+                name = src.name,
+                supportsLatest = (src as? eu.kanade.tachiyomi.source.CatalogueSource)?.supportsLatest ?: false,
+                isStub = false,
+                isNovel = isNovel,
+                isAnime = false,
+            )
+        }
+        return formatEnabledNovelSources(
+            sources = domainSources,
+            pinnedSourceIds = preferences.pinnedSources.get(),
+            enabledLanguages = preferences.installedSourceLanguages(SourceFilterCategory.NOVEL).get(),
+            disabledSources = preferences.disabledSourcesFor(SourceFilterCategory.NOVEL).get(),
+            sortMode = preferences.sourceSortMode(SourceFilterCategory.NOVEL).get(),
+            lastUsedSource = preferences.lastUsedSource.get(),
+            allowsNsfw = preferences.contentRatingValue().allowsNsfw,
+            nsfwSourceIds = extensionManager.nsfwSourceIdsFlow.value,
+        )
+    }
+
+    private fun formatEnabledNovelSources(
+        sources: List<Source>,
+        pinnedSourceIds: Set<String>,
+        enabledLanguages: Set<String>,
+        disabledSources: Set<String>,
+        sortMode: String,
+        lastUsedSource: Long,
+        allowsNsfw: Boolean,
+        nsfwSourceIds: Set<Long>,
+    ): List<Source> {
+        val comparator = when (sortMode) {
+            "name_desc" -> compareByDescending<Source, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+            "lang_asc" -> compareBy<Source, String>(LocaleHelper.comparator) { LocaleHelper.canonicalizeLanguageCode(it.lang) }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            else -> compareBy<Source, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+        }
+        val isBuiltIn: (Source) -> Boolean = {
+            it.id == LocalSource.ID || it.id == eu.kanade.tachiyomi.source.TelegramSource.ID
+        }
+        return sources
+            .filter { it.isNovel || isBuiltIn(it) }
+            .filter { allowsNsfw || it.id !in nsfwSourceIds }
+            .filter { isBuiltIn(it) || SourceLanguageMatcher.matchesInstalledSource(it.lang, enabledLanguages) }
+            .filterNot { it.id.toString() in disabledSources }
+            .distinctBy { it.id }
+            .sortedWith(comparator)
+            .flatMap {
+                val flag = if ("${it.id}" in pinnedSourceIds) Pins.pinned else Pins.unpinned
+                val source = it.copy(pin = flag)
+                val toFlatten = mutableListOf(source)
+                if (source.id == lastUsedSource) {
+                    toFlatten.add(source.copy(isUsedLast = true, pin = source.pin - Pin.Actual))
+                }
+                toFlatten
+            }
     }
 
     fun observeHiddenSummary(): Flow<HiddenSourcesSummary> {

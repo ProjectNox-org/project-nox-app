@@ -134,7 +134,9 @@
   } from './lib/libraryViewModel';
   import {
     resolveNextCoverFallback,
+    selectWorkDetailCoverSource,
     shouldUseFullResCover,
+    stripCoverQuery,
     type CoverFallbackState,
   } from './lib/coverPipeline';
   import LibrarySettingsSheet, {
@@ -159,8 +161,9 @@
   let autoScaleFactor = $state(1);
   let downloadedOnly = $state(false);
   let incognitoMode = $state(false);
-  let isScrolling = $state(false);
+  let scrollingNow = false;
   let scrollIdleTimer: number | null = null;
+  let libHydrateTimer: number | null = null;
   let scrollRafPending = false;
   let discordNsfwOverrides = $state<Record<string, boolean>>({});
   const hydratedCovers = new Set<string>();
@@ -443,12 +446,13 @@
   let libShowBatchRemoveModal = $state(false);
   let libShowCustomCoverModal = $state<LibraryItem | null>(null);
   let libCustomCoverPath = $state('');
-  let libVisibleRange = $state<{ startIdx: number; endIdx: number; cols: number; cellWidth: number }>({
+  let libVisibleRange = {
     startIdx: 0,
     endIdx: 60,
     cols: 5,
     cellWidth: 180,
-  });
+  };
+  let libCellWidth = $state(180);
   const coverFallbackStates = new Map<string, CoverFallbackState>();
   let libShowCategoryTabs = $state(true);
   let libHideMissingChapters = $state(false);
@@ -741,7 +745,10 @@
 
   $effect(() => {
     void refreshGlobalTrBanner();
-    const timer = window.setInterval(() => void refreshGlobalTrBanner(), 3500);
+    const timer = window.setInterval(() => {
+      if (document.hidden || scrollingNow || Boolean(activeChapter) || novelReaderOpen) return;
+      void refreshGlobalTrBanner();
+    }, 3500);
     return () => window.clearInterval(timer);
   });
   let batchTranslateCancel = false;
@@ -1342,14 +1349,50 @@
     return () => window.removeEventListener('resize', upd);
   });
 
+  function scheduleLibraryCoverHydration() {
+    if (searchLoading || scrollingNow) return;
+    if (libHydrateTimer !== null) clearTimeout(libHydrateTimer);
+    libHydrateTimer = window.setTimeout(() => {
+      libHydrateTimer = null;
+      if (searchLoading || scrollingNow) return;
+      const start = Math.max(0, libVisibleRange.startIdx - 12);
+      const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
+      const wantFull = libPreferFullCovers;
+      const modeTag = wantFull ? 'f' : 't';
+      const libBatch = filteredLibrary
+        .slice(start, end)
+        .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
+      for (const it of libBatch.slice(0, 60)) {
+        if (!it.coverUrl) continue;
+        hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
+        const sid = it.sourceIdStr || String(it.sourceId || 'local');
+        const meta = sourceMetaById.get(sid);
+        fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
+      }
+      const histBatch = historyItems
+        .slice(0, visibleHistCount)
+        .filter((h) => h.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|\/|[A-Za-z]:[\\/])/i.test(h.coverUrl) && !hydratedCovers.has(`t:${h.coverUrl}`));
+      for (const h of histBatch.slice(0, 24)) {
+        if (!h.coverUrl) continue;
+        hydratedCovers.add(`t:${h.coverUrl}`);
+        fetchCoverLazy(h.coverUrl, h.sourcePkg || findPkgForSourceId(h.sourceId), h.sourceId, true);
+      }
+    }, 120);
+  }
+
   function handleContentScroll() {
     if (!scrollEl) return;
-    if (!isScrolling) isScrolling = true;
+    if (!scrollingNow) {
+      scrollingNow = true;
+      window.dispatchEvent(new CustomEvent('nox-scroll-active', { detail: true }));
+    }
     if (scrollIdleTimer !== null) clearTimeout(scrollIdleTimer);
     scrollIdleTimer = window.setTimeout(() => {
-      isScrolling = false;
+      scrollingNow = false;
       scrollIdleTimer = null;
-    }, 160);
+      window.dispatchEvent(new CustomEvent('nox-scroll-active', { detail: false }));
+      scheduleLibraryCoverHydration();
+    }, 180);
     if (scrollRafPending) return;
     scrollRafPending = true;
     requestAnimationFrame(() => {
@@ -1522,8 +1565,16 @@
       selectedCategory: selectedLibCat,
     })
   );
-  const libPreferFullCovers = $derived(
-    shouldUseFullResCover(libVisibleRange.cellWidth, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, effectiveUiScale)
+  let lastLibPreferFull = false;
+  const libPreferFullCovers = $derived.by(() => {
+    const estH = Math.round(libCellWidth * (libDisplayMode === 'yokai_grid' ? 1.5 : 1.45));
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const next = shouldUseFullResCover(libCellWidth, dpr, effectiveUiScale, estH, lastLibPreferFull);
+    lastLibPreferFull = next;
+    return next;
+  });
+  const catalogPreferFullCovers = $derived(
+    shouldUseFullResCover(220, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, effectiveUiScale)
   );
 
   function toggleLibSelectItem(item: LibraryItem, idx: number, shiftKey = false) {
@@ -1615,6 +1666,9 @@
     try {
       const updated = await invoke<LibraryItem>('set_library_custom_cover', { stableId: item.stableId, filePath: chosen });
       libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      if (selectedWork && selectedWork.url === updated.url && (selectedWork.contentType || mediaTab) === updated.contentType) {
+        selectedWork = { ...selectedWork, coverUrl: updated.coverUrl, thumbnailUrl: updated.coverUrl, originalCoverUrl: updated.originalCoverUrl, hasCustomCover: true };
+      }
       libShowCustomCoverModal = null;
       libCustomCoverPath = '';
       notify('Capa personalizada aplicada!', 'ok');
@@ -1627,6 +1681,9 @@
     try {
       const updated = await invoke<LibraryItem>('reset_library_custom_cover', { stableId: item.stableId });
       libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      if (selectedWork && selectedWork.url === updated.url && (selectedWork.contentType || mediaTab) === updated.contentType) {
+        selectedWork = { ...selectedWork, coverUrl: updated.coverUrl, thumbnailUrl: updated.coverUrl, originalCoverUrl: updated.originalCoverUrl, hasCustomCover: false };
+      }
       notify('Capa original restaurada!', 'ok');
     } catch (e) {
       notify(typeof e === 'string' ? e : 'Esta obra não possui capa original para restaurar.', 'err');
@@ -2320,17 +2377,69 @@
       });
   });
 
-  const installedSourcesList = $derived.by(() => {
+  type SourceListRow = {
+    pkgName: string;
+    sourceId: string;
+    name: string;
+    lang: string;
+    baseUrl: string;
+    iconUrl: string;
+    mediaType: string;
+    isNsfw: boolean;
+    supportsLatest: boolean;
+    isBuiltin?: boolean;
+    builtinKind?: 'local' | 'telegram';
+  };
+
+  const builtinSourcesForMedia = $derived.by<SourceListRow[]>(() => {
+    const localId = mediaTab === 'anime' ? '9876543211' : '0';
+    return [
+      {
+        pkgName: '__builtin_local__',
+        sourceId: localId,
+        name: t.localSource || 'Fonte local',
+        lang: 'other',
+        baseUrl: '',
+        iconUrl: '',
+        mediaType: mediaTab,
+        isNsfw: false,
+        supportsLatest: false,
+        isBuiltin: true,
+        builtinKind: 'local',
+      },
+      {
+        pkgName: '__builtin_telegram__',
+        sourceId: '9876543210',
+        name: 'Telegram',
+        lang: 'other',
+        baseUrl: '',
+        iconUrl: '',
+        mediaType: mediaTab,
+        isNsfw: false,
+        supportsLatest: false,
+        isBuiltin: true,
+        builtinKind: 'telegram',
+      },
+    ];
+  });
+
+  const installedSourcesList = $derived.by<SourceListRow[]>(() => {
     const q = srcSearch.trim();
     const langs = srcFilterLangsByMedia[mediaTab] || defaultEnabledExtLangs('pt-BR');
     const hidden = new Set(srcHiddenByMedia[mediaTab] || []);
     const sortMode = srcSortByMedia[mediaTab] || 'name_asc';
-    const rows = installedSourcesAllowedForMedia.filter((s) => {
+    const onlineRows: SourceListRow[] = installedSourcesAllowedForMedia.filter((s) => {
       if (hidden.has(s.sourceId)) return false;
       if (!srcMatchesLangFilter(s.lang, langs)) return false;
       if (q && !matchesSourceSearch(q, s.name, s.pkgName, s.lang, langDisplayName(s.lang))) return false;
       return true;
     });
+    const builtinRows = builtinSourcesForMedia.filter((b) => {
+      if (hidden.has(b.sourceId)) return false;
+      if (q && !matchesSourceSearch(q, b.name, b.builtinKind || '', b.lang, langDisplayName(b.lang))) return false;
+      return true;
+    });
+    const rows = [...onlineRows, ...builtinRows];
     if (sortMode === 'name_desc') return [...rows].sort((a, b) => b.name.localeCompare(a.name));
     if (sortMode === 'lang_asc') return [...rows].sort((a, b) => canonicalizeLang(a.lang).localeCompare(canonicalizeLang(b.lang)) || a.name.localeCompare(b.name));
     return [...rows].sort((a, b) => a.name.localeCompare(b.name));
@@ -2359,7 +2468,7 @@
       } else {
         const byLang = new Map<string, typeof rows>();
         for (const r of rest) {
-          const code = canonicalizeLang(r.lang || 'all');
+          const code = r.lang === 'other' ? 'other' : canonicalizeLang(r.lang || 'all');
           const arr = byLang.get(code) ?? [];
           arr.push(r);
           byLang.set(code, arr);
@@ -2371,10 +2480,16 @@
           if (b === 'pt' || b === 'pt-PT') return 1;
           if (a === 'all') return -1;
           if (b === 'all') return 1;
+          if (a === 'other') return 1;
+          if (b === 'other') return -1;
           return langDisplayName(a).localeCompare(langDisplayName(b));
         });
         for (const [code, items] of sortedLangs) {
-          sections.push({ key: `lang:${code}`, label: langDisplayName(code), items });
+          sections.push({
+            key: `lang:${code}`,
+            label: code === 'other' ? (t.otherLang || 'Outras') : langDisplayName(code),
+            items,
+          });
         }
       }
     }
@@ -2540,7 +2655,8 @@
     sourceFilters = s.sourceFilters.length > 0 ? JSON.parse(JSON.stringify(s.sourceFilters)) : [];
     showSourceFilters = s.showSourceFilters;
     if (s.activeSourceId && !s.showWorkDetail) {
-      const snapKey = `${s.mediaTab}::${s.activeExtPkg}::${s.activeSourceId}::${s.sourceMode}::${s.browseQuery}`;
+      const snapFilterSig = hasActiveFilterChanges(sourceFilters, defaultSourceFilters) ? JSON.stringify(sourceFilters) : '';
+      const snapKey = `${s.mediaTab}::${s.activeExtPkg}::${s.activeSourceId}::${s.sourceMode}::${s.browseQuery}::${snapFilterSig}`;
       const catSnap = catalogSnapshots.get(snapKey);
       if (catSnap && catSnap.results.length > 0) {
         searchResults = catSnap.results;
@@ -3191,6 +3307,9 @@
         if (get(migKey) !== true) saveSetting(migKey, true);
       }
     };
+    const w = window as any;
+    if (!w.__noxStartupTimings) w.__noxStartupTimings = { domMountMs: Math.round(performance.now()) };
+    const bootT0 = performance.now();
     const bootstrapPromise = invoke<{
       settings?: Record<string, string>;
       library?: LibraryItem[];
@@ -3198,10 +3317,16 @@
       repos?: ExtensionRepoMeta[];
     }>('bootstrap_app_state')
       .then((boot) => {
+        w.__noxStartupTimings.bootstrapIpcMs = Math.round(performance.now() - bootT0);
         if (boot?.settings) applySettings(boot.settings);
         if (Array.isArray(boot?.library)) libraryItems = boot.library;
         if (Array.isArray(boot?.extensions)) installed = boot.extensions;
         if (Array.isArray(boot?.repos)) savedRepos = boot.repos;
+        requestAnimationFrame(() => {
+          if (w.__noxStartupTimings.firstLibraryPaintMs === undefined) {
+            w.__noxStartupTimings.firstLibraryPaintMs = Math.round(performance.now());
+          }
+        });
       })
       .catch(async () => {
         await invoke<Record<string, string>>('get_all_app_settings').then(applySettings).catch(() => {});
@@ -4644,6 +4769,9 @@
     showWorkDetail = false;
     workChapters = [];
     searchResults = [];
+    searchError = null;
+    loadMoreError = '';
+    loadingMoreSearch = false;
     browseQuery = '';
     sourceMode = initialMode;
     sourceFilters = [];
@@ -4680,7 +4808,7 @@
         })
         .catch(() => {});
     }
-    const snapKey = `${mediaTab}::${pkgName}::${sourceId}::${initialMode}::`;
+    const snapKey = `${mediaTab}::${pkgName}::${sourceId}::${initialMode}::::`;
     const cachedSnap = catalogSnapshots.get(snapKey);
     if (cachedSnap && cachedSnap.results.length > 0) {
       searchResults = cachedSnap.results;
@@ -4864,7 +4992,7 @@
     sourceMode = mode;
     const gen = ++searchGen;
     void invoke('cancel_bridge_request', { method: null, tag: 'browse' }).catch(() => {});
-    if (browseQuery.trim()) {
+    if (browseQuery.trim() && !incognitoMode) {
       const scope = `${mediaTab}:${activeSourceId}`;
       const nextMap = recordSearchHistoryEntry(sourceSearchHistoryMap, scope, browseQuery);
       persistSearchHistoryMap(nextMap);
@@ -4872,12 +5000,14 @@
     }
     busy = true;
     searchLoading = true;
+    loadingMoreSearch = false;
     searchError = null;
     visibleSearchCount = 60;
     try {
       const extObj = installed.find((e) => e.pkgName === activeExtPkg);
       const isNovel = mediaTab === 'novel' || extObj?.extClass === 'novel-js';
       const activeFilters = hasActiveFilterChanges(sourceFilters, defaultSourceFilters) ? sourceFilters : null;
+      const filterSig = activeFilters ? JSON.stringify(activeFilters) : '';
       let nextResults: any[] = [];
       let nextHasMore = false;
       let nextRt = '';
@@ -4921,7 +5051,7 @@
       if (opts?.forceRefresh || scrollEl) {
         if (opts?.forceRefresh && scrollEl) scrollEl.scrollTop = 0;
       }
-      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${mode}::${browseQuery}`, {
+      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${mode}::${browseQuery}::${filterSig}`, {
         results: deduped,
         page: 1,
         hasNextPage: searchHasNextPage,
@@ -5016,7 +5146,8 @@
       searchResults = merged;
       searchPage = nextPage;
       searchHasNextPage = more;
-      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${sourceMode}::${browseQuery}`, {
+      const loadMoreFilterSig = activeFilters ? JSON.stringify(activeFilters) : '';
+      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${sourceMode}::${browseQuery}::${loadMoreFilterSig}`, {
         results: searchResults,
         page: searchPage,
         hasNextPage: searchHasNextPage,
@@ -5139,7 +5270,8 @@
       notify('Esta categoria está oculta nas configurações de Aparência.', 'err');
       return;
     }
-    if (ss.sourceId && ss.sourceId !== activeSourceId) {
+    const switchedSource = ss.sourceId && ss.sourceId !== activeSourceId;
+    if (switchedSource) {
       const extMatch = installed.find((ex) =>
         (ss.pkgName && ex.pkgName === ss.pkgName) ||
         ((ex.mediaType || 'manga') === targetMedia && ex.sources.some((s) => String(s.id) === exactSourceId(ss)))
@@ -5154,15 +5286,27 @@
           activeSourceName = src.name || ss.sourceName || extMatch.name;
           selectedWork = null;
           showWorkDetail = false;
+          sourceFilters = [];
+          defaultSourceFilters = [];
+          const isNovel = targetMedia === 'novel' || extMatch.extClass === 'novel-js';
+          try {
+            const fRes: any = isNovel
+              ? await invoke('novel_filters', { pluginUrl: extMatch.repoUrl || '', jsPath: extMatch.jarPath || '', pkgName: extMatch.pkgName, site: extMatch.sources?.[0]?.baseUrl || '' })
+              : await invoke('get_source_filters', { pkgName: extMatch.pkgName, sourceId: String(src.id), mediaType: targetMedia });
+            if (typeof fRes?.supportsLatest === 'boolean') sourceSupportsLatest = fRes.supportsLatest;
+            if (Array.isArray(fRes?.filters)) defaultSourceFilters = cloneFilters(fRes.filters);
+          } catch {}
         }
       }
     }
     browseQuery = ss.query || '';
     if (Array.isArray(ss.filters) && ss.filters.length > 0) {
-      sourceFilters = JSON.parse(JSON.stringify(ss.filters));
+      sourceFilters = cloneFilters(ss.filters);
+    } else {
+      sourceFilters = cloneFilters(defaultSourceFilters);
     }
     if (activeSourceId && activeExtPkg) {
-      await runSourceSearch(browseQuery.trim() || (ss.filters?.length ?? 0) > 0 ? 'search' : 'popular');
+      await runSourceSearch(browseQuery.trim() || (ss.filters?.length ?? 0) > 0 ? 'search' : 'popular', { forceRefresh: true });
     } else {
       notify(`Pesquisa "${ss.name || ss.query}" selecionada.`);
     }
@@ -5575,9 +5719,9 @@
     if (isAnime) {
       invoke('mpv_prewarm').catch(() => {});
     }
-    const coverCandidate = work.originalCoverUrl || work.thumbnailUrl || work.coverUrl;
+    const coverCandidate = selectWorkDetailCoverSource(work);
     if (coverCandidate && !isLocalEbook) {
-      void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, false);
+      void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, Boolean(forceRefresh));
     }
     try {
       if (isLocalEbook) {
@@ -5619,8 +5763,31 @@
           selectedWork = { ...selectedWork, ...det, thumbnailUrl: det.thumbnailUrl || selectedWork?.thumbnailUrl || work.thumbnailUrl };
           workChapters = Array.isArray(det.chapters) ? det.chapters : workChapters;
           novelRuntimeLabel = det.runtime || '';
-          const detCover = selectedWork.thumbnailUrl || selectedWork.coverUrl;
-          if (detCover) void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true);
+          const detCover = selectWorkDetailCoverSource({ ...selectedWork, thumbnailUrl: det.thumbnailUrl || selectedWork?.thumbnailUrl });
+          if (detCover && !selectedWork?.hasCustomCover) {
+            const matchLib = libraryItems.find(
+              (it) => it.contentType === (selectedWork?.contentType || 'novel') && (it.sourceIdStr || String(it.sourceId)) === sidSnap && it.url === work.url
+            );
+            invoke<any>('upgrade_work_cover_if_better', {
+              stableId: matchLib?.stableId || null,
+              pkgName: pkgSnap,
+              sourceId: sidSnap,
+              currentCoverUrl: coverCandidate || null,
+              candidateCoverUrl: detCover,
+              referer: null,
+            })
+              .then((res) => {
+                if (gen !== detailsGen || !res?.coverUrl) return;
+                if (res.upgraded) {
+                  coverCache.set(`f:${detCover}`, res.coverUrl);
+                  selectedWork = { ...selectedWork, thumbnailUrl: detCover, coverUrl: res.coverUrl };
+                  if (res.updatedItem?.stableId) {
+                    libraryItems = libraryItems.map((it) => (it.stableId === res.updatedItem.stableId ? res.updatedItem : it));
+                  }
+                }
+              })
+              .catch(() => { void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true); });
+          }
         }
         return;
       }
@@ -5676,9 +5843,31 @@
               }
             }
             selectedWork = merged;
-            const detCover = merged.originalCoverUrl || merged.thumbnailUrl || merged.coverUrl;
-            if (detCover && detCover !== coverCandidate) {
-              void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true);
+            const detCover = selectWorkDetailCoverSource(merged);
+            const matchLib = libraryItems.find(
+              (it) => it.contentType === (merged.contentType || mediaTab) && (it.sourceIdStr || String(it.sourceId)) === sidSnap && it.url === work.url
+            );
+            const isCustom = Boolean(matchLib?.hasCustomCover || merged.hasCustomCover);
+            if (detCover && detCover !== coverCandidate && !isCustom) {
+              invoke<any>('upgrade_work_cover_if_better', {
+                stableId: matchLib?.stableId || null,
+                pkgName: pkgSnap,
+                sourceId: sidSnap,
+                currentCoverUrl: coverCandidate || null,
+                candidateCoverUrl: detCover,
+                referer: null,
+              })
+                .then((res) => {
+                  if (gen !== detailsGen || !res?.coverUrl) return;
+                  if (res.upgraded) {
+                    coverCache.set(`f:${detCover}`, res.coverUrl);
+                    selectedWork = { ...selectedWork, thumbnailUrl: detCover, coverUrl: res.coverUrl };
+                    if (res.updatedItem?.stableId) {
+                      libraryItems = libraryItems.map((it) => (it.stableId === res.updatedItem.stableId ? res.updatedItem : it));
+                    }
+                  }
+                })
+                .catch(() => { void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true); });
             }
           })
           .catch(() => {})
@@ -5790,6 +5979,7 @@
       }
       const chosenCat = categoryOverride || (defaultLibCategory && defaultLibCategory !== '__ask__' ? defaultLibCategory : 'Default');
       const stableId = `${ct}:${sid}:${work.url}`;
+      const bestCover = selectWorkDetailCoverSource(work);
       const item: LibraryItem = {
         stableId,
         contentType: ct,
@@ -5798,7 +5988,9 @@
         url: work.url,
         title: work.title || 'Sem título',
         author: work.author || null,
-        coverUrl: coverRefForDb(work.originalCoverUrl || work.thumbnailUrl || work.coverUrl),
+        coverUrl: coverRefForDb(bestCover),
+        originalCoverUrl: /^https?:\/\//i.test(bestCover) ? bestCover : (work.originalCoverUrl || null),
+        hasCustomCover: Boolean(work.hasCustomCover),
         category: chosenCat,
         favorite: true,
         chaptersRead: workChapters.reduce((acc, c) => acc + (c?.read ? 1 : 0), 0),
@@ -5831,37 +6023,26 @@
     if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
     const cached = coverCache.get(`f:${rawUrl}`) || coverCache.get(`t:${rawUrl}`);
     if (cached && (cached.startsWith('noxcover://') || cached.startsWith('noxthumb://') || cached.includes('noxcover.localhost') || cached.includes('noxthumb.localhost'))) {
-      const key = cached.split('/').pop() || '';
+      const cleanCached = stripCoverQuery(cached);
+      const key = cleanCached.split('/').pop() || '';
       if (key) return `noxcover://${key}`;
     }
     return rawUrl.startsWith('data:') ? null : rawUrl;
   }
 
   $effect(() => {
-    if (searchLoading || isScrolling) return; // P0-07 / AD2-01: never compete with active source search or scroll
-    // Hydrate visible viewport range of Library (+ small overscan) with O(1) source lookup and dynamic DPR resolution
-    const start = Math.max(0, libVisibleRange.startIdx - 12);
-    const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
-    const wantFull = libPreferFullCovers;
-    const modeTag = wantFull ? 'f' : 't';
-    const libBatch = filteredLibrary
-      .slice(start, end)
-      .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
-    for (const it of libBatch.slice(0, 60)) {
-      if (!it.coverUrl) continue;
-      hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
-      const sid = it.sourceIdStr || String(it.sourceId || 'local');
-      const meta = sourceMetaById.get(sid);
-      fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
-    }
-    const histBatch = historyItems
-      .slice(0, visibleHistCount)
-      .filter((h) => h.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|\/|[A-Za-z]:[\\/])/i.test(h.coverUrl) && !hydratedCovers.has(`t:${h.coverUrl}`));
-    for (const h of histBatch.slice(0, 24)) {
-      if (!h.coverUrl) continue;
-      hydratedCovers.add(`t:${h.coverUrl}`);
-      fetchCoverLazy(h.coverUrl, h.sourcePkg || findPkgForSourceId(h.sourceId), h.sourceId, true);
-    }
+    void searchLoading;
+    void libPreferFullCovers;
+    void filteredLibrary.length;
+    void historyItems.length;
+    void visibleHistCount;
+    scheduleLibraryCoverHydration();
+    return () => {
+      if (libHydrateTimer !== null) {
+        clearTimeout(libHydrateTimer);
+        libHydrateTimer = null;
+      }
+    };
   });
 
   function cancelActiveChapterOpen(method?: string) {
@@ -6611,7 +6792,7 @@
   });
 </script>
 
-<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} class:scrolling={isScrolling} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
+<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
   <CosmicBackground {theme} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
   <AmbientOverlay effectId={ambientEffect} intensity={ambientIntensity} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
 
@@ -6930,7 +7111,7 @@
       </div>
     </header>
 
-    <div class="content-scroll" bind:this={scrollEl} onscroll={handleContentScroll}>
+    <div class="content-scroll" class:reader-occluded={Boolean(activeChapter) || novelReaderOpen} bind:this={scrollEl} onscroll={handleContentScroll}>
       <div class="nox-page-shell" class:narrow={activeTab === 'history' || activeTab === 'more' || Boolean(selectedWork)}>
       <!-- === CONTEXTUAL WORK DETAIL (preserves origin tab, category, filters & scroll) === -->
       {#if showWorkDetail && selectedWork && activeTab !== 'more'}
@@ -6939,6 +7120,9 @@
         {@const matchingLibItem = libraryItems.find(
           (it) => it.contentType === wdCt && (it.sourceIdStr || String(it.sourceId)) === wdSid && it.url === selectedWork.url
         ) || null}
+        {@const wdHasCustom = Boolean(matchingLibItem?.hasCustomCover || selectedWork?.hasCustomCover)}
+        {@const wdCoverCandidate = selectWorkDetailCoverSource({ ...selectedWork, hasCustomCover: wdHasCustom, coverUrl: wdHasCustom ? (matchingLibItem?.coverUrl || selectedWork?.coverUrl) : selectedWork?.coverUrl })}
+        {@const wdOrigCover = String(matchingLibItem?.originalCoverUrl || selectedWork?.originalCoverUrl || '')}
         <WorkDetail
           bind:this={workDetailRef}
           work={selectedWork}
@@ -6948,7 +7132,10 @@
           sourceName={activeSourceName}
           sourceBaseUrl={installedSourcesList.find((x) => x.sourceId === activeSourceId)?.baseUrl || ''}
           sourceLang={installedSourcesList.find((x) => x.sourceId === activeSourceId)?.lang || ''}
-          coverSrc={coverDisplaySrc(selectedWork.originalCoverUrl || selectedWork.thumbnailUrl || selectedWork.coverUrl, false)}
+          coverSrc={coverDisplaySrc(wdCoverCandidate, false)}
+          originalCoverUrl={wdOrigCover}
+          hasCustomCover={wdHasCustom}
+          onCoverError={() => handleCoverError(wdCoverCandidate, activeExtPkg, activeSourceId, false, wdOrigCover)}
           inLibrary={isInLibrary(selectedWork)}
           stableId={matchingLibItem?.stableId || ''}
           categories={visibleLibCategories}
@@ -6996,9 +7183,26 @@
             browseQuery = author;
             showGlobalSearchModal = true;
           }}
-          onCoverChanged={(newUrl) => {
-            if (newUrl && selectedWork) {
-              selectedWork = { ...selectedWork, coverUrl: newUrl, thumbnailUrl: newUrl };
+          onCoverChanged={(payload) => {
+            if (!selectedWork || !payload) return;
+            if (typeof payload === 'object' && payload.stableId) {
+              const updated = payload as LibraryItem;
+              libraryItems = libraryItems.map((it) => (it.stableId === updated.stableId ? updated : it));
+              const nextUrl = String(updated.coverUrl || updated.originalCoverUrl || '');
+              const fullNext = nextUrl ? coverDisplaySrc(nextUrl, false) || nextUrl : '';
+              if (fullNext) {
+                coverCache.set(`f:${nextUrl}`, fullNext);
+                if (updated.coverUrl) coverCache.set(`f:${updated.coverUrl}`, fullNext);
+              }
+              selectedWork = {
+                ...selectedWork,
+                coverUrl: updated.coverUrl,
+                thumbnailUrl: updated.coverUrl,
+                originalCoverUrl: updated.originalCoverUrl,
+                hasCustomCover: Boolean(updated.hasCustomCover),
+              };
+            } else if (typeof payload === 'string') {
+              selectedWork = { ...selectedWork, coverUrl: payload, thumbnailUrl: payload };
             }
           }}
           onEditMetadata={async (patch) => {
@@ -7205,7 +7409,11 @@
             scrollEl={scrollEl}
             columnsOverride={libEffectiveCols}
             getKey={(it) => it.stableId}
-            onVisibleRangeChange={(r) => { libVisibleRange = r; }}
+            onVisibleRangeChange={(r) => {
+              libVisibleRange = r;
+              if (Math.abs(r.cellWidth - libCellWidth) >= 2) libCellWidth = r.cellWidth;
+              if (!scrollingNow) scheduleLibraryCoverHydration();
+            }}
           >
             {#snippet children(item, itemIdx)}
               {@const sid = item.sourceIdStr || String(item.sourceId || 'local')}
@@ -7474,6 +7682,7 @@
             open={showSourceFilters && sourceFilters.length > 0}
             filters={sourceFilters}
             defaultFilters={defaultSourceFilters}
+            sourceKey={`${mediaTab}:${activeExtPkg}:${activeSourceId}`}
             onApply={(next) => {
               sourceFilters = next;
               showSourceFilters = false;
@@ -7528,8 +7737,8 @@
                 {#each displayedResults as m (m.url)}
                   <button type="button" class="chapter-row history-clickable" onclick={() => openWorkDetails(m)}>
                     <div style="width:44px;height:62px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center">
-                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
-                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {#if coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)} alt={m.title} loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)} />
                       {:else}
                         {String(m.title || '?').slice(0, 1).toUpperCase()}
                       {/if}
@@ -7556,8 +7765,8 @@
                 {#snippet children(m)}
                   <button type="button" class="media-card" style="display:flex;flex-direction:column;gap:6px;text-align:start" onclick={() => openWorkDetails(m)}>
                     <div class="cover-wrap" style="width:100%;aspect-ratio:2/3">
-                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
-                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {#if coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)} />
                       {:else}
                         <div class="cover-fallback">{String(m.title || '?').slice(0, 1).toUpperCase()}</div>
                       {/if}
@@ -7580,8 +7789,8 @@
                 {#snippet children(m)}
                   <button type="button" class="media-card" aria-label={m.title} title={m.title} onclick={() => openWorkDetails(m)}>
                     <div class="cover-wrap">
-                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
-                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {#if coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)} />
                       {:else}
                         <div class="cover-fallback">{String(m.title || '?').slice(0, 1).toUpperCase()}</div>
                       {/if}
@@ -7603,9 +7812,9 @@
                 {#snippet children(m)}
                   <MediaCard
                     title={m.title}
-                    coverSrc={coverDisplaySrc(m.thumbnailUrl, true)}
+                    coverSrc={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
                     onClick={() => openWorkDetails(m)}
-                    onCoverError={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)}
+                    onCoverError={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)}
                   />
                 {/snippet}
               </VirtualGrid>
@@ -7630,6 +7839,7 @@
         {:else if browseTab === 'sources' && mediaTab === 'streaming'}
           <StreamingView
             {externalRepos}
+            {t}
             initialAddonId={initialStreamingAddonId}
             detailStyle={workDetailStyle}
             displayMode={sourceDisplayMode}
@@ -7708,31 +7918,6 @@
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:12px;margin-bottom:12px" data-testid={`permanent-sources-${mediaTab}`}>
-            <button type="button" class="surface-card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:start;cursor:pointer" onclick={() => openMoreSection('local')}>
-              <div class="empty-icon-ring" style="width:46px;height:46px;margin:0;flex-shrink:0">
-                <Icon name="folder" size={22} />
-              </div>
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:650;font-size:0.98rem">{t.localFolder}</div>
-                <div style="font-size:0.8rem;color:var(--text-dim)" dir="auto">
-                  {mediaTab === 'anime' ? t.localAnimeDesc : mediaTab === 'novel' ? t.localNovelDesc : t.localMangaDesc}
-                </div>
-              </div>
-              <Icon name="forward" size={18} />
-            </button>
-            <button type="button" class="surface-card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:start;cursor:pointer" onclick={() => { openMoreSection('settings'); settingsCategory = 'telegram'; }}>
-              <div class="empty-icon-ring" style="width:46px;height:46px;margin:0;flex-shrink:0">
-                <Icon name="cloud" size={22} />
-              </div>
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:650;font-size:0.98rem">Telegram Cloud</div>
-                <div style="font-size:0.8rem;color:var(--text-dim)">{telegramInfo?.authorized ? t.cloudFilesSaved : t.connectAccount}</div>
-              </div>
-              <Icon name="forward" size={18} />
-            </button>
-          </div>
-
           {#if totalHiddenSourcesCount > 0 && installedSourcesList.length > 0}
             {@const filterHidden = hiddenSourcesByLangCount + hiddenSourcesManualCount}
             <div class="surface-card" data-testid="sources-hidden-lang-notice" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;flex-wrap:wrap">
@@ -7765,7 +7950,56 @@
             </div>
           {/if}
 
-          {#if installedSourcesList.length === 0 && !srcSearch.trim() && installedSourcesAllForMedia.length > 0}
+          {#if installedSourcesAllForMedia.length === 0 && !srcSearch.trim()}
+            {#each sourcesDisplaySections as sec (sec.key)}
+              <div class="section-heading" data-testid={`sources-section-${sec.key}`}>
+                <span>{sec.label} ({sec.items.length})</span>
+              </div>
+              <div class="ext-grid">
+                {#each sec.items as src (`${sec.key}:${src.pkgName}:${src.sourceId}`)}
+                  <div class="surface-card" style="display:flex;align-items:center;gap:10px;padding:12px 14px" data-testid={src.isBuiltin ? `source-card-${src.builtinKind}` : undefined}>
+                    <button
+                      style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : void openSource(src.pkgName, src.sourceId, src.name, 'popular'))}
+                    >
+                      <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+                        <Icon name={src.builtinKind === 'local' ? 'folder' : src.builtinKind === 'telegram' ? 'cloud' : mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
+                      </div>
+                      <div style="flex:1;min-width:0">
+                        <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
+                        <div style="font-size:0.82rem;color:var(--text-dim)">{src.lang === 'other' ? (t.otherLang || 'Outras') : langDisplayName(src.lang)}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'Desafixar fonte' : 'Fixar fonte'}
+                      style={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'color:var(--accent)' : ''}
+                      onclick={() => togglePinSource(src.sourceId)}
+                    >
+                      <Icon name="bookmark" size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title={src.builtinKind === 'local' ? t.localFolder : 'Telegram Cloud'}
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : (openMoreSection('settings'), (settingsCategory = 'telegram')))}
+                    >
+                      <Icon name="settings" size={18} />
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/each}
+            <div class="empty-state" style="min-height:240px;margin-bottom:108px">
+              <div class="empty-icon-ring"><Icon name="globe" size={34} /></div>
+              <h3>{t.noOnlineExtTitle}</h3>
+              <p dir="auto">{'Acesse Fonte local ou Telegram na lista de fontes, ou instale extensões na aba Extensões.'}</p>
+              <button class="btn btn-primary" onclick={() => (browseTab = 'extensions')}>
+                <Icon name="ext" size={16} /> <span>{t.extensions}</span>
+              </button>
+            </div>
+          {:else if installedSourcesList.length === 0 && !srcSearch.trim() && installedSourcesAllForMedia.length > 0}
             {@const filterHiddenEmpty = hiddenSourcesByLangCount + hiddenSourcesManualCount}
             <div class="empty-state" style="min-height:240px" data-testid="sources-filtered-empty">
               <div class="empty-icon-ring"><Icon name="filter" size={32} /></div>
@@ -7791,15 +8025,6 @@
                 {/if}
               </div>
             </div>
-          {:else if installedSourcesList.length === 0 && !srcSearch.trim()}
-            <div class="empty-state" style="min-height:240px;margin-bottom:108px">
-              <div class="empty-icon-ring"><Icon name="globe" size={34} /></div>
-              <h3>{t.noOnlineExtTitle}</h3>
-              <p dir="auto">{t.noOnlineExtDesc}</p>
-              <button class="btn btn-primary" onclick={() => (browseTab = 'extensions')}>
-                <Icon name="ext" size={16} /> <span>{t.extensions}</span>
-              </button>
-            </div>
           {:else}
             {#each sourcesDisplaySections as sec (sec.key)}
               <div class="section-heading" data-testid={`sources-section-${sec.key}`}>
@@ -7811,7 +8036,9 @@
                   <div
                     class="surface-card"
                     style="display:flex;align-items:center;gap:10px;padding:12px 14px"
+                    data-testid={src.isBuiltin ? `source-card-${src.builtinKind}` : undefined}
                     oncontextmenu={(e) => {
+                      if (src.isBuiltin) return;
                       e.preventDefault();
                       sourceContextMenu = {
                         pkgName: src.pkgName,
@@ -7824,10 +8051,14 @@
                   >
                     <button
                       style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
-                      onclick={() => void openSource(src.pkgName, src.sourceId, src.name, 'popular')}
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : void openSource(src.pkgName, src.sourceId, src.name, 'popular'))}
                     >
                       <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
-                        {#if sourceIconCache[src.pkgName]}
+                        {#if src.builtinKind === 'local'}
+                          <Icon name="folder" size={24} />
+                        {:else if src.builtinKind === 'telegram'}
+                          <Icon name="cloud" size={24} />
+                        {:else if sourceIconCache[src.pkgName]}
                           <img src={sourceIconCache[src.pkgName]} alt={src.name} style="width:100%;height:100%;object-fit:cover" />
                         {:else}
                           <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
@@ -7835,10 +8066,10 @@
                       </div>
                       <div style="flex:1;min-width:0">
                         <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
-                        <div style="font-size:0.82rem;color:var(--text-dim)">{langDisplayName(src.lang)}</div>
+                        <div style="font-size:0.82rem;color:var(--text-dim)">{src.lang === 'other' ? (t.otherLang || 'Outras') : langDisplayName(src.lang)}</div>
                       </div>
                     </button>
-                    {#if src.supportsLatest}
+                    {#if !src.isBuiltin && src.supportsLatest}
                       <button
                         type="button"
                         class="btn btn-tonal btn-sm"
@@ -7861,19 +8092,21 @@
                     <button
                       type="button"
                       class="icon-btn"
-                      title="Configurações da fonte e WebView"
-                      onclick={() => (settingsModalTarget = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl })}
+                      title={src.builtinKind === 'local' ? t.localFolder : src.builtinKind === 'telegram' ? 'Telegram Cloud' : 'Configurações da fonte e WebView'}
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : (settingsModalTarget = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl }))}
                     >
                       <Icon name="settings" size={18} />
                     </button>
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      aria-label={`Mais ações de ${src.name}`}
-                      onclick={() => (sourceContextMenu = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl, supportsLatest: src.supportsLatest })}
-                    >
-                      <Icon name="more" size={18} />
-                    </button>
+                    {#if !src.isBuiltin}
+                      <button
+                        type="button"
+                        class="icon-btn"
+                        aria-label={`Mais ações de ${src.name}`}
+                        onclick={() => (sourceContextMenu = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl, supportsLatest: src.supportsLatest })}
+                      >
+                        <Icon name="more" size={18} />
+                      </button>
+                    {/if}
                   </div>
                 {/each}
               </div>
@@ -8004,6 +8237,7 @@
                     <div style="flex:1;min-width:0">
                       <ExtensionCard
                         {ext}
+                        {t}
                         isInstalled={true}
                         installedIcon={sourceIconCache[ext.pkgName] || ''}
                         hasUpdate={true}
@@ -8047,6 +8281,7 @@
                     <div style="flex:1;min-width:0">
                       <ExtensionCard
                         {ext}
+                        {t}
                         isInstalled={true}
                         installedIcon={sourceIconCache[ext.pkgName] || ''}
                         originBadge={installedOriginBadge(installedByPkg.get(ext.pkgName))}
@@ -8101,6 +8336,7 @@
                       <div style="flex:1;min-width:0">
                         <ExtensionCard
                           {ext}
+                          {t}
                           isInstalled={false}
                           itemState={extErrorByPkg[ext.pkgName] ? 'error' : (extBusyByPkg[ext.pkgName] || 'idle')}
                           itemError={extErrorByPkg[ext.pkgName] || ''}
@@ -8498,14 +8734,14 @@
                         <strong>{item.title}</strong>
                         <div style="font-size:12px;color:var(--text-dim)">{item.kind} • {item.format.toUpperCase()}</div>
                       </div>
-                      {#if item.format === 'mp4' || item.format === 'mkv' || item.format === 'webm'}
+                      {#if ['mp4', 'mkv', 'webm', 'avi', 'mov', 'm4v', 'ts'].includes((item.format || '').toLowerCase())}
                         <button class="btn btn-accent btn-sm" onclick={() => {
                           playerModalOpen = true;
                           playerResolving = false;
                           playerEpisodeName = '';
                           playerEpisodeUrl = '';
                           playerHeaders = {};
-                          playerSubtitlePaths = [];
+                          playerSubtitlePaths = Array.isArray((item as any).subtitlePaths) ? (item as any).subtitlePaths : [];
                           playerVideoOptions = [];
                           playerOpenUrl = item.path;
                           playerOpenTitle = item.title;
@@ -9118,7 +9354,7 @@
           libShowBatchMoveModal = true;
         }}>Mover categoria</button>
         <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; void pickAndSetCustomCover(it); }}>Alterar capa personalizada</button>
-        {#if libCtxItem.originalCoverUrl && libCtxItem.originalCoverUrl !== libCtxItem.coverUrl}
+        {#if libCtxItem.hasCustomCover}
           <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; void resetCustomCoverFor(it); }}>Restaurar capa original</button>
         {/if}
         <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; startMigrateForWork(it); }}>Migrar de fonte</button>

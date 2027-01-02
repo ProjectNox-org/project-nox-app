@@ -91,6 +91,16 @@
 
   let active = $state<BannerEvent | null>(null);
   let phase = $state<'enter' | 'visible' | 'exit'>('enter');
+  let scrollLight = $state(false);
+
+  $effect(() => {
+    const onScrollState = (e: Event) => {
+      const next = Boolean((e as CustomEvent<boolean>).detail);
+      if (next !== scrollLight) scrollLight = next;
+    };
+    window.addEventListener('nox-scroll-active', onScrollState);
+    return () => window.removeEventListener('nox-scroll-active', onScrollState);
+  });
 
   let queue: BannerEvent[] = [];
   let pendingBurst: UnlockedAchievement[] = [];
@@ -411,6 +421,7 @@
     {#key active.key}
       <div
         class="ach-banner-card {phase === 'visible' ? 'is-visible' : ''} {phase === 'exit' ? 'is-exit' : ''} {active.kind === 'group' ? 'is-group' : ''} {isCelebrated ? 'is-celebrated' : ''}"
+        class:scroll-light={scrollLight}
         style={cardStyle}
       >
         <div class="ach-banner-emblem" aria-hidden="true">
@@ -516,6 +527,11 @@
     transition:
       transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 220ms ease-out;
+  }
+
+  .ach-banner-card.scroll-light {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   .ach-banner-card.is-visible {

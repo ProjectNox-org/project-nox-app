@@ -1867,11 +1867,13 @@ object NovelRuntime {
 
     // === Public RPC endpoints ===
 
-    private fun buildMergedNovelFiltersJs(filterPatches: JsonArray?): String {
+    internal fun buildMergedNovelFiltersJs(filterPatches: JsonArray?): String {
         if (filterPatches == null || filterPatches.isEmpty()) {
             return "(__noxPlugin().filters || {})"
         }
         val patchJson = filterPatches.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
         return """
             (function() {
                 var base = (__noxPlugin().filters || {});
@@ -1889,9 +1891,15 @@ object NovelRuntime {
                     var key = p.key || p.name;
                     if (!key || !Object.prototype.hasOwnProperty.call(out, key)) continue;
                     var entry = out[key];
-                    if (p.type === 'select' && Array.isArray(entry.options) && typeof p.state === 'number') {
-                        var opt = entry.options[p.state];
-                        if (opt != null) entry.value = (opt.value != null ? opt.value : opt.label);
+                    if ((p.type === 'select' || p.type === 'radio') && Array.isArray(entry.options)) {
+                        if (typeof p.state === 'number') {
+                            var opt = entry.options[p.state];
+                            if (opt != null) entry.value = (opt.value != null ? opt.value : opt.label);
+                        } else if (p.state != null) {
+                            entry.value = String(p.state);
+                        }
+                    } else if (p.type === 'multi_select') {
+                        entry.value = Array.isArray(p.state) ? p.state.map(String) : [];
                     } else if (p.type === 'switch' || p.type === 'checkbox') {
                         entry.value = !!p.state;
                     } else if (p.type === 'text' || p.type === 'number') {
@@ -2020,7 +2028,7 @@ object NovelRuntime {
                     rhinoError = err
                 } else {
                     val arr = res["value"] as? JsonArray
-                    if (arr != null && arr.isNotEmpty()) {
+                    if (arr != null) {
                         val novels = arr.mapNotNull { el ->
                             val o = el as? JsonObject ?: return@mapNotNull null
                             val name = o["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -2038,16 +2046,15 @@ object NovelRuntime {
                                 put("status", 0)
                             }
                         }
-                        if (novels.isNotEmpty()) {
-                            return buildJsonObject {
-                                put("id", meta?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty())
-                                put("name", meta?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty())
-                                put("site", site)
-                                put("supportsLatest", true)
-                                put("hasNextPage", novels.size >= 5)
-                                put("runtime", "rhino-lnreader-js")
-                                put("novels", buildJsonArray { for (n in novels) add(n) })
-                            }
+                        // Return honest result (including empty []) whenever Rhino succeeded cleanly.
+                        return buildJsonObject {
+                            put("id", meta?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty())
+                            put("name", meta?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty())
+                            put("site", site)
+                            put("supportsLatest", true)
+                            put("hasNextPage", novels.size >= 5)
+                            put("runtime", "rhino-lnreader-js")
+                            put("novels", buildJsonArray { for (n in novels) add(n) })
                         }
                     }
                 }

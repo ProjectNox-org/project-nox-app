@@ -686,7 +686,7 @@
   }
   .lib-sheet {
     width: min(520px, 100%);
-    max-height: min(90vh, 780px);
+    max-height: min(calc(100% - 16px), 780px);
     display: flex;
     flex-direction: column;
     border-radius: var(--radius-xl, 24px);
@@ -767,7 +767,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 10px 14px 14px;
+    overscroll-behavior-y: contain;
+    padding: 10px 14px max(28px, env(safe-area-inset-bottom));
   }
   .lib-section-list {
     display: flex;
@@ -938,7 +939,7 @@
     }
     .lib-sheet {
       width: 100%;
-      max-height: 86vh;
+      max-height: calc(100% - 12px);
       border-radius: 22px 22px 0 0;
     }
   }

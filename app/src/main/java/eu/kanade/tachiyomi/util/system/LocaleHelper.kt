@@ -91,10 +91,11 @@ object LocaleHelper {
         return when (clean.lowercase(Locale.ROOT)) {
             SourcesViewModel.LAST_USED_KEY -> SourcesViewModel.LAST_USED_KEY
             SourcesViewModel.PINNED_KEY -> SourcesViewModel.PINNED_KEY
-            "all" -> "all"
+            "all", "multi" -> "all"
             "other" -> "other"
-            "zh-cn", "zh_cn", "zh-hans" -> "zh-CN"
-            "zh-tw", "zh_tw", "zh-hant" -> "zh-TW"
+            "in", "id" -> "id"
+            "zh-cn", "zh_cn", "zh-hans", "zh-sg" -> "zh-CN"
+            "zh-tw", "zh_tw", "zh-hant", "zh-hk" -> "zh-TW"
             "pt-br", "pt_br" -> "pt-BR"
             "pt-pt", "pt_pt", "pt" -> "pt"
             "es-419", "es_419", "es-la" -> "es-419"

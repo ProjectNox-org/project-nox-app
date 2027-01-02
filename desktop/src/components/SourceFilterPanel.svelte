@@ -12,39 +12,49 @@
     open: boolean;
     filters: SourceFilterItem[];
     defaultFilters: SourceFilterItem[];
+    sourceKey?: string;
     onApply: (next: SourceFilterItem[]) => void;
     onCancel: () => void;
     onSaveFilter?: (next: SourceFilterItem[]) => void;
   }
 
-  let { open, filters, defaultFilters, onApply, onCancel, onSaveFilter }: Props = $props();
+  let { open, filters, defaultFilters, sourceKey = '', onApply, onCancel, onSaveFilter }: Props = $props();
 
   let draft = $state<SourceFilterItem[]>([]);
   let expandedGroups = $state<Record<string, boolean>>({});
+  let lastSourceKey = '';
+  let wasOpen = false;
 
   $effect(() => {
-    if (open) {
+    if (open && (!wasOpen || sourceKey !== lastSourceKey)) {
       draft = cloneFilters(filters);
+      expandedGroups = {};
+      lastSourceKey = sourceKey;
     }
+    wasOpen = open;
   });
 
-  function toggleGroup(key: string) {
-    expandedGroups = { ...expandedGroups, [key]: !expandedGroups[key] };
+  function isGroupOpen(key: string, defaultOpen: boolean): boolean {
+    const val = expandedGroups[key];
+    return val === undefined ? defaultOpen : val;
+  }
+
+  function toggleGroup(key: string, defaultOpen = false) {
+    expandedGroups = { ...expandedGroups, [key]: !isGroupOpen(key, defaultOpen) };
   }
 
   function updateItem(list: SourceFilterItem[], idx: number, patch: Partial<SourceFilterItem>): SourceFilterItem[] {
     return list.map((item, i) => (i === idx ? { ...item, ...patch } : item));
   }
 
-  function updateGroupChild(
-    list: SourceFilterItem[],
-    groupIdx: number,
-    childIdx: number,
-    patch: Partial<SourceFilterItem>,
-  ): SourceFilterItem[] {
+  function updateAtPath(list: SourceFilterItem[], path: number[], patch: Partial<SourceFilterItem>): SourceFilterItem[] {
+    if (path.length === 0) return list;
+    const [head, ...rest] = path;
     return list.map((item, i) => {
-      if (i !== groupIdx || !Array.isArray(item.children)) return item;
-      return { ...item, children: updateItem(item.children, childIdx, patch) };
+      if (i !== head) return item;
+      if (rest.length === 0) return { ...item, ...patch };
+      if (!Array.isArray(item.children)) return item;
+      return { ...item, children: updateAtPath(item.children, rest, patch) };
     });
   }
 
@@ -217,12 +227,13 @@
           </label>
         {:else if flt.type === 'sort' && Array.isArray(flt.values)}
           {@const gKey = `sort:${idx}`}
+          {@const sortOpen = isGroupOpen(gKey, true)}
           <div class="sfp-group">
-            <button type="button" class="sfp-group-toggle" onclick={() => toggleGroup(gKey)}>
+            <button type="button" class="sfp-group-toggle" aria-expanded={sortOpen} onclick={() => toggleGroup(gKey, true)}>
               <span>{flt.name}</span>
-              <Icon name={expandedGroups[gKey] ? 'arrowUp' : 'arrowDown'} size={16} />
+              <Icon name={sortOpen ? 'arrowUp' : 'arrowDown'} size={16} />
             </button>
-            {#if expandedGroups[gKey] !== false}
+            {#if sortOpen}
               <div class="sfp-sort-list">
                 {#each flt.values as opt, oi}
                   {@const active = flt.state != null && Number(flt.state.index) === oi}
@@ -243,82 +254,16 @@
           </div>
         {:else if flt.type === 'group' && Array.isArray(flt.children)}
           {@const gKey = `grp:${idx}`}
+          {@const grpOpen = isGroupOpen(gKey, false)}
           <div class="sfp-group">
-            <button type="button" class="sfp-group-toggle" onclick={() => toggleGroup(gKey)}>
+            <button type="button" class="sfp-group-toggle" aria-expanded={grpOpen} onclick={() => toggleGroup(gKey, false)}>
               <span>{flt.name} ({flt.children.length})</span>
-              <Icon name={expandedGroups[gKey] ? 'arrowUp' : 'arrowDown'} size={16} />
+              <Icon name={grpOpen ? 'arrowUp' : 'arrowDown'} size={16} />
             </button>
-            {#if expandedGroups[gKey]}
+            {#if grpOpen}
               <div class="sfp-group-children">
                 {#each flt.children as ch, cIdx (`${ch.type}:${ch.key || ch.name}:${cIdx}`)}
-                  {#if ch.type === 'checkbox'}
-                    <label class="sfp-check">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(ch.state)}
-                        onchange={(e) => {
-                          draft = updateGroupChild(draft, idx, cIdx, { state: (e.currentTarget as HTMLInputElement).checked });
-                        }}
-                      />
-                      <span>{ch.name}</span>
-                    </label>
-                  {:else if ch.type === 'tristate'}
-                    {@const st = Number(ch.state ?? 0)}
-                    <button
-                      type="button"
-                      class="sfp-tristate"
-                      class:inc={st === 1}
-                      class:exc={st === 2}
-                      onclick={() => {
-                        draft = updateGroupChild(draft, idx, cIdx, { state: nextTriState(st) });
-                      }}
-                    >
-                      <span class="sfp-tri-box">{st === 1 ? '✓' : st === 2 ? '✕' : ''}</span>
-                      <span class="sfp-tri-name">{ch.name}</span>
-                      <span class="sfp-tri-tag">{triLabel(st)}</span>
-                    </button>
-                  {:else if ch.type === 'switch'}
-                    <div class="sfp-row">
-                      <span>{ch.name}</span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={Boolean(ch.state)}
-                        aria-label={ch.name}
-                        class="nox-switch"
-                        class:on={Boolean(ch.state)}
-                        onclick={() => { draft = updateGroupChild(draft, idx, cIdx, { state: !ch.state }); }}
-                      ></button>
-                    </div>
-                  {:else if ch.type === 'select' && Array.isArray(ch.values)}
-                    <div class="sfp-row">
-                      <span class="sfp-label">{ch.name}</span>
-                      <NoxSelect
-                        compact={true}
-                        minWidth="140px"
-                        ariaLabel={ch.name}
-                        value={Number(ch.state ?? 0)}
-                        options={ch.values.map((opt, oi) => ({ value: oi, label: opt }))}
-                        onchange={(v) => { draft = updateGroupChild(draft, idx, cIdx, { state: Number(v) }); }}
-                      />
-                    </div>
-                  {:else if ch.type === 'text' || ch.type === 'number'}
-                    <label class="sfp-row">
-                      <span class="sfp-label">{ch.name}</span>
-                      <input
-                        type={ch.type === 'number' ? 'number' : 'text'}
-                        class="nox-input sfp-input"
-                        value={ch.state ?? ''}
-                        oninput={(e) => {
-                          draft = updateGroupChild(draft, idx, cIdx, { state: (e.currentTarget as HTMLInputElement).value });
-                        }}
-                      />
-                    </label>
-                  {:else if ch.type === 'separator'}
-                    <hr class="sfp-sep" />
-                  {:else if ch.type === 'header'}
-                    <div class="sfp-header">{ch.name}</div>
-                  {/if}
+                  {@render renderNestedChild(ch, [idx, cIdx], `${gKey}:${cIdx}`)}
                 {/each}
               </div>
             {/if}
@@ -327,6 +272,128 @@
       {/each}
     </div>
   </div>
+
+  {#snippet renderNestedChild(ch: SourceFilterItem, path: number[], pathKey: string)}
+    {#if ch.type === 'checkbox'}
+      <label class="sfp-check">
+        <input
+          type="checkbox"
+          checked={Boolean(ch.state)}
+          onchange={(e) => {
+            draft = updateAtPath(draft, path, { state: (e.currentTarget as HTMLInputElement).checked });
+          }}
+        />
+        <span>{ch.name}</span>
+      </label>
+    {:else if ch.type === 'tristate'}
+      {@const st = Number(ch.state ?? 0)}
+      <button
+        type="button"
+        class="sfp-tristate"
+        class:inc={st === 1}
+        class:exc={st === 2}
+        onclick={() => {
+          draft = updateAtPath(draft, path, { state: nextTriState(st) });
+        }}
+      >
+        <span class="sfp-tri-box">{st === 1 ? '✓' : st === 2 ? '✕' : ''}</span>
+        <span class="sfp-tri-name">{ch.name}</span>
+        <span class="sfp-tri-tag">{triLabel(st)}</span>
+      </button>
+    {:else if ch.type === 'switch'}
+      <div class="sfp-row">
+        <span>{ch.name}</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(ch.state)}
+          aria-label={ch.name}
+          class="nox-switch"
+          class:on={Boolean(ch.state)}
+          onclick={() => { draft = updateAtPath(draft, path, { state: !ch.state }); }}
+        ></button>
+      </div>
+    {:else if ch.type === 'radio' && Array.isArray(ch.values)}
+      <fieldset class="sfp-fieldset">
+        <legend>{ch.name}</legend>
+        <div class="sfp-chip-grid">
+          {#each ch.values as opt, oi}
+            <label class="sfp-radio">
+              <input
+                type="radio"
+                name={`sfp-radio-${pathKey}`}
+                checked={Number(ch.state ?? 0) === oi}
+                onchange={() => { draft = updateAtPath(draft, path, { state: oi }); }}
+              />
+              <span>{opt}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+    {:else if ch.type === 'multi_select' && Array.isArray(ch.values)}
+      {@const selected = Array.isArray(ch.state) ? ch.state.map(String) : []}
+      <div class="sfp-fieldset">
+        <div class="sfp-label">{ch.name}</div>
+        <div class="sfp-chip-grid">
+          {#each ch.values as opt}
+            {@const isOn = selected.includes(opt)}
+            <button
+              type="button"
+              class="chip"
+              class:active={isOn}
+              onclick={() => {
+                const next = isOn ? selected.filter((x) => x !== opt) : [...selected, opt];
+                draft = updateAtPath(draft, path, { state: next });
+              }}
+            >{opt}</button>
+          {/each}
+        </div>
+      </div>
+    {:else if ch.type === 'select' && Array.isArray(ch.values)}
+      <div class="sfp-row">
+        <span class="sfp-label">{ch.name}</span>
+        <NoxSelect
+          compact={true}
+          minWidth="140px"
+          ariaLabel={ch.name}
+          value={Number(ch.state ?? 0)}
+          options={ch.values.map((opt, oi) => ({ value: oi, label: opt }))}
+          onchange={(v) => { draft = updateAtPath(draft, path, { state: Number(v) }); }}
+        />
+      </div>
+    {:else if ch.type === 'text' || ch.type === 'number'}
+      <label class="sfp-row">
+        <span class="sfp-label">{ch.name}</span>
+        <input
+          type={ch.type === 'number' ? 'number' : 'text'}
+          class="nox-input sfp-input"
+          value={ch.state ?? ''}
+          oninput={(e) => {
+            draft = updateAtPath(draft, path, { state: (e.currentTarget as HTMLInputElement).value });
+          }}
+        />
+      </label>
+    {:else if ch.type === 'group' && Array.isArray(ch.children)}
+      {@const nestedOpen = isGroupOpen(pathKey, false)}
+      <div class="sfp-group">
+        <button type="button" class="sfp-group-toggle" aria-expanded={nestedOpen} onclick={() => toggleGroup(pathKey, false)}>
+          <span>{ch.name} ({ch.children.length})</span>
+          <Icon name={nestedOpen ? 'arrowUp' : 'arrowDown'} size={16} />
+        </button>
+        {#if nestedOpen}
+          <div class="sfp-group-children">
+            {#each ch.children as sub, sIdx (`${sub.type}:${sub.key || sub.name}:${sIdx}`)}
+              {@render renderNestedChild(sub, [...path, sIdx], `${pathKey}:${sIdx}`)}
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {:else if ch.type === 'separator'}
+      <hr class="sfp-sep" />
+    {:else if ch.type === 'header'}
+      <div class="sfp-header">{ch.name}</div>
+    {/if}
+  {/snippet}
 {/if}
 
 <style>

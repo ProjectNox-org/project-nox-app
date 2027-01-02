@@ -50,7 +50,7 @@ object NuvioPluginSafety {
     )
 
     fun validateScriptSource(jsSource: String) {
-        require(jsSource.length <= 4 * 1024 * 1024) { "JS plugin exceeds 4 MiB safety limit" }
+        require(jsSource.toByteArray(StandardCharsets.UTF_8).size <= 4 * 1024 * 1024) { "JS plugin exceeds 4 MiB safety limit" }
         for (pat in FORBIDDEN_PATTERNS) {
             require(!pat.containsMatchIn(jsSource)) {
                 "Rejected JS plugin referencing forbidden host module (${pat.pattern})"
@@ -64,6 +64,15 @@ class NuvioRepoParser(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            try {
+                ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+            } catch (e: IllegalArgumentException) {
+                throw java.io.IOException(e.message ?: "Redirect URL rejected", e)
+            }
+            chain.proceed(chain.request())
+        }
         .build(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -73,16 +82,30 @@ class NuvioRepoParser(
         val req = Request.Builder().url(safeUrl).get().build()
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} fetching Nuvio repo $safeUrl")
-            val bytes = resp.body.bytes()
-            require(bytes.size <= ExternalUrlGuard.MAX_MANIFEST_BYTES) { "Nuvio manifest exceeds size limit" }
-            require(!ExternalUrlGuard.isHtmlOrXmlPayload(bytes)) { "Received HTML/XML instead of Nuvio JSON manifest" }
-            return parseRepository(safeUrl, bytes.toString(StandardCharsets.UTF_8))
+            val maxBytes = ExternalUrlGuard.MAX_MANIFEST_BYTES
+            val out = java.io.ByteArrayOutputStream()
+            resp.body.byteStream().use { input ->
+                val buf = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= maxBytes) { "Nuvio manifest exceeds size limit" }
+                    out.write(buf, 0, n)
+                }
+            }
+            val bytes = out.toByteArray()
+            val offset = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) 3 else 0
+            val cleanBytes = if (offset > 0) bytes.copyOfRange(offset, bytes.size) else bytes
+            require(!ExternalUrlGuard.isHtmlOrXmlPayload(cleanBytes)) { "Received HTML/XML instead of Nuvio JSON manifest" }
+            return parseRepository(safeUrl, cleanBytes.toString(StandardCharsets.UTF_8))
         }
     }
 
     fun parseRepository(repoUrl: String, body: String): NuvioRepoManifest {
         val baseUrl = repoUrl.substringBeforeLast('/', missingDelimiterValue = repoUrl)
-        val element = json.parseToJsonElement(body)
+        val element = json.parseToJsonElement(body.removePrefix("\uFEFF"))
         val repoName: String
         val description: String
         val rawPlugins: JsonArray

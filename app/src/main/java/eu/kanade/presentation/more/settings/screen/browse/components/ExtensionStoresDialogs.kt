@@ -20,10 +20,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.more.settings.screen.browse.RepoUrlValidator
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_add
 import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.action_ok
+import tachiyomi.i18n.ext_store_invalid_url
 import tachiyomi.i18n.extensionStoresScreen_addStoreDeeplink_bodyText
 import tachiyomi.i18n.extensionStoresScreen_addStoreInput_inputLabel
 import tachiyomi.i18n.extensionStoresScreen_addStore_alreadyExists
@@ -44,14 +46,16 @@ fun ExtensionStoreCreateDialog(
 ) {
     val state = rememberTextFieldState()
     val normalizedExisting = remember(storeIndexUrls) {
-        storeIndexUrls.map { it.trim().trimEnd('/') }.toSet()
+        storeIndexUrls.map(RepoUrlValidator::dedupeKey).toSet()
     }
-    val storeAlreadyExists by remember(normalizedExisting) {
+    val validation by remember(normalizedExisting, storeIndexUrls) {
         derivedStateOf {
-            val indexUrl = state.text.toString().trim().trimEnd('/')
-            indexUrl.isNotEmpty() && normalizedExisting.contains(indexUrl)
+            val raw = state.text.toString().trim()
+            if (raw.isEmpty()) null else RepoUrlValidator.validate(raw, storeIndexUrls)
         }
     }
+    val storeAlreadyExists = validation?.errorKind == RepoUrlValidator.ErrorKind.DUPLICATE
+    val hasInvalidFormat = validation != null && !validation!!.ok && !storeAlreadyExists
 
     val focusRequester = remember { FocusRequester() }
 
@@ -70,14 +74,14 @@ fun ExtensionStoreCreateDialog(
                     Text(text = stringResource(MR.strings.extensionStoresScreen_addStoreInput_inputLabel))
                 },
                 supportingText = {
-                    val msgRes = if (storeAlreadyExists) {
-                        MR.strings.extensionStoresScreen_addStore_alreadyExists
-                    } else {
-                        MR.strings.information_required_plain
+                    val msgRes = when {
+                        storeAlreadyExists -> MR.strings.extensionStoresScreen_addStore_alreadyExists
+                        hasInvalidFormat -> MR.strings.ext_store_invalid_url
+                        else -> MR.strings.information_required_plain
                     }
                     Text(text = errorMessage ?: stringResource(msgRes))
                 },
-                isError = errorMessage != null || storeAlreadyExists,
+                isError = errorMessage != null || storeAlreadyExists || hasInvalidFormat,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 lineLimits = TextFieldLineLimits.SingleLine,
             )
@@ -85,7 +89,7 @@ fun ExtensionStoreCreateDialog(
         confirmButton = {
             TextButton(
                 onClick = { onCreate(state.text.toString().trim()) },
-                enabled = !processing && state.text.toString().isNotBlank() && !storeAlreadyExists,
+                enabled = !processing && state.text.toString().isNotBlank() && validation?.ok == true,
             ) {
                 Text(
                     text = stringResource(
