@@ -4,6 +4,9 @@
   import Icon from './Icon.svelte';
   import NoxSelect from './ui/NoxSelect.svelte';
   import { ensureStreamingImg, getStreamingImg, markStreamingImgFailed } from '../lib/streamingImages.svelte';
+  import { langDisplayName } from '../lib/lang';
+  import { matchesSourceSearch } from '../lib/sourceSearch';
+  import { toFriendlyError } from '../lib/errors';
   import type { ExternalRepo } from '../lib/types';
 
   interface RepoPluginItem {
@@ -114,31 +117,22 @@
   };
 
   function langLabel(raw: string): string {
-    const c = normLang(raw).toLowerCase();
-    const map: Record<string, string> = {
-      'pt-br': 'Português (Brasil)', pt: 'Português', en: 'English', es: 'Español',
-      ja: '日本語', ko: 'Coreano', zh: 'Chinês', hi: 'Hindi', fr: 'Francês',
-      de: 'Alemão', it: 'Italiano', ru: 'Russo', pl: 'Polonês', tr: 'Turco',
-      id: 'Indonésio', ar: 'Árabe', vi: 'Vietnamita', th: 'Tailandês',
-      ta: 'Tâmil', te: 'Telugu', all: 'Multilíngue', multi: 'Multilíngue',
-    };
-    return map[c] || raw || 'Multilíngue';
+    return langDisplayName(raw || 'all');
   }
 
   function friendlyErr(e: unknown, fallback = 'Operação não pôde ser concluída.'): string {
     const raw = typeof e === 'string' ? e : (e instanceof Error ? e.message : '');
     if (/No CloudStream provider|CS3_PROVIDER_NOT_LOADED/i.test(raw)) return 'Não foi possível iniciar esta extensão.';
-    if (/Manifesto inválido|recusado/i.test(raw)) return raw;
-    if (/HTTP \d+/i.test(raw)) return 'O repositório não respondeu corretamente. Tente novamente.';
-    return raw || fallback;
+    const fe = toFriendlyError(raw || fallback);
+    return fe.message || fallback;
   }
 
   function matchesFilters(name: string, format: string, language = 'all', desc = ''): boolean {
     if (filterFormat !== 'all' && format !== filterFormat) return false;
     if (filterLang !== 'all' && normLang(language) !== filterLang) return false;
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     if (!q) return true;
-    return name.toLowerCase().includes(q) || desc.toLowerCase().includes(q) || format.toLowerCase().includes(q);
+    return matchesSourceSearch(q, name, desc, format, langLabel(language));
   }
 
   const availableLangs = $derived.by(() => {

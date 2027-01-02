@@ -7,13 +7,17 @@ import android.view.View
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
@@ -36,7 +40,11 @@ import eu.kanade.core.util.ifSourceReady
 import eu.kanade.domain.nox.NoxSiteAccountManager
 import eu.kanade.domain.nox.ProjectNoxConstants
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
@@ -49,6 +57,7 @@ import eu.kanade.tachiyomi.widget.TachiyomiTextInputEditText.Companion.setIncogn
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import tachiyomi.i18n.nox_adult_blocked_minor
@@ -67,30 +76,41 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         var showUnifiedNoxLogin by androidx.compose.runtime.remember { mutableStateOf(false) }
 
-        Scaffold(
-            topBar = {
-                AppBar(
-                    title = Injekt.get<SourceManager>().getOrStub(sourceId).toString(),
-                    navigateUp = navigator::pop,
-                    scrollBehavior = it,
-                )
-            },
-        ) { contentPadding ->
-            FragmentContainer(
-                fragmentManager = (context as FragmentActivity).supportFragmentManager,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(contentPadding),
+        val uiPreferences = remember { Injekt.get<UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
+        val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
+        CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
             ) {
-                replace(
-                    it,
-                    SourcePreferencesFragment.getInstance(sourceId).apply {
-                        if (sourceId == ProjectNoxConstants.OFFICIAL_SOURCE_ID) {
-                            onRequestUnifiedLogin = { showUnifiedNoxLogin = true }
-                        }
+                Scaffold(
+                    containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
+                    topBar = {
+                        AppBar(
+                            title = Injekt.get<SourceManager>().getOrStub(sourceId).toString(),
+                            navigateUp = navigator::pop,
+                            scrollBehavior = it,
+                        )
                     },
-                    "source_prefs_$sourceId",
-                )
+                ) { contentPadding ->
+                    FragmentContainer(
+                        fragmentManager = (context as FragmentActivity).supportFragmentManager,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(contentPadding),
+                    ) {
+                        replace(
+                            it,
+                            SourcePreferencesFragment.getInstance(sourceId).apply {
+                                if (sourceId == ProjectNoxConstants.OFFICIAL_SOURCE_ID) {
+                                    onRequestUnifiedLogin = { showUnifiedNoxLogin = true }
+                                }
+                            },
+                            "source_prefs_$sourceId",
+                        )
+                    }
+                }
             }
         }
 
