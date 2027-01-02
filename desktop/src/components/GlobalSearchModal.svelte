@@ -102,8 +102,12 @@
 
   function cancelPendingGlobalSearch() {
     ++searchGen;
+    if (mediaTab === 'streaming') {
+      void invoke('cancel_bridge_request', { method: 'cs3_search', tag: 'global_search' }).catch(() => {});
+      return;
+    }
     const method = mediaTab === 'anime' ? 'anime_search' : mediaTab === 'novel' ? 'novel_search' : 'search_manga';
-    void invoke('cancel_bridge_request', { method }).catch(() => {});
+    void invoke('cancel_bridge_request', { method, tag: 'global_search' }).catch(() => {});
   }
 
   function handleClose() {

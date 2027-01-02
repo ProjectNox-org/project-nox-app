@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { canonicalizeLang, extMatchesEnabledLangs } from '../lang.ts';
+import { canonicalizeLang, defaultEnabledExtLangs, extMatchesEnabledLangs } from '../lang.ts';
 import { repoUrlDedupeKey, validateRepoUrlClient, redactRepoUrl } from '../repoUrl.ts';
 import { cloneFilters, countActiveFilters } from '../sourceFilters.ts';
 import { matchesSourceSearch, dedupeByKey, recordSearchHistoryEntry } from '../sourceSearch.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const MOCK_SCRIPT = '/home/awerkori/.local/share/opencode/nox-workspace/laboratorios/nox-desktop/r26-work/scripts/mock_repo_and_scale_server.py';
 
@@ -182,4 +184,33 @@ test('R26 contract guard: R22 sourceSearch.ts Unicode, accents, dedupe, and scop
   const h = recordSearchHistoryEntry({}, 'manga:123', 'One Piece');
   assert.deepEqual(h['manga:123'], ['One Piece']);
   assert.equal(h['anime:123'], undefined);
+});
+
+test('R26 Phase 2: defaultEnabledExtLangs keeps generic pt separate from pt-PT', () => {
+  assert.deepEqual(defaultEnabledExtLangs('pt-BR'), ['pt-BR']);
+  assert.deepEqual(defaultEnabledExtLangs('pt-PT'), ['pt-PT']);
+  assert.deepEqual(defaultEnabledExtLangs('pt'), ['pt']);
+  assert.deepEqual(defaultEnabledExtLangs('en'), ['en']);
+});
+
+test('R26 Phase 2: UI contracts for nested filters, streaming cancel, incognito history and reset prefs', () => {
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const sfp = fs.readFileSync(path.join(root, 'src/components/SourceFilterPanel.svelte'), 'utf8');
+  assert.match(sfp, /renderNestedChild/);
+  assert.match(sfp, /isGroupOpen\(gKey, true\)/);
+  assert.match(sfp, /sourceKey/);
+
+  const gsm = fs.readFileSync(path.join(root, 'src/components/GlobalSearchModal.svelte'), 'utf8');
+  assert.match(gsm, /tag:\s*'global_search'/);
+  assert.match(gsm, /mediaTab === 'streaming'/);
+
+  const ssm = fs.readFileSync(path.join(root, 'src/components/SourceSettingsModal.svelte'), 'utf8');
+  assert.match(ssm, /reset_source_preferences/);
+
+  const sb = fs.readFileSync(path.join(root, 'src/components/settings/SettingsBrowse.svelte'), 'utf8');
+  assert.ok(!sb.includes('scoped.length > 0 || list.length === 0'), 'must persist empty scoped list');
+
+  const app = fs.readFileSync(path.join(root, 'src/App.svelte'), 'utf8');
+  assert.match(app, /if \(browseQuery\.trim\(\) && !incognitoMode\)/);
+  assert.match(app, /sourceKey=\{`\$\{mediaTab\}:\$\{activeExtPkg\}:\$\{activeSourceId\}`\}/);
 });

@@ -27,6 +27,7 @@
     status: number;
     isNsfw: boolean;
     sourceId: number;
+    sourceIdStr?: string;
   }
 
   interface InstalledPluginItem {
@@ -46,6 +47,7 @@
     description: string;
     enabled: boolean;
     sourceId: number;
+    sourceIdStr?: string;
     installedAt: string;
     hasMainPage?: boolean;
     supportsSearch?: boolean;
@@ -210,13 +212,18 @@
     return updatesList.some((u) => u.id === id);
   }
 
+  let refreshGen = 0;
+  let drilldownGen = 0;
+
   async function refreshAll() {
+    const gen = ++refreshGen;
     await onRefreshRepos().catch(() => {});
     const [inst, cached, upds] = await Promise.all([
       invoke<InstalledPluginItem[]>('list_installed_external_plugins').catch(() => []),
       invoke<RepoPluginItem[]>('list_external_repo_plugins', { repoId: null, refresh: false }).catch(() => []),
       invoke<any[]>('check_external_plugin_updates').catch(() => []),
     ]);
+    if (gen !== refreshGen) return;
     installedPlugins = Array.isArray(inst) ? inst : [];
     allCachedPlugins = Array.isArray(cached) ? cached : [];
     updatesList = Array.isArray(upds) ? upds : [];
@@ -256,6 +263,7 @@
   }
 
   async function loadRepoDrilldown(repo: ExternalRepo, forceRefresh: boolean) {
+    const gen = ++drilldownGen;
     openRepo = repo;
     loadingPlugins = true;
     try {
@@ -263,12 +271,15 @@
         repoId: repo.id,
         refresh: forceRefresh,
       });
+      if (gen !== drilldownGen) return;
       repoPlugins = Array.isArray(list) ? list : [];
       if (forceRefresh) await refreshAll();
     } catch (e) {
-      onNotify(friendlyErr(e, 'Falha ao carregar extensões do repositório.'), 'err');
+      if (gen === drilldownGen) {
+        onNotify(friendlyErr(e, 'Falha ao carregar extensões do repositório.'), 'err');
+      }
     } finally {
-      loadingPlugins = false;
+      if (gen === drilldownGen) loadingPlugins = false;
     }
   }
 
