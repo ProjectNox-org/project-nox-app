@@ -1259,6 +1259,29 @@ fn dir_usage(dir: &Path) -> (u64, u64) {
     (bytes, count)
 }
 
+pub fn validate_cover_payload(bytes: &[u8]) -> Result<&'static str, String> {
+    if bytes.len() < 32 || bytes.len() > 20 * 1024 * 1024 {
+        return Err(format!("invalid_size:{} bytes", bytes.len()));
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(96)]).to_ascii_lowercase();
+    if head.contains("<!doctype") || head.contains("<html") {
+        return Err("html_payload".into());
+    }
+    let detected = detect_image_mime(bytes);
+    if detected == "application/octet-stream" {
+        return Err("unsupported_mime".into());
+    }
+    if detected != "image/avif" {
+        if GlobalCacheManager::image_dimensions_header(bytes).is_none() {
+            return Err("invalid_header_dims".into());
+        }
+        if !is_animated_image(bytes) && image::load_from_memory(bytes).is_err() {
+            return Err("decode_failed".into());
+        }
+    }
+    Ok(detected)
+}
+
 pub fn detect_image_mime(bytes: &[u8]) -> &'static str {
     if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
         "image/jpeg"
@@ -1689,5 +1712,92 @@ mod tests {
         assert!(!croot.join("thumbs_v2").exists());
         assert!(croot.join("thumbs_v3").exists());
         assert!(croot.join("covers").join("keep.bin").exists());
+    }
+
+    #[test]
+    fn r21_1_validate_cover_payload_rejects_html_and_corrupt_jpeg() {
+        assert_eq!(
+            validate_cover_payload(b"<!doctype html><html><body>403 Forbidden</body></html>"),
+            Err("html_payload".to_string())
+        );
+        assert_eq!(
+            validate_cover_payload(b"\xff\xd8\xff\xe0CORRUPTED_TRUNCATED_DATA_NOX"),
+            Err("invalid_header_dims".to_string())
+        );
+        assert!(validate_cover_payload(b"tiny").is_err());
+    }
+
+    #[test]
+    #[ignore]
+    fn r21_1_real_cover_fixture_audit() {
+        let in_dir = std::path::PathBuf::from(
+            std::env::var("NOX_COVER_AUDIT_IN").expect("NOX_COVER_AUDIT_IN required"),
+        );
+        let out_dir = std::path::PathBuf::from(
+            std::env::var("NOX_COVER_AUDIT_OUT").expect("NOX_COVER_AUDIT_OUT required"),
+        );
+        let thumbs_out = out_dir.join("thumbs");
+        std::fs::create_dir_all(&thumbs_out).unwrap();
+
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&in_dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()) != Some("manifest.json"))
+            .collect();
+        files.sort();
+
+        let mut entries = Vec::new();
+        for fp in files {
+            let fname = fp.file_name().unwrap().to_string_lossy().to_string();
+            let raw = std::fs::read(&fp).unwrap();
+            let orig_bytes = raw.len();
+            match validate_cover_payload(&raw) {
+                Err(reason) => {
+                    entries.push(serde_json::json!({
+                        "file": fname,
+                        "orig_bytes": orig_bytes,
+                        "accepted": false,
+                        "reject_reason": reason,
+                    }));
+                }
+                Ok(detected_mime) => {
+                    let tmp = TempDir::new().unwrap();
+                    let cache = GlobalCacheManager::new(tmp.path());
+                    let key = GlobalCacheManager::hash_key("r21_1_audit", &fname);
+                    cache.put_cover_with_thumb(&key, detected_mime, &raw).unwrap();
+                    let thumb_blob = cache.get_sync("thumbs", &key).expect("thumbs_v3 output missing");
+                    let out_bin = thumbs_out.join(format!("{fname}.bin"));
+                    std::fs::write(&out_bin, &thumb_blob.bytes).unwrap();
+                    let orig_dims = GlobalCacheManager::image_dimensions_header(&raw).map(|(w, h)| vec![w, h]);
+                    let thumb_dims = GlobalCacheManager::image_dimensions_header(&thumb_blob.bytes).map(|(w, h)| vec![w, h]);
+                    entries.push(serde_json::json!({
+                        "file": fname,
+                        "orig_bytes": orig_bytes,
+                        "accepted": true,
+                        "detected_mime": detected_mime,
+                        "thumb_mime": thumb_blob.mime,
+                        "thumb_bytes": thumb_blob.bytes.len(),
+                        "thumb_file": format!("thumbs/{fname}.bin"),
+                        "is_verbatim": thumb_blob.bytes == raw,
+                        "has_icc": has_embedded_icc_profile(&raw),
+                        "non_default_exif": has_non_default_exif_orientation(&raw),
+                        "is_animated": is_animated_image(&raw),
+                        "orig_header_dims": orig_dims,
+                        "thumb_header_dims": thumb_dims,
+                    }));
+                }
+            }
+        }
+        let report = serde_json::json!({
+            "engine": "rust:project-nox-desktop::cache::GlobalCacheManager::put_cover_with_thumb",
+            "thumbs_dir_name": THUMBS_DIR_NAME,
+            "thumb_max_width": THUMB_MAX_WIDTH,
+            "thumb_skip_reencode_max_width": THUMB_SKIP_REENCODE_MAX_WIDTH,
+            "thumb_jpeg_quality": THUMB_JPEG_QUALITY,
+            "count": entries.len(),
+            "entries": entries,
+        });
+        std::fs::write(out_dir.join("rust_cover_audit.json"), serde_json::to_string_pretty(&report).unwrap()).unwrap();
+        println!("RUST_COVER_AUDIT_DONE count={}", entries.len());
     }
 }
