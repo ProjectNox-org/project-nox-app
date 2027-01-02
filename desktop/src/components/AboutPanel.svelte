@@ -100,11 +100,10 @@
     {#if showChangelog}
       <div class="about-drawer">
         <ul class="about-list">
-          <li>Correção da Issue #93 (crash de pesquisa de anime com extensões extensions-lib 16).</li>
-          <li>Suporte a hosters Aniyomi 16 (AnimesFHD / RedeToons) e capas de anime.</li>
-          <li>Conversão automática quando o motor JVM é atualizado (sem erro de cache antigo).</li>
-          <li>Fim do loop infinito de atualizações em extensões Aniyomi v2.</li>
-          <li>Pool LRU de workers JVM, cache persistente de capas e leitor imersivo (clique central).</li>
+          <li>{t.r25Changelog1 || 'Visual and interaction parity across Migration, History, Updates, Profile, Downloads, Categories, and Stats.'}</li>
+          <li>{t.r25Changelog2 || 'Atomic SQLite category updates, paged history (0..10k), and persistent library_updates table.'}</li>
+          <li>{t.r25Changelog3 || 'Localized relative dates (PR #113), Streaming classification preservation (R20.6), and duplicate reading-time fix (PR #115).'}</li>
+          <li>{t.r25Changelog4 || 'Complete Unicode/emoji/RTL handling and 18-language i18n coverage.'}</li>
         </ul>
       </div>
     {/if}

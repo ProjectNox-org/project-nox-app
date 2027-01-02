@@ -1,5 +1,6 @@
 /**
  * Formats timestamps respecting ui.dateFormat, ui.timeFormat, and ui.relativeTime.
+ * Preserves PR #113 localized month formatting for `dd MMM yyyy`.
  */
 export interface DateFormatPrefs {
   dateFormat: string;
@@ -12,6 +13,39 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
+export function calendarDayKey(input: string | number | Date): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return 'unknown';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export function formatRelativeDay(diffDays: number, locale = 'pt-BR'): string {
+  try {
+    const rtf = new Intl.RelativeTimeFormat(locale || undefined, { numeric: 'auto' });
+    const raw = rtf.format(-diffDays, 'day');
+    if (raw) return raw.charAt(0).toUpperCase() + raw.slice(1);
+  } catch {
+    // Fallback below
+  }
+  const low = (locale || 'pt-BR').toLowerCase();
+  if (diffDays === 0) return low.startsWith('pt') ? 'Hoje' : low.startsWith('es') ? 'Hoy' : 'Today';
+  if (diffDays === 1) return low.startsWith('pt') ? 'Ontem' : low.startsWith('es') ? 'Ayer' : 'Yesterday';
+  return low.startsWith('pt') ? `Há ${diffDays} dias` : low.startsWith('es') ? `Hace ${diffDays} días` : `${diffDays} days ago`;
+}
+
+export function formatCalendarDayHeading(input: string | number | Date, prefs: DateFormatPrefs): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startDate = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startToday - startDate) / 86_400_000);
+  if (diffDays === 0 || diffDays === 1) {
+    return formatRelativeDay(diffDays, prefs.locale || 'pt-BR');
+  }
+  return formatNoxDate(d, { ...prefs, relativeTime: false });
+}
+
 export function formatNoxDate(input: string | number | Date, prefs: DateFormatPrefs): string {
   const d = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(d.getTime())) return '';
@@ -21,12 +55,8 @@ export function formatNoxDate(input: string | number | Date, prefs: DateFormatPr
     const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const startDate = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const diffDays = Math.round((startToday - startDate) / 86_400_000);
-    const isPt = (prefs.locale || 'pt-BR').toLowerCase().startsWith('pt');
-    const isEs = (prefs.locale || 'pt-BR').toLowerCase().startsWith('es');
-    if (diffDays === 0) return isPt ? 'Hoje' : isEs ? 'Hoy' : 'Today';
-    if (diffDays === 1) return isPt ? 'Ontem' : isEs ? 'Ayer' : 'Yesterday';
-    if (diffDays > 1 && diffDays < 7) {
-      return isPt ? `Há ${diffDays} dias` : isEs ? `Hace ${diffDays} días` : `${diffDays} days ago`;
+    if (diffDays >= 0 && diffDays < 7) {
+      return formatRelativeDay(diffDays, prefs.locale || 'pt-BR');
     }
   }
 
@@ -71,4 +101,27 @@ export function formatNoxTime(input: string | number | Date, prefs: DateFormatPr
   } catch {
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
+}
+
+export function formatLocalizedNumber(value: number, locale = 'pt-BR'): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  try {
+    return new Intl.NumberFormat(locale || undefined).format(safe);
+  } catch {
+    return String(Math.round(safe));
+  }
+}
+
+export function formatLocalizedDuration(totalSeconds: number, locale = 'pt-BR'): string {
+  const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
+  if (safe === 0) return '0m';
+  const days = Math.floor(safe / 86_400);
+  const hours = Math.floor((safe % 86_400) / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes}m`);
+  void locale;
+  return parts.join(' ');
 }

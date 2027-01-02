@@ -54,6 +54,7 @@ export type MoreSection =
   | 'translation'
   | 'backup'
   | 'settings'
+  | 'support'
   | 'about';
 
 export interface RepoSource {
