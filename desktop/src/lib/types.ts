@@ -168,6 +168,7 @@ export interface LibraryItem {
   chaptersRead: number;
   chaptersTotal: number;
   updatedAt?: string;
+  originalCoverUrl?: string | null;
 }
 
 export interface HistoryEntry {

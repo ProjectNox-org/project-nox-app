@@ -1683,6 +1683,97 @@ impl AppDb {
         })
     }
 
+    pub fn update_library_item_cover(
+        &self,
+        stable_id: &str,
+        new_cover_url: &str,
+    ) -> Result<LibraryItemDto, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let current: LibraryItemDto = conn
+            .query_row(
+                "SELECT stable_id, content_type, source_id, url, title, author, cover_url, category, favorite, chapters_read, chapters_total, updated_at, original_cover_url FROM library_items WHERE stable_id=?1",
+                params![stable_id],
+                |r| {
+                    Ok(LibraryItemDto {
+                        stable_id: r.get(0)?,
+                        content_type: r.get(1)?,
+                        source_id: r.get(2)?,
+                        url: r.get(3)?,
+                        title: r.get(4)?,
+                        author: r.get(5)?,
+                        cover_url: r.get(6)?,
+                        original_cover_url: r.get(12)?,
+                        category: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0,
+                        chapters_read: r.get(9)?,
+                        chapters_total: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    })
+                },
+            )
+            .map_err(|_| "Obra não encontrada na biblioteca.".to_string())?;
+        let preserved_original = current
+            .original_cover_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| current.cover_url.clone().filter(|s| !s.trim().is_empty()));
+        conn.execute(
+            "UPDATE library_items SET cover_url=?1, original_cover_url=COALESCE(NULLIF(original_cover_url, ''), ?2), updated_at=?3 WHERE stable_id=?4",
+            params![new_cover_url, preserved_original, now, stable_id],
+        )
+        .map_err(|e| format!("Erro atualizando capa da obra: {e}"))?;
+        Ok(LibraryItemDto {
+            cover_url: Some(new_cover_url.to_string()),
+            original_cover_url: preserved_original,
+            updated_at: now,
+            ..current
+        })
+    }
+
+    pub fn reset_library_item_cover(&self, stable_id: &str) -> Result<LibraryItemDto, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let current: LibraryItemDto = conn
+            .query_row(
+                "SELECT stable_id, content_type, source_id, url, title, author, cover_url, category, favorite, chapters_read, chapters_total, updated_at, original_cover_url FROM library_items WHERE stable_id=?1",
+                params![stable_id],
+                |r| {
+                    Ok(LibraryItemDto {
+                        stable_id: r.get(0)?,
+                        content_type: r.get(1)?,
+                        source_id: r.get(2)?,
+                        url: r.get(3)?,
+                        title: r.get(4)?,
+                        author: r.get(5)?,
+                        cover_url: r.get(6)?,
+                        original_cover_url: r.get(12)?,
+                        category: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0,
+                        chapters_read: r.get(9)?,
+                        chapters_total: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    })
+                },
+            )
+            .map_err(|_| "Obra não encontrada na biblioteca.".to_string())?;
+        let restored = current
+            .original_cover_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "Esta obra não possui capa original salva para restaurar.".to_string())?;
+        conn.execute(
+            "UPDATE library_items SET cover_url=?1, updated_at=?2 WHERE stable_id=?3",
+            params![restored, now, stable_id],
+        )
+        .map_err(|e| format!("Erro restaurando capa original: {e}"))?;
+        Ok(LibraryItemDto {
+            cover_url: Some(restored),
+            updated_at: now,
+            ..current
+        })
+    }
+
     pub fn list_library_items(&self, content_type: Option<&str>) -> Result<Vec<LibraryItemDto>, String> {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         let (sql, filter) = match content_type {

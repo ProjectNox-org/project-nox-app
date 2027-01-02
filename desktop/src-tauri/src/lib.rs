@@ -2875,13 +2875,14 @@ async fn resolve_cover_url(
             return Err("Servidor retornou HTML em vez de imagem".into());
         }
         let detected = crate::cache::detect_image_mime(&bytes);
-        let mime = if detected != "application/octet-stream" {
-            detected.to_string()
-        } else if !raw_mime.is_empty() {
-            raw_mime
-        } else {
-            "image/jpeg".to_string()
-        };
+        if detected == "application/octet-stream" {
+            return Err("Bytes recebidos não correspondem a uma imagem suportada".into());
+        }
+        // R21: Validate image header integrity (AVIF is validated by magic bytes since image crate lacks AVIF decoder).
+        if detected != "image/avif" && GlobalCacheManager::image_dimensions_header(&bytes).is_none() {
+            return Err("Imagem corrompida ou truncada".into());
+        }
+        let mime = detected.to_string();
         Ok::<CachedBlob, String>(CachedBlob { mime, bytes })
     };
 
@@ -4230,6 +4231,52 @@ fn edit_library_item_metadata(
         author.as_deref(),
         category.as_deref(),
     )?;
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn set_library_custom_cover(
+    state: State<'_, AppState>,
+    stable_id: String,
+    file_path: String,
+) -> Result<LibraryItemDto, String> {
+    use sha2::{Digest, Sha256};
+    let clean_path = file_path.trim();
+    if clean_path.is_empty() {
+        return Err("Caminho da imagem vazio.".into());
+    }
+    let meta = std::fs::metadata(clean_path).map_err(|e| format!("Não foi possível ler o arquivo: {e}"))?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 20 * 1024 * 1024 {
+        return Err("Arquivo de capa inválido ou excede 20 MB.".into());
+    }
+    let bytes = std::fs::read(clean_path).map_err(|e| format!("Erro lendo imagem: {e}"))?;
+    let mime = crate::cache::detect_image_mime(&bytes);
+    if mime == "application/octet-stream" {
+        return Err("Formato de imagem não suportado.".into());
+    }
+    if mime != "image/avif" {
+        let (w, h) = GlobalCacheManager::image_dimensions_header(&bytes)
+            .ok_or_else(|| "Imagem corrompida ou ilegível.".to_string())?;
+        if (w as u64) * (h as u64) > 40_000_000 {
+            return Err(format!("Imagem excede limite seguro de 40 MP ({w}x{h})."));
+        }
+    }
+    // Content-addressed key automatically busts WebKit/WebView2 caches on cover replacement.
+    let key = hex::encode(Sha256::digest(&bytes));
+    state.cache.put_cover_with_thumb(&key, mime, &bytes)?;
+    let nox_uri = format!("noxcover://{key}");
+    let mut updated = state.db.update_library_item_cover(&stable_id, &nox_uri)?;
+    updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn reset_library_custom_cover(
+    state: State<'_, AppState>,
+    stable_id: String,
+) -> Result<LibraryItemDto, String> {
+    let mut updated = state.db.reset_library_item_cover(&stable_id)?;
     updated.cover_url = hydrate_cover_for_ui(updated.cover_url.take(), true);
     Ok(updated)
 }
@@ -9035,6 +9082,8 @@ pub fn run() {
             list_library,
             upsert_library_item,
             edit_library_item_metadata,
+            set_library_custom_cover,
+            reset_library_custom_cover,
             remove_library_item,
             find_library_duplicates,
             migrate_library_work,
