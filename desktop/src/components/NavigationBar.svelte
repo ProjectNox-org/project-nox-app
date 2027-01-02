@@ -198,6 +198,16 @@
   .nox-nav.pos-left { left: 14px; }
   .nox-nav.pos-right { right: 14px; }
 
+  :global(.theme-amoled) .nox-nav.pos-bottom_floating,
+  :global(.theme-amoled) .nox-nav.pos-top,
+  :global(.theme-amoled) .nox-nav.pos-left,
+  :global(.theme-amoled) .nox-nav.pos-right {
+    background: var(--nav-bg);
+    background-image: none;
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: var(--shadow-pop);
+  }
+
   /* Inner layout */
   .nav-inner {
     display: flex;

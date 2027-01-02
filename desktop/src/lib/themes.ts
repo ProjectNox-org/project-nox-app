@@ -3939,15 +3939,17 @@ export function applyFullThemeToDocument(
     '--surface-container': t.surfaceContainer,
     '--surface-high': t.surfaceContainerHigh,
     '--surface-highest': t.surfaceContainerHighest,
-    '--surface-rgb': surfCRgb,
-    '--surface-high-rgb': surfHRgb,
-    '--surface-glass': rgbaFromHex(t.surfaceContainer, isAmoled ? 0.88 : (isDark ? 0.82 : 0.86)),
-    '--surface-glass-strong': rgbaFromHex(t.surfaceContainerHigh, isAmoled ? 0.95 : (isDark ? 0.92 : 0.96)),
-    '--glass-bg': rgbaFromHex(isAmoled ? t.surfaceContainerHigh : t.surfaceContainer, isDark ? 0.72 : 0.78),
-    '--glass-border': isDark ? rgbaFromHex(t.onSurface, isAmoled ? 0.20 : 0.14) : rgbaFromHex(t.onSurface, 0.12),
-    '--glass-sheen': isDark
-      ? `linear-gradient(135deg, rgba(255, 255, 255, 0.11) 0%, rgba(${priRgb}, 0.08) 48%, rgba(255, 255, 255, 0.025) 100%)`
-      : `linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(${priRgb}, 0.06) 50%, rgba(255, 255, 255, 0.25) 100%)`,
+    '--surface-rgb': isAmoled ? '0, 0, 0' : surfCRgb,
+    '--surface-high-rgb': isAmoled ? '18, 18, 18' : surfHRgb,
+    '--surface-glass': isAmoled ? 'rgba(8, 8, 8, 0.92)' : rgbaFromHex(t.surfaceContainer, isDark ? 0.82 : 0.86),
+    '--surface-glass-strong': isAmoled ? 'rgba(14, 14, 14, 0.96)' : rgbaFromHex(t.surfaceContainerHigh, isDark ? 0.92 : 0.96),
+    '--glass-bg': isAmoled ? 'rgba(6, 6, 6, 0.92)' : rgbaFromHex(t.surfaceContainer, isDark ? 0.72 : 0.78),
+    '--glass-border': isAmoled ? 'rgba(255, 255, 255, 0.14)' : (isDark ? rgbaFromHex(t.onSurface, 0.14) : rgbaFromHex(t.onSurface, 0.12)),
+    '--glass-sheen': isAmoled
+      ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.015) 48%, rgba(255, 255, 255, 0.005) 100%)'
+      : isDark
+        ? `linear-gradient(135deg, rgba(255, 255, 255, 0.11) 0%, rgba(${priRgb}, 0.08) 48%, rgba(255, 255, 255, 0.025) 100%)`
+        : `linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(${priRgb}, 0.06) 50%, rgba(255, 255, 255, 0.25) 100%)`,
     '--text': t.onSurface,
     '--text-muted': t.onSurfaceVariant,
     '--text-dim': textDim,
@@ -3991,7 +3993,7 @@ export function applyFullThemeToDocument(
     '--favorite': isDark ? '#fb7185' : '#e11d48',
     '--selection-bg': `rgba(${priRgb}, ${isDark ? 0.28 : 0.16})`,
     '--scrim': `rgba(${scrimRgb}, ${isDark ? 0.80 : 0.50})`,
-    '--nav-bg': rgbaFromHex(t.surfaceContainerHigh, isDark ? 0.94 : 0.95),
+    '--nav-bg': isAmoled ? 'rgba(0, 0, 0, 0.96)' : rgbaFromHex(t.surfaceContainerHigh, isDark ? 0.94 : 0.95),
     '--shadow-card': isDark ? `0 8px 24px rgba(${scrimRgb}, ${isAmoled ? 0.72 : 0.44})` : `0 6px 20px rgba(${priRgb}, 0.08)`,
     '--shadow-pop': isDark ? `0 18px 44px rgba(${scrimRgb}, ${isAmoled ? 0.90 : 0.62})` : `0 18px 42px rgba(${priRgb}, 0.16)`,
     '--primary-action-bg': rgbaFromHex(actionBgSolid, isDark ? 0.88 : 0.96),

@@ -2612,6 +2612,7 @@
       return true;
     }
     // Priority 2: confirmation / pick / settings dialogs & modals (topmost first)
+    if (showShowcaseModal) { showShowcaseModal = false; return true; }
     if (showCategoryPopup) { showCategoryPopup = false; return true; }
     if (showBatchUninstallModal) { showBatchUninstallModal = false; return true; }
     if (showBatchModal) { showBatchModal = false; return true; }
@@ -2625,7 +2626,6 @@
     if (showInstalledSourcesFilterModal) { showInstalledSourcesFilterModal = false; return true; }
     if (showGlobalSearchModal) { showGlobalSearchModal = false; return true; }
     if (showLibSettings) { showLibSettings = false; return true; }
-    if (showShowcaseModal) { showShowcaseModal = false; return true; }
     if (showSyncHelp) { showSyncHelp = false; return true; }
     if (showTrackerModal) { showTrackerModal = false; return true; }
     if (showStorageOnboarding) { showStorageOnboarding = false; return true; }
@@ -6920,6 +6920,7 @@
         <button
           type="button"
           class="icon-btn"
+          data-testid="header-profile-btn"
           title="Perfil (Nível {profileLevel})"
           aria-label="Perfil"
           onclick={() => (showShowcaseModal = true)}
@@ -8335,7 +8336,7 @@
                 <!-- Group 3: Settings & Info (exact Android order) -->
                 <div class="more-group-title">{t.moreSettingsInfo || 'Settings & info'}</div>
                 <div class="more-group-card">
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('settings')}>
+                  <button type="button" class="pref-row" data-testid="more-item-settings" onclick={() => openMoreSection('settings')}>
                     <span class="pref-icon"><Icon name="settings" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.settings}</span>
@@ -8343,7 +8344,7 @@
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row highlight" onclick={() => openMoreSection('support')}>
+                  <button type="button" class="pref-row highlight" data-testid="more-item-support" onclick={() => openMoreSection('support')}>
                     <span class="pref-icon"><Icon name="support" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.support}</span>
@@ -8351,7 +8352,7 @@
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('about')}>
+                  <button type="button" class="pref-row" data-testid="more-item-about" onclick={() => openMoreSection('about')}>
                     <span class="pref-icon"><Icon name="info" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.about}</span>
@@ -8373,15 +8374,15 @@
                       <Icon name="forward" size={18} />
                     </button>
                   {/if}
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('downloads')}>
+                  <button type="button" class="pref-row" data-testid="more-item-downloads" onclick={() => openMoreSection('downloads')}>
                     <span class="pref-icon"><Icon name="download" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.downloads}</span>
-                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (t.moreQueueCount || '{n} item(s) in queue').replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
+                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (selectPluralCategory(downloadStore.all.length, locale) === 'one' ? (t.moreQueueOne || t.moreQueueCount || '{n} item in queue') : (t.moreQueueCount || '{n} items in queue')).replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('translation')}>
+                  <button type="button" class="pref-row" data-testid="more-item-translation" onclick={() => openMoreSection('translation')}>
                     <span class="pref-icon"><Icon name="translate" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.r25TranslationQueue || 'Translation queue'}</span>
@@ -8389,12 +8390,12 @@
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('categories')}>
+                  <button type="button" class="pref-row" data-testid="more-item-categories" onclick={() => openMoreSection('categories')}>
                     <span class="pref-icon"><Icon name="label" size={22} /></span>
                     <span class="pref-copy"><span class="pref-title">{t.categories}</span></span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('stats')}>
+                  <button type="button" class="pref-row" data-testid="more-item-stats" onclick={() => openMoreSection('stats')}>
                     <span class="pref-icon"><Icon name="stats" size={22} /></span>
                     <span class="pref-copy"><span class="pref-title">{t.stats}</span></span>
                     <Icon name="forward" size={18} />

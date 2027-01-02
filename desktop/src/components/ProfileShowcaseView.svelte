@@ -210,7 +210,7 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape') { if (showResetConfirm) showResetConfirm = false; else if (showEdit) showEdit = false; else if (showPrivacy) showPrivacy = false; } }} />
 
-<div class="showcase-wrap">
+<div class="showcase-wrap" data-testid="profile-showcase-view">
   <div class="showcase-topbar">
     <button class="btn btn-ghost btn-sm" onclick={onBack}>
       <Icon name="back" size={18} /> <span>{t.close || 'Back'}</span>

@@ -114,14 +114,32 @@ export function formatLocalizedNumber(value: number, locale = 'pt-BR'): string {
 
 export function formatLocalizedDuration(totalSeconds: number, locale = 'pt-BR'): string {
   const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
-  if (safe === 0) return '0m';
+  const lc = (locale || 'pt-BR').toLowerCase();
+  const units = lc.startsWith('ar')
+    ? { d: 'ي', h: 'س', m: 'د' }
+    : lc.startsWith('ja')
+      ? { d: '日', h: '時間', m: '分' }
+      : lc.startsWith('ko')
+        ? { d: '일', h: '시간', m: '분' }
+        : lc.startsWith('zh-tw') || lc.startsWith('zh-hk')
+          ? { d: '天', h: '小時', m: '分鐘' }
+          : lc.startsWith('zh')
+            ? { d: '天', h: '小时', m: '分钟' }
+            : lc.startsWith('ru') || lc.startsWith('uk')
+              ? { d: 'д', h: 'ч', m: 'мин' }
+              : lc.startsWith('th')
+                ? { d: 'วัน', h: 'ชม.', m: 'น.' }
+                : lc.startsWith('hi')
+                  ? { d: 'दि', h: 'घं', m: 'मि' }
+                  : { d: 'd', h: 'h', m: 'm' };
+  const fmt = (n: number) => formatLocalizedNumber(n, locale);
+  if (safe === 0) return `${fmt(0)}${units.m}`;
   const days = Math.floor(safe / 86_400);
   const hours = Math.floor((safe % 86_400) / 3600);
   const minutes = Math.floor((safe % 3600) / 60);
   const parts: string[] = [];
-  if (days > 0) parts.push(`${days}d`);
-  if (hours > 0) parts.push(`${hours}h`);
-  if (minutes > 0 || parts.length === 0) parts.push(`${minutes}m`);
-  void locale;
+  if (days > 0) parts.push(`${fmt(days)}${units.d}`);
+  if (hours > 0) parts.push(`${fmt(hours)}${units.h}`);
+  if (minutes > 0 || parts.length === 0) parts.push(`${fmt(minutes)}${units.m}`);
   return parts.join(' ');
 }

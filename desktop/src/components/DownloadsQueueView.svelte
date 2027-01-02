@@ -18,27 +18,43 @@
   let confirmCancelAll = $state(false);
   let busy = $state(false);
 
+  function normalizeDlStatus(r: DownloadStateItem): 'downloading' | 'preparing' | 'queued' | 'paused' | 'done' | 'error' | 'canceled' {
+    const raw = String(r.status || '').toLowerCase();
+    if (raw === 'done' || raw === 'completed') return 'done';
+    if (raw === 'error' || raw === 'failed' || Boolean(r.error && String(r.error).trim())) return 'error';
+    if (raw === 'canceled' || raw === 'cancelled') return 'canceled';
+    if (raw === 'paused') return 'paused';
+    if (raw === 'queued') return 'queued';
+    if (raw === 'preparing') return 'preparing';
+    return 'downloading';
+  }
+
   const allRows = $derived(downloadStore.all);
   const filteredRows = $derived(
     allRows.filter((r) => {
       if (statusFilter === 'all') return true;
-      if (statusFilter === 'active') return r.status === 'downloading' || r.status === 'preparing';
-      if (statusFilter === 'error') return r.status === 'error' || r.status === 'canceled';
-      return r.status === statusFilter;
+      const st = normalizeDlStatus(r);
+      if (statusFilter === 'active') return st === 'downloading' || st === 'preparing';
+      if (statusFilter === 'error') return st === 'error' || st === 'canceled';
+      return st === statusFilter;
     })
   );
 
   const activeCount = $derived(
-    allRows.filter((d) => d.status === 'downloading' || d.status === 'preparing' || d.status === 'queued').length
+    allRows.filter((d) => {
+      const st = normalizeDlStatus(d);
+      return st === 'downloading' || st === 'preparing' || st === 'queued';
+    }).length
   );
 
   function statusLabel(r: DownloadStateItem): string {
-    if (r.status === 'done') return t.r25DlDone || 'Done';
-    if (r.status === 'error') return t.r25DlError || 'Error';
-    if (r.status === 'paused') return t.r25DlPaused || 'Paused';
-    if (r.status === 'canceled') return t.r25DlCanceled || 'Canceled';
-    if (r.status === 'queued') return t.r25DlQueued || 'Queued';
-    if (r.status === 'preparing') return t.r25DlPreparing || 'Preparing';
+    const st = normalizeDlStatus(r);
+    if (st === 'done') return t.r25DlDone || 'Done';
+    if (st === 'error') return t.r25DlError || 'Error';
+    if (st === 'paused') return t.r25DlPaused || 'Paused';
+    if (st === 'canceled') return t.r25DlCanceled || 'Canceled';
+    if (st === 'queued') return t.r25DlQueued || 'Queued';
+    if (st === 'preparing') return t.r25DlPreparing || 'Preparing';
     if (typeof r.progressPct === 'number' && Number.isFinite(r.progressPct)) return `${Math.round(r.progressPct)}%`;
     return t.r25DlDownloading || 'Downloading...';
   }
@@ -144,15 +160,16 @@
   {:else}
     <div class="chapter-list">
       {#each filteredRows as d, idx (d.id)}
+        {@const st = normalizeDlStatus(d)}
         {@const pct = typeof d.progressPct === 'number' && Number.isFinite(d.progressPct) ? Math.min(100, Math.max(0, d.progressPct)) : null}
-        <div class="chapter-row r25-dl-row" data-dl-status={d.status}>
+        <div class="chapter-row r25-dl-row" data-dl-status={st}>
           <input type="checkbox" checked={selectedIds.includes(d.id)} aria-label={d.itemName} onchange={() => toggleSelect(d.id)} />
           <div class="r25-dl-meta">
             <strong dir="auto">{d.workTitle} — {d.itemName}</strong>
-            <div class="r25-dl-sub" class:is-err={d.status === 'error'} dir="auto">
+            <div class="r25-dl-sub" class:is-err={st === 'error'} dir="auto">
               {d.error || `${(d.mediaType || '').toUpperCase()} · ${d.sourceName}${d.totalUnits ? ` · ${d.unitsDone}/${d.totalUnits}` : ''}${d.speedBps > 0 ? ` · ${formatBytesSafe(d.speedBps)}/s` : ''}${d.totalBytes ? ` · ${formatBytesSafe(d.bytesDone)}/${formatBytesSafe(d.totalBytes)}` : ''}`}
             </div>
-            {#if d.status === 'downloading' || d.status === 'preparing'}
+            {#if st === 'downloading' || st === 'preparing'}
               <div class="r25-dl-bar">
                 {#if pct !== null}
                   <div style="width:{pct}%"></div>
@@ -162,25 +179,32 @@
               </div>
             {/if}
           </div>
-          <span class="count-pill">{statusLabel(d)}</span>
-          <div class="r25-dl-row-actions">
-            {#if idx > 0}
+          <span class="count-pill r25-dl-pill" class:is-err={st === 'error'} class:is-done={st === 'done'}>{statusLabel(d)}</span>
+          <div class="r25-dl-reorder">
+            {#if st !== 'done' && idx > 0}
               <button type="button" class="icon-btn" title="Top" aria-label="Move to top" onclick={() => void moveRow(d.id, 'top')}>⇈</button>
               <button type="button" class="icon-btn" title="Up" aria-label="Move up" onclick={() => void moveRow(d.id, -1)}><Icon name="arrowUp" size={16} /></button>
+            {:else}
+              <span aria-hidden="true"></span>
+              <span aria-hidden="true"></span>
             {/if}
-            {#if idx < filteredRows.length - 1}
+            {#if st !== 'done' && idx < filteredRows.length - 1}
               <button type="button" class="icon-btn" title="Down" aria-label="Move down" onclick={() => void moveRow(d.id, 1)}><Icon name="arrowDown" size={16} /></button>
+            {:else}
+              <span aria-hidden="true"></span>
             {/if}
-            {#if d.status === 'downloading' || d.status === 'preparing'}
+          </div>
+          <div class="r25-dl-row-actions">
+            {#if st === 'downloading' || st === 'preparing'}
               <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.pause(d.id)}>{t.r25Pause || 'Pause'}</button>
             {/if}
-            {#if d.status === 'paused'}
+            {#if st === 'paused'}
               <button type="button" class="btn btn-primary btn-sm" onclick={() => void downloadStore.resume(d.id)}>{t.r25Resume || 'Resume'}</button>
             {/if}
-            {#if d.status === 'error' || d.status === 'canceled'}
+            {#if st === 'error' || st === 'canceled'}
               <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.retry(d.id)}>{t.r25Retry || 'Retry'}</button>
             {/if}
-            {#if d.status === 'queued' || d.status === 'preparing' || d.status === 'downloading' || d.status === 'paused'}
+            {#if st === 'queued' || st === 'preparing' || st === 'downloading' || st === 'paused'}
               <button type="button" class="btn btn-danger btn-sm" onclick={() => void downloadStore.cancel(d.id)}>{t.cancel || 'Cancel'}</button>
             {:else}
               <button type="button" class="btn btn-ghost btn-sm" onclick={() => void downloadStore.removeTask(d.id)}>{t.remove || 'Remove'}</button>
@@ -220,6 +244,12 @@
   .r25-dl-meta strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .r25-dl-sub { font-size: 0.78rem; color: var(--text-dim); word-break: break-word; }
   .r25-dl-sub.is-err { color: var(--danger, #f87171); }
+  .r25-dl-pill { min-width: 82px; text-align: center; justify-content: center; flex-shrink: 0; }
+  .r25-dl-pill.is-err { color: var(--danger, #f87171); border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.14); }
+  .r25-dl-pill.is-done { color: var(--ok, #4ade80); border-color: rgba(74, 222, 128, 0.42); background: rgba(74, 222, 128, 0.12); }
+  .r25-dl-reorder { display: grid; grid-template-columns: repeat(3, 30px); gap: 2px; flex-shrink: 0; align-items: center; justify-items: center; }
+  .r25-dl-reorder .icon-btn { width: 28px; height: 28px; padding: 0; }
+  .r25-dl-row-actions { width: 242px; flex-wrap: nowrap; justify-content: flex-end; flex-shrink: 0; }
   .r25-dl-bar { width: 100%; height: 5px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; margin-top: 2px; }
   .r25-dl-bar > div { height: 100%; background: var(--accent); transition: width 200ms ease; }
   .r25-dl-bar > div.indet { width: 35%; animation: r25-indet 1.2s ease-in-out infinite; }
