@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
+  import BuiltinSourceIcon from './BuiltinSourceIcon.svelte';
   import NoxSelect from './ui/NoxSelect.svelte';
   import ChapterDownloadButton from './ChapterDownloadButton.svelte';
   import { downloadStore } from '../lib/downloadStore.svelte';
@@ -1055,9 +1056,7 @@
                 style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
                 onclick={() => (b.kind === 'local' ? onOpenLocal?.() : onOpenTelegram?.())}
               >
-                <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
-                  <Icon name={b.kind === 'local' ? 'folder' : 'cloud'} size={24} />
-                </div>
+                <BuiltinSourceIcon kind={b.kind} size={48} />
                 <div style="flex:1;min-width:0">
                   <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{b.name}</div>
                   <div style="font-size:0.82rem;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{t.otherLang || 'Outras'}</div>
@@ -1080,7 +1079,7 @@
                 title={b.kind === 'local' ? (t.localFolder || 'Pasta local') : 'Telegram Cloud'}
                 onclick={() => (b.kind === 'local' ? onOpenLocal?.() : onOpenTelegram?.())}
               >
-                <Icon name="settings" size={20} />
+                <Icon name="settings" size={18} />
               </button>
             </div>
           {/each}

@@ -29,23 +29,58 @@
 
   let open = $state(false);
   let openUp = $state(false);
-  let alignLeft = $state(false);
+  let menuStyle = $state('');
   let focusIdx = $state(-1);
   let rootEl: HTMLDivElement | undefined = $state();
+  let menuEl: HTMLDivElement | undefined = $state();
 
   const selectedLabel = $derived(
     options.find((o) => String(o.value) === String(value))?.label ?? placeholder
   );
 
+  function portalToApp(node: HTMLElement) {
+    const target = document.querySelector('.app') || document.body;
+    target.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
+  function repositionMenu() {
+    if (!rootEl || typeof window === 'undefined') return;
+    const rawZoom = parseFloat(document.documentElement.style.zoom || '1');
+    const z = Number.isFinite(rawZoom) && rawZoom > 0.25 && rawZoom < 4 ? rawZoom : 1;
+    const rect = rootEl.getBoundingClientRect();
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
+    const rLeft = rect.left / z;
+    const rTop = rect.top / z;
+    const rBottom = rect.bottom / z;
+    const rWidth = rect.width / z;
+    const estHeight = Math.min(280, options.length * 38 + 12);
+    const spaceBelow = vh - rBottom - 12;
+    const spaceAbove = rTop - 12;
+    // Always prefer opening downward; open upward only when below lacks space and above has more.
+    openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(120, Math.min(280, openUp ? spaceAbove : spaceBelow));
+    const width = Math.min(Math.max(rWidth, 160), Math.min(320, Math.max(160, vw - 16)));
+    const left = Math.max(8, Math.min(rLeft, vw - width - 8));
+    if (openUp) {
+      const bottom = Math.max(8, vh - rTop + 4);
+      menuStyle = `left:${left.toFixed(1)}px;bottom:${bottom.toFixed(1)}px;top:auto;width:${width.toFixed(1)}px;max-height:${maxHeight.toFixed(1)}px`;
+    } else {
+      const top = Math.max(8, Math.min(rBottom + 4, vh - 8 - Math.min(estHeight, maxHeight)));
+      menuStyle = `left:${left.toFixed(1)}px;top:${top.toFixed(1)}px;bottom:auto;width:${width.toFixed(1)}px;max-height:${maxHeight.toFixed(1)}px`;
+    }
+  }
+
   function toggle() {
     if (disabled) return;
     open = !open;
     if (open) {
-      if (rootEl && typeof window !== 'undefined') {
-        const rect = rootEl.getBoundingClientRect();
-        openUp = compact || (window.innerHeight - rect.bottom < 260 && rect.top > 240);
-        alignLeft = rect.right < 260 && window.innerWidth - rect.left > 240;
-      }
+      repositionMenu();
       focusIdx = Math.max(0, options.findIndex((o) => String(o.value) === String(value)));
     }
   }
@@ -82,9 +117,13 @@
 
   $effect(() => {
     if (!open) return;
+    repositionMenu();
     const onDocClick = (ev: MouseEvent) => {
-      if (rootEl && !rootEl.contains(ev.target as Node)) open = false;
+      const t = ev.target as Node;
+      if (rootEl?.contains(t) || menuEl?.contains(t)) return;
+      open = false;
     };
+    const onReposition = () => repositionMenu();
     const onEscCapture = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
@@ -94,9 +133,13 @@
       }
     };
     window.addEventListener('mousedown', onDocClick);
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
     window.addEventListener('keydown', onEscCapture, true);
     return () => {
       window.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
       window.removeEventListener('keydown', onEscCapture, true);
     };
   });
@@ -126,7 +169,15 @@
   </button>
 
   {#if open}
-    <div class="nox-dd-menu" class:open-up={openUp} class:align-left={alignLeft} role="listbox" aria-label={ariaLabel}>
+    <div
+      class="nox-dd-menu"
+      class:open-up={openUp}
+      role="listbox"
+      aria-label={ariaLabel}
+      style={menuStyle}
+      bind:this={menuEl}
+      use:portalToApp
+    >
       {#each options as opt, i (String(opt.value))}
         <button
           type="button"
@@ -203,31 +254,20 @@
     color: var(--active-color, var(--accent));
   }
   .nox-dd-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    inset-inline-end: 0;
-    min-width: 100%;
+    position: fixed;
+    min-width: 160px;
     max-width: min(320px, 85vw);
     max-height: 280px;
     overflow-y: auto;
-    z-index: 2500;
+    z-index: 4500;
     background: var(--surface-high);
-    border: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.42);
+    border: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.44);
     border-radius: var(--radius-sm, 12px);
     box-shadow: var(--shadow-pop);
     padding: 4px;
     display: flex;
     flex-direction: column;
     gap: 2px;
-  }
-  .nox-dd-menu.align-left {
-    inset-inline-end: auto;
-    inset-inline-start: 0;
-  }
-  .nox-dd-menu.open-up,
-  .nox-dd.compact .nox-dd-menu {
-    top: auto;
-    bottom: calc(100% + 6px);
   }
   .nox-dd-opt {
     width: 100%;

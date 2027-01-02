@@ -1,8 +1,10 @@
 use crate::dns_resolver::resolve_host_ips;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -27,10 +29,17 @@ fn proxy_slot() -> &'static Mutex<Option<String>> {
     LOOPBACK_PROXY_URL.get_or_init(|| Mutex::new(None))
 }
 
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    let clean = host.trim().trim_matches(['[', ']']);
+    clean.eq_ignore_ascii_case("localhost")
+        || clean.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// Starts a loopback-only HTTP CONNECT tunnel proxy that preserves strict end-to-end TLS
 /// (zero MITM, zero cert bypass) while resolving hostnames via NoxDnsResolver (IPv4-first + DoH).
-/// Only started when the host's system resolver fails for the target WebView domain.
-async fn ensure_loopback_dns_proxy() -> Result<String, String> {
+/// Used for DoH fallback AND dual-stack domains so WebView traffic matches OkHttp's IPv4-first
+/// family (Cloudflare binds `cf_clearance` to the client IP family).
+pub(crate) async fn ensure_loopback_dns_proxy() -> Result<String, String> {
     if let Ok(guard) = proxy_slot().lock() {
         if let Some(ref existing) = *guard {
             return Ok(existing.clone());
@@ -60,6 +69,67 @@ async fn ensure_loopback_dns_proxy() -> Result<String, String> {
     Ok(proxy_url)
 }
 
+pub(crate) async fn resolve_ipv4_aligned_proxy_for_host(host: &str) -> Result<Option<String>, String> {
+    let clean = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if clean.is_empty() || is_loopback_host(&clean) || clean.parse::<IpAddr>().is_ok() {
+        return Ok(None);
+    }
+    let (ips, used_doh) = resolve_host_ips(&clean).await?;
+    let has_v4 = ips.iter().any(|ip| ip.is_ipv4());
+    let has_v6 = ips.iter().any(|ip| ip.is_ipv6());
+    if used_doh || (has_v4 && has_v6) {
+        let proxy = ensure_loopback_dns_proxy().await?;
+        Ok(Some(proxy))
+    } else {
+        Ok(None)
+    }
+}
+
+fn is_hop_by_hop_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "proxy-connection"
+            | "proxy-authorization"
+            | "connection"
+            | "keep-alive"
+            | "transfer-encoding"
+            | "te"
+            | "trailer"
+            | "upgrade"
+    )
+}
+
+async fn resolve_proxy_target_ips(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
+    let clean = host.trim().trim_matches(['[', ']']);
+    if is_loopback_host(clean) {
+        if let Ok(ip) = clean.parse::<IpAddr>() {
+            return Ok(vec![ip]);
+        }
+        let mut ips: Vec<IpAddr> = tokio::net::lookup_host((clean, port))
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|s| s.ip())
+            .collect();
+        ips.sort_by_key(|ip| if ip.is_ipv4() { 0 } else { 1 });
+        ips.dedup();
+        return Ok(ips);
+    }
+    let (mut ips, _) = resolve_host_ips(clean).await?;
+    ips.sort_by_key(|ip| if ip.is_ipv4() { 0 } else { 1 });
+    ips.dedup();
+    Ok(ips)
+}
+
+async fn connect_first_reachable(ips: &[IpAddr], port: u16) -> Option<TcpStream> {
+    for &ip in ips.iter().take(4) {
+        match tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((ip, port))).await {
+            Ok(Ok(stream)) => return Some(stream),
+            _ => continue,
+        }
+    }
+    None
+}
+
 async fn handle_connect_client(mut client: TcpStream) -> Result<(), String> {
     let mut reader = BufReader::new(&mut client);
     let mut request_line = String::new();
@@ -67,12 +137,24 @@ async fn handle_connect_client(mut client: TcpStream) -> Result<(), String> {
     if n == 0 {
         return Ok(());
     }
-    // Consume headers
+    // Consume headers (preserving non-hop-by-hop headers for plain HTTP fallback)
+    let mut req_headers: Vec<(String, String)> = Vec::new();
+    let mut header_bytes = 0usize;
     loop {
         let mut line = String::new();
         let read = reader.read_line(&mut line).await.map_err(|e| e.to_string())?;
         if read == 0 || line == "\r\n" || line == "\n" {
             break;
+        }
+        header_bytes += read;
+        if header_bytes <= 65_536 && req_headers.len() < 128 {
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            if let Some((k, v)) = trimmed.split_once(':') {
+                let name = k.trim();
+                if !name.is_empty() && !is_hop_by_hop_header(name) {
+                    req_headers.push((name.to_string(), v.trim().to_string()));
+                }
+            }
         }
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
@@ -81,42 +163,68 @@ async fn handle_connect_client(mut client: TcpStream) -> Result<(), String> {
     }
     if parts[0].eq_ignore_ascii_case("CONNECT") {
         let target = parts[1];
-        let (host, port) = if let Some((h, p)) = target.rsplit_once(':') {
-            (h.trim_matches(['[', ']']), p.parse::<u16>().unwrap_or(443))
+        let (host, port) = if let Some(rest) = target.strip_prefix('[') {
+            if let Some((h, p_part)) = rest.split_once(']') {
+                let p = p_part.strip_prefix(':').and_then(|s| s.parse::<u16>().ok()).unwrap_or(443);
+                (h, p)
+            } else {
+                (target.trim_matches(['[', ']']), 443)
+            }
+        } else if let Some((h, p)) = target.rsplit_once(':') {
+            (h, p.parse::<u16>().unwrap_or(443))
         } else {
             (target, 443)
         };
-        let (ips, _) = resolve_host_ips(host).await?;
-        let Some(ip) = ips.first().copied() else {
-            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+        let Ok(ips) = resolve_proxy_target_ips(host, port).await else {
+            let _ = reader.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
             return Ok(());
         };
-        let mut upstream = TcpStream::connect((ip, port))
-            .await
-            .map_err(|e| e.to_string())?;
-        client
+        let Some(mut upstream) = connect_first_reachable(&ips, port).await else {
+            let _ = reader.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+            return Ok(());
+        };
+        reader
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await
             .map_err(|e| e.to_string())?;
-        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        let _ = tokio::io::copy_bidirectional(&mut reader, &mut upstream).await;
     } else if let Ok(url) = Url::parse(parts[1]) {
-        // Basic plain HTTP forward fallback if ever requested
+        // Basic plain HTTP forward fallback preserving non-hop-by-hop headers
         let host = url.host_str().unwrap_or("");
         let port = url.port_or_known_default().unwrap_or(80);
         if !host.is_empty() {
-            let (ips, _) = resolve_host_ips(host).await?;
-            if let Some(ip) = ips.first().copied() {
-                if let Ok(mut upstream) = TcpStream::connect((ip, port)).await {
+            if let Ok(ips) = resolve_proxy_target_ips(host, port).await {
+                if let Some(mut upstream) = connect_first_reachable(&ips, port).await {
                     let path_q = match url.query() {
                         Some(q) => format!("{}?{q}", url.path()),
                         None => url.path().to_string(),
                     };
-                    let req = format!("{} {path_q} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n", parts[0]);
+                    let mut req = format!("{} {path_q} HTTP/1.1\r\n", parts[0]);
+                    let mut has_host = false;
+                    for (k, v) in &req_headers {
+                        if k.eq_ignore_ascii_case("host") {
+                            has_host = true;
+                        }
+                        req.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    if !has_host {
+                        let host_hdr = if port == 80 {
+                            host.to_string()
+                        } else {
+                            format!("{host}:{port}")
+                        };
+                        req.push_str(&format!("Host: {host_hdr}\r\n"));
+                    }
+                    req.push_str("Connection: close\r\n\r\n");
                     let _ = upstream.write_all(req.as_bytes()).await;
                     let mut buf = Vec::new();
                     let _ = upstream.read_to_end(&mut buf).await;
-                    let _ = client.write_all(&buf).await;
+                    let _ = reader.write_all(&buf).await;
+                } else {
+                    let _ = reader.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
                 }
+            } else {
+                let _ = reader.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
             }
         }
     }
@@ -204,17 +312,14 @@ pub async fn open_isolated_webview_async(
         return Ok(label);
     }
 
-    // Check if host system DNS fails for this domain; if so, resolve via strict-TLS DoH + loopback CONNECT tunnel.
+    // Route WebView through our IPv4-first loopback CONNECT tunnel for dual-stack or DoH-fallback
+    // domains so Cloudflare cf_clearance matches OkHttp's IP family.
     let mut use_proxy_url: Option<String> = None;
     let mut dns_note: Option<String> = None;
     if let Some(host) = parsed.host_str() {
-        match resolve_host_ips(host).await {
-            Ok((_, used_doh)) => {
-                if used_doh {
-                    if let Ok(p) = ensure_loopback_dns_proxy().await {
-                        use_proxy_url = Some(p);
-                    }
-                }
+        match resolve_ipv4_aligned_proxy_for_host(host).await {
+            Ok(proxy_opt) => {
+                use_proxy_url = proxy_opt;
             }
             Err(e) => {
                 dns_note = Some(format!(
@@ -277,18 +382,28 @@ pub async fn open_isolated_webview_async(
         builder = builder.user_agent(ua);
     }
 
-    // Dark-mode safe fallback script: if WebKitGTK renders its default white error body,
-    // replace it with an AMOLED Project Nox error notice so the user never sees a blank page.
+    // Dark-mode safe fallback script: runs ONLY on top-level non-about error pages rendered by
+    // WebKitGTK, and differentiates real DNS failures vs connection vs TLS errors.
     let safe_url_js = serde_json::to_string(parsed.as_str()).unwrap_or_else(|_| "\"\"".into());
     builder = builder.initialization_script(&format!(
         r#"window.addEventListener('DOMContentLoaded',()=>{{
           try {{
+            if (window !== window.top) return;
+            if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
             const txt = (document.body && document.body.innerText) || '';
-            if (location.protocol === 'about:' || (txt.includes('Name or service not known') || txt.includes('Error resolving'))) {{
-              document.documentElement.style.background = '#000';
-              document.body.style.cssText = 'margin:0;min-height:100vh;background:#000;color:#f5f3ff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px';
-              document.body.innerHTML = '<div style="max-width:520px;background:#1e0f34;border:1px solid #9333ea;border-radius:20px;padding:28px;text-align:center"><h2 style="color:#fbbf24;margin:0 0 10px">Falha de conexão com a fonte</h2><p style="color:#cbd5e1;line-height:1.5">Não foi possível resolver o endereço da página. Verifique sua rede ou tente novamente.</p><div style="background:#000;border-radius:8px;padding:8px;color:#a78bfa;font-size:12px;word-break:break-all;margin:14px 0">' + {safe_url_js} + '</div><button onclick="location.href=' + {safe_url_js} + '" style="padding:10px 20px;border-radius:999px;background:#9333ea;color:#fff;font-weight:700;border:none;cursor:pointer">Tentar novamente</button></div>';
-            }}
+            const isDns = /Name or service not known|Error resolving|Temporary failure in name resolution|ERR_NAME_NOT_RESOLVED/i.test(txt);
+            const isTls = /Unacceptable TLS certificate|SSL handshake failed|ERR_CERT_/i.test(txt);
+            const isConn = /Could not connect|Connection refused|Connection timed out|502 Bad Gateway|ERR_CONNECTION_/i.test(txt);
+            if (!isDns && !isTls && !isConn) return;
+            const heading = isDns ? 'Endereço não encontrado (DNS)' : isTls ? 'Falha de certificado TLS' : 'Falha de conexão com a fonte';
+            const detail = isDns
+              ? 'Não foi possível resolver o domínio da página na rede atual. Verifique a URL ou sua conexão DNS.'
+              : isTls
+                ? 'O certificado de segurança do servidor não pôde ser validado. Nenhuma proteção foi desativada.'
+                : 'O servidor recusou ou não respondeu à conexão. Tente novamente em instantes.';
+            document.documentElement.style.background = '#090610';
+            document.body.style.cssText = 'margin:0;min-height:100vh;background:#090610;color:#f5f2ff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px';
+            document.body.innerHTML = '<div style="max-width:520px;background:#1b122c;border:1px solid #9333ea;border-radius:20px;padding:28px;text-align:center"><h2 style="color:#fbbf24;margin:0 0 10px">' + heading + '</h2><p style="color:#d4c6f7;line-height:1.5">' + detail + '</p><div style="background:#090610;border-radius:8px;padding:8px;color:#c4b5fd;font-size:12px;word-break:break-all;margin:14px 0">' + {safe_url_js} + '</div><button onclick="location.href=' + {safe_url_js} + '" style="padding:10px 20px;border-radius:999px;background:#9333ea;color:#fff;font-weight:700;border:none;cursor:pointer">Tentar novamente</button></div>';
           }} catch (_) {{}}
         }});"#
     ));
@@ -319,6 +434,18 @@ pub async fn open_isolated_webview_async(
         })
         .build()
         .map_err(|e| format!("Falha ao abrir WebView isolada: {e}"))?;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = win.with_webview(|webview| {
+            use webkit2gtk::{CookieAcceptPolicy, CookieManagerExt, WebContextExt, WebViewExt};
+            let wv = webview.inner();
+            if let Some(ctx) = WebViewExt::context(&wv) {
+                if let Some(cm) = ctx.cookie_manager() {
+                    cm.set_accept_policy(CookieAcceptPolicy::Always);
+                }
+            }
+        });
+    }
     win.on_window_event(move |ev| {
         if matches!(ev, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
             if let Ok((cookies, ua)) = collect_cookies_and_ua_for_url(&app_for_close, &src_for_events, &url_for_events) {
@@ -415,28 +542,60 @@ pub fn collect_cookies_for_url(
         .get_webview_window(&label)
         .ok_or("WebView da fonte não está aberta.")?;
     let parsed = validate_webview_url(url_str)?;
-    let cookies = win
-        .cookies_for_url(parsed)
-        .map_err(|e| format!("Falha ao ler cookies da sessão WebView: {e}"))?;
+    let mut query_urls: Vec<Url> = vec![parsed.clone()];
+    if let Ok(cur) = win.url() {
+        if matches!(cur.scheme(), "http" | "https") && cur.as_str() != parsed.as_str() {
+            query_urls.push(cur);
+        }
+    }
 
     let default_exp = chrono::Utc::now().timestamp_millis() + 30i64 * 24 * 3600 * 1000;
-    let mut out = Vec::with_capacity(cookies.len());
-    for c in cookies {
-        let domain = c.domain().unwrap_or("").to_string();
-        let path = c.path().unwrap_or("/").to_string();
-        let secure = c.secure().unwrap_or(false);
-        let http_only = c.http_only().unwrap_or(false);
-        let host_only = !domain.starts_with('.');
-        out.push(SyncedCookie {
-            name: c.name().to_string(),
-            value: c.value().to_string(),
-            domain: domain.trim_start_matches('.').to_string(),
-            path,
-            expires_at: default_exp,
-            secure,
-            http_only,
-            host_only,
-        });
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    let mut out = Vec::new();
+    let mut last_err: Option<String> = None;
+    for qu in query_urls {
+        let fallback_host = qu.host_str().unwrap_or("").trim().to_ascii_lowercase();
+        let cookies = match win.cookies_for_url(qu) {
+            Ok(list) => list,
+            Err(e) => {
+                last_err = Some(format!("Falha ao ler cookies da sessão WebView: {e}"));
+                continue;
+            }
+        };
+        for c in cookies {
+            let name = c.name().to_string();
+            let raw_domain = c.domain().unwrap_or("").trim();
+            // Rust `cookie::Cookie::domain()` strips any leading dot and returns `Some(d)` for
+            // domain cookies and `None` for host-only cookies. Always keep `__Host-` host-only.
+            let host_only = name.starts_with("__Host-") || raw_domain.is_empty();
+            let domain = if raw_domain.is_empty() {
+                fallback_host.clone()
+            } else {
+                raw_domain.trim_start_matches('.').to_ascii_lowercase()
+            };
+            let path = c.path().unwrap_or("/").to_string();
+            let key = (name.clone(), domain.clone(), path.clone());
+            if !seen.insert(key) {
+                continue;
+            }
+            let secure = c.secure().unwrap_or(false);
+            let http_only = c.http_only().unwrap_or(false);
+            out.push(SyncedCookie {
+                name,
+                value: c.value().to_string(),
+                domain,
+                path,
+                expires_at: default_exp,
+                secure,
+                http_only,
+                host_only,
+            });
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = last_err {
+            return Err(e);
+        }
     }
     Ok(out)
 }
@@ -505,4 +664,57 @@ pub fn clear_webview_profile_for_url(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn loopback_proxy_tunnels_connect_to_local_echo_listener() {
+        assert_eq!(resolve_ipv4_aligned_proxy_for_host("127.0.0.1").await.unwrap(), None);
+        assert_eq!(resolve_ipv4_aligned_proxy_for_host("localhost").await.unwrap(), None);
+        assert_eq!(resolve_ipv4_aligned_proxy_for_host("::1").await.unwrap(), None);
+
+        let echo = TcpListener::bind("127.0.0.1:0").await.expect("bind echo");
+        let echo_port = echo.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = echo.accept().await {
+                let mut buf = [0u8; 64];
+                if let Ok(n) = sock.read(&mut buf).await {
+                    let _ = sock.write_all(&buf[..n]).await;
+                }
+            }
+        });
+
+        let proxy_url = ensure_loopback_dns_proxy().await.expect("start loopback proxy");
+        let parsed = Url::parse(&proxy_url).expect("parse proxy url");
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        let proxy_port = parsed.port().expect("proxy port");
+
+        let mut client = TcpStream::connect(("127.0.0.1", proxy_port))
+            .await
+            .expect("connect proxy");
+        let connect_req = format!(
+            "CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nHost: 127.0.0.1:{echo_port}\r\n\r\n"
+        );
+        client.write_all(connect_req.as_bytes()).await.unwrap();
+
+        let mut reader = BufReader::new(&mut client);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        assert!(status_line.contains("200"), "unexpected status: {status_line}");
+        loop {
+            let mut hdr = String::new();
+            let n = reader.read_line(&mut hdr).await.unwrap();
+            if n == 0 || hdr == "\r\n" || hdr == "\n" {
+                break;
+            }
+        }
+
+        reader.write_all(b"ping-r27").await.unwrap();
+        let mut reply = [0u8; 8];
+        reader.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"ping-r27");
+    }
 }

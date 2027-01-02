@@ -186,6 +186,15 @@ internal fun classifyBridgeError(t: Throwable): Pair<String, String> {
             low.contains("unsupporteddesktopapiexception") || low.contains("unsupported desktop api") ||
                 low.contains("android.webkit.webview") ->
                 return "UNSUPPORTED_API" to msg.take(280)
+            low.contains("captcha cancelled") || low.contains("captcha canceled") ->
+                return "CANCELLED" to "Verificação cancelada pelo usuário."
+            low.contains("captcha failed") ||
+                low.contains("challenge not solved") ||
+                low.contains("captcha didn't load") ||
+                low.contains("internal cloudflare error") ||
+                low.contains("challenge failed in this browser") ||
+                low.contains("webview doesn't support captcha") ->
+                return "SOURCE_CLOUDFLARE_INTERACTIVE" to "Verificação de segurança solicitada pela fonte ($msg).".take(280)
             low.contains("source_cloudflare_interactive") ||
                 (low.contains("cloudflare") && (low.contains("challenge") || low.contains("turnstile"))) ||
                 low.contains("captcha needs interaction") ||
@@ -484,6 +493,12 @@ private fun serve(dataDir: File, idleSec: Long) {
             if (rid != null) activeRequests[rid]?.webViews?.remove(wv)
         },
     )
+    if (android.webkit.WebViewRpcBridge.isAvailable()) {
+        // Schedule after stdin reader loop starts so stdio reverse-RPC never deadlocks during startup.
+        watchdog.schedule({
+            runCatching { android.webkit.WebViewRpcBridge.refreshEngineInfo() }
+        }, 250L, TimeUnit.MILLISECONDS)
+    }
     val reader = BufferedReader(InputStreamReader(System.`in`, Charsets.UTF_8))
     try {
         while (true) {
@@ -901,7 +916,7 @@ private fun requireAnimeSource(params: JsonObject): AnimeSource {
     return lookupAnimeSource(id) ?: throw IllegalStateException("AnimeSource $id not loaded")
 }
 
-private fun animeToJson(a: SAnime, baseUrl: String = ""): JsonObject = buildJsonObject {
+private fun animeToJson(a: SAnime, baseUrl: String = "", source: AnimeSource? = null): JsonObject = buildJsonObject {
     put("url", a.url)
     put("title", a.title)
     put("author", a.author ?: "")
@@ -909,6 +924,10 @@ private fun animeToJson(a: SAnime, baseUrl: String = ""): JsonObject = buildJson
     put("description", a.description ?: "")
     put("genre", a.genre ?: "")
     put("status", a.status)
+    val webUrl = runCatching { (source as? AnimeHttpSource)?.getAnimeUrl(a) }.getOrNull().orEmpty()
+    if (webUrl.startsWith("http://") || webUrl.startsWith("https://")) {
+        put("webUrl", webUrl)
+    }
     val rawThumb = a.thumbnail_url.orEmpty().trim()
     val normThumb = when {
         rawThumb.isEmpty() -> ""
@@ -931,7 +950,7 @@ private fun animePopular(params: JsonObject): JsonObject {
     return buildJsonObject {
         put("hasNextPage", res.hasNextPage)
         put("supportsLatest", cat.supportsLatest)
-        put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base)) })
+        put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base, source)) })
     }
 }
 
@@ -947,7 +966,7 @@ private fun animeLatest(params: JsonObject): JsonObject {
     return buildJsonObject {
         put("hasNextPage", res.hasNextPage)
         put("supportsLatest", true)
-        put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base)) })
+        put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base, source)) })
     }
 }
 
@@ -972,7 +991,7 @@ internal fun animeSearch(params: JsonObject): JsonObject {
     }
     return buildJsonObject {
         put("hasNextPage", res.hasNextPage)
-        put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base)) })
+        put("animes", buildJsonArray { for (a in res.animes) add(animeToJson(a, base, source)) })
     }
 }
 
@@ -1008,7 +1027,7 @@ private fun animeDetails(params: JsonObject): JsonObject {
     val target = SAnime.create().apply { this.url = url }
     val base = if (source is AnimeHttpSource) source.baseUrl else ""
     val res = withWorkLock(source.id, url) { runBlocking { source.getAnimeDetails(target) } }
-    return animeToJson(res, base)
+    return animeToJson(res, base, source)
 }
 
 private fun animeEpisodes(params: JsonObject): JsonObject {
@@ -1554,7 +1573,7 @@ private fun mangaPopular(params: JsonObject): JsonObject {
         put("hasNextPage", mp.hasNextPage)
         put("supportsLatest", (source as? CatalogueSource)?.supportsLatest ?: source.supportsLatest)
         put("mangas", buildJsonArray {
-            for (m in mp.mangas) add(mangaToJson(m))
+            for (m in mp.mangas) add(mangaToJson(m, source))
         })
     }
 }
@@ -1571,7 +1590,7 @@ private fun mangaLatest(params: JsonObject): JsonObject {
         put("hasNextPage", mp.hasNextPage)
         put("supportsLatest", true)
         put("mangas", buildJsonArray {
-            for (m in mp.mangas) add(mangaToJson(m))
+            for (m in mp.mangas) add(mangaToJson(m, source))
         })
     }
 }
@@ -1869,7 +1888,7 @@ internal fun searchManga(params: JsonObject): JsonObject {
     return buildJsonObject {
         put("hasNextPage", mp.hasNextPage)
         put("mangas", buildJsonArray {
-            for (m in mp.mangas) add(mangaToJson(m))
+            for (m in mp.mangas) add(mangaToJson(m, source))
         })
     }
 }
@@ -1878,7 +1897,7 @@ private fun mangaDetails(params: JsonObject): JsonObject {
     val source = requireSource(params)
     val manga = jsonToManga(params)
     val updated = withWorkLock(source.id, manga.url) { runBlocking { source.getMangaDetails(manga) } }
-    return mangaToJson(updated)
+    return mangaToJson(updated, source)
 }
 
 private fun chapterList(params: JsonObject): JsonObject {
@@ -2184,22 +2203,22 @@ internal fun fetchCover(params: JsonObject): JsonObject {
     val maxCoverBytes = 20 * 1024 * 1024
     val client = when {
         mangaSource is HttpSource -> mangaSource.client.newBuilder()
-            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .writeTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         animeSource is AnimeHttpSource -> animeSource.client.newBuilder()
-            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .writeTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         else -> (bridgeNetwork?.client?.newBuilder()
             ?: coverFallbackClient.newBuilder())
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .writeTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .build()
     }
     val srcHeaders = when {
@@ -2210,7 +2229,9 @@ internal fun fetchCover(params: JsonObject): JsonObject {
     val parsedCover = coverUrl.toHttpUrlOrNull()
     val coverOrigin = parsedCover?.let { "${it.scheme}://${it.host}/" } ?: ""
     val fallbackReferer = if (baseUrl.isNotEmpty()) baseUrl.trimEnd('/') + "/" else coverOrigin
-    val ua = srcHeaders?.get("User-Agent")?.takeIf { it.isNotBlank() }
+    val ua = eu.kanade.tachiyomi.network.DesktopCookieJar.getUserAgent(parsedCover?.host)
+        ?: eu.kanade.tachiyomi.network.DesktopCookieJar.getUserAgent(baseUrl.toHttpUrlOrNull()?.host)
+        ?: srcHeaders?.get("User-Agent")?.takeIf { it.isNotBlank() }
         ?: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36"
 
     fun buildCoverReq(refererOverride: String?): okhttp3.Request {
@@ -2243,7 +2264,8 @@ internal fun fetchCover(params: JsonObject): JsonObject {
         try {
             client.newCall(buildCoverReq(refVal)).execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403 || resp.code == 503) {
-                    if (attemptIdx < refererAttempts.lastIndex) {
+                    val cfMitigated = resp.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true
+                    if (!cfMitigated && attemptIdx < refererAttempts.lastIndex) {
                         lastErr = UnsupportedDesktopApiException("AUTH_OR_CHALLENGE_REQUIRED", "HTTP ${resp.code} fetching cover")
                         return@use
                     }
@@ -3016,7 +3038,7 @@ private fun jsonToManga(params: JsonObject): SManga = SManga.create().apply {
     }
 }
 
-private fun mangaToJson(m: SManga): JsonObject = buildJsonObject {
+private fun mangaToJson(m: SManga, source: Source? = null): JsonObject = buildJsonObject {
     put("url", safeGet { m.url } ?: "")
     put("title", safeGet { m.title } ?: "")
     put("thumbnailUrl", m.thumbnail_url ?: "")
@@ -3027,6 +3049,10 @@ private fun mangaToJson(m: SManga): JsonObject = buildJsonObject {
     put("status", m.status)
     put("initialized", m.initialized)
     put("memoJson", m.memo.toString())
+    val webUrl = runCatching { (source as? HttpSource)?.getMangaUrl(m) }.getOrNull().orEmpty()
+    if (webUrl.startsWith("http://") || webUrl.startsWith("https://")) {
+        put("webUrl", webUrl)
+    }
 }
 
 private inline fun <T> safeGet(block: () -> T): T? = try { block() } catch (_: UninitializedPropertyAccessException) { null }

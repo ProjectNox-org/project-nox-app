@@ -2938,6 +2938,46 @@ async fn search_manga(
     Ok(res)
 }
 
+fn session_cache_fingerprint(state: &AppState, pkg_name: &str) -> String {
+    if pkg_name.is_empty() || pkg_name.starts_with("novel:") {
+        return "none".to_string();
+    }
+    let Ok(ext) = state.db.get_extension(pkg_name) else {
+        return "none".to_string();
+    };
+    let origin_hash = BridgeManager::origin_hash(&ext.trust_origin);
+    let ck_path = state
+        .bridge
+        .sandbox_data_dir(&origin_hash)
+        .join("files")
+        .join("cookies.json");
+    match std::fs::metadata(ck_path) {
+        Ok(m) if m.is_file() && m.len() > 40 => {
+            let mtime = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            format!("{mtime}:{}", m.len())
+        }
+        _ => "none".to_string(),
+    }
+}
+
+fn is_session_or_challenge_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("source_cloudflare_interactive")
+        || low.contains("auth_or_challenge_required")
+        || low.contains("cloudflare")
+        || low.contains("turnstile")
+        || low.contains("captcha")
+        || low.contains("http 401")
+        || low.contains("http error 401")
+        || low.contains("http 403")
+        || low.contains("http error 403")
+}
+
 #[tauri::command]
 async fn manga_popular(
     app: tauri::AppHandle,
@@ -2948,9 +2988,10 @@ async fn manga_popular(
     force_refresh: Option<bool>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "manga_popular",
-        &format!("{pkg_name}\n{source_id}\n{page}"),
+        &format!("{pkg_name}\n{source_id}\n{page}\n{fp}"),
     );
     let params = json!({ "sourceId": source_id, "page": page });
     call_with_metadata_cache_swr_timeout(
@@ -2979,9 +3020,10 @@ async fn manga_latest(
     force_refresh: Option<bool>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "manga_latest",
-        &format!("{pkg_name}\n{source_id}\n{page}"),
+        &format!("{pkg_name}\n{source_id}\n{page}\n{fp}"),
     );
     let params = json!({ "sourceId": source_id, "page": page });
     call_with_metadata_cache_swr_timeout(
@@ -3012,7 +3054,7 @@ async fn get_source_filters(
 
 const META_TTL_DETAILS_SEC: i64 = 21600;
 const META_TTL_CHAPTERS_SEC: i64 = 3600;
-const META_TTL_CATALOG_SEC: i64 = 1800;
+const META_TTL_CATALOG_SEC: i64 = 300;
 
 async fn call_with_metadata_cache_swr(
     app: &tauri::AppHandle,
@@ -3142,7 +3184,7 @@ async fn call_with_metadata_cache_swr_timeout(
             Ok(val)
         }
         Err(err) => {
-            if !force_refresh {
+            if !force_refresh && !is_session_or_challenge_error(&err) {
                 if let Some((payload, _, _)) = cached {
                     if let Ok(parsed) = serde_json::from_str::<Value>(&payload) {
                         if !parsed.is_null() {
@@ -3249,9 +3291,10 @@ async fn get_manga_details(
     memo_json: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "manga_details",
-        &format!("{pkg_name}\n{source_id}\n{manga_url}"),
+        &format!("{pkg_name}\n{source_id}\n{manga_url}\n{fp}"),
     );
     let mut params = json!({ "sourceId": source_id, "mangaUrl": manga_url, "title": title });
     if let Some(m) = memo_json.filter(|s| !s.is_empty()) {
@@ -3283,9 +3326,10 @@ async fn get_chapter_list(
     memo_json: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "chapter_list",
-        &format!("{pkg_name}\n{source_id}\n{manga_url}"),
+        &format!("{pkg_name}\n{source_id}\n{manga_url}\n{fp}"),
     );
     let mut params = json!({ "sourceId": source_id, "mangaUrl": manga_url, "title": title });
     if let Some(m) = memo_json.filter(|s| !s.is_empty()) {
@@ -3670,6 +3714,24 @@ pub fn unwrap_disguised_segment(bytes: &[u8]) -> &[u8] {
     bytes
 }
 
+fn sandbox_has_cookies(state: &AppState, pkg_name: &str) -> bool {
+    if pkg_name.is_empty() || pkg_name.starts_with("novel:") {
+        return false;
+    }
+    let Ok(ext) = state.db.get_extension(pkg_name) else {
+        return false;
+    };
+    let origin_hash = BridgeManager::origin_hash(&ext.trust_origin);
+    let ck_path = state
+        .bridge
+        .sandbox_data_dir(&origin_hash)
+        .join("files")
+        .join("cookies.json");
+    std::fs::metadata(ck_path)
+        .map(|m| m.is_file() && m.len() > 40)
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 async fn resolve_cover_url(
     state: State<'_, AppState>,
@@ -3733,11 +3795,13 @@ async fn resolve_cover_url(
             .unwrap_or_else(|| ("manga".into(), explicit_referer.clone().unwrap_or_default()))
     };
     let bridge_only_key = format!("{pkg_name}:{source_id}");
-    let is_bridge_only = state
-        .bridge_only_cover_sources
-        .lock()
-        .map(|g| g.contains(&bridge_only_key))
-        .unwrap_or(false);
+    let has_cookies = sandbox_has_cookies(&state, &pkg_name);
+    let is_bridge_only = has_cookies
+        || state
+            .bridge_only_cover_sources
+            .lock()
+            .map(|g| g.contains(&bridge_only_key))
+            .unwrap_or(false);
     let is_direct_http_blocked = |err: &str| {
         err.contains("HTTP 401")
             || err.contains("HTTP 403")
@@ -3862,7 +3926,9 @@ async fn resolve_cover_url(
                 if pkg.is_empty() || pkg.starts_with("novel:") || sid == "novel" || sid == "streaming" {
                     return try_direct_http_cover(cli, u, src_base).await;
                 }
-                if is_bridge_only {
+                let use_bridge_first = is_bridge_only
+                    || bo_set.lock().map(|g| g.contains(&bo_key)).unwrap_or(false);
+                if use_bridge_first {
                     return match try_bridge_cover().await {
                         Ok(blob) => Ok(blob),
                         Err(_) => try_direct_http_cover(cli, u, src_base).await,
@@ -4381,9 +4447,10 @@ async fn anime_popular(
     force_refresh: Option<bool>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "anime_popular",
-        &format!("{pkg_name}\n{source_id}\n{page}"),
+        &format!("{pkg_name}\n{source_id}\n{page}\n{fp}"),
     );
     call_with_metadata_cache_swr_timeout(
         &app,
@@ -4437,9 +4504,10 @@ async fn anime_latest(
     force_refresh: Option<bool>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "anime_latest",
-        &format!("{pkg_name}\n{source_id}\n{page}"),
+        &format!("{pkg_name}\n{source_id}\n{page}\n{fp}"),
     );
     call_with_metadata_cache_swr_timeout(
         &app,
@@ -4466,9 +4534,10 @@ async fn anime_details(
     url: String,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "anime_details",
-        &format!("{pkg_name}\n{source_id}\n{url}"),
+        &format!("{pkg_name}\n{source_id}\n{url}\n{fp}"),
     );
     call_with_metadata_cache_swr(
         &app,
@@ -4494,9 +4563,10 @@ async fn anime_episodes(
     url: String,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
+    let fp = session_cache_fingerprint(&state, &pkg_name);
     let cache_key = GlobalCacheManager::hash_key(
         "anime_episodes",
-        &format!("{pkg_name}\n{source_id}\n{url}"),
+        &format!("{pkg_name}\n{source_id}\n{url}\n{fp}"),
     );
     call_with_metadata_cache_swr(
         &app,
@@ -5227,12 +5297,18 @@ async fn sync_webview_cookies(
         payload["userAgent"] = json!(ua);
     }
     let res = call_ext(&state, &pkg_name, "set_cookies", payload.clone()).await?;
+    let stored = res.get("stored").and_then(|v| v.as_u64()).unwrap_or(0);
+    if stored > 0 {
+        if let Ok(mut g) = state.bridge_only_cover_sources.lock() {
+            g.insert(format!("{pkg_name}:{source_id}"));
+        }
+    }
     // Also mirror cookies/UA into the shared Light Novel Rhino worker so interactive WebView verification works immediately for novels.
     let _ = state.bridge.call_rpc("__novel_rhino__", "set_cookies", payload).await;
     Ok(json!({
         "ok": true,
         "collected": count,
-        "stored": res.get("stored").and_then(|v| v.as_u64()).unwrap_or(0),
+        "stored": stored,
         "userAgentSynced": ua_opt.is_some()
     }))
 }
@@ -5346,6 +5422,10 @@ async fn clear_source_cookies(
     url: String,
 ) -> Result<Value, String> {
     let _ = webview::clear_webview_profile_for_url(&app, &state.data_root, &source_id, Some(&url));
+    if let Ok(mut g) = state.bridge_only_cover_sources.lock() {
+        g.remove(&format!("{pkg_name}:{source_id}"));
+    }
+    let _ = state.db.clear_metadata_cache();
     call_ext(&state, &pkg_name, "clear_cookies", json!({ "url": url })).await
 }
 
@@ -10633,9 +10713,17 @@ pub fn run() {
                     });
                 }
                 let dr_win_ev = data_root_for_setup.clone();
+                let app_for_close = app.handle().clone();
                 win.on_window_event(move |ev| {
                     if matches!(ev, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                         startup_guard::log_step(&dr_win_ev, "main_window_event", &format!("{ev:?}"));
+                        if matches!(ev, tauri::WindowEvent::CloseRequested { .. }) {
+                            for (lbl, w) in tauri::Manager::webview_windows(&app_for_close) {
+                                if lbl != "main" {
+                                    let _ = w.destroy();
+                                }
+                            }
+                        }
                     }
                 });
                 let _ = win.set_focus();

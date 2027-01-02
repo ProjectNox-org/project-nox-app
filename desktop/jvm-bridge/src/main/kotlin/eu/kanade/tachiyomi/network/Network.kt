@@ -270,9 +270,18 @@ class CloudflareInterceptor : okhttp3.Interceptor {
         private val INTERACTIVE_MARKERS = listOf(
             "challenges.cloudflare.com/turnstile",
             "cf-turnstile",
+            "cf-turnstile-response",
+            "challenge-stage",
+            "challenge-error-title",
+            "challenge-error-text",
+            "challenge-platform/h/",
             "hcaptcha",
             "g-recaptcha",
             "verify you are human",
+            "confirme que você é humano",
+            "verificando que você é humano",
+            "verificando se você é humano",
+            "um momento",
         )
         private val NON_NAV_EXTS = listOf(
             ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg", ".ico",
@@ -284,11 +293,22 @@ class CloudflareInterceptor : okhttp3.Interceptor {
             val hasMitigated = resp.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true
             if (hasMitigated) return true
             if (resp.code != 403 && resp.code != 503) return false
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            if (contentType.contains("application/json")) return false
             val server = resp.header("Server").orEmpty().lowercase()
             val hasCfServer = server.contains("cloudflare") || resp.header("cf-ray") != null
             if (!hasCfServer) return false
             val peeked = runCatching { resp.peekBody(65_536L).string().lowercase() }.getOrDefault("")
-            return CF_MARKERS.any { peeked.contains(it) }
+            return CF_MARKERS.any { peeked.contains(it) } || INTERACTIVE_MARKERS.any { peeked.contains(it) }
+        }
+
+        internal fun isNonNavigableMediaOrAsset(req: okhttp3.Request): Boolean {
+            val path = req.url.encodedPath.lowercase()
+            if (NON_NAV_EXTS.any { path.endsWith(it) && !path.endsWith(".json") && !path.endsWith(".xml") }) {
+                return true
+            }
+            val accept = req.header("Accept").orEmpty().lowercase()
+            return accept.startsWith("image/") || accept.startsWith("video/") || accept.startsWith("audio/")
         }
 
         private fun isNavigableDocumentRequest(req: okhttp3.Request): Boolean {
@@ -302,7 +322,7 @@ class CloudflareInterceptor : okhttp3.Interceptor {
             return true
         }
 
-        private fun hasInteractiveChallenge(html: String): Boolean {
+        internal fun hasInteractiveChallenge(html: String): Boolean {
             val lower = html.lowercase()
             return INTERACTIVE_MARKERS.any { lower.contains(it) }
         }
@@ -317,12 +337,21 @@ class CloudflareInterceptor : okhttp3.Interceptor {
         if (!looksLikeCloudflareChallenge(firstResp)) {
             return firstResp
         }
+        val cfStartMs = System.currentTimeMillis()
+        var challengeUrl = firstResp.request.url
+        val firstCfMitigated = firstResp.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true
         val firstBody = runCatching { firstResp.peekBody(32_768L).string() }.getOrDefault("")
         firstResp.close()
 
-        // Passo 1: 1 retry leve com cabeçalhos de navegação Sec-Fetch-* apenas para GET de documento HTML
+        // Never block image/video/asset fetches behind Cloudflare WebView locks.
+        if (isNonNavigableMediaOrAsset(originalReq)) {
+            System.err.println("[CF_TRACE] host=${challengeUrl.host} action=skip_media totalMs=${System.currentTimeMillis() - cfStartMs}")
+            throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Desafio Cloudflare em mídia ${challengeUrl.host}")
+        }
+
+        // Passo 1: 1 retry leve com cabeçalhos Sec-Fetch-* apenas para GET HTML quando não é claramente interativo
         var retryBody = firstBody
-        if (isNavigableDocumentRequest(originalReq)) {
+        if (isNavigableDocumentRequest(originalReq) && !(firstCfMitigated && hasInteractiveChallenge(firstBody))) {
             val navBuilder = originalReq.newBuilder()
                 .tag(CfRetryTag::class.java, CfRetryTag)
             if (originalReq.header("Sec-Fetch-Dest") == null) navBuilder.header("Sec-Fetch-Dest", "document")
@@ -332,111 +361,117 @@ class CloudflareInterceptor : okhttp3.Interceptor {
             if (originalReq.header("Upgrade-Insecure-Requests") == null) navBuilder.header("Upgrade-Insecure-Requests", "1")
             val retryResp = chain.proceed(navBuilder.build())
             if (!looksLikeCloudflareChallenge(retryResp)) {
+                System.err.println("[CF_TRACE] host=${retryResp.request.url.host} action=sec_fetch_pass totalMs=${System.currentTimeMillis() - cfStartMs}")
                 return retryResp
             }
+            challengeUrl = retryResp.request.url
             retryBody = runCatching { retryResp.peekBody(32_768L).string() }.getOrDefault(firstBody)
             retryResp.close()
         }
 
-        val urlStr = originalReq.url.toString()
-        val host = originalReq.url.host.lowercase()
-        val wvTargetUrl = if (originalReq.method != "GET" || originalReq.url.encodedPath.startsWith("/api/")) {
-            val portPart = if (originalReq.url.port != okhttp3.HttpUrl.defaultPort(originalReq.url.scheme)) ":${originalReq.url.port}" else ""
-            "${originalReq.url.scheme}://${originalReq.url.host}$portPart/"
+        val originalHost = originalReq.url.host.lowercase()
+        val challengeHost = challengeUrl.host.lowercase()
+        val challengeRequest = if (challengeUrl != originalReq.url) {
+            originalReq.newBuilder().url(challengeUrl).build()
+        } else {
+            originalReq
+        }
+        val urlStr = challengeUrl.toString()
+        val wvTargetUrl = if (originalReq.method != "GET" || challengeUrl.encodedPath.startsWith("/api/")) {
+            val portPart = if (challengeUrl.port != okhttp3.HttpUrl.defaultPort(challengeUrl.scheme)) ":${challengeUrl.port}" else ""
+            "${challengeUrl.scheme}://${challengeUrl.host}$portPart/"
         } else {
             urlStr
         }
-        // Passo 2: WebView headless real (se disponível) para coletar cookies + User-Agent pareados
+        // Passo 2: WebView headless/interativa real (se disponível) para coletar cookies + User-Agent pareados
         if (android.webkit.WebViewRpcBridge.isAvailable()) {
-            val deadlineMs = System.currentTimeMillis() + 20_000L
             val prevCookie = DesktopCookieJar.getCookieHeader(urlStr)
-            val prevUa = DesktopCookieJar.getUserAgent(host).orEmpty()
-            val hostLock = cfLockMap.computeIfAbsent(host) { Any() }
+            val prevUa = DesktopCookieJar.getUserAgent(challengeHost).orEmpty()
+            val hostLock = cfLockMap.computeIfAbsent(challengeHost) { Any() }
             if (Thread.currentThread().isInterrupted) {
                 throw java.io.InterruptedIOException("Cloudflare check cancelled")
             }
             val resolvedHtml = synchronized(hostLock) {
-                if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) {
-                    throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Tempo limite aguardando verificação em $urlStr")
+                if (Thread.currentThread().isInterrupted) {
+                    throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Verificação cancelada em $urlStr")
                 }
                 val curCookie = DesktopCookieJar.getCookieHeader(urlStr)
-                val curUa = DesktopCookieJar.getUserAgent(host).orEmpty()
+                val curUa = DesktopCookieJar.getUserAgent(challengeHost).orEmpty()
                 val alreadySolved = (curCookie != prevCookie && curCookie.contains("cf_clearance=")) ||
                     (curUa.isNotBlank() && curUa != prevUa && curCookie.contains("cf_clearance="))
                 if (alreadySolved) {
+                    System.err.println("[CF_TRACE] host=$challengeHost action=reused_clearance detectMs=${System.currentTimeMillis() - cfStartMs}")
                     ""
                 } else {
-                    runCatching {
-                        val wv = android.webkit.WebView(null)
-                        val wvId = wv.instanceId
-                        try {
-                            val pk = android.webkit.WebViewRpcBridge.deriveProfileKey(wvTargetUrl)
-                            wv.setProfileKey(pk)
-                            val ua = DesktopCookieJar.getUserAgent(host) ?: originalReq.header("User-Agent") ?: ""
-                            val headersMap = mutableMapOf<String, String>()
-                            originalReq.header("Referer")?.let { headersMap["Referer"] = it }
-                            android.webkit.WebViewRpcBridge.loadUrl(wv, null, null, wvId, pk, wvTargetUrl, ua, headersMap)
-                            if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) {
-                                ""
-                            } else {
+                    val wv = android.webkit.WebView(null)
+                    val wvId = wv.instanceId
+                    try {
+                        val pk = android.webkit.WebViewRpcBridge.deriveProfileKey(wvTargetUrl)
+                        wv.setProfileKey(pk)
+                        val ua = DesktopCookieJar.getUserAgent(challengeHost)
+                            ?: DesktopCookieJar.getUserAgent(originalHost)
+                            ?: originalReq.header("User-Agent")
+                            ?: ""
+                        val headersMap = mutableMapOf<String, String>()
+                        originalReq.header("Referer")?.let { headersMap["Referer"] = it }
+                        val wvLoadStart = System.currentTimeMillis()
+                        android.webkit.WebViewRpcBridge.loadUrl(wv, null, null, wvId, pk, wvTargetUrl, ua, headersMap)
+                        val wvLoadMs = System.currentTimeMillis() - wvLoadStart
+                        var sampleHtml = if (Thread.currentThread().isInterrupted) {
+                            ""
+                        } else {
+                            runCatching {
                                 android.webkit.WebViewRpcBridge.evalJs(wv, wvId, "document.documentElement ? document.documentElement.outerHTML.slice(0,32768) : ''")
-                            }
-                        } finally {
-                            wv.destroyNonBlocking()
+                            }.getOrDefault("")
                         }
-                    }.getOrNull().orEmpty()
+                        val hasNewClearance = {
+                            val nowCk = DesktopCookieJar.getCookieHeader(urlStr)
+                            nowCk.contains("cf_clearance=") && (nowCk != prevCookie || !wv.isLastLoadChallengeDetected())
+                        }
+                        val needsInteractive = wv.isLastLoadInteractiveChallenge() ||
+                            wv.isLastLoadChallengeDetected() ||
+                            hasInteractiveChallenge(sampleHtml) ||
+                            hasInteractiveChallenge(retryBody)
+                        System.err.println("[CF_TRACE] host=$challengeHost wvLoadMs=$wvLoadMs detectMs=${System.currentTimeMillis() - cfStartMs} cfChallenge=${wv.isLastLoadChallengeDetected()} interactive=${wv.isLastLoadInteractiveChallenge()} needsInteractive=$needsInteractive hasNewClearance=${hasNewClearance()}")
+                        // Android/Mihon parity: headless loadUrl above handles automatic JS challenges.
+                        // When a human interactive challenge is detected and no clearance was earned,
+                        // fail fast so the UI immediately offers the integrated WebView without blocking
+                        // the RPC thread for 180s. (Explicit extension Turnstile dialogs via Dialog.java
+                        // keep using setInteractiveVisible.)
+                        if (needsInteractive && !hasNewClearance()) {
+                            System.err.println("[CF_TRACE] host=$challengeHost action=fail_fast_interactive totalMs=${System.currentTimeMillis() - cfStartMs}")
+                            throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Verificação de segurança necessária em $urlStr")
+                        }
+                        sampleHtml
+                    } catch (cf: CloudflareChallengeException) {
+                        throw cf
+                    } catch (_: InterruptedException) {
+                        throw java.io.InterruptedIOException("Cloudflare check cancelled")
+                    } catch (_: Throwable) {
+                        ""
+                    } finally {
+                        wv.destroyNonBlocking()
+                    }
                 }
             }
-            val refreshedUa = DesktopCookieJar.getUserAgent(host)
-            val refreshedCookie = DesktopCookieJar.getCookieHeader(urlStr)
-            val finalBuilder = originalReq.newBuilder()
+            val refreshedUa = DesktopCookieJar.getUserAgent(challengeHost)
+                ?: DesktopCookieJar.getUserAgent(originalHost)
+            if (!refreshedUa.isNullOrBlank() && challengeHost != originalHost) {
+                DesktopCookieJar.setUserAgent(originalHost, refreshedUa)
+            }
+            // Retry against the resolved challengeRequest without freezing a single-host Cookie header
+            // so OkHttp's DesktopCookieJar supplies matching cookies across apex <-> www. redirects.
+            val finalBuilder = challengeRequest.newBuilder()
+                .removeHeader("Cookie")
                 .tag(CfRetryTag::class.java, CfRetryTag)
             if (!refreshedUa.isNullOrBlank()) finalBuilder.header("User-Agent", refreshedUa)
-            if (refreshedCookie.isNotBlank()) finalBuilder.header("Cookie", refreshedCookie)
             val afterWvResp = chain.proceed(finalBuilder.build())
             if (!looksLikeCloudflareChallenge(afterWvResp)) {
                 return afterWvResp
             }
             val afterBody = runCatching { afterWvResp.peekBody(32_768L).string() }.getOrDefault(resolvedHtml)
             afterWvResp.close()
-            var htmlSample = resolvedHtml
-            if (!hasInteractiveChallenge(afterBody) && !hasInteractiveChallenge(htmlSample) &&
-                !Thread.currentThread().isInterrupted && System.currentTimeMillis() + 4_000L < deadlineMs
-            ) {
-                val settled = runCatching {
-                    Thread.sleep(1500L)
-                    if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) return@runCatching ""
-                    val wv2 = android.webkit.WebView(null)
-                    val wv2Id = wv2.instanceId
-                    try {
-                        val pk = android.webkit.WebViewRpcBridge.deriveProfileKey(wvTargetUrl)
-                        wv2.setProfileKey(pk)
-                        val ua = DesktopCookieJar.getUserAgent(host) ?: originalReq.header("User-Agent") ?: ""
-                        val headersMap = mutableMapOf<String, String>()
-                        originalReq.header("Referer")?.let { headersMap["Referer"] = it }
-                        android.webkit.WebViewRpcBridge.loadUrl(wv2, null, null, wv2Id, pk, wvTargetUrl, ua, headersMap)
-                        if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) {
-                            ""
-                        } else {
-                            android.webkit.WebViewRpcBridge.evalJs(wv2, wv2Id, "document.documentElement ? document.documentElement.outerHTML.slice(0,32768) : ''")
-                        }
-                    } finally {
-                        wv2.destroyNonBlocking()
-                    }
-                }.getOrNull().orEmpty()
-                if (settled.isNotBlank()) htmlSample = settled
-                if (!Thread.currentThread().isInterrupted && System.currentTimeMillis() < deadlineMs) {
-                    val ua2 = DesktopCookieJar.getUserAgent(host)
-                    val cookie2 = DesktopCookieJar.getCookieHeader(urlStr)
-                    val retry2 = originalReq.newBuilder().tag(CfRetryTag::class.java, CfRetryTag)
-                    if (!ua2.isNullOrBlank()) retry2.header("User-Agent", ua2)
-                    if (cookie2.isNotBlank()) retry2.header("Cookie", cookie2)
-                    val resp2 = chain.proceed(retry2.build())
-                    if (!looksLikeCloudflareChallenge(resp2)) return resp2
-                    resp2.close()
-                }
-            }
-            if (hasInteractiveChallenge(afterBody) || hasInteractiveChallenge(htmlSample) || hasInteractiveChallenge(retryBody)) {
+            if (hasInteractiveChallenge(afterBody) || hasInteractiveChallenge(resolvedHtml) || hasInteractiveChallenge(retryBody)) {
                 throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Desafio interativo Cloudflare em $urlStr")
             }
             throw CloudflareChallengeException("SOURCE_CLOUDFLARE_INTERACTIVE: Bloqueio Cloudflare persistente em $urlStr")
@@ -448,7 +483,7 @@ class CloudflareInterceptor : okhttp3.Interceptor {
 }
 
 open class NetworkHelper(
-    val defaultUserAgent: String = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",
+    val defaultUserAgent: String = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
 ) {
     open val client: OkHttpClient by lazy {
         val dispatcher = okhttp3.Dispatcher().apply {
@@ -458,6 +493,7 @@ open class NetworkHelper(
         val builder = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .dns(NoxDns)
+            .fastFallback(false)
             .cookieJar(DesktopCookieJar)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

@@ -21,10 +21,11 @@ use rand::RngCore;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tauri::webview::{cookie, Cookie, PageLoadEvent};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Mutex};
@@ -34,10 +35,10 @@ const MAX_REQ_BYTES: usize = 2 * 1024 * 1024;
 const TITLE_PREFIX: &str = "__NOX_WV_RES__:";
 const TITLE_CHUNK_PREFIX: &str = "__NOX_WV_CHK__:";
 const EVAL_CHUNK_SIZE: usize = 700;
-const LOAD_OVERALL_BUDGET: Duration = Duration::from_secs(18);
-const INITIAL_LOAD_CAP: Duration = Duration::from_secs(10);
-const STABILIZE_MAX: Duration = Duration::from_secs(8);
-const STABILIZE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const LOAD_OVERALL_BUDGET: Duration = Duration::from_secs(12);
+const INITIAL_LOAD_CAP: Duration = Duration::from_secs(8);
+const STABILIZE_MAX: Duration = Duration::from_secs(4);
+const STABILIZE_POLL_INTERVAL: Duration = Duration::from_millis(400);
 const MAX_COOKIE_UNIX_SECS: i64 = 253_402_300_799; // 9999-12-31T23:59:59Z
 
 #[derive(Clone)]
@@ -53,6 +54,7 @@ struct WindowMeta {
     referer_fallback: Option<String>,
     extra_headers_key: Vec<(String, String)>,
     init_scripts_key: Vec<String>,
+    proxy_url: Option<String>,
 }
 
 struct PendingMap {
@@ -62,6 +64,10 @@ struct PendingMap {
     current_urls: HashMap<String, String>,
     window_meta: HashMap<String, WindowMeta>,
     docs: HashMap<String, (String, String, Vec<u8>)>,
+    interactive_visible: HashSet<String>,
+    user_closed: HashSet<String>,
+    close_hook_attached: HashSet<String>,
+    compact_dialog: HashSet<String>,
 }
 
 pub struct WebViewRpcServer {
@@ -72,6 +78,88 @@ pub struct WebViewRpcServer {
     pending: Arc<StdMutex<PendingMap>>,
     eval_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
+    active_interactive: Arc<AtomicUsize>,
+}
+
+fn interactive_allowed_by_env() -> bool {
+    match std::env::var("NOX_WEBVIEW_NO_INTERACTIVE") {
+        Ok(v) => {
+            let t = v.trim().to_ascii_lowercase();
+            !(t == "1" || t == "true" || t == "yes")
+        }
+        Err(_) => true,
+    }
+}
+
+fn should_suppress_spoofed_android_ua(ua: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // Prevent KeiyoushiWebView / extensions from forcing a synthetic Android Chrome UA
+        // onto Linux WebKitGTK (Safari/WebKit engine), which breaks Cloudflare Turnstile widgets.
+        let low = ua.to_ascii_lowercase();
+        low.contains("linux; android") && low.contains("chrome/")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = ua;
+        false
+    }
+}
+
+fn configure_webview_cookie_policy(win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = win.with_webview(|webview| {
+            use webkit2gtk::{CookieAcceptPolicy, CookieManagerExt, WebContextExt, WebViewExt};
+            let wv = webview.inner();
+            if let Some(ctx) = WebViewExt::context(&wv) {
+                if let Some(cm) = ctx.cookie_manager() {
+                    // Required so legitimate third-party verification iframes (e.g. Cloudflare Turnstile)
+                    // can store session tokens inside this isolated per-host WebView profile.
+                    cm.set_accept_policy(CookieAcceptPolicy::Always);
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = win;
+    }
+}
+
+fn mark_interactive_state(
+    pm: &mut PendingMap,
+    active_counter: &AtomicUsize,
+    label: &str,
+    visible: bool,
+) -> bool {
+    if visible {
+        pm.user_closed.remove(label);
+        if pm.interactive_visible.insert(label.to_string()) {
+            active_counter.fetch_add(1, Ordering::SeqCst);
+        }
+        true
+    } else if pm.interactive_visible.remove(label) {
+        let _ = active_counter.try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+            Some(c.saturating_sub(1))
+        });
+        true
+    } else {
+        false
+    }
+}
+
+fn mark_user_closed(
+    pm: &mut PendingMap,
+    active_counter: &AtomicUsize,
+    label: &str,
+) {
+    pm.user_closed.insert(label.to_string());
+    if pm.interactive_visible.remove(label) {
+        let _ = active_counter.try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+            Some(c.saturating_sub(1))
+        });
+    }
 }
 
 fn handle_title_payload(pm: &mut PendingMap, title: &str) {
@@ -573,8 +661,10 @@ fn parse_cookies_to_inject(
 }
 
 fn cookie_to_json(c: &Cookie<'static>) -> Value {
-    let raw_domain = c.domain().unwrap_or("");
-    let host_only = !raw_domain.starts_with('.');
+    let raw_domain = c.domain().unwrap_or("").trim();
+    // Rust `cookie::Cookie::domain()` strips leading '.' and returns `Some(d)` for domain cookies
+    // and `None` for host-only cookies. Preserve RFC 6265bis `__Host-` as strictly host-only.
+    let host_only = c.name().starts_with("__Host-") || raw_domain.is_empty();
     let expires_at = c
         .expires_datetime()
         .map(|dt| dt.unix_timestamp().saturating_mul(1000));
@@ -720,16 +810,26 @@ fn stabilize_probe_script() -> String {
   const rawTitle = String(document.title || '');
   const effTitle = rawTitle.startsWith('{TITLE_PREFIX}') ? String(window.__noxOrigTitle || '') : rawTitle;
   const title = effTitle.toLowerCase();
-  const bodyText = ((document.body && document.body.innerText) || '').slice(0, 1200).toLowerCase();
-  const hasCfEl = !!document.querySelector('#challenge-form, #cf-challenge-running, #turnstile-wrapper, iframe[src*="challenges.cloudflare.com"]');
+  const bodyText = ((document.body && document.body.innerText) || '').slice(0, 1800).toLowerCase();
+  const hasInteractiveEl = !!document.querySelector(
+    '#turnstile-wrapper, #challenge-stage, #challenge-error-title, #challenge-error-text, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], input[name="cf-turnstile-response"]'
+  );
+  const hasCfEl = hasInteractiveEl || !!document.querySelector('#challenge-form, #cf-challenge-running, script[src*="challenge-platform"]');
+  const interactiveText = bodyText.includes('verify you are human')
+    || bodyText.includes('confirme que você é humano')
+    || bodyText.includes('verificando que você é humano')
+    || bodyText.includes('verificando se você é humano');
+  const interactiveChallenge = hasInteractiveEl || interactiveText;
   const challenge = hasCfEl
+    || interactiveChallenge
     || title.includes('just a moment')
+    || title.includes('um momento')
     || title.includes('attention required')
     || title.includes('ddos-guard')
     || bodyText.includes('checking your browser')
-    || bodyText.includes('verify you are human')
-    || bodyText.includes('cf-browser-verification');
-  return {{ href, readyState: rs, metaRefresh, challenge }};
+    || bodyText.includes('cf-browser-verification')
+    || bodyText.includes('challenge-platform');
+  return {{ href, readyState: rs, metaRefresh, challenge, interactiveChallenge }};
 }})()"#
     )
 }
@@ -779,9 +879,14 @@ impl WebViewRpcServer {
                 current_urls: HashMap::new(),
                 window_meta: HashMap::new(),
                 docs: HashMap::new(),
+                interactive_visible: HashSet::new(),
+                user_closed: HashSet::new(),
+                close_hook_attached: HashSet::new(),
+                compact_dialog: HashSet::new(),
             })),
             eval_locks: Mutex::new(HashMap::new()),
             shutdown_tx: Mutex::new(Some(tx)),
+            active_interactive: Arc::new(AtomicUsize::new(0)),
         });
         let srv_loop = srv.clone();
         tokio::spawn(async move {
@@ -809,9 +914,20 @@ impl WebViewRpcServer {
         self.config.clone()
     }
 
+    pub fn has_active_interactive(&self) -> bool {
+        self.active_interactive.load(Ordering::SeqCst) > 0
+    }
+
     pub async fn shutdown(&self) {
         if let Some(tx) = self.shutdown_tx.lock().await.take() {
             let _ = tx.send(());
+        }
+        self.active_interactive.store(0, Ordering::SeqCst);
+        if let Ok(mut pm) = self.pending.lock() {
+            pm.interactive_visible.clear();
+            pm.user_closed.clear();
+            pm.close_hook_attached.clear();
+            pm.compact_dialog.clear();
         }
         self.eval_locks.lock().await.clear();
         let _ = run_on_main(&self.app, |app| {
@@ -927,6 +1043,7 @@ impl WebViewRpcServer {
         id: &str,
         profile_key: &str,
         target: Url,
+        proxy_host_hint: Option<&str>,
         user_agent: Option<String>,
         js_interfaces: Option<Value>,
         init_scripts: Vec<String>,
@@ -937,10 +1054,27 @@ impl WebViewRpcServer {
     ) -> Result<usize, String> {
         let label = window_label_for(id);
         let profile_dir = self.data_root.join("webview-profiles").join(profile_key);
-        let eff_ua = user_agent.filter(|s| !s.trim().is_empty());
+        let eff_ua = user_agent
+            .filter(|s| !s.trim().is_empty())
+            .filter(|s| !should_suppress_spoofed_android_ua(s));
         let req_iface_keys = js_iface_key_set(js_interfaces.as_ref());
+        let probe_host = if matches!(target.scheme(), "http" | "https") {
+            target
+                .host_str()
+                .filter(|h| !crate::webview::is_loopback_host(h))
+        } else {
+            None
+        }
+        .or(proxy_host_hint);
+        let eff_proxy_url = match probe_host {
+            Some(h) => crate::webview::resolve_ipv4_aligned_proxy_for_host(h)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
 
-        // Destroy and rebuild cleanly if UA, profile dir, JS interface init set, referer fallback, extra headers, or initScripts changed.
+        // Destroy and rebuild cleanly if UA, profile dir, JS interface init set, referer fallback, extra headers, initScripts, or proxy changed.
         let needs_recreate = self
             .pending
             .lock()
@@ -953,6 +1087,7 @@ impl WebViewRpcServer {
                         || meta.extra_headers_key != extra_headers
                         || !req_iface_keys.is_subset(&meta.js_iface_keys)
                         || meta.init_scripts_key != init_scripts
+                        || meta.proxy_url != eff_proxy_url
                 })
             })
             .unwrap_or(false);
@@ -980,12 +1115,14 @@ impl WebViewRpcServer {
         let meta_profile_dir = profile_dir.clone();
         let meta_referer = referer_fallback.clone();
         let meta_extra_headers = extra_headers.clone();
+        let meta_proxy_url = eff_proxy_url.clone();
         let lbl_meta = label.clone();
 
         run_on_main(&self.app, move |app| {
             let mut injected = 0usize;
 
             if let Some(win) = app.get_webview_window(&label) {
+                configure_webview_cookie_policy(&win);
                 for ck in &cookies {
                     if win.set_cookie(ck.clone()).is_ok() {
                         injected += 1;
@@ -997,10 +1134,14 @@ impl WebViewRpcServer {
                         "try{{if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json});}}catch(_){{}}"
                     ));
                 }
+                let has_waiter = load_waiter.is_some();
                 if let Some((ignore_blank, ltx)) = load_waiter {
                     if let Ok(mut pm) = pending_meta.lock() {
                         pm.load_waiters.insert(label.clone(), (ignore_blank, ltx));
                     }
+                }
+                if target.as_str() == "about:blank" && !has_waiter {
+                    return Ok(injected);
                 }
                 navigate_with_native_headers(&win, &target, meta_referer.as_deref(), &meta_extra_headers)
                     .map_err(|e| format!("Falha ao navegar WebView oculta: {e}"))?;
@@ -1079,6 +1220,9 @@ impl WebViewRpcServer {
                     if let Some(ua) = eff_ua {
                         builder = builder.user_agent(&ua);
                     }
+                    if let Some(purl) = eff_proxy_url.as_deref().and_then(|s| Url::parse(s).ok()) {
+                        builder = builder.proxy_url(purl);
+                    }
                     let win = match builder.build() {
                         Ok(w) => w,
                         Err(e) => {
@@ -1088,6 +1232,7 @@ impl WebViewRpcServer {
                             return Err(format!("Falha criando WebView oculta: {e}"));
                         }
                     };
+                    configure_webview_cookie_policy(&win);
                     attach_crash_recovery(&win);
                     if let Ok(mut pm) = pending_meta.lock() {
                         pm.window_meta.insert(
@@ -1099,6 +1244,7 @@ impl WebViewRpcServer {
                                 referer_fallback: meta_referer,
                                 extra_headers_key: meta_extra_headers,
                                 init_scripts_key: init_scripts,
+                                proxy_url: meta_proxy_url,
                             },
                         );
                     }
@@ -1145,9 +1291,13 @@ impl WebViewRpcServer {
             if let Some(ua) = eff_ua {
                 builder = builder.user_agent(&ua);
             }
+            if let Some(purl) = eff_proxy_url.as_deref().and_then(|s| Url::parse(s).ok()) {
+                builder = builder.proxy_url(purl);
+            }
             let win = builder
                 .build()
                 .map_err(|e| format!("Falha criando WebView oculta: {e}"))?;
+            configure_webview_cookie_policy(&win);
             attach_crash_recovery(&win);
 
             if let Ok(mut pm) = pending_meta.lock() {
@@ -1160,6 +1310,7 @@ impl WebViewRpcServer {
                         referer_fallback: meta_referer.clone(),
                         extra_headers_key: meta_extra_headers.clone(),
                         init_scripts_key: init_scripts,
+                        proxy_url: meta_proxy_url,
                     },
                 );
             }
@@ -1175,12 +1326,14 @@ impl WebViewRpcServer {
                         pm.load_waiters.insert(lbl_meta.clone(), (ignore_blank, ltx));
                     }
                 }
-                let nav_res = navigate_with_native_headers(&win, &target, meta_referer.as_deref(), &meta_extra_headers);
-                if let Err(e) = nav_res {
-                    if let Ok(mut pm) = pending_meta.lock() {
-                        pm.load_waiters.remove(&lbl_meta);
+                if target.as_str() != "about:blank" {
+                    let nav_res = navigate_with_native_headers(&win, &target, meta_referer.as_deref(), &meta_extra_headers);
+                    if let Err(e) = nav_res {
+                        if let Ok(mut pm) = pending_meta.lock() {
+                            pm.load_waiters.remove(&lbl_meta);
+                        }
+                        return Err(format!("Falha ao navegar WebView oculta: {e}"));
                     }
-                    return Err(format!("Falha ao navegar WebView oculta: {e}"));
                 }
             }
             Ok(injected)
@@ -1296,6 +1449,7 @@ impl WebViewRpcServer {
                         id,
                         &profile_key,
                         parsed.clone(),
+                        None,
                         hdrs.user_agent.clone(),
                         js_ifaces.clone(),
                         init_scripts,
@@ -1345,6 +1499,7 @@ impl WebViewRpcServer {
                 let mut last_stable_href: Option<String> = None;
                 let mut stable_count = 0u32;
                 let mut challenge_detected = false;
+                let mut interactive_challenge = false;
 
                 if !stab_budget.is_zero() {
                     loop {
@@ -1379,8 +1534,16 @@ impl WebViewRpcServer {
                                     .get("challenge")
                                     .and_then(|v| v.as_bool())
                                     .unwrap_or(false);
+                                let interactive = probe
+                                    .get("interactiveChallenge")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
                                 challenge_detected = challenge;
+                                interactive_challenge = interactive;
 
+                                if ready_state == "complete" && interactive && stab_start.elapsed() >= Duration::from_millis(1200) {
+                                    break;
+                                }
                                 if ready_state == "complete" && !meta_refresh && !challenge {
                                     if last_stable_href.as_deref() == Some(href) {
                                         stable_count += 1;
@@ -1415,21 +1578,37 @@ impl WebViewRpcServer {
                 let cookies_start = Instant::now();
                 let lbl_ck = label.clone();
                 let fu_ck = final_url.clone();
+                let init_ck = parsed.clone();
                 let (cookies, cookie_list) = run_on_main(&self.app, move |app| {
                     let Some(win) = app.get_webview_window(&lbl_ck) else {
                         return Ok((String::new(), Vec::<Value>::new()));
                     };
-                    let list = Url::parse(&fu_ck)
-                        .ok()
-                        .and_then(|u| win.cookies_for_url(u).ok())
-                        .unwrap_or_default();
-                    let legacy = list
-                        .iter()
-                        .map(|c| format!("{}={}", c.name(), c.value()))
-                        .collect::<Vec<_>>()
-                        .join("; ");
-                    let attrs: Vec<Value> = list.iter().map(cookie_to_json).collect();
-                    Ok((legacy, attrs))
+                    let mut query_urls: Vec<Url> = vec![init_ck.clone()];
+                    if let Ok(fu) = Url::parse(&fu_ck) {
+                        if matches!(fu.scheme(), "http" | "https") && fu.as_str() != init_ck.as_str() {
+                            query_urls.push(fu);
+                        }
+                    }
+                    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+                    let mut legacy_parts: Vec<String> = Vec::new();
+                    let mut attrs: Vec<Value> = Vec::new();
+                    for qu in query_urls {
+                        if let Ok(list) = win.cookies_for_url(qu) {
+                            for c in list {
+                                let ck_json = cookie_to_json(&c);
+                                let key = (
+                                    c.name().to_string(),
+                                    ck_json["domain"].as_str().unwrap_or("").to_string(),
+                                    ck_json["path"].as_str().unwrap_or("/").to_string(),
+                                );
+                                if seen.insert(key) {
+                                    legacy_parts.push(format!("{}={}", c.name(), c.value()));
+                                    attrs.push(ck_json);
+                                }
+                            }
+                        }
+                    }
+                    Ok((legacy_parts.join("; "), attrs))
                 })
                 .await
                 .unwrap_or_else(|_| (String::new(), Vec::new()));
@@ -1489,6 +1668,7 @@ impl WebViewRpcServer {
                     "jsCalls": js_calls,
                     "profileKey": profile_key,
                     "challengeDetected": challenge_detected,
+                    "interactiveChallenge": interactive_challenge,
                     "appliedHeaders": hdrs.applied_headers,
                     "unappliedHeaders": hdrs.unapplied_headers,
                     "loadMs": load_ms,
@@ -1577,6 +1757,11 @@ impl WebViewRpcServer {
                         || low.contains("turnstile")
                         || low.contains("challenges.cloudflare.com")
                 };
+                if needs_turnstile_stabilize {
+                    if let Ok(mut pm) = self.pending.lock() {
+                        pm.compact_dialog.insert(label.clone());
+                    }
+                }
                 let profile_key = profile_key_for_request(&req, base_url_opt.as_ref());
                 let (ltx, lrx) = oneshot::channel::<String>();
                 let ensure_res = self
@@ -1584,6 +1769,7 @@ impl WebViewRpcServer {
                         id,
                         &profile_key,
                         target_url,
+                        base_url_opt.as_ref().and_then(|u| u.host_str()),
                         hdrs.user_agent.clone(),
                         js_ifaces.clone(),
                         init_scripts,
@@ -1623,6 +1809,9 @@ impl WebViewRpcServer {
                         let html_owned = html_with_boot;
                         let base_owned = base_url_opt.as_ref().unwrap().to_string();
                         virtual_final_url = Some(base_owned.clone());
+                        if let Ok(mut pm) = self.pending.lock() {
+                            pm.current_urls.insert(label.clone(), base_owned.clone());
+                        }
                         let applied = run_on_main(&self.app, move |app| {
                             let Some(win) = app.get_webview_window(&lbl_html) else {
                                 return Err("WebView não encontrada".into());
@@ -1651,6 +1840,9 @@ impl WebViewRpcServer {
                         let port_part = base_u.port().map(|p| format!(":{p}")).unwrap_or_default();
                         let virtual_url = format!("{scheme}://{host}{port_part}/__nox_wv_doc/{doc_id}");
                         virtual_final_url = Some(virtual_url.clone());
+                        if let Ok(mut pm) = self.pending.lock() {
+                            pm.current_urls.insert(label.clone(), base_u.to_string());
+                        }
                         let ct = format!("{mime}; charset={enc}");
                         let body_bytes = html_with_boot.into_bytes();
                         let (nltx, nlrx) = oneshot::channel::<String>();
@@ -1853,11 +2045,151 @@ impl WebViewRpcServer {
                     }
                 }
             }
+            "engine_info" => {
+                let platform = if cfg!(target_os = "linux") {
+                    "linux"
+                } else if cfg!(target_os = "windows") {
+                    "windows"
+                } else {
+                    "other"
+                };
+                let native_ua = if cfg!(target_os = "linux") {
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15"
+                } else {
+                    ""
+                };
+                json!({
+                    "ok": true,
+                    "platform": platform,
+                    "interactiveAllowed": interactive_allowed_by_env(),
+                    "nativeUserAgent": native_ua
+                })
+            }
+            "set_visible" => {
+                let visible = req.get("visible").and_then(|v| v.as_bool()).unwrap_or(false);
+                if visible && !interactive_allowed_by_env() {
+                    return json!({ "ok": false, "interactiveDisabled": true, "visible": false });
+                }
+                let requested_title = req
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let req_url = req
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Url::parse(s.trim()).ok());
+                let host_hint = req_url
+                    .as_ref()
+                    .and_then(|u| u.host_str().map(str::to_string))
+                    .or_else(|| {
+                        self.pending
+                            .lock()
+                            .ok()
+                            .and_then(|pm| pm.current_urls.get(&label).cloned())
+                            .and_then(|s| Url::parse(&s).ok())
+                            .and_then(|u| u.host_str().map(str::to_string))
+                    })
+                    .unwrap_or_else(|| "fonte".to_string());
+                let win_title = match requested_title {
+                    Some(t) if t.contains("Project Nox") => t,
+                    Some(t) => format!("{t} — Project Nox"),
+                    None => format!("Verificação de Segurança — {host_hint} — Project Nox"),
+                };
+                let is_compact = self
+                    .pending
+                    .lock()
+                    .ok()
+                    .is_some_and(|pm| pm.compact_dialog.contains(&label));
+                let attach_hook = visible && self
+                    .pending
+                    .lock()
+                    .ok()
+                    .is_some_and(|mut pm| pm.close_hook_attached.insert(label.clone()));
+
+                let lbl_ui = label.clone();
+                let title_ui = win_title.clone();
+                let pending_close = self.pending.clone();
+                let active_close = self.active_interactive.clone();
+                let app_close = self.app.clone();
+                let id_close = id.to_string();
+                let ui_res = run_on_main(&self.app, move |app| {
+                    let Some(win) = app.get_webview_window(&lbl_ui) else {
+                        return Err("WebView não encontrada".into());
+                    };
+                    if visible {
+                        let _ = win.set_title(&title_ui);
+                        let (w, h) = if is_compact { (560.0, 440.0) } else { (980.0, 700.0) };
+                        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+                        let _ = win.set_skip_taskbar(false);
+                        let _ = win.center();
+                        let _ = win.unminimize();
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                        if attach_hook {
+                            let win_for_hide = win.clone();
+                            let lbl_c = lbl_ui.clone();
+                            let id_c = id_close.clone();
+                            win.on_window_event(move |ev| {
+                                if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                                    api.prevent_close();
+                                    let _ = win_for_hide.hide();
+                                    let _ = win_for_hide.set_skip_taskbar(true);
+                                    if let Ok(mut pm) = pending_close.lock() {
+                                        mark_user_closed(&mut pm, &active_close, &lbl_c);
+                                    }
+                                    let _ = app_close.emit(
+                                        "nox-webview-interactive-state",
+                                        json!({ "active": false, "id": id_c, "userClosed": true }),
+                                    );
+                                }
+                            });
+                        }
+                    } else {
+                        let _ = win.hide();
+                        let _ = win.set_skip_taskbar(true);
+                    }
+                    Ok(())
+                })
+                .await;
+                if let Err(e) = ui_res {
+                    if attach_hook {
+                        if let Ok(mut pm) = self.pending.lock() {
+                            pm.close_hook_attached.remove(&label);
+                        }
+                    }
+                    return json!({ "ok": false, "error": e, "visible": false });
+                }
+                if let Ok(mut pm) = self.pending.lock() {
+                    mark_interactive_state(&mut pm, &self.active_interactive, &label, visible);
+                }
+                let _ = self.app.emit(
+                    "nox-webview-interactive-state",
+                    json!({ "active": visible, "id": id, "title": win_title }),
+                );
+                json!({ "ok": true, "visible": visible, "title": win_title })
+            }
             "poll_js_calls" => {
+                let closed_by_user = self
+                    .pending
+                    .lock()
+                    .ok()
+                    .is_some_and(|mut pm| pm.user_closed.remove(&label));
+                if closed_by_user {
+                    return json!({
+                        "userClosed": true,
+                        "jsCalls": [],
+                        "requests": [],
+                        "console": []
+                    });
+                }
+                let include_cookies = req.get("includeCookies").and_then(|v| v.as_bool()).unwrap_or(false);
+                let include_probe = req.get("includeChallengeProbe").and_then(|v| v.as_bool()).unwrap_or(false);
                 let jc_raw = self
                     .eval_and_capture(
                         &label,
-                        "((() => { if (window.__noxScanMedia) window.__noxScanMedia(); return { reqs: (window.__noxWvReqs || []).splice(0, 200), console: (window.__noxWvConsole || []).splice(0, 200), jsCalls: (window.__noxJsCalls || []).splice(0, 500) }; })())",
+                        "((() => { if (window.__noxScanMedia) window.__noxScanMedia(); return { ua: navigator.userAgent || '', href: String(location.href || ''), reqs: (window.__noxWvReqs || []).splice(0, 200), console: (window.__noxWvConsole || []).splice(0, 200), jsCalls: (window.__noxJsCalls || []).splice(0, 500) }; })())",
                         Duration::from_secs(2),
                     )
                     .await;
@@ -1866,7 +2198,70 @@ impl WebViewRpcServer {
                 let requests = captured.get("reqs").cloned().unwrap_or_else(|| json!([]));
                 let console = captured.get("console").cloned().unwrap_or_else(|| json!([]));
                 let js_calls = captured.get("jsCalls").cloned().unwrap_or_else(|| json!([]));
-                json!({ "jsCalls": js_calls, "requests": requests, "console": console })
+                let real_ua = captured.get("ua").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let mut resp = json!({
+                    "jsCalls": js_calls,
+                    "requests": requests,
+                    "console": console,
+                    "userAgent": real_ua
+                });
+                if include_cookies {
+                    let fallback_url = req
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            captured
+                                .get("href")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| s.starts_with("http"))
+                                .map(str::to_string)
+                        })
+                        .or_else(|| self.pending.lock().ok().and_then(|pm| pm.current_urls.get(&label).cloned()))
+                        .unwrap_or_default();
+                    if !fallback_url.is_empty() {
+                        let lbl_ck = label.clone();
+                        let fu_ck = fallback_url.clone();
+                        let (cookies_str, cookie_list) = run_on_main(&self.app, move |app| {
+                            let Some(win) = app.get_webview_window(&lbl_ck) else {
+                                return Ok((String::new(), Vec::<Value>::new()));
+                            };
+                            let list = Url::parse(&fu_ck)
+                                .ok()
+                                .and_then(|u| win.cookies_for_url(u).ok())
+                                .unwrap_or_default();
+                            let legacy = list
+                                .iter()
+                                .map(|c| format!("{}={}", c.name(), c.value()))
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            let attrs: Vec<Value> = list.iter().map(cookie_to_json).collect();
+                            Ok((legacy, attrs))
+                        })
+                        .await
+                        .unwrap_or_else(|_| (String::new(), Vec::new()));
+                        resp["finalUrl"] = json!(fallback_url);
+                        resp["cookies"] = json!(cookies_str);
+                        resp["cookieList"] = json!(cookie_list);
+                    }
+                }
+                if include_probe {
+                    let probe_js = stabilize_probe_script();
+                    let probe_raw = self
+                        .eval_and_capture(&label, &probe_js, Duration::from_secs(2))
+                        .await;
+                    if let Ok(probe) = serde_json::from_str::<Value>(&probe_raw) {
+                        if probe.is_object() {
+                            resp["challengeDetected"] = probe.get("challenge").cloned().unwrap_or(json!(false));
+                            resp["interactiveChallenge"] = probe.get("interactiveChallenge").cloned().unwrap_or(json!(false));
+                            resp["readyState"] = probe.get("readyState").cloned().unwrap_or(json!(""));
+                            if let Some(h) = probe.get("href").and_then(|v| v.as_str()).filter(|s| s.starts_with("http")) {
+                                resp["finalUrl"] = json!(h);
+                            }
+                        }
+                    }
+                }
+                resp
             }
             "eval_js" => {
                 let script = req.get("script").and_then(|v| v.as_str()).unwrap_or("");
@@ -1921,6 +2316,10 @@ impl WebViewRpcServer {
                 })
                 .await;
                 if let Ok(mut pm) = self.pending.lock() {
+                    mark_interactive_state(&mut pm, &self.active_interactive, &label, false);
+                    pm.user_closed.remove(&label);
+                    pm.close_hook_attached.remove(&label);
+                    pm.compact_dialog.remove(&label);
                     pm.load_waiters.remove(&label);
                     pm.current_urls.remove(&label);
                     pm.window_meta.remove(&label);
@@ -2079,6 +2478,10 @@ mod tests {
             current_urls: HashMap::new(),
             window_meta: HashMap::new(),
             docs: HashMap::new(),
+            interactive_visible: HashSet::new(),
+            user_closed: HashSet::new(),
+            close_hook_attached: HashSet::new(),
+            compact_dialog: HashSet::new(),
         };
         // Single-shot test
         let (tx1, mut rx1) = oneshot::channel();
@@ -2106,5 +2509,73 @@ mod tests {
         }
         assert_eq!(rx2.try_recv().unwrap(), large);
         assert!(!pm.chunk_buffers.contains_key("n2"));
+    }
+
+    #[test]
+    fn interactive_state_tracks_active_count_and_user_close() {
+        let mut pm = PendingMap {
+            waiters: HashMap::new(),
+            chunk_buffers: HashMap::new(),
+            load_waiters: HashMap::new(),
+            current_urls: HashMap::new(),
+            window_meta: HashMap::new(),
+            docs: HashMap::new(),
+            interactive_visible: HashSet::new(),
+            user_closed: HashSet::new(),
+            close_hook_attached: HashSet::new(),
+            compact_dialog: HashSet::new(),
+        };
+        let active = AtomicUsize::new(0);
+        // Repeated show on same label increments only once.
+        mark_interactive_state(&mut pm, &active, "wv-rpc-a", true);
+        mark_interactive_state(&mut pm, &active, "wv-rpc-a", true);
+        assert_eq!(active.load(Ordering::SeqCst), 1);
+
+        mark_interactive_state(&mut pm, &active, "wv-rpc-b", true);
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+
+        // User closing window marks user_closed and decrements counter cleanly.
+        mark_user_closed(&mut pm, &active, "wv-rpc-a");
+        assert!(pm.user_closed.contains("wv-rpc-a"));
+        assert_eq!(active.load(Ordering::SeqCst), 1);
+
+        // Re-showing clears user_closed; hiding twice never underflows.
+        mark_interactive_state(&mut pm, &active, "wv-rpc-a", true);
+        assert!(!pm.user_closed.contains("wv-rpc-a"));
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+        mark_interactive_state(&mut pm, &active, "wv-rpc-a", false);
+        mark_interactive_state(&mut pm, &active, "wv-rpc-a", false);
+        mark_interactive_state(&mut pm, &active, "wv-rpc-b", false);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn spoofed_android_chrome_ua_suppressed_only_on_linux() {
+        let spoof = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36";
+        let native_webkit = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
+        assert_eq!(should_suppress_spoofed_android_ua(spoof), cfg!(target_os = "linux"));
+        assert!(!should_suppress_spoofed_android_ua(native_webkit));
+    }
+
+    #[test]
+    fn cookie_to_json_sets_host_only_for_prefix_or_missing_domain_only() {
+        let cf = Cookie::parse("cf_clearance=abc; Domain=.apenasmaisumyaoi.com; Path=/; Secure; HttpOnly")
+            .unwrap()
+            .into_owned();
+        let cf_json = cookie_to_json(&cf);
+        assert_eq!(cf_json["domain"], "apenasmaisumyaoi.com");
+        assert_eq!(cf_json["hostOnly"], false);
+
+        let host_pref = Cookie::parse("__Host-tl_reader=xyz; Path=/; Secure; HttpOnly")
+            .unwrap()
+            .into_owned();
+        let host_pref_json = cookie_to_json(&host_pref);
+        assert_eq!(host_pref_json["hostOnly"], true);
+
+        let host_only = Cookie::parse("sid=123; Path=/")
+            .unwrap()
+            .into_owned();
+        let host_only_json = cookie_to_json(&host_only);
+        assert_eq!(host_only_json["hostOnly"], true);
     }
 }

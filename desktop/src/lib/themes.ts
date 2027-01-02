@@ -3877,8 +3877,10 @@ export function applyFullThemeToDocument(
   pureAmoled: boolean,
   customPrimaryHex?: string | null,
   customSecondaryHex?: string | null,
+  bgStyle: string = 'NOX_COSMIC',
 ): void {
   if (typeof document === 'undefined' || !document.documentElement) return;
+  const def = getThemeDefinition(appThemeId);
   const { tokens: t, isDark, isAmoled } = resolveEffectivePalette(
     appThemeId,
     themeMode,
@@ -3886,6 +3888,7 @@ export function applyFullThemeToDocument(
     customPrimaryHex,
     customSecondaryHex,
   );
+  const isPureAmoledBg = isAmoled && bgStyle === 'NONE';
   const priRgb = hexToRgbTuple(t.primary);
   const accRgb = hexToRgbTuple(t.tertiary);
   const secRgb = hexToRgbTuple(t.secondary);
@@ -3939,7 +3942,7 @@ export function applyFullThemeToDocument(
     '--surface-container': t.surfaceContainer,
     '--surface-high': t.surfaceContainerHigh,
     '--surface-highest': t.surfaceContainerHighest,
-    '--surface-rgb': isAmoled ? '0, 0, 0' : surfCRgb,
+    '--surface-rgb': isPureAmoledBg ? '0, 0, 0' : surfCRgb,
     '--surface-high-rgb': isAmoled ? '18, 18, 18' : surfHRgb,
     '--surface-glass': isAmoled ? 'rgba(8, 8, 8, 0.92)' : rgbaFromHex(t.surfaceContainer, isDark ? 0.82 : 0.86),
     '--surface-glass-strong': isAmoled ? 'rgba(14, 14, 14, 0.96)' : rgbaFromHex(t.surfaceContainerHigh, isDark ? 0.92 : 0.96),
@@ -3993,7 +3996,17 @@ export function applyFullThemeToDocument(
     '--favorite': isDark ? '#fb7185' : '#e11d48',
     '--selection-bg': `rgba(${priRgb}, ${isDark ? 0.28 : 0.16})`,
     '--scrim': `rgba(${scrimRgb}, ${isDark ? 0.80 : 0.50})`,
-    '--nav-bg': isAmoled ? 'rgba(0, 0, 0, 0.96)' : rgbaFromHex(t.surfaceContainerHigh, isDark ? 0.94 : 0.95),
+    '--nav-bg': isPureAmoledBg
+      ? 'rgba(0, 0, 0, 0.96)'
+      : isDark
+        ? rgbaFromHex(def.dark.surfaceContainerHigh, 0.90)
+        : rgbaFromHex(t.surfaceContainer, 0.94),
+    '--nav-border': isPureAmoledBg
+      ? 'rgba(255, 255, 255, 0.14)'
+      : `rgba(${priRgb}, ${isDark ? 0.38 : 0.28})`,
+    '--nav-pill-bg': t.primaryContainer,
+    '--nav-inactive': t.onSurfaceVariant,
+    '--nav-active': isDark ? activeColor : (appThemeId === 'NOX_OBSIDIAN_PURPLE' ? '#b45309' : activeColor),
     '--shadow-card': isDark ? `0 8px 24px rgba(${scrimRgb}, ${isAmoled ? 0.72 : 0.44})` : `0 6px 20px rgba(${priRgb}, 0.08)`,
     '--shadow-pop': isDark ? `0 18px 44px rgba(${scrimRgb}, ${isAmoled ? 0.90 : 0.62})` : `0 18px 42px rgba(${priRgb}, 0.16)`,
     '--primary-action-bg': rgbaFromHex(actionBgSolid, isDark ? 0.88 : 0.96),

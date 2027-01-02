@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { SvelteMap } from 'svelte/reactivity';
   import { onMount, tick } from 'svelte';
@@ -60,6 +61,7 @@
     type SourceFilterItem,
   } from './lib/sourceFilters';
   import Icon from './components/Icon.svelte';
+  import BuiltinSourceIcon from './components/BuiltinSourceIcon.svelte';
   import { applyFullThemeToDocument } from './lib/themes';
   import GlobalSearchModal from './components/GlobalSearchModal.svelte';
   import SourceFilterPanel from './components/SourceFilterPanel.svelte';
@@ -155,6 +157,9 @@
   let moreSection = $state<MoreSection>('root');
   let layout = $state<LayoutStyle>('Nox');
   let theme = $state<ThemeMode>('amoled');
+  let bgStyle = $state<string>('NOX_COSMIC');
+  let pendingWebViewResume = $state<{ pkgName: string; sourceId: string; url: string; mode: 'catalog' | 'detail' | 'chapter' } | null>(null);
+  let webviewResumeInFlight = false;
   let navPosition = $state<NavPosition>('bottom_floating');
   let navAutoHide = $state(true);
   let navHidden = $state(false);
@@ -3255,6 +3260,8 @@
       }
       const vGlass = get('ui.glassEnabled');
       if (typeof vGlass === 'boolean') glassEnabled = vGlass;
+      const vBgStyle = get('ui.backgroundStyle');
+      if (typeof vBgStyle === 'string' && vBgStyle.trim()) bgStyle = vBgStyle.trim();
       const vAmbEff = get('ui.ambientEffect');
       if (typeof vAmbEff === 'number') ambientEffect = Math.max(0, Math.min(8, Math.round(vAmbEff)));
       const vAmbInt = get('ui.ambientIntensity');
@@ -3275,6 +3282,7 @@
         pureAmoled,
         accentPrimaryHex || undefined,
         accentSecondaryHex || undefined,
+        bgStyle,
       );
       const vPauseMin = get('perf.pauseMinimized');
       if (typeof vPauseMin === 'boolean') perfPauseMinimized = vPauseMin;
@@ -3486,6 +3494,85 @@
       }
     }, 15000);
     const onOpenDuplicates = () => { openDuplicatesScan(); };
+    const onBgChanged = (e: Event) => {
+      const d = (e as CustomEvent).detail || {};
+      if (typeof d.bgStyle === 'string' && d.bgStyle.trim()) {
+        bgStyle = d.bgStyle.trim();
+        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
+      }
+    };
+    let unlistenSessionReady: (() => void) | null = null;
+    listen<{ sourceId: string; url: string; cookies?: any[]; userAgent?: string; trigger?: string }>('nox-source-session-ready', (ev) => {
+      const p = ev.payload;
+      if (!p || !p.sourceId) return;
+      const pending = pendingWebViewResume;
+      const matchesPending = Boolean(pending && String(pending.sourceId) === String(p.sourceId));
+      const pkg = (matchesPending && pending?.pkgName)
+        || (String(activeSourceId) === String(p.sourceId) ? activeExtPkg : '')
+        || findPkgForSourceId(String(p.sourceId));
+      if (!pkg) return;
+      const cookieNames = Array.isArray(p.cookies) ? p.cookies.map((c: any) => String(c?.name || '')) : [];
+      const hasCookies = cookieNames.length > 0;
+      const hasCfClearance = cookieNames.includes('cf_clearance');
+      if (!hasCookies) {
+        if (p.trigger === 'window_close' && matchesPending) pendingWebViewResume = null;
+        return;
+      }
+      const targetUrl = p.url || (matchesPending ? pending?.url : '') || '';
+      if (!targetUrl) return;
+      invoke<{ ok: boolean; stored: number }>('sync_webview_cookies', {
+        pkgName: pkg,
+        sourceId: p.sourceId,
+        url: targetUrl,
+      })
+        .then((r) => {
+          const shouldResume = matchesPending && !webviewResumeInFlight && (
+            (p.trigger === 'page_load' && (hasCfClearance || (r?.stored ?? 0) > 0))
+            || (p.trigger === 'window_close' && (r?.stored ?? 0) > 0)
+          );
+          if (String(activeSourceId) === String(p.sourceId)) {
+            for (const k of Array.from(catalogSnapshots.keys())) {
+              if (k.includes(`::${activeSourceId}::`)) catalogSnapshots.delete(k);
+            }
+            for (const m of searchResults) {
+              if (m?.thumbnailUrl) {
+                coverFailed.delete(`t:${m.thumbnailUrl}`);
+                coverFailed.delete(`f:${m.thumbnailUrl}`);
+                coverFallbackStates.delete(m.thumbnailUrl);
+              }
+            }
+            if (selectedWork?.thumbnailUrl) {
+              coverFailed.delete(`t:${selectedWork.thumbnailUrl}`);
+              coverFailed.delete(`f:${selectedWork.thumbnailUrl}`);
+              coverFallbackStates.delete(selectedWork.thumbnailUrl);
+            }
+            if (searchResults.length > 0 && !shouldResume) {
+              hydrateCatalogCovers(searchResults, pkg, String(p.sourceId), searchGen, { clearFailed: true });
+            }
+          }
+          if (shouldResume && pending) {
+            webviewResumeInFlight = true;
+            pendingWebViewResume = null;
+            if (p.trigger === 'page_load') {
+              invoke('source_webview_action', { sourceId: p.sourceId, action: 'close', url: null }).catch(() => {});
+            }
+            notify('Verificação concluída — retomando carregamento...', 'ok');
+            const done = () => { webviewResumeInFlight = false; };
+            if (pending.mode === 'chapter' && activeChapter) {
+              void openChapter(activeChapter).finally(done);
+            } else if (pending.mode === 'detail' && selectedWork) {
+              void openWorkDetails(selectedWork, true, true).finally(done);
+            } else {
+              void runSourceSearch(sourceMode, { forceRefresh: true }).finally(done);
+            }
+          }
+        })
+        .catch(() => {
+          if (p.trigger === 'window_close' && matchesPending) pendingWebViewResume = null;
+        });
+    })
+      .then((u) => { unlistenSessionReady = u; })
+      .catch(() => {});
     const onExtPref = (e: Event) => {
       const { key, value } = (e as CustomEvent).detail || {};
       if (key === 'ext.showNsfw') showNsfw = Boolean(value);
@@ -3562,16 +3649,16 @@
         profileEffects = Boolean(value);
       } else if (key === 'ui.accentPrimaryHex') {
         accentPrimaryHex = String(value || '');
-        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
       } else if (key === 'ui.accentSecondaryHex' || key === 'ui.customAccentHex') {
         accentSecondaryHex = String(value || '');
-        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
       } else if (key === 'ui.appTheme') {
         appTheme = String(value || 'NOX_OBSIDIAN_PURPLE');
-        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
       } else if (key === 'ui.pureAmoled') {
         pureAmoled = Boolean(value);
-        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
       } else if (key === 'ui.workDetailStyle') {
         workDetailStyle = normalizeWorkDetailStyle(String(value));
       } else if (key === 'ui.noxAmbientEnabled') {
@@ -3583,7 +3670,7 @@
       } else if (key === 'ui.theme') {
         const tv = String(value || 'amoled');
         theme = tv === 'light' || tv === 'obsidian' ? tv : 'amoled';
-        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+        applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
       } else if (key === 'ui.scaleMode') {
         const sv = String(value || 'auto');
         if (['auto', '100', '110', '125', '150', '175', '200'].includes(sv)) {
@@ -3621,6 +3708,7 @@
     window.addEventListener('nox-tracking-pref-changed', onTrackPref);
     window.addEventListener('nox-discord-pref-changed', onDiscordPref);
     window.addEventListener('nox-appearance-pref-changed', onAppearancePref);
+    window.addEventListener('nox-bg-changed', onBgChanged);
     window.addEventListener('nox-open-duplicates', onOpenDuplicates);
     const onBigPicKey = (e: KeyboardEvent) => {
       if (e.shiftKey && e.key === 'F11') {
@@ -3713,7 +3801,9 @@
       window.removeEventListener('nox-tracking-pref-changed', onTrackPref);
       window.removeEventListener('nox-discord-pref-changed', onDiscordPref);
       window.removeEventListener('nox-appearance-pref-changed', onAppearancePref);
+      window.removeEventListener('nox-bg-changed', onBgChanged);
       window.removeEventListener('nox-open-duplicates', onOpenDuplicates);
+      unlistenSessionReady?.();
       stopGamepad();
       window.removeEventListener('keydown', onBigPicKey);
       window.removeEventListener('pointerdown', markActivity);
@@ -4858,32 +4948,34 @@
     const srcMeta = extObj?.sources?.find((s) => String(s.id) === String(sourceId)) as any;
     sourceSupportsLatest = Boolean(srcMeta?.supportsLatest ?? true);
     const isNovel = mediaTab === 'novel' || extObj?.extClass === 'novel-js';
-    if (isNovel) {
-      const pluginUrl = extObj?.repoUrl || '';
-      const jsPath = extObj?.jarPath || '';
-      const baseSite = extObj?.sources?.[0]?.baseUrl || '';
-      invoke<any>('novel_filters', { pluginUrl, jsPath, pkgName, site: baseSite })
-        .then((res) => {
-          if (activeSourceId !== sourceId) return;
-          if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
-          if (Array.isArray(res?.filters)) {
-            defaultSourceFilters = cloneFilters(res.filters);
-            sourceFilters = cloneFilters(res.filters);
-          }
-        })
-        .catch(() => {});
-    } else {
-      invoke<any>('get_source_filters', { pkgName, sourceId, mediaType: mediaTab })
-        .then((res) => {
-          if (activeSourceId !== sourceId) return;
-          if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
-          if (Array.isArray(res?.filters)) {
-            defaultSourceFilters = cloneFilters(res.filters);
-            sourceFilters = cloneFilters(res.filters);
-          }
-        })
-        .catch(() => {});
-    }
+    const loadFiltersDeferred = () => {
+      if (isNovel) {
+        const pluginUrl = extObj?.repoUrl || '';
+        const jsPath = extObj?.jarPath || '';
+        const baseSite = extObj?.sources?.[0]?.baseUrl || '';
+        invoke<any>('novel_filters', { pluginUrl, jsPath, pkgName, site: baseSite })
+          .then((res) => {
+            if (activeSourceId !== sourceId) return;
+            if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
+            if (Array.isArray(res?.filters)) {
+              defaultSourceFilters = cloneFilters(res.filters);
+              sourceFilters = cloneFilters(res.filters);
+            }
+          })
+          .catch(() => {});
+      } else {
+        invoke<any>('get_source_filters', { pkgName, sourceId, mediaType: mediaTab })
+          .then((res) => {
+            if (activeSourceId !== sourceId) return;
+            if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
+            if (Array.isArray(res?.filters)) {
+              defaultSourceFilters = cloneFilters(res.filters);
+              sourceFilters = cloneFilters(res.filters);
+            }
+          })
+          .catch(() => {});
+      }
+    };
     const snapKey = `${mediaTab}::${pkgName}::${sourceId}::${initialMode}::::`;
     const cachedSnap = catalogSnapshots.get(snapKey);
     if (cachedSnap && cachedSnap.results.length > 0) {
@@ -4892,13 +4984,97 @@
       searchHasNextPage = cachedSnap.hasNextPage;
       if (Array.isArray(cachedSnap.filters) && cachedSnap.filters.length > 0) {
         sourceFilters = cloneFilters(cachedSnap.filters);
+      } else {
+        loadFiltersDeferred();
       }
+      hydrateCatalogCovers(cachedSnap.results, pkgName, sourceId, searchGen);
       requestAnimationFrame(() => {
         if (scrollEl && cachedSnap.scrollTop > 0) scrollEl.scrollTop = cachedSnap.scrollTop;
       });
       return;
     }
     await runSourceSearch(initialMode);
+    if (activeSourceId === sourceId && !searchError) {
+      loadFiltersDeferred();
+    }
+  }
+
+  function resolveSourceWebViewUrl(rawUrl: string | undefined, webUrl: string | undefined, baseUrl: string | undefined): string {
+    const cleanWeb = String(webUrl || '').trim();
+    if (/^https?:\/\//i.test(cleanWeb)) return cleanWeb;
+    const cleanRaw = String(rawUrl || '').trim();
+    if (/^https?:\/\//i.test(cleanRaw)) return cleanRaw;
+    const cleanBase = String(baseUrl || '').trim();
+    if (cleanRaw.startsWith('/') && /^https?:\/\//i.test(cleanBase)) {
+      return cleanBase.replace(/\/$/, '') + cleanRaw;
+    }
+    // Never fabricate "<baseUrl>/339" from bare numeric/opaque source IDs (e.g. Amuy).
+    return /^https?:\/\//i.test(cleanBase) ? cleanBase : '';
+  }
+
+  function openDirectSourceWebView(
+    pkgName: string,
+    sourceId: string,
+    name: string,
+    targetUrl?: string,
+    resumeMode: 'catalog' | 'detail' | 'chapter' = 'catalog',
+    webUrlHint?: string,
+  ) {
+    const s = installedSourcesList.find((x) => x.sourceId === sourceId);
+    const url = resolveSourceWebViewUrl(targetUrl, webUrlHint, s?.baseUrl);
+    if (!url) {
+      settingsModalTarget = { pkgName, sourceId, name, baseUrl: s?.baseUrl || '' };
+      return;
+    }
+    pendingWebViewResume = { pkgName, sourceId, url, mode: resumeMode };
+    invoke('open_source_webview', {
+      sourceId,
+      url,
+      title: `Verificação — ${name}`,
+      userAgent: null,
+    })
+      .then(() => {
+        notify('WebView integrada aberta — conclua a verificação para retomar automaticamente.', 'info');
+      })
+      .catch((e) => {
+        pendingWebViewResume = null;
+        notify(typeof e === 'string' ? e : 'Não foi possível abrir a WebView integrada.', 'err');
+      });
+  }
+
+  function hydrateCatalogCovers(
+    items: any[],
+    pkgName: string,
+    sourceId: string,
+    gen: number,
+    opts?: { clearFailed?: boolean },
+  ) {
+    if (!Array.isArray(items) || items.length === 0) return;
+    if (opts?.clearFailed) {
+      for (const m of items) {
+        const u = m?.thumbnailUrl;
+        if (!u) continue;
+        coverFailed.delete(`t:${u}`);
+        coverFailed.delete(`f:${u}`);
+        coverFallbackStates.delete(u);
+      }
+    }
+    const rawUrls = items
+      .map((m) => m?.thumbnailUrl)
+      .filter((u): u is string => Boolean(u) && !coverCache.has(`t:${u}`) && (opts?.clearFailed || !coverFailed.get(`t:${u}`)));
+    const uniqueUrls = Array.from(new Set<string>(rawUrls));
+    if (uniqueUrls.length === 0) return;
+    const CONCURRENCY = Math.min(4, uniqueUrls.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < uniqueUrls.length) {
+        if (gen !== searchGen) return;
+        const nextUrl = uniqueUrls[cursor++];
+        if (!nextUrl) continue;
+        await fetchCoverLazy(nextUrl, pkgName, sourceId, true);
+      }
+    };
+    void Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
   }
 
   function rewriteThumbToCover(url: string): string {
@@ -4972,13 +5148,26 @@
     if (!sid && !url.startsWith('noxcover://') && !url.startsWith('http')) return;
     coverInFlight.add(flightKey);
     try {
-      const protoUrl = await invoke<string>('resolve_cover_url', {
-        pkgName: pkg || '',
-        sourceId: sid || 'local',
-        url,
-        thumb,
-        upgradeIfBetter,
-      });
+      let protoUrl = '';
+      let lastErr: unknown = null;
+      const attempts = upgradeIfBetter ? 1 : 2;
+      for (let i = 0; i < attempts; i++) {
+        try {
+          protoUrl = await invoke<string>('resolve_cover_url', {
+            pkgName: pkg || '',
+            sourceId: sid || 'local',
+            url,
+            thumb,
+            upgradeIfBetter,
+          });
+          if (protoUrl) break;
+        } catch (err) {
+          lastErr = err;
+        }
+        if (i + 1 < attempts) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
       if (protoUrl) {
         if (!thumb && isPlatformThumbUrl(protoUrl)) {
           coverCache.set(cacheId, rewriteThumbToCover(protoUrl));
@@ -4987,6 +5176,7 @@
         }
       } else if (!upgradeIfBetter) {
         coverFailed.set(cacheId, true);
+        void lastErr;
       }
     } catch {
       if (!upgradeIfBetter) coverFailed.set(cacheId, true);
@@ -5135,25 +5325,8 @@
         scrollTop: 0,
       });
       if (nextRt) novelRuntimeLabel = nextRt;
-      // Prioritized sliding worker pool (concurrency 6, visible rows first, canceled on gen change)
-      const pkgSnap = activeExtPkg;
-      const sidSnap = activeSourceId;
-      const rawUrls = deduped.map((m) => m.thumbnailUrl).filter((u) => u && !coverCache.has(`t:${u}`));
-      const uniqueUrls = Array.from(new Set<string>(rawUrls));
-      const prioritized = uniqueUrls.slice(0, 18).concat(uniqueUrls.slice(18));
-      if (prioritized.length > 0) {
-        const CONCURRENCY = Math.min(6, prioritized.length);
-        let cursor = 0;
-        const worker = async () => {
-          while (cursor < prioritized.length) {
-            if (gen !== searchGen) return;
-            const nextUrl = prioritized[cursor++];
-            if (!nextUrl) continue;
-            await fetchCoverLazy(nextUrl, pkgSnap, sidSnap, true);
-          }
-        };
-        void Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-      }
+      // Gentle sliding worker pool (concurrency 4, clears failed on explicit forceRefresh)
+      hydrateCatalogCovers(deduped, activeExtPkg, activeSourceId, gen, { clearFailed: Boolean(opts?.forceRefresh) });
     } catch (e) {
       if (gen === searchGen) {
         const fe = toFriendlyError(e);
@@ -5230,21 +5403,7 @@
         filters: cloneFilters(sourceFilters),
         scrollTop: scrollEl?.scrollTop ?? 0,
       });
-      const pkgSnap = activeExtPkg;
-      const sidSnap = activeSourceId;
-      const rawUrls = added.map((m) => m.thumbnailUrl).filter((u) => u && !coverCache.has(`t:${u}`));
-      const uniqueUrls = Array.from(new Set<string>(rawUrls));
-      if (uniqueUrls.length > 0) {
-        let cursor = 0;
-        const worker = async () => {
-          while (cursor < uniqueUrls.length) {
-            if (gen !== searchGen) return;
-            const nu = uniqueUrls[cursor++];
-            if (nu) await fetchCoverLazy(nu, pkgSnap, sidSnap, true);
-          }
-        };
-        void Promise.all(Array.from({ length: Math.min(4, uniqueUrls.length) }, () => worker()));
-      }
+      hydrateCatalogCovers(searchResults, activeExtPkg, activeSourceId, gen);
     } catch (e) {
       if (gen === searchGen) {
         const fe = toFriendlyError(e);
@@ -6160,7 +6319,13 @@
                 .catch(() => { void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true); });
             }
           })
-          .catch(() => {})
+          .catch((err) => {
+            if (gen !== detailsGen) return;
+            const fe = toFriendlyError(err);
+            if ((fe.kind === 'challenge' || fe.kind === 'auth') && !chaptersError) {
+              chaptersError = fe;
+            }
+          })
           .finally(() => {
             detDone = true;
             checkDone();
@@ -7088,7 +7253,7 @@
   });
 </script>
 
-<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
+<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} data-bg-style={bgStyle} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
   <CosmicBackground {theme} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
   <AmbientOverlay effectId={ambientEffect} intensity={ambientIntensity} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
 
@@ -7585,31 +7750,29 @@
           }}
           onOpenWebView={() => {
             const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-            let targetUrl = wdCt === 'streaming'
+            const targetUrl = wdCt === 'streaming'
               ? String(streamingDetailMeta?.website || selectedWork?.website || (/^https?:\/\//i.test(String(selectedWork?.url || '')) ? selectedWork.url : ''))
-              : (selectedWork.url || '');
-            if (wdCt !== 'streaming' && targetUrl && !/^https?:\/\//i.test(targetUrl) && s?.baseUrl) {
-              targetUrl = s.baseUrl.replace(/\/$/, '') + (targetUrl.startsWith('/') ? targetUrl : '/' + targetUrl);
-            }
+              : resolveSourceWebViewUrl(selectedWork?.url, selectedWork?.webUrl, s?.baseUrl);
             if (!targetUrl) {
               notify('Este provedor não disponibiliza uma página web navegável para esta obra.', 'err');
               return;
             }
-            invoke('open_source_webview', {
-              sourceId: activeSourceId,
-              url: targetUrl,
-              title: selectedWork.title || activeSourceName,
-              userAgent: null,
-            }).then(() => notify('WebView da obra aberta.')).catch((e) => notify(typeof e === 'string' ? e : 'URL indisponível.', 'err'));
+            if (wdCt === 'streaming') {
+              invoke('open_source_webview', {
+                sourceId: activeSourceId,
+                url: targetUrl,
+                title: selectedWork.title || activeSourceName,
+                userAgent: null,
+              }).then(() => notify('WebView da obra aberta.')).catch((e) => notify(typeof e === 'string' ? e : 'URL indisponível.', 'err'));
+            } else {
+              openDirectSourceWebView(activeExtPkg, activeSourceId, activeSourceName, targetUrl, 'detail', selectedWork?.webUrl);
+            }
           }}
           onOpenWebViewExternal={() => {
             const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-            let targetUrl = wdCt === 'streaming'
+            const targetUrl = wdCt === 'streaming'
               ? String(streamingDetailMeta?.website || selectedWork?.website || (/^https?:\/\//i.test(String(selectedWork?.url || '')) ? selectedWork.url : ''))
-              : (selectedWork.url || '');
-            if (wdCt !== 'streaming' && targetUrl && !/^https?:\/\//i.test(targetUrl) && s?.baseUrl) {
-              targetUrl = s.baseUrl.replace(/\/$/, '') + (targetUrl.startsWith('/') ? targetUrl : '/' + targetUrl);
-            }
+              : resolveSourceWebViewUrl(selectedWork?.url, selectedWork?.webUrl, s?.baseUrl);
             if (!targetUrl) return;
             invoke('open_external_url', { url: targetUrl }).catch(() => {});
           }}
@@ -8071,8 +8234,7 @@
               error={searchError}
               onRetry={() => void runSourceSearch(sourceMode, { forceRefresh: true })}
               onOpenWebView={() => {
-                const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-                settingsModalTarget = { pkgName: activeExtPkg, sourceId: activeSourceId, name: activeSourceName, baseUrl: s?.baseUrl || '' };
+                openDirectSourceWebView(activeExtPkg, activeSourceId, activeSourceName, undefined, 'catalog');
               }}
               onOpenSettings={() => {
                 const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
@@ -8345,9 +8507,13 @@
                       style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
                       onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : void openSource(src.pkgName, src.sourceId, src.name, 'popular'))}
                     >
-                      <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
-                        <Icon name={src.builtinKind === 'local' ? 'folder' : src.builtinKind === 'telegram' ? 'cloud' : mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
-                      </div>
+                      {#if src.builtinKind === 'local' || src.builtinKind === 'telegram'}
+                        <BuiltinSourceIcon kind={src.builtinKind} size={48} />
+                      {:else}
+                        <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+                          <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
+                        </div>
+                      {/if}
                       <div style="flex:1;min-width:0">
                         <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
                         <div style="font-size:0.82rem;color:var(--text-dim)">{src.lang === 'other' ? (t.otherLang || 'Outras') : langDisplayName(src.lang)}</div>
@@ -8436,17 +8602,17 @@
                       style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
                       onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : void openSource(src.pkgName, src.sourceId, src.name, 'popular'))}
                     >
-                      <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
-                        {#if src.builtinKind === 'local'}
-                          <Icon name="folder" size={24} />
-                        {:else if src.builtinKind === 'telegram'}
-                          <Icon name="cloud" size={24} />
-                        {:else if sourceIconCache[src.pkgName]}
-                          <img src={sourceIconCache[src.pkgName]} alt={src.name} style="width:100%;height:100%;object-fit:cover" />
-                        {:else}
-                          <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
-                        {/if}
-                      </div>
+                      {#if src.builtinKind === 'local' || src.builtinKind === 'telegram'}
+                        <BuiltinSourceIcon kind={src.builtinKind} size={48} />
+                      {:else}
+                        <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+                          {#if sourceIconCache[src.pkgName]}
+                            <img src={sourceIconCache[src.pkgName]} alt={src.name} style="width:100%;height:100%;object-fit:cover" />
+                          {:else}
+                            <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
+                          {/if}
+                        </div>
+                      {/if}
                       <div style="flex:1;min-width:0">
                         <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
                         <div style="font-size:0.82rem;color:var(--text-dim)">{src.lang === 'other' ? (t.otherLang || 'Outras') : langDisplayName(src.lang)}</div>
@@ -9353,14 +9519,14 @@
                 showNsfw = false;
                 autoCheckExtUpdates = true;
                 datePrefs = { dateFormat: '', timeFormat: 'FOLLOW_LANGUAGE', relativeTime: true };
-                applyFullThemeToDocument(appTheme, theme, pureAmoled);
+                applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
                 ensureVisibleMediaTab();
               }}
               {theme}
               onThemeChange={(v) => {
                 theme = v;
                 saveSetting('ui.theme', v);
-                applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+                applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined, bgStyle);
               }}
               {navPosition}
               onNavPositionChange={(v) => { navPosition = v; navHidden = false; saveSetting('ui.navPosition', v); }}
@@ -9659,8 +9825,7 @@
             error={chapterError}
             onRetry={() => openChapter(activeChapter)}
             onOpenWebView={() => {
-              const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-              settingsModalTarget = { pkgName: activeExtPkg, sourceId: activeSourceId, name: activeSourceName, baseUrl: s?.baseUrl || '' };
+              openDirectSourceWebView(activeExtPkg, activeSourceId, activeSourceName, activeChapter?.url || selectedWork?.url, 'chapter');
             }}
             onCancel={() => { cancelActiveChapterOpen('page_list'); activeChapter = null; chapterError = null; }}
             cancelLabel="Fechar"
@@ -9717,8 +9882,7 @@
           saveSetting('reader.widthPct', w);
         }}
         onOpenWebView={() => {
-          const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
-          settingsModalTarget = { pkgName: activeExtPkg, sourceId: activeSourceId, name: activeSourceName, baseUrl: s?.baseUrl || '' };
+          openDirectSourceWebView(activeExtPkg, activeSourceId, activeSourceName, activeChapter?.url || selectedWork?.url, 'chapter');
         }}
       />
     {/if}
@@ -9928,7 +10092,13 @@
           for (const k of Array.from(catalogSnapshots.keys())) {
             if (k.includes(`::${activeSourceId}::`)) catalogSnapshots.delete(k);
           }
-          void runSourceSearch(sourceMode);
+          for (const m of searchResults) {
+            if (m?.thumbnailUrl) {
+              coverFailed.delete(`t:${m.thumbnailUrl}`);
+              coverFailed.delete(`f:${m.thumbnailUrl}`);
+            }
+          }
+          void runSourceSearch(sourceMode, { forceRefresh: true });
         }
       }}
     />
