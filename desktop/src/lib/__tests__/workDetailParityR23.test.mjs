@@ -77,3 +77,29 @@ test('R23.1 cover quality contracts: no transform scale lightbox, dock-aware lef
   assert.ok(!modal.includes('transform: scale(${zoom})'), 'WorkDetailCoverModal must scale layout dims, not blurry transform');
   assert.ok(wd.includes('scroll-padding-bottom: var(--nox-nav-clearance'), 'WorkDetail must set dock-aware scroll-padding-bottom');
 });
+
+test('R23.1 WorkDetail overlays portal to .app to escape .content-scroll contain:layout style above NavigationBar', () => {
+  const files = [
+    'desktop/src/components/WorkDetailCoverModal.svelte',
+    'desktop/src/components/WorkDetailNotesModal.svelte',
+    'desktop/src/components/TrackerModal.svelte',
+    'desktop/src/components/WorkDetail.svelte',
+  ];
+  for (const rel of files) {
+    const src = read(rel);
+    assert.ok(src.includes('function portalToApp(node: HTMLElement)'), `${rel} must define portalToApp`);
+    assert.ok(src.includes("document.querySelector('.app') || document.body"), `${rel} must portal to .app to preserve theme/zoom tokens`);
+  }
+  const cover = read('desktop/src/components/WorkDetailCoverModal.svelte');
+  const notes = read('desktop/src/components/WorkDetailNotesModal.svelte');
+  const tracker = read('desktop/src/components/TrackerModal.svelte');
+  const wd = read('desktop/src/components/WorkDetail.svelte');
+  assert.ok(/class="wd-cover-lightbox"\s+use:portalToApp/.test(cover), 'WorkDetailCoverModal lightbox must use:portalToApp');
+  assert.ok(/class="modal-backdrop"\s+use:portalToApp/.test(notes), 'WorkDetailNotesModal must use:portalToApp');
+  assert.ok(/class="modal-backdrop"\s+use:portalToApp/.test(tracker), 'TrackerModal must use:portalToApp');
+  assert.ok(/class="wd-ctx-backdrop"\s+use:portalToApp/.test(wd), 'WorkDetail row context backdrop must use:portalToApp');
+  const backdrops = wd.match(/class="modal-backdrop"/g) || [];
+  const portaledBackdrops = wd.match(/class="modal-backdrop"[\s\S]{0,40}use:portalToApp/g) || [];
+  assert.ok(backdrops.length >= 7, `Expected >=7 modal-backdrops in WorkDetail.svelte, found ${backdrops.length}`);
+  assert.equal(portaledBackdrops.length, backdrops.length, 'Every WorkDetail .modal-backdrop must apply use:portalToApp');
+});
