@@ -41,6 +41,7 @@
     installLabel: string;
     updateLabel: string;
     removeLabel: string;
+    t?: Record<string, string>;
     onInstall: (ext: RepoExtension) => void;
     onRemove: (pkgName: string) => void;
     onSettings?: (ext: RepoExtension) => void;
@@ -63,6 +64,7 @@
     installLabel,
     updateLabel,
     removeLabel,
+    t = {},
     onInstall,
     onRemove,
     onSettings,
@@ -137,7 +139,13 @@
   const monogram = $derived((ext.name || '?').trim().slice(0, 1).toUpperCase());
   const isWorking = $derived(itemState === 'installing' || itemState === 'updating' || itemState === 'removing');
   const mediaLabel = $derived(
-    mediaType === 'anime' ? 'Anime' : mediaType === 'novel' ? 'Novel' : mediaType === 'manga' ? 'Mangá' : ''
+    mediaType === 'anime'
+      ? (t.anime || 'Anime')
+      : mediaType === 'novel'
+        ? (t.novel || 'Novel')
+        : mediaType === 'manga'
+          ? (t.manga || 'Mangá')
+          : ''
   );
 </script>
 
@@ -154,9 +162,9 @@
     <div class="ext-title-row">
       <span class="ext-name" title={ext.name}>{ext.name}</span>
       {#if ext.isPrivate}
-        <span class="mini-badge private" title="Privada">
+        <span class="mini-badge private" title={t.r22PrivateBadge || 'Privada'}>
           <Icon name="lock" size={11} />
-          <span>Privada</span>
+          <span>{t.r22PrivateBadge || 'Privada'}</span>
         </span>
       {/if}
       {#if ext.isNsfw}
@@ -181,7 +189,11 @@
     </div>
     {#if isWorking}
       <div class="ext-state-line working">
-        {itemState === 'updating' ? 'Atualizando...' : itemState === 'removing' ? 'Removendo...' : 'Instalando...'}
+        {itemState === 'updating'
+          ? (t.r22UpdatingState || 'Atualizando...')
+          : itemState === 'removing'
+            ? (t.r22RemovingState || 'Removendo...')
+            : (t.r22InstallingState || 'Instalando...')}
       </div>
     {:else if itemState === 'error' && itemError}
       <div class="ext-state-line err" role="alert" title={itemError}>{itemError}</div>
@@ -190,16 +202,16 @@
 
   <div class="ext-actions">
     {#if isWorking && onCancel}
-      <button class="icon-btn ext-settings-btn" title="Cancelar" aria-label="Cancelar" onclick={() => onCancel?.(ext.pkgName)}>
+      <button class="icon-btn ext-settings-btn" title={t.cancel || 'Cancelar'} aria-label={t.cancel || 'Cancelar'} onclick={() => onCancel?.(ext.pkgName)}>
         <Icon name="close" size={16} />
       </button>
     {:else if itemState === 'error' && onRetry}
       <button class="btn btn-tonal btn-sm ext-cta" onclick={() => onRetry?.(ext)}>
-        <Icon name="refresh" size={14} /> <span>Tentar novamente</span>
+        <Icon name="refresh" size={14} /> <span>{t.r25Retry || 'Tentar novamente'}</span>
       </button>
     {:else}
       {#if isInstalled && onSettings}
-        <button class="icon-btn ext-settings-btn" title="Configurações da extensão" aria-label="Configurações da extensão" onclick={() => onSettings?.(ext)}>
+        <button class="icon-btn ext-settings-btn" title={t.r22ExtSettingsAria || 'Configurações da extensão'} aria-label={t.r22ExtSettingsAria || 'Configurações da extensão'} onclick={() => onSettings?.(ext)}>
           <Icon name="settings" size={18} />
         </button>
       {/if}

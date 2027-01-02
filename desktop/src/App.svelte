@@ -7650,6 +7650,7 @@
         {:else if browseTab === 'sources' && mediaTab === 'streaming'}
           <StreamingView
             {externalRepos}
+            {t}
             initialAddonId={initialStreamingAddonId}
             detailStyle={workDetailStyle}
             displayMode={sourceDisplayMode}
@@ -8024,6 +8025,7 @@
                     <div style="flex:1;min-width:0">
                       <ExtensionCard
                         {ext}
+                        {t}
                         isInstalled={true}
                         installedIcon={sourceIconCache[ext.pkgName] || ''}
                         hasUpdate={true}
@@ -8067,6 +8069,7 @@
                     <div style="flex:1;min-width:0">
                       <ExtensionCard
                         {ext}
+                        {t}
                         isInstalled={true}
                         installedIcon={sourceIconCache[ext.pkgName] || ''}
                         originBadge={installedOriginBadge(installedByPkg.get(ext.pkgName))}
@@ -8121,6 +8124,7 @@
                       <div style="flex:1;min-width:0">
                         <ExtensionCard
                           {ext}
+                          {t}
                           isInstalled={false}
                           itemState={extErrorByPkg[ext.pkgName] ? 'error' : (extBusyByPkg[ext.pkgName] || 'idle')}
                           itemError={extErrorByPkg[ext.pkgName] || ''}

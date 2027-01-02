@@ -57,16 +57,16 @@
   const liveValidation = $derived(newUrl.trim() ? validateRepoUrlClient(newUrl, allUrls) : null);
 
   function categoryLabel(mt: string): string {
-    if (mt === 'anime') return 'Animes';
-    if (mt === 'novel') return 'Light Novels';
-    if (mt === 'streaming') return 'Streaming';
-    return 'Mangás';
+    if (mt === 'anime') return t.anime || 'Animes';
+    if (mt === 'novel') return t.novel || 'Light Novels';
+    if (mt === 'streaming') return t.streaming || 'Streaming';
+    return t.manga || 'Mangás';
   }
 
   async function handleAdd() {
     const v = validateRepoUrlClient(newUrl, allUrls);
     if (!v.ok) {
-      addError = v.error || 'URL inválida.';
+      addError = v.error || t.r22RepoInvalidUrl || 'URL inválida.';
       return;
     }
     addError = '';
@@ -87,7 +87,11 @@
     try {
       await invoke('toggle_extension_repo', { url: repo.url, enabled: !(repo.enabled !== false) });
       await onChanged();
-      onNotify(repo.enabled !== false ? `Repositório "${repo.name}" desativado.` : `Repositório "${repo.name}" ativado.`);
+      onNotify(
+        repo.enabled !== false
+          ? (t.r22RepoDisabledMsg || 'Repositório "{name}" desativado.').replace('{name}', repo.name)
+          : (t.r22RepoEnabledMsg || 'Repositório "{name}" ativado.').replace('{name}', repo.name),
+      );
     } catch (e) {
       onNotify(toFriendlyError(e).message, 'err');
     }
@@ -98,7 +102,7 @@
     try {
       await invoke('refresh_extension_repo', { url: repo.url, mediaType: repo.mediaType || mediaTab });
       await onChanged();
-      onNotify(`"${repo.name}" atualizado.`);
+      onNotify((t.r22RepoRefreshedMsg || '"{name}" atualizado.').replace('{name}', repo.name));
     } catch (e) {
       onNotify(toFriendlyError(e).message, 'err');
     } finally {
@@ -123,7 +127,9 @@
     await onChanged();
     refreshingAll = false;
     onNotify(
-      fail > 0 ? `Sincronização concluída: ${ok} ok, ${fail} falha(s).` : `Repositórios sincronizados (${ok}).`,
+      fail > 0
+        ? (t.r22RepoSyncSummaryFail || 'Sincronização concluída: {ok} ok, {fail} falha(s).').replace('{ok}', String(ok)).replace('{fail}', String(fail))
+        : (t.r22RepoSyncSummaryOk || 'Repositórios sincronizados ({ok}).').replace('{ok}', String(ok)),
       fail > 0 ? 'err' : 'ok',
     );
   }
@@ -138,7 +144,7 @@
   async function saveEdit(repo: ExtensionRepoMeta) {
     const v = validateRepoUrlClient(editUrlInput, allUrls, repo.url);
     if (!v.ok) {
-      editErr = v.error || 'URL inválida.';
+      editErr = v.error || t.r22RepoInvalidUrl || 'URL inválida.';
       return;
     }
     savingEdit = true;
@@ -152,7 +158,7 @@
       });
       editingUrl = '';
       await onChanged();
-      onNotify('Repositório atualizado.');
+      onNotify(t.r22RepoUpdatedMsg || 'Repositório atualizado.');
     } catch (e) {
       editErr = toFriendlyError(e).message;
     } finally {
@@ -167,7 +173,7 @@
     try {
       await invoke('remove_extension_repo', { url: tgt.url });
       await onChanged();
-      onNotify(`Repositório "${tgt.name}" removido.`);
+      onNotify((t.r22RepoRemovedMsg || 'Repositório "{name}" removido.').replace('{name}', tgt.name));
     } catch (e) {
       onNotify(toFriendlyError(e).message, 'err');
     }
@@ -176,7 +182,7 @@
   async function handleImport() {
     const urls = parseRepoImportInput(importText);
     if (urls.length === 0) {
-      onNotify('Cole ao menos uma URL HTTPS ou JSON de repositórios.', 'err');
+      onNotify(t.r22RepoImportEmpty || 'Cole ao menos uma URL HTTPS ou JSON de repositórios.', 'err');
       return;
     }
     importing = true;
@@ -212,9 +218,9 @@
     onclick={(e) => { if (e.target === e.currentTarget) onClose(); }}
   >
     <div class="modal-card repo-modal-card">
-      <div class="modal-head">
-        <h2>{t.manageRepos || 'Gerenciar repositórios'} <span style="white-space:nowrap">— {categoryLabel(mediaTab)}</span></h2>
-        <div style="display:flex;gap:6px;align-items:center">
+      <div class="modal-head repo-modal-head">
+        <h2 class="repo-modal-title" dir="auto">{t.manageRepos || 'Gerenciar repositórios'} <span class="repo-modal-cat">— {categoryLabel(mediaTab)}</span></h2>
+        <div class="repo-modal-head-actions">
           <button
             type="button"
             class="btn btn-tonal btn-sm"
@@ -222,7 +228,7 @@
             disabled={refreshingAll || categoryRepos.length === 0}
             onclick={handleRefreshAll}
           >
-            <Icon name="refresh" size={14} /> <span>{refreshingAll ? 'Sincronizando...' : 'Sincronizar'}</span>
+            <Icon name="refresh" size={14} /> <span>{refreshingAll ? (t.r22RepoSyncing || 'Sincronizando...') : (t.r22RepoSync || 'Sincronizar')}</span>
           </button>
           <button
             type="button"
@@ -230,19 +236,19 @@
             data-testid="repo-import-toggle-btn"
             onclick={() => { showImport = !showImport; importSummary = null; }}
           >
-            <Icon name="upload" size={14} /> <span>Importar</span>
+            <Icon name="upload" size={14} /> <span>{t.r22RepoImport || 'Importar'}</span>
           </button>
           <button class="icon-btn" aria-label={t.close || 'Fechar'} onclick={onClose}><Icon name="close" /></button>
         </div>
       </div>
 
       <div class="repo-add-box">
-        <div style="display:flex;gap:8px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
           <input
             class="nox-input"
-            style="flex:1"
+            style="flex:1 1 240px;min-width:0"
             data-testid="repo-url-input"
-            placeholder="https://.../index.pb ou index.min.json"
+            placeholder={t.r22RepoUrlPlaceholder || 'https://.../index.pb ou index.min.json'}
             bind:value={newUrl}
             oninput={() => (addError = '')}
             onkeydown={(e) => e.key === 'Enter' && handleAdd()}
@@ -253,7 +259,7 @@
             onclick={handleAdd}
             disabled={adding || !newUrl.trim() || (liveValidation !== null && !liveValidation.ok)}
           >
-            <Icon name="plus" size={16} /> <span>{adding ? 'Validando...' : (t.addRepo || 'Adicionar')}</span>
+            <Icon name="plus" size={16} /> <span>{adding ? (t.r22RepoValidating || 'Validando...') : (t.addRepo || 'Adicionar')}</span>
           </button>
         </div>
         {#if addError || (liveValidation && !liveValidation.ok)}
@@ -265,7 +271,7 @@
 
       {#if showImport}
         <div class="surface-card repo-import-box" data-testid="repo-import-box">
-          <div style="font-size:0.84rem;font-weight:650">Importar lista de repositórios (1 URL por linha ou JSON)</div>
+          <div style="font-size:0.84rem;font-weight:650">{t.r22RepoImportTitle || 'Importar lista de repositórios (1 URL por linha ou JSON)'}</div>
           <textarea
             class="nox-input repo-import-textarea"
             rows="4"
@@ -273,14 +279,14 @@
             bind:value={importText}
           ></textarea>
           <div style="display:flex;justify-content:flex-end;gap:8px">
-            <button type="button" class="btn btn-ghost btn-sm" onclick={() => (showImport = false)}>Fechar</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick={() => (showImport = false)}>{t.close || 'Fechar'}</button>
             <button type="button" class="btn btn-primary btn-sm" disabled={importing || !importText.trim()} onclick={handleImport}>
-              {importing ? 'Importando...' : 'Importar agora'}
+              {importing ? (t.r22RepoImporting || 'Importando...') : (t.r22RepoImportNow || 'Importar agora')}
             </button>
           </div>
           {#if importSummary}
             <div class="repo-import-summary">
-              <span><strong>{importSummary.added.length}</strong> adicionado(s) · <strong>{importSummary.skipped.length}</strong> duplicado(s)/ignorado(s) · <strong>{importSummary.failed.length}</strong> falha(s)</span>
+              <span><strong>{importSummary.added.length}</strong> {t.r22RepoAddedCount || 'adicionado(s)'} · <strong>{importSummary.skipped.length}</strong> {t.r22RepoSkippedCount || 'duplicado(s)/ignorado(s)'} · <strong>{importSummary.failed.length}</strong> {t.r22RepoFailedCount || 'falha(s)'}</span>
               {#each importSummary.failed as f}
                 <div class="repo-err">• {f.url}: {f.error}</div>
               {/each}
@@ -315,13 +321,13 @@
             <div class="surface-card repo-item" class:disabled={repo.enabled === false} data-testid="repo-item">
               {#if editingUrl === repo.url}
                 <div style="display:flex;flex-direction:column;gap:8px;width:100%">
-                  <input class="nox-input" placeholder="Nome de exibição" bind:value={editName} />
+                  <input class="nox-input" placeholder={t.r22RepoDisplayName || 'Nome de exibição'} bind:value={editName} />
                   <input class="nox-input" placeholder="https://..." bind:value={editUrlInput} />
                   {#if editErr}<div class="repo-err">{editErr}</div>{/if}
                   <div style="display:flex;justify-content:flex-end;gap:6px">
-                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => (editingUrl = '')}>Cancelar</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => (editingUrl = '')}>{t.cancel || 'Cancelar'}</button>
                     <button type="button" class="btn btn-primary btn-sm" disabled={savingEdit} onclick={() => saveEdit(repo)}>
-                      {savingEdit ? 'Salvando...' : 'Salvar'}
+                      {savingEdit ? (t.r22RepoSaving || 'Salvando...') : (t.save || 'Salvar')}
                     </button>
                   </div>
                 </div>
@@ -329,14 +335,14 @@
                 <div class="repo-item-main">
                   <div class="repo-item-info">
                     <div class="repo-item-name">
-                      <strong>{repo.name}</strong>
+                      <strong dir="auto">{repo.name}</strong>
                       <span class="repo-badge">{repo.format}</span>
                       {#if repo.enabled === false}
-                        <span class="repo-badge off">Desativado</span>
+                        <span class="repo-badge off">{t.r22RepoDisabledBadge || 'Desativado'}</span>
                       {/if}
                     </div>
                     <div class="repo-item-url" title={redactRepoUrl(repo.url)}>
-                      {repo.extensionCount} {t.extensionsCount || 'extensões'} · {redactRepoUrl(repo.url)}
+                      {repo.extensionCount} {t.extensionsCount || 'extensões'} · <span dir="ltr">{redactRepoUrl(repo.url)}</span>
                     </div>
                   </div>
                   <div class="repo-item-actions">
@@ -344,7 +350,7 @@
                       type="button"
                       role="switch"
                       aria-checked={repo.enabled !== false}
-                      aria-label={`Ativar ou desativar ${repo.name}`}
+                      aria-label={`${t.r22RepoToggleAria || 'Ativar ou desativar'} ${repo.name}`}
                       class="nox-switch"
                       class:on={repo.enabled !== false}
                       onclick={() => handleToggle(repo)}
@@ -352,8 +358,8 @@
                     <button
                       type="button"
                       class="icon-btn"
-                      title="Atualizar repositório"
-                      aria-label="Atualizar repositório"
+                      title={t.refresh || 'Atualizar repositório'}
+                      aria-label={t.refresh || 'Atualizar repositório'}
                       disabled={refreshingUrl === repo.url}
                       onclick={() => handleRefreshOne(repo)}
                     >
@@ -362,8 +368,8 @@
                     <button
                       type="button"
                       class="icon-btn"
-                      title="Editar repositório"
-                      aria-label="Editar repositório"
+                      title={t.r22RepoEditAria || 'Editar repositório'}
+                      aria-label={t.r22RepoEditAria || 'Editar repositório'}
                       onclick={() => startEdit(repo)}
                     >
                       <Icon name="edit" size={16} />
@@ -384,14 +390,14 @@
 
         {#if otherRepos.length > 0}
           <details class="repo-other">
-            <summary>Repositórios em outras categorias ({otherRepos.length})</summary>
+            <summary>{t.r22RepoOtherCats || 'Repositórios em outras categorias'} ({otherRepos.length})</summary>
             <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
               {#each otherRepos as r (r.url)}
                 <div class="chapter-row">
                   <div style="min-width:0;flex:1">
-                    <strong>{r.name}</strong>
+                    <strong dir="auto">{r.name}</strong>
                     <span class="repo-badge" style="margin-inline-start:6px">{categoryLabel(r.mediaType || 'manga')}</span>
-                    <div class="repo-item-url">{r.extensionCount} · {redactRepoUrl(r.url)}</div>
+                    <div class="repo-item-url">{r.extensionCount} · <span dir="ltr">{redactRepoUrl(r.url)}</span></div>
                   </div>
                 </div>
               {/each}
@@ -401,11 +407,11 @@
       </div>
 
       {#if deleteTarget}
-        <div class="surface-card repo-confirm" role="alertdialog" aria-label="Confirmar remoção">
-          <div style="font-size:0.88rem">Remover o repositório <strong>{deleteTarget.name}</strong>? As extensões já instaladas continuarão funcionando.</div>
+        <div class="surface-card repo-confirm" role="alertdialog" aria-label={t.r22RepoConfirmRemoveTitle || 'Confirmar remoção'}>
+          <div style="font-size:0.88rem">{(t.r22RepoConfirmRemoveDesc || 'Remover o repositório "{name}"? As extensões já instaladas continuarão funcionando.').replace('{name}', deleteTarget.name)}</div>
           <div style="display:flex;justify-content:flex-end;gap:8px">
-            <button type="button" class="btn btn-ghost btn-sm" onclick={() => (deleteTarget = null)}>Cancelar</button>
-            <button type="button" class="btn btn-danger btn-sm" onclick={confirmDelete}>Confirmar remoção</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick={() => (deleteTarget = null)}>{t.cancel || 'Cancelar'}</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick={confirmDelete}>{t.r22RepoConfirmRemoveBtn || 'Confirmar remoção'}</button>
           </div>
         </div>
       {/if}
@@ -415,11 +421,41 @@
 
 <style>
   .repo-modal-card {
-    width: min(680px, 95vw);
+    width: min(760px, 94vw);
     max-height: 86vh;
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+  .repo-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+  }
+  .repo-modal-title {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 700;
+    line-height: 1.3;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .repo-modal-cat {
+    white-space: nowrap;
+  }
+  .repo-modal-head-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+  @media (min-width: 720px) {
+    .repo-modal-title {
+      white-space: nowrap;
+    }
   }
   .repo-add-box {
     display: flex;
