@@ -5,6 +5,7 @@
   import NoxSelect from './ui/NoxSelect.svelte';
   import ChapterDownloadButton from './ChapterDownloadButton.svelte';
   import { downloadStore } from '../lib/downloadStore.svelte';
+  import { toFriendlyError } from '../lib/errors';
   import { ensureStreamingImg, getStreamingImg, inferReferer, markStreamingImgFailed } from '../lib/streamingImages.svelte';
   import {
     applyAmbientCssVars,
@@ -78,6 +79,7 @@
     filterFormats = ['Stremio', 'CloudStream', 'Nuvio JS'],
     pinnedIds = [],
     telegramConnected = false,
+    t = {},
     onTogglePin,
     onOpenGlobalSearch,
     onOpenAddonsStore,
@@ -101,6 +103,7 @@
     filterFormats?: string[];
     pinnedIds?: string[];
     telegramConnected?: boolean;
+    t?: Record<string, string>;
     onTogglePin?: (id: string) => void;
     onOpenGlobalSearch?: () => void;
     onOpenAddonsStore: () => void;
@@ -131,6 +134,8 @@
   } = $props();
 
   let installedPlugins = $state<InstalledPluginItem[]>([]);
+  let loadingPlugins = $state(true);
+  let pluginsLoadError = $state('');
   let torrentPolicy = $state<{ p2pEnabled?: boolean; privacyAcknowledged?: boolean } | null>(null);
   let sourceSearch = $state('');
   let healthBusy = $state(false);
@@ -238,9 +243,13 @@
     return out;
   });
 
-  const emptyStateKind = $derived.by<'ready' | 'no_addons' | 'repos_only' | 'all_disabled' | 'resolvers_only' | 'filtered_out'>(() => {
+  const emptyStateKind = $derived.by<'loading' | 'load_error' | 'ready' | 'no_addons' | 'repos_only' | 'all_disabled' | 'resolvers_only' | 'filtered_out' | 'search_empty'>(() => {
+    if (loadingPlugins) return 'loading';
+    if (pluginsLoadError && navigableProviders.length === 0) return 'load_error';
     if (navigableProviders.length > 0 && activeProviders.length > 0) return 'ready';
-    if (navigableProviders.length > 0 && activeProviders.length === 0) return 'filtered_out';
+    if (navigableProviders.length > 0 && activeProviders.length === 0) {
+      return sourceSearch.trim() ? 'search_empty' : 'filtered_out';
+    }
     if (resolverOnlyProviders.length > 0 && navigableProviders.length === 0) return 'resolvers_only';
     if (externalRepos.length === 0 && installedPlugins.length === 0) return 'no_addons';
     const hasDisabled = externalRepos.some((r) => r.format === 'Stremio' && !r.enabled) || installedPlugins.some((p) => !p.enabled);
@@ -383,10 +392,19 @@
   let configTarget = $state<UnifiedProvider | null>(null);
 
   async function refreshInstalledPlugins() {
-    const list = await invoke<InstalledPluginItem[]>('list_installed_external_plugins').catch(() => []);
-    installedPlugins = Array.isArray(list) ? list : [];
-    if (initialAddonId && navigableProviders.some((p) => p.id === initialAddonId)) {
-      await openProvider(initialAddonId);
+    loadingPlugins = true;
+    pluginsLoadError = '';
+    try {
+      const list = await invoke<InstalledPluginItem[]>('list_installed_external_plugins');
+      installedPlugins = Array.isArray(list) ? list : [];
+      if (initialAddonId && navigableProviders.some((p) => p.id === initialAddonId)) {
+        await openProvider(initialAddonId);
+      }
+    } catch (e) {
+      installedPlugins = [];
+      pluginsLoadError = toFriendlyError(e).message;
+    } finally {
+      loadingPlugins = false;
     }
   }
 
@@ -889,8 +907,8 @@
             <Icon name="folder" size={22} />
           </div>
           <div style="flex:1;min-width:0">
-            <div style="font-weight:650;font-size:0.98rem">Pasta local</div>
-            <div style="font-size:0.8rem;color:var(--text-dim)">Vídeos e arquivos locais de Streaming</div>
+            <div style="font-weight:650;font-size:0.98rem">{t.localFolder || 'Pasta local'}</div>
+            <div style="font-size:0.8rem;color:var(--text-dim)" dir="auto">{t.r22LocalStreamingDesc || 'Vídeos e arquivos locais de Streaming'}</div>
           </div>
           <Icon name="forward" size={18} />
         </button>
@@ -900,41 +918,75 @@
           </div>
           <div style="flex:1;min-width:0">
             <div style="font-weight:650;font-size:0.98rem">Telegram Cloud</div>
-            <div style="font-size:0.8rem;color:var(--text-dim)">{telegramConnected ? 'Arquivos salvos na nuvem' : 'Conectar conta'}</div>
+            <div style="font-size:0.8rem;color:var(--text-dim)">{telegramConnected ? (t.cloudFilesSaved || 'Arquivos salvos na nuvem') : (t.connectAccount || 'Conectar conta')}</div>
           </div>
           <Icon name="forward" size={18} />
         </button>
       </div>
     {/if}
 
-    {#if emptyStateKind !== 'ready' && emptyStateKind !== 'no_addons'}
+    {#if emptyStateKind !== 'ready'}
       {#if !animeOnly}
-        <div class="empty-state" style="min-height:170px;padding:18px 20px" data-state={emptyStateKind}>
-          <div class="empty-icon-ring"><Icon name="streaming" size={32} /></div>
-          {#if emptyStateKind === 'filtered_out'}
-            <h3>Nenhuma fonte corresponde aos filtros ativos</h3>
-            <p style="max-width:460px">Suas fontes continuam instaladas. Ajuste os idiomas ou formatos no painel de filtros.</p>
+        <div class="empty-state" style="min-height:190px;padding:20px;margin-bottom:108px" data-state={emptyStateKind} data-testid="streaming-empty-state">
+          <div class="empty-icon-ring">
+            <Icon name={emptyStateKind === 'load_error' ? 'alert' : emptyStateKind === 'filtered_out' ? 'filter' : emptyStateKind === 'search_empty' ? 'search' : 'streaming'} size={32} />
+          </div>
+          {#if emptyStateKind === 'loading'}
+            <h3>{t.r22StreamLoadingTitle || 'Carregando provedores de Streaming...'}</h3>
+            <p style="max-width:460px">{t.r22StreamLoadingDesc || 'Aguarde enquanto verificamos as extensões e repositórios disponíveis.'}</p>
+          {:else if emptyStateKind === 'load_error'}
+            <h3>{t.r22StreamErrorTitle || 'Não foi possível carregar os provedores'}</h3>
+            <p style="max-width:460px" role="alert">{pluginsLoadError}</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
-              {#if onOpenFilter}<button type="button" class="btn btn-primary" onclick={onOpenFilter}>Abrir filtros</button>{/if}
-              {#if onResetFilter}<button type="button" class="btn btn-tonal" onclick={onResetFilter}>Restaurar padrões</button>{/if}
+              <button type="button" class="btn btn-primary" onclick={() => void refreshInstalledPlugins()}>
+                <Icon name="refresh" size={16} />
+                <span>{t.r25Retry || 'Tentar novamente'}</span>
+              </button>
+              <button type="button" class="btn btn-tonal" onclick={onOpenAddonsStore}>
+                <Icon name="ext" size={16} />
+                <span>{t.extensions || 'Extensões'}</span>
+              </button>
+            </div>
+          {:else if emptyStateKind === 'search_empty'}
+            <h3>{t.r22StreamSearchEmptyTitle || 'Nenhum provedor corresponde à pesquisa'}</h3>
+            <p style="max-width:460px">{t.r22StreamSearchEmptyDesc || 'Limpe ou ajuste o termo de busca para visualizar suas fontes de Streaming.'}</p>
+            <button type="button" class="btn btn-tonal" onclick={() => (sourceSearch = '')}>{t.r22ClearSearch || 'Limpar pesquisa'}</button>
+          {:else if emptyStateKind === 'filtered_out'}
+            <h3>{t.r22StreamFilteredTitle || 'Nenhuma fonte corresponde aos filtros ativos'}</h3>
+            <p style="max-width:460px">{t.r22StreamFilteredDesc || 'Suas fontes continuam instaladas. Ajuste os idiomas ou formatos no painel de filtros.'}</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+              {#if onOpenFilter}<button type="button" class="btn btn-primary" onclick={onOpenFilter}>{t.r22OpenFilters || 'Abrir filtros'}</button>{/if}
+              {#if onResetFilter}<button type="button" class="btn btn-tonal" onclick={onResetFilter}>{t.r22ResetDefaults || 'Restaurar padrões'}</button>{/if}
             </div>
           {:else if emptyStateKind === 'resolvers_only'}
-            <h3>Apenas resolvedores de reprodução instalados</h3>
-            <p style="max-width:460px">As extensões instaladas atuam automaticamente ao reproduzir vídeos. Instale uma fonte com catálogo em <strong>Extensões</strong> para navegar aqui.</p>
+            <h3>{t.r22StreamResolversTitle || 'Apenas resolvedores de reprodução instalados'}</h3>
+            <p style="max-width:460px">{t.r22StreamResolversDesc || 'As extensões instaladas atuam automaticamente ao reproduzir vídeos. Instale uma fonte com catálogo em Extensões para navegar aqui.'}</p>
+            <button type="button" class="btn btn-primary" onclick={onOpenAddonsStore}>
+              <Icon name="ext" size={16} />
+              <span>{t.extensions || 'Extensões'}</span>
+            </button>
           {:else if emptyStateKind === 'repos_only'}
-            <h3>Nenhuma fonte instalada ainda</h3>
-            <p style="max-width:460px">Você já adicionou um repositório. Abra a aba <strong>Extensões</strong> para instalar as fontes desejadas.</p>
+            <h3>{t.r22StreamReposOnlyTitle || 'Nenhuma fonte instalada ainda'}</h3>
+            <p style="max-width:460px">{t.r22StreamReposOnlyDesc || 'Você já adicionou um repositório. Abra a aba Extensões para instalar as fontes desejadas.'}</p>
+            <button type="button" class="btn btn-primary" onclick={onOpenAddonsStore}>
+              <Icon name="ext" size={16} />
+              <span>{t.extensions || 'Extensões'}</span>
+            </button>
           {:else if emptyStateKind === 'all_disabled'}
-            <h3>Fontes instaladas estão desativadas</h3>
-            <p style="max-width:460px">Reative suas fontes na aba <strong>Extensões</strong> para exibi-las aqui.</p>
+            <h3>{t.r22StreamDisabledTitle || 'Fontes instaladas estão desativadas'}</h3>
+            <p style="max-width:460px">{t.r22StreamDisabledDesc || 'Reative suas fontes na aba Extensões para exibi-las aqui.'}</p>
+            <button type="button" class="btn btn-primary" onclick={onOpenAddonsStore}>
+              <Icon name="ext" size={16} />
+              <span>{t.extensions || 'Extensões'}</span>
+            </button>
           {:else}
-            <h3>Nenhuma fonte de Streaming instalada</h3>
-            <p style="max-width:460px">Adicione um repositório ou fonte na aba <strong>Extensões</strong> para começar a assistir.</p>
+            <h3>{t.noOnlineExtTitle || 'Nenhuma extensão online instalada'}</h3>
+            <p style="max-width:460px" dir="auto">{t.noOnlineExtDesc || 'Use a Pasta local ou o Telegram Cloud acima, ou instale fontes na aba Extensões.'}</p>
+            <button type="button" class="btn btn-primary" onclick={onOpenAddonsStore}>
+              <Icon name="ext" size={16} />
+              <span>{t.extensions || 'Extensões'}</span>
+            </button>
           {/if}
-          <button type="button" class="btn btn-primary" onclick={onOpenAddonsStore}>
-            <Icon name="ext" size={16} />
-            <span>Extensões</span>
-          </button>
         </div>
       {/if}
     {:else}

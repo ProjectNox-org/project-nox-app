@@ -122,7 +122,13 @@ assert.equal(
   'https://example.com/meu%20repo?v=1',
 );
 assert.equal(validateRepoUrlClient(`${encodedUrl}/`, [encodedUrl]).duplicate, true);
+assert.equal(validateRepoUrlClient('https://EXAMPLE.com/meu%20repo/caf%C3%A9/index.min.json/', [encodedUrl]).duplicate, true, 'host case-insensitive dedupe');
 assert.equal(validateRepoUrlClient('https://example.com/path with spaces/index.json', []).ok, false);
+assert.equal(validateRepoUrlClient('https://example.com/path\twith\ttab/index.json', []).ok, false, 'tab rejected');
+assert.equal(validateRepoUrlClient('https://example.com/path\nnewline/index.json', []).ok, false, 'newline rejected');
+assert.equal(validateRepoUrlClient('https://example.com/ctrl\u0007/index.json', []).ok, false, 'ASCII ctrl char rejected');
+assert.equal(validateRepoUrlClient('https://', []).ok, false, 'missing host rejected');
+assert.equal(validateRepoUrlClient('https:///index.json', []).ok, false, 'empty authority rejected');
 assert.equal(validateRepoUrlClient('http://example.com/index.json', []).ok, false);
 assert.equal(validateRepoUrlClient('https://user:secret@example.com/index.json', []).ok, false);
 assert.equal(validateRepoUrlClient('', []).ok, false);
@@ -168,10 +174,24 @@ for (const [raw, expectedKind] of errCases) {
   assert.ok(!fe.message.includes('\tat '), `stack trace leaked in message for "${raw}"`);
   assert.ok(!fe.message.includes('[BRIDGE_ERROR]'), `bridge tag leaked in message for "${raw}"`);
 }
-const redacted = sanitizeTechnical('https://alice:hunter2@host.test/api?token=xyz api_key=secret123 Bearer eyJabc.def');
-assert.ok(!redacted.includes('hunter2'));
-assert.ok(!redacted.includes('secret123'));
-assert.ok(!redacted.includes('eyJabc.def'));
+const redacted = sanitizeTechnical(
+  [
+    'HTTP 403 calling https://alice:hunter2@host.test/api?secret=SYN_S1&sig=SYN_G2&auth=SYN_A3&token=SYN_T4&api_key=SYN_K5&api_hash=SYN_H6&password=SYN_P7&senha=SYN_SN8&cookie=SYN_C9&empty=',
+    'Authorization: Bearer SYN_JWT_10',
+    'Set-Cookie: session=SYN_SESS_11; HttpOnly',
+    'Caused by: {"api-key":"SYN_HK_12","api-hash":"SYN_HH_13","secret":"","token":"SYN_TOK_14"}',
+    '    at eu.kanade.Foo.call(Foo.kt:42)',
+  ].join('\n'),
+);
+for (const leaked of [
+  'hunter2', 'SYN_S1', 'SYN_G2', 'SYN_A3', 'SYN_T4', 'SYN_K5', 'SYN_H6',
+  'SYN_P7', 'SYN_SN8', 'SYN_C9', 'SYN_JWT_10', 'SYN_SESS_11',
+  'SYN_HK_12', 'SYN_HH_13', 'SYN_TOK_14', 'Foo.kt:42',
+]) {
+  assert.ok(!redacted.includes(leaked), `sensitive value leaked: ${leaked}`);
+}
+assert.ok(redacted.includes('HTTP 403'), 'must keep non-sensitive diagnostic');
+assert.ok(redacted.includes('[redacted]'), 'must mark redacted tokens');
 
 // 5. lang.ts
 assert.equal(canonicalizeLang('pt_br'), 'pt-BR');
@@ -231,5 +251,18 @@ assert.ok(appSvelte.includes("invoke('cancel_bridge_request'"), 'App.svelte must
 assert.ok(extCard.includes('IntersectionObserver'), 'ExtensionCard must lazy-load icons via IntersectionObserver');
 assert.ok(settingsBrowse.includes('mediaType'), 'SettingsBrowse must scope installed sources by mediaType');
 assert.ok(globalSearchModal.includes('defaultPinnedOnly'), 'GlobalSearchModal must honor defaultPinnedOnly');
+
+// 8. R22.1 regression guards (RepositoriesModal 1-line header + i18n, StreamingView empty/loading/error, .ext-grid 410px)
+const reposModal = fs.readFileSync(path.join(root, 'src/components/RepositoriesModal.svelte'), 'utf8');
+const streamingView = fs.readFileSync(path.join(root, 'src/components/StreamingView.svelte'), 'utf8');
+const stylesCss = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8');
+const tokensCss = fs.readFileSync(path.join(root, 'src/styles/tokens.css'), 'utf8');
+assert.ok(reposModal.includes('repo-modal-head') && reposModal.includes('min(760px, 94vw)'), 'RepositoriesModal must use responsive wide header');
+assert.ok(reposModal.includes('t.r22RepoSync') && reposModal.includes('t.r22RepoImport'), 'RepositoriesModal must localize actions');
+assert.ok(!streamingView.includes("emptyStateKind !== 'no_addons'"), 'StreamingView must NOT suppress no_addons empty state');
+assert.ok(streamingView.includes('loadingPlugins') && streamingView.includes('pluginsLoadError'), 'StreamingView must distinguish loading and load_error');
+assert.ok(streamingView.includes("return sourceSearch.trim() ? 'search_empty' : 'filtered_out'"), 'StreamingView must distinguish search_empty vs filtered_out');
+assert.ok(stylesCss.includes('minmax(min(100%, 410px), 1fr)'), 'styles.css .ext-grid must enforce 410px min');
+assert.ok(tokensCss.includes('minmax(min(100%, 410px), 1fr)'), 'tokens.css .ext-grid must enforce 410px min');
 
 console.log(`R22_BROWSE_PARITY_TEST=PASS datasets=${JSON.stringify(timings)}`);

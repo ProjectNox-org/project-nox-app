@@ -130,6 +130,57 @@ export interface Strings {
   r25Changelog2?: string;
   r25Changelog3?: string;
   r25Changelog4?: string;
+  r22RepoSync?: string;
+  r22RepoSyncing?: string;
+  r22RepoImport?: string;
+  r22RepoUrlPlaceholder?: string;
+  r22RepoValidating?: string;
+  r22RepoInvalidUrl?: string;
+  r22RepoImportTitle?: string;
+  r22RepoImportEmpty?: string;
+  r22RepoImporting?: string;
+  r22RepoImportNow?: string;
+  r22RepoAddedCount?: string;
+  r22RepoSkippedCount?: string;
+  r22RepoFailedCount?: string;
+  r22RepoDisplayName?: string;
+  r22RepoSaving?: string;
+  r22RepoDisabledBadge?: string;
+  r22RepoToggleAria?: string;
+  r22RepoEditAria?: string;
+  r22RepoOtherCats?: string;
+  r22RepoConfirmRemoveTitle?: string;
+  r22RepoConfirmRemoveDesc?: string;
+  r22RepoConfirmRemoveBtn?: string;
+  r22RepoDisabledMsg?: string;
+  r22RepoEnabledMsg?: string;
+  r22RepoRefreshedMsg?: string;
+  r22RepoUpdatedMsg?: string;
+  r22RepoRemovedMsg?: string;
+  r22RepoSyncSummaryOk?: string;
+  r22RepoSyncSummaryFail?: string;
+  r22LocalStreamingDesc?: string;
+  r22StreamLoadingTitle?: string;
+  r22StreamLoadingDesc?: string;
+  r22StreamErrorTitle?: string;
+  r22StreamSearchEmptyTitle?: string;
+  r22StreamSearchEmptyDesc?: string;
+  r22StreamFilteredTitle?: string;
+  r22StreamFilteredDesc?: string;
+  r22StreamResolversTitle?: string;
+  r22StreamResolversDesc?: string;
+  r22StreamReposOnlyTitle?: string;
+  r22StreamReposOnlyDesc?: string;
+  r22StreamDisabledTitle?: string;
+  r22StreamDisabledDesc?: string;
+  r22ClearSearch?: string;
+  r22OpenFilters?: string;
+  r22ResetDefaults?: string;
+  r22PrivateBadge?: string;
+  r22InstallingState?: string;
+  r22UpdatingState?: string;
+  r22RemovingState?: string;
+  r22ExtSettingsAria?: string;
   recents: string;
   manga: string;
   anime: string;
@@ -917,6 +968,57 @@ const ptBR: Strings = {
   r25Changelog2: "Categorias atômicas no SQLite, histórico paginado (0..10 mil) e tabela persistente de atualizações.",
   r25Changelog3: "Datas relativas localizadas (PR #113), preservação de Streaming (R20.6) e correção do tempo duplicado (PR #115).",
   r25Changelog4: "Tratamento completo de Unicode/emoji/RTL e cobertura i18n em 18 idiomas.",
+  r22RepoSync: "Sincronizar",
+  r22RepoSyncing: "Sincronizando...",
+  r22RepoImport: "Importar",
+  r22RepoUrlPlaceholder: "https://.../index.pb ou index.min.json",
+  r22RepoValidating: "Validando...",
+  r22RepoInvalidUrl: "URL inválida.",
+  r22RepoImportTitle: "Importar lista de repositórios (1 URL por linha ou JSON)",
+  r22RepoImportEmpty: "Cole ao menos uma URL HTTPS ou JSON de repositórios.",
+  r22RepoImporting: "Importando...",
+  r22RepoImportNow: "Importar agora",
+  r22RepoAddedCount: "adicionado(s)",
+  r22RepoSkippedCount: "duplicado(s)/ignorado(s)",
+  r22RepoFailedCount: "falha(s)",
+  r22RepoDisplayName: "Nome de exibição",
+  r22RepoSaving: "Salvando...",
+  r22RepoDisabledBadge: "Desativado",
+  r22RepoToggleAria: "Ativar ou desativar",
+  r22RepoEditAria: "Editar repositório",
+  r22RepoOtherCats: "Repositórios em outras categorias",
+  r22RepoConfirmRemoveTitle: "Confirmar remoção",
+  r22RepoConfirmRemoveDesc: 'Remover o repositório "{name}"? As extensões já instaladas continuarão funcionando.',
+  r22RepoConfirmRemoveBtn: "Confirmar remoção",
+  r22RepoDisabledMsg: 'Repositório "{name}" desativado.',
+  r22RepoEnabledMsg: 'Repositório "{name}" ativado.',
+  r22RepoRefreshedMsg: '"{name}" atualizado.',
+  r22RepoUpdatedMsg: "Repositório atualizado.",
+  r22RepoRemovedMsg: 'Repositório "{name}" removido.',
+  r22RepoSyncSummaryOk: "Repositórios sincronizados ({ok}).",
+  r22RepoSyncSummaryFail: "Sincronização concluída: {ok} ok, {fail} falha(s).",
+  r22LocalStreamingDesc: "Vídeos e arquivos locais de Streaming",
+  r22StreamLoadingTitle: "Carregando provedores de Streaming...",
+  r22StreamLoadingDesc: "Aguarde enquanto verificamos as extensões e repositórios disponíveis.",
+  r22StreamErrorTitle: "Não foi possível carregar os provedores",
+  r22StreamSearchEmptyTitle: "Nenhum provedor corresponde à pesquisa",
+  r22StreamSearchEmptyDesc: "Limpe ou ajuste o termo de busca para visualizar suas fontes de Streaming.",
+  r22StreamFilteredTitle: "Nenhuma fonte corresponde aos filtros ativos",
+  r22StreamFilteredDesc: "Suas fontes continuam instaladas. Ajuste os idiomas ou formatos no painel de filtros.",
+  r22StreamResolversTitle: "Apenas resolvedores de reprodução instalados",
+  r22StreamResolversDesc: "As extensões instaladas atuam automaticamente ao reproduzir vídeos. Instale uma fonte com catálogo em Extensões para navegar aqui.",
+  r22StreamReposOnlyTitle: "Nenhuma fonte instalada ainda",
+  r22StreamReposOnlyDesc: "Você já adicionou um repositório. Abra a aba Extensões para instalar as fontes desejadas.",
+  r22StreamDisabledTitle: "Fontes instaladas estão desativadas",
+  r22StreamDisabledDesc: "Reative suas fontes na aba Extensões para exibi-las aqui.",
+  r22ClearSearch: "Limpar pesquisa",
+  r22OpenFilters: "Abrir filtros",
+  r22ResetDefaults: "Restaurar padrões",
+  r22PrivateBadge: "Privada",
+  r22InstallingState: "Instalando...",
+  r22UpdatingState: "Atualizando...",
+  r22RemovingState: "Removendo...",
+  r22ExtSettingsAria: "Configurações da extensão",
 
 };
 
@@ -1377,6 +1479,57 @@ const en: Strings = {
   r25Changelog2: "Atomic SQLite category updates, paged history (0..10k), and persistent library updates table.",
   r25Changelog3: "Localized relative dates (PR #113), Streaming classification preservation (R20.6), and duplicate reading-time fix (PR #115).",
   r25Changelog4: "Complete Unicode/emoji/RTL handling and 18-language i18n coverage.",
+  r22RepoSync: "Sync",
+  r22RepoSyncing: "Syncing...",
+  r22RepoImport: "Import",
+  r22RepoUrlPlaceholder: "https://.../index.pb or index.min.json",
+  r22RepoValidating: "Validating...",
+  r22RepoInvalidUrl: "Invalid URL.",
+  r22RepoImportTitle: "Import repository list (1 URL per line or JSON)",
+  r22RepoImportEmpty: "Paste at least one HTTPS URL or repository JSON.",
+  r22RepoImporting: "Importing...",
+  r22RepoImportNow: "Import now",
+  r22RepoAddedCount: "added",
+  r22RepoSkippedCount: "duplicate/skipped",
+  r22RepoFailedCount: "failed",
+  r22RepoDisplayName: "Display name",
+  r22RepoSaving: "Saving...",
+  r22RepoDisabledBadge: "Disabled",
+  r22RepoToggleAria: "Enable or disable",
+  r22RepoEditAria: "Edit repository",
+  r22RepoOtherCats: "Repositories in other categories",
+  r22RepoConfirmRemoveTitle: "Confirm removal",
+  r22RepoConfirmRemoveDesc: 'Remove repository "{name}"? Already installed extensions will continue working.',
+  r22RepoConfirmRemoveBtn: "Confirm removal",
+  r22RepoDisabledMsg: 'Repository "{name}" disabled.',
+  r22RepoEnabledMsg: 'Repository "{name}" enabled.',
+  r22RepoRefreshedMsg: '"{name}" refreshed.',
+  r22RepoUpdatedMsg: "Repository updated.",
+  r22RepoRemovedMsg: 'Repository "{name}" removed.',
+  r22RepoSyncSummaryOk: "Repositories synced ({ok}).",
+  r22RepoSyncSummaryFail: "Sync finished: {ok} ok, {fail} failed.",
+  r22LocalStreamingDesc: "Local Streaming videos and files",
+  r22StreamLoadingTitle: "Loading Streaming providers...",
+  r22StreamLoadingDesc: "Please wait while we check available extensions and repositories.",
+  r22StreamErrorTitle: "Could not load Streaming providers",
+  r22StreamSearchEmptyTitle: "No providers match your search",
+  r22StreamSearchEmptyDesc: "Clear or adjust your search query to view your Streaming sources.",
+  r22StreamFilteredTitle: "No sources match the active filters",
+  r22StreamFilteredDesc: "Your sources are still installed. Adjust languages or formats in the filter panel.",
+  r22StreamResolversTitle: "Only playback resolvers are installed",
+  r22StreamResolversDesc: "Installed extensions run automatically during playback. Install a catalog source in Extensions to browse here.",
+  r22StreamReposOnlyTitle: "No sources installed yet",
+  r22StreamReposOnlyDesc: "You already added a repository. Open the Extensions tab to install the sources you want.",
+  r22StreamDisabledTitle: "Installed sources are disabled",
+  r22StreamDisabledDesc: "Re-enable your sources in the Extensions tab to show them here.",
+  r22ClearSearch: "Clear search",
+  r22OpenFilters: "Open filters",
+  r22ResetDefaults: "Reset defaults",
+  r22PrivateBadge: "Private",
+  r22InstallingState: "Installing...",
+  r22UpdatingState: "Updating...",
+  r22RemovingState: "Removing...",
+  r22ExtSettingsAria: "Extension settings",
 
 };
 
@@ -1645,6 +1798,57 @@ export const LOCALES: Record<LocaleCode, Strings> = {
     r25Changelog2: "Atomic SQLite category updates, paged history (0..10k), and persistent library updates table.",
     r25Changelog3: "Localized relative dates (PR #113), Streaming classification preservation (R20.6), and duplicate reading-time fix (PR #115).",
     r25Changelog4: "Complete Unicode/emoji/RTL handling and 18-language i18n coverage.",
+    r22RepoSync: "مزامنة",
+    r22RepoSyncing: "جارٍ المزامنة...",
+    r22RepoImport: "استيراد",
+    r22RepoUrlPlaceholder: "https://.../index.pb أو index.min.json",
+    r22RepoValidating: "جارٍ التحقق...",
+    r22RepoInvalidUrl: "رابط غير صالح.",
+    r22RepoImportTitle: "استيراد قائمة المستودعات (رابط واحد لكل سطر أو JSON)",
+    r22RepoImportEmpty: "الصق رابط HTTPS واحدًا على الأقل أو ملف JSON.",
+    r22RepoImporting: "جارٍ الاستيراد...",
+    r22RepoImportNow: "استيراد الآن",
+    r22RepoAddedCount: "مضاف",
+    r22RepoSkippedCount: "مكرر/تم تخطيه",
+    r22RepoFailedCount: "فشل",
+    r22RepoDisplayName: "الاسم المعروض",
+    r22RepoSaving: "جارٍ الحفظ...",
+    r22RepoDisabledBadge: "معطّل",
+    r22RepoToggleAria: "تفعيل أو تعطيل",
+    r22RepoEditAria: "تعديل المستودع",
+    r22RepoOtherCats: "مستودعات في فئات أخرى",
+    r22RepoConfirmRemoveTitle: "تأكيد الإزالة",
+    r22RepoConfirmRemoveDesc: 'هل تريد إزالة المستودع "{name}"؟ ستستمر الإضافات المثبتة في العمل.',
+    r22RepoConfirmRemoveBtn: "تأكيد الإزالة",
+    r22RepoDisabledMsg: 'تم تعطيل المستودع "{name}".',
+    r22RepoEnabledMsg: 'تم تفعيل المستودع "{name}".',
+    r22RepoRefreshedMsg: 'تم تحديث "{name}".',
+    r22RepoUpdatedMsg: "تم تحديث المستودع.",
+    r22RepoRemovedMsg: 'تمت إزالة المستودع "{name}".',
+    r22RepoSyncSummaryOk: "تمت مزامنة المستودعات ({ok}).",
+    r22RepoSyncSummaryFail: "انتهت المزامنة: {ok} نجح، {fail} فشل.",
+    r22LocalStreamingDesc: "فيديوهات وملفات البث المحلية",
+    r22StreamLoadingTitle: "جارٍ تحميل موفّري البث...",
+    r22StreamLoadingDesc: "يرجى الانتظار أثناء التحقق من الإضافات والمستودعات المتاحة.",
+    r22StreamErrorTitle: "تعذّر تحميل موفّري البث",
+    r22StreamSearchEmptyTitle: "لا يوجد موفّر يطابق البحث",
+    r22StreamSearchEmptyDesc: "امسح عبارة البحث أو عدّلها لعرض مصادر البث.",
+    r22StreamFilteredTitle: "لا توجد مصادر تطابق عوامل التصفية",
+    r22StreamFilteredDesc: "مصادرك ما زالت مثبتة. عدّل اللغات أو الصيغ من لوحة التصفية.",
+    r22StreamResolversTitle: "المثبّت حاليًا هو محللات تشغيل فقط",
+    r22StreamResolversDesc: "تعمل هذه الإضافات تلقائيًا عند تشغيل الفيديو. ثبّت مصدر فهرس من تبويب الإضافات للتصفح هنا.",
+    r22StreamReposOnlyTitle: "لم يتم تثبيت مصادر بعد",
+    r22StreamReposOnlyDesc: "لقد أضفت مستودعًا بالفعل. افتح تبويب الإضافات لتثبيت المصادر المطلوبة.",
+    r22StreamDisabledTitle: "المصادر المثبتة معطّلة",
+    r22StreamDisabledDesc: "أعد تفعيل مصادرك من تبويب الإضافات لعرضها هنا.",
+    r22ClearSearch: "مسح البحث",
+    r22OpenFilters: "فتح عوامل التصفية",
+    r22ResetDefaults: "استعادة الافتراضي",
+    r22PrivateBadge: "خاصة",
+    r22InstallingState: "جارٍ التثبيت...",
+    r22UpdatingState: "جارٍ التحديث...",
+    r22RemovingState: "جارٍ الإزالة...",
+    r22ExtSettingsAria: "إعدادات الإضافة",
   },
   de: { ...en, apColorCustomization: 'Farbanpassung', apPerfSection: 'Darstellung & Leistung', apNavVisSection: 'Navigation & Sichtbarkeit', apBgAnimated: 'App-Hintergrund — Animiert', apBgStatic: 'App-Hintergrund — Statisch', library: 'Bibliothek', updates: 'Updates', history: 'Verlauf', browse: 'Durchsuchen', more: 'Mehr', sources: 'Quellen', extensions: 'Erweiterungen', migrate: 'Migrieren', syncTitle: 'Synchronisierung', settings: 'Einstellungen', support: 'Projekt unterstützen', about: 'Über', search: 'Suchen...', language: 'Sprache', setAllCategories: 'Alle Kategorien', setCatAppearance: 'Darstellung', setSearchPlaceholder: 'Einstellungen durchsuchen...', setNoResults: 'Keine Einstellungen gefunden.', setGrpPersonalization: 'Personalisierung', setGrpContent: 'Inhalte', setGrpServices: 'Dienste', setGrpSystem: 'System', lightTheme: 'Hell', apThemeModeSub: 'Hell, Dunkel oder reines Schwarz AMOLED', apPureBlack: 'Reines Schwarz im Dunkelmodus', apPureBlackSub: 'Tiefschwarzer Hintergrund für maximalen Kontrast', apColorIndependent: 'Unabhängige UI-Farben', apRestoreColors: 'Standardfarben wiederherstellen', apRestoreNoxDefaults: 'Nox-Standards wiederherstellen', apRestore: 'Wiederherstellen', apDetailAndAmbient: 'Werkdetails & Nox Ambient', apPerfTitle: 'Leistung & Optimierung', apPerfSub: 'Profile ({profile}), Animationen, Bildcache & Diagnose', apCoverDynamicColor: 'Dynamische Farbe aus dem Cover', apCoverDynamicColorSub: 'Passt den Akzent auf der Werkdetailseite an', apLiquidGlass: 'Liquid-Glass-Effekt', apLiquidGlassSub: 'Durchscheinende Kopfzeilen, Navigation & Buttons mit sanfter Unschärfe', apProfileEffects: 'Profil- & Vitrinen-Animationen', apProfileEffectsSub: 'Aura, Avatar-Ring, XP-Leuchten, Parallaxe & Trophäenkarten', apNavPosition: 'Position der Navigationsleiste', apNavPositionSub: 'Lokale Einstellung für diesen Computer', apNavBottomFloating: 'Unten schwebend', apNavTop: 'Oben', apNavLeft: 'Links', apNavRight: 'Rechts', apNavAutoHide: 'Leiste beim Scrollen automatisch ausblenden', apHideMangas: 'Manga ausblenden', apHideMangasSub: 'Blendet Manga überall aus, ohne Daten zu löschen', apHideAnimes: 'Anime ausblenden', apHideAnimesSub: 'Blendet Anime überall aus, ohne Daten zu löschen', apHideNovels: 'Light Novels ausblenden', apHideNovelsSub: 'Blendet Light Novels überall aus, ohne Daten zu löschen', apHideStreaming: 'Streaming ausblenden', apHideStreamingSub: 'Blendet Streaming überall aus, ohne Daten zu löschen', apMinOneCategory: 'Mindestens eine Kategorie muss sichtbar bleiben.', apHideFeedTab: 'Feed-Tab ausblenden', apHideFeedTabSub: 'Entfernt den Feed-Tab aus Durchsuchen', apShowSavedSearches: 'Frühere Suchen im Feed anzeigen', apShowSavedSearchesSub: 'Gespeicherte Daten bleiben auch deaktiviert erhalten', apFeedTimeout: 'Feed-Lade-Zeitlimit', apFeedTimeoutSub: 'Maximale Wartezeit pro Feed-Zeile ({seconds}s)', apSecondsUnit: 'Sekunden', apDefaultBadge: 'Standard', apMoveHistoryToMore: 'Verlauf nach Mehr verschieben', apLanguagesCountSub: '18 unterstützte Sprachen inkl. RTL', apAutoRecommended: 'Automatisch (empfohlen)', apDisplayProfile: 'Anzeigeprofil', apDisplayProfileSub: 'Passt Dichte und Abstände global an', apProfileDefault: 'Standard', apProfileCompact: 'Kompakt', apProfileComfortable: 'Komfortabel', apProfileWide: 'Breit (Desktop)', apDateFormat: 'Datumsformat', apSystemDefault: 'Systemstandard', apTimeFormat: 'Zeitformat', apFollowLanguage: 'Sprache folgen', apFollowSystem: 'System folgen', apHours24: '24 Stunden', apHours12: '12 Stunden', apRelativeTime: 'Relative Zeit', apRelativeTimeSub: 'Zeigt „Heute“, „Gestern“ und „Vor 2 Tagen“', apRenderDescImages: 'Bilder in Beschreibung anzeigen', apPanoramaCover: 'Panoramacover auf Werkseite', apGroupUpdates: 'Updates nach Titel gruppieren', apDetailStyle: 'Werkdetail-Stil', apDetailStyleSub: 'Unabhängig vom globalen App-Design', apStyleNox: 'Nox Original', apStyleCinematic: 'Kinoreif', apStyleCentered: 'Zentriert', apStyleCompact: 'Kompakt', apNoxAmbient: 'Nox Ambient', apNoxAmbientSub: 'Extrahiert Coverfarben lokal und beleuchtet Details dezent', apNoxAmbientIntensity: 'Nox-Ambient-Intensität', apBigPicture: 'Big-Picture-Modus (TV / Controller)', apBigPictureSub: 'Größere Karten und Gamepad-Navigation (Shift+F11)', apDefaultLibMedia: 'Standardmedium Bibliothek', apDefaultLibMediaSub: 'Legt den Start-Tab beim Öffnen der App fest', apDefaultBrowseMedia: 'Standardmedium Durchsuchen', apDefaultBrowseMediaSub: 'Legt das Startmedium beim Öffnen von Durchsuchen fest', mainNav: "Main navigation", moreQuickModes: "Quick modes", moreManagement: "Management", moreSettingsInfo: "Settings & info", r25All: "All", r25Add: "Add", r25Rename: "Rename", r25Select: "Select", r25Selected: "Selected", r25SelectAll: "Select all", r25SelectNone: "Select none", r25Searching: "Searching...", r25Loading: "Loading...", r25Refreshing: "Updating...", r25NoResults: "No results found", r25Pause: "Pause", r25Resume: "Resume", r25Retry: "Retry", r25PauseAll: "Pause all", r25ResumeAll: "Resume all", r25CancelAll: "Cancel all", r25OpenDetails: "Open details", r25NewBadge: "NEW", r25PageShort: "p.", r25Unread: "Unread", r25Bookmarked: "Bookmarked", r25MarkRead: "Mark read", r25MarkAllRead: "Mark all read", r25Bookmark: "Bookmark", r25UpdErrors: "Update errors", r25UpdEmptySub: "New chapters and episodes from your favorites will appear here.", r25HistSearchPlaceholder: "Search history...", r25HistClearAll: "Clear history", r25HistClearConfirm: "Remove all visible reading and watching history entries?", r25HistEmptySub: "Entries you read or watch will appear here.", r25MigEmptyLibrary: "Add entries to your library to migrate them between sources while keeping history and progress.", r25MigFilterWorks: "Filter library entries...", r25MigStartSelected: "Migrate selected", r25MigDestSources: "Destination sources", r25MigChangeWork: "Change entry", r25MigSearchPlaceholder: "Search equivalent title...", r25MigSearchAction: "Search sources", r25MigSearchingSub: "Checking selected destination sources.", r25MigSearchError: "Search failed", r25MigNoResultsSub: "Adjust the query or select another source.", r25MigSelectSourceFirst: "Select at least one destination source.", r25MigOrigin: "Origin", r25MigDestination: "Destination", r25MigKeepChapters: "Chapters & progress", r25MigKeepNotes: "Notes", r25MigRemoveDownloads: "Delete origin downloads", r25MigCopy: "Copy", r25MigRunning: "Migrating...", r25MigCanceled: "Migration canceled", r25MigPartial: "Migration completed with warnings", r25MigSuccess: "Migration completed", r25DlDone: "Done", r25DlError: "Error", r25DlPaused: "Paused", r25DlCanceled: "Canceled", r25DlQueued: "Queued", r25DlPreparing: "Preparing", r25DlDownloading: "Downloading...", r25DlActive: "Active", r25DlClearDone: "Clear done", r25DlCanceledAll: "All downloads canceled.", r25DlEmpty: "No downloads in queue", r25DlEmptySub: "Chapters, episodes, novels, and streams queued for download will appear here.", r25DlCancelAllBody: "Cancel every active, queued, and paused download? Completed files will be preserved.", r25TranslationQueue: "Translation queue", r25CatNewPlaceholder: "New category...", r25CatErrEmpty: "Category name is required.", r25CatErrReserved: "This name is reserved.", r25CatErrDuplicate: "A category with this name already exists.", r25CatDeleteConfirm: "Delete this category? Entries will be moved back to Default.", r25StatsCompletedUnits: "Completed chapters / episodes", r25StatsWatchTime: "Watch time", r25StatsExtensions: "Installed extensions", r25StatsStreak: "Reading streak", r25StatsEstTime: "Estimated reading time", r25StatsBreakdown: "Library breakdown", r25ProfPrivacy: "Privacy", r25ProfEdit: "Edit profile", r25ProfChangeBanner: "Change banner", r25ProfBioEmpty: "Add a bio in Edit profile.", r25ProfReset: "Reset profile", r25ProfResetDone: "Profile restored to defaults.", r25ProfResetConfirm: "Restore display name, bio, avatar, and banner to defaults? Achievements and XP are kept.", r25SupportIntro: "Project Nox is open source and ad-free. Your voluntary support keeps development and multiplatform updates alive.", r25SupportLivePix: "Support via LivePix", r25SupportNote: "Opens livepix.gg/projectnox safely in your default browser. No payments happen inside the app.", r25LatestVersion: "Latest", r25UpdateAvailable: "A new version is available.", r25UpToDate: "You are on the latest available version.", r25OpenRelease: "Open release", r25Changelog1: "Visual and interaction parity across Migration, History, Updates, Profile, Downloads, Categories, and Stats.", r25Changelog2: "Atomic SQLite category updates, paged history (0..10k), and persistent library updates table.", r25Changelog3: "Localized relative dates (PR #113), Streaming classification preservation (R20.6), and duplicate reading-time fix (PR #115).", r25Changelog4: "Complete Unicode/emoji/RTL handling and 18-language i18n coverage.", supportSubtitle: "Über das offizielle Project Nox LivePix unterstützen", moreProfileLevel: "Stufe {n}", moreOfflineOnly: "Nur offline verfügbar", moreOfflineOnlySub: "Filtert alle Einträge deiner Bibliothek", moreIncognito: "Inkognito-Modus", moreIncognitoSub: "Pausiert Verlauf und externen Status", moreQueueCount: "{n} in Warteschlange", moreQueueEmpty: "Keine Downloads in der Warteschlange", moreDataStorage: "Daten & Speicher", moreDataStorageSub: "Lokaler Ordner, Backup & Wiederherstellung", moreSyncSub: "Lokale Netzwerksynchronisierung (Nox Sync)"},
   es: { ...en, apColorCustomization: 'Personalización de colores', apPerfSection: 'Apariencia y rendimiento', apNavVisSection: 'Navegación y visibilidad', apBgAnimated: 'Fondo de la app — Animados', apBgStatic: 'Fondo de la app — Estáticos', apLayoutStyle: 'Estilo de diseño', apThemeMode: 'Modo de tema', apDark: 'Oscuro', apThemePalettes: 'Paletas de tema', apFilterPalette: 'Filtrar paleta...', apCustomBg: 'Fondo personalizado', apBgOverlayOpacity: 'Opacidad de la capa del fondo', apBgBlur: 'Desenfoque de imagen de fondo', apBgEffects: 'Efectos de fondo', apEffectIntensity: 'Intensidad del efecto', apEffectOff: 'Desactivado', apEffectRain: 'Lluvia', apLevelLow: 'Baja', apLevelMedium: 'Media', apLevelHigh: 'Alta', apDisplaySection: 'Pantalla', apAppLanguage: 'Idioma de la app', apUiScale: 'Escala de interfaz', library: 'Biblioteca', updates: 'Actualizaciones', history: 'Historial', browse: 'Explorar', more: 'Más', sources: 'Fuentes', extensions: 'Extensiones', migrate: 'Migrar', syncTitle: 'Sincronización', settings: 'Ajustes', support: 'Apoyar el proyecto', about: 'Acerca de', search: 'Buscar...', language: 'Idioma', apPerfTitle: 'Rendimiento y optimización', apPerfSub: 'Perfiles ({profile}), animaciones, caché de imágenes y diagnóstico', apCoverDynamicColor: 'Color dinámico según portada', apCoverDynamicColorSub: 'Adapta el acento en la página de detalles', apLiquidGlass: 'Efecto Liquid Glass', apLiquidGlassSub: 'Cabeceras, navegación y botones translúcidos con desenfoque suave', apProfileEffects: 'Animaciones de perfil y vitrina', apProfileEffectsSub: 'Aura, anillo de avatar, brillo XP, paralaje y trofeos', apNavPosition: 'Posición de la barra de navegación', apNavPositionSub: 'Preferencia local de este equipo', apNavBottomFloating: 'Inferior flotante', apNavTop: 'Superior', apNavLeft: 'Izquierda', apNavRight: 'Derecha', apNavAutoHide: 'Ocultar barra automáticamente al desplazar', apHideMangas: 'Ocultar manga', apHideMangasSub: 'Oculta Manga en todas las pantallas sin borrar datos', apHideAnimes: 'Ocultar anime', apHideAnimesSub: 'Oculta Anime en todas las pantallas sin borrar datos', apHideNovels: 'Ocultar novelas ligeras', apHideNovelsSub: 'Oculta Novelas Ligeras en todas las pantallas sin borrar datos', apHideStreaming: 'Ocultar streaming', apHideStreamingSub: 'Oculta Streaming en todas las pantallas sin borrar datos', apMinOneCategory: 'Al menos una categoría debe permanecer visible.', apHideFeedTab: 'Ocultar pestaña Feed', apHideFeedTabSub: 'Elimina la pestaña Feed de Explorar', apShowSavedSearches: 'Mostrar búsquedas anteriores en Feed', apShowSavedSearchesSub: 'Mantiene los datos guardados incluso desactivado', apFeedTimeout: 'Tiempo límite de carga del Feed', apFeedTimeoutSub: 'Espera máxima por fila del Feed ({seconds}s)', apSecondsUnit: 'segundos', apDefaultBadge: 'predeterminado', apMoveHistoryToMore: 'Mover Historial a Más', apLanguagesCountSub: '18 idiomas compatibles incluyendo RTL', apAutoRecommended: 'Automático (recomendado)', apDisplayProfile: 'Perfil de visualización', apDisplayProfileSub: 'Ajusta densidad y espaciado global', apProfileDefault: 'Predeterminado', apProfileCompact: 'Compacto', apProfileComfortable: 'Cómodo', apProfileWide: 'Amplio (Escritorio)', apDateFormat: 'Formato de fecha', apSystemDefault: 'Predeterminado del sistema', apTimeFormat: 'Formato de hora', apFollowLanguage: 'Seguir idioma', apFollowSystem: 'Seguir sistema', apHours24: '24 horas', apHours12: '12 horas', apRelativeTime: 'Tiempo relativo', apRelativeTimeSub: 'Muestra "Hoy", "Ayer" y "Hace 2 días"', apRenderDescImages: 'Mostrar imágenes en la descripción', apPanoramaCover: 'Portada panorámica en la obra', apGroupUpdates: 'Agrupar actualizaciones por título', apDetailStyle: 'Estilo de detalles de obra', apDetailStyleSub: 'Independiente del tema global', apStyleNox: 'Nox Original', apStyleCinematic: 'Cinematográfico', apStyleCentered: 'Centrado', apStyleCompact: 'Compacto', apNoxAmbient: 'Nox Ambient', apNoxAmbientSub: 'Extrae colores de la portada localmente e ilumina los detalles', apNoxAmbientIntensity: 'Intensidad de Nox Ambient', apBigPicture: 'Modo Big Picture (TV / Mando)', apBigPictureSub: 'Tarjetas grandes y navegación por mando (Shift+F11)', apDefaultLibMedia: 'Medio predeterminado de Biblioteca', apDefaultLibMediaSub: 'Define la pestaña inicial al abrir la app', apDefaultBrowseMedia: 'Medio predeterminado de Explorar', apDefaultBrowseMediaSub: 'Define el medio inicial al abrir Explorar', mainNav: "Navegación principal", moreQuickModes: "Modos rápidos", moreManagement: "Gestión", moreSettingsInfo: "Ajustes e información", r25All: "Todos", r25Add: "Añadir", r25Rename: "Renombrar", r25Select: "Seleccionar", r25Selected: "Seleccionado", r25SelectAll: "Seleccionar todo", r25SelectNone: "Deseleccionar", r25Searching: "Buscando...", r25Loading: "Cargando...", r25Refreshing: "Actualizando...", r25NoResults: "Sin resultados", r25Pause: "Pausar", r25Resume: "Reanudar", r25Retry: "Reintentar", r25PauseAll: "Pausar todo", r25ResumeAll: "Reanudar todo", r25CancelAll: "Cancelar todo", r25OpenDetails: "Ver detalles", r25NewBadge: "NUEVO", r25PageShort: "pág.", r25Unread: "No leídos", r25Bookmarked: "Marcados", r25MarkRead: "Marcar leído", r25MarkAllRead: "Marcar todo leído", r25Bookmark: "Marcar", r25UpdErrors: "Update errors", r25UpdEmptySub: "New chapters and episodes from your favorites will appear here.", r25HistSearchPlaceholder: "Buscar en el historial...", r25HistClearAll: "Limpiar historial", r25HistClearConfirm: "Remove all visible reading and watching history entries?", r25HistEmptySub: "Entries you read or watch will appear here.", r25MigEmptyLibrary: "Add entries to your library to migrate them between sources while keeping history and progress.", r25MigFilterWorks: "Filter library entries...", r25MigStartSelected: "Migrate selected", r25MigDestSources: "Fuentes de destino", r25MigChangeWork: "Change entry", r25MigSearchPlaceholder: "Search equivalent title...", r25MigSearchAction: "Search sources", r25MigSearchingSub: "Checking selected destination sources.", r25MigSearchError: "Search failed", r25MigNoResultsSub: "Adjust the query or select another source.", r25MigSelectSourceFirst: "Select at least one destination source.", r25MigOrigin: "Origen", r25MigDestination: "Destino", r25MigKeepChapters: "Chapters & progress", r25MigKeepNotes: "Notes", r25MigRemoveDownloads: "Delete origin downloads", r25MigCopy: "Copiar", r25MigRunning: "Migrating...", r25MigCanceled: "Migration canceled", r25MigPartial: "Migration completed with warnings", r25MigSuccess: "Migration completed", r25DlDone: "Done", r25DlError: "Error", r25DlPaused: "Paused", r25DlCanceled: "Canceled", r25DlQueued: "Queued", r25DlPreparing: "Preparing", r25DlDownloading: "Downloading...", r25DlActive: "Active", r25DlClearDone: "Clear done", r25DlCanceledAll: "All downloads canceled.", r25DlEmpty: "No downloads in queue", r25DlEmptySub: "Chapters, episodes, novels, and streams queued for download will appear here.", r25DlCancelAllBody: "Cancel every active, queued, and paused download? Completed files will be preserved.", r25TranslationQueue: "Cola de traducciones", r25CatNewPlaceholder: "Nueva categoría...", r25CatErrEmpty: "Category name is required.", r25CatErrReserved: "This name is reserved.", r25CatErrDuplicate: "A category with this name already exists.", r25CatDeleteConfirm: "Delete this category? Entries will be moved back to Default.", r25StatsCompletedUnits: "Completed chapters / episodes", r25StatsWatchTime: "Watch time", r25StatsExtensions: "Installed extensions", r25StatsStreak: "Reading streak", r25StatsEstTime: "Estimated reading time", r25StatsBreakdown: "Library breakdown", r25ProfPrivacy: "Privacidad", r25ProfEdit: "Editar perfil", r25ProfChangeBanner: "Cambiar banner", r25ProfBioEmpty: "Add a bio in Edit profile.", r25ProfReset: "Restablecer perfil", r25ProfResetDone: "Profile restored to defaults.", r25ProfResetConfirm: "Restore display name, bio, avatar, and banner to defaults? Achievements and XP are kept.", r25SupportIntro: "Project Nox is open source and ad-free. Your voluntary support keeps development and multiplatform updates alive.", r25SupportLivePix: "Apoyar vía LivePix", r25SupportNote: "Opens livepix.gg/projectnox safely in your default browser. No payments happen inside the app.", r25LatestVersion: "Latest", r25UpdateAvailable: "A new version is available.", r25UpToDate: "You are on the latest available version.", r25OpenRelease: "Abrir versión", r25Changelog1: "Visual and interaction parity across Migration, History, Updates, Profile, Downloads, Categories, and Stats.", r25Changelog2: "Atomic SQLite category updates, paged history (0..10k), and persistent library updates table.", r25Changelog3: "Localized relative dates (PR #113), Streaming classification preservation (R20.6), and duplicate reading-time fix (PR #115).", r25Changelog4: "Complete Unicode/emoji/RTL handling and 18-language i18n coverage.", supportSubtitle: "Contribuye vía LivePix oficial de Project Nox", moreProfileLevel: "Nivel {n}", moreOfflineOnly: "Solo disponibles sin conexión", moreOfflineOnlySub: "Filtra todos los elementos de tu biblioteca", moreIncognito: "Modo incógnito", moreIncognitoSub: "Pausa el historial de lectura y la presencia externa", moreSettingsSub: "Apariencia, navegación, lector, reproductor e integraciones", moreQueueCount: "{n} en cola", moreQueueEmpty: "Sin descargas en cola", moreDataStorage: "Datos y almacenamiento", moreDataStorageSub: "Carpeta local, copia y restauración", moreSyncSub: "Sincronización local (Nox Sync)"},
