@@ -31,6 +31,10 @@ import tachiyomi.i18n.no_results_found
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.util.plus
 
+internal fun resolveEffectivePortraitGridColumns(prefColumns: Int, screenWidthDp: Int): Int {
+    return if (screenWidthDp >= 600 && prefColumns == 2) 0 else prefColumns
+}
+
 @Composable
 fun LibraryPager(
     state: PagerState,
@@ -75,13 +79,17 @@ fun LibraryPager(
         }
 
         val displayMode by getDisplayMode(page)
-        val columns by if (displayMode != LibraryDisplayMode.List && displayMode != LibraryDisplayMode.YokaiGrid) {
-            val configuration = LocalConfiguration.current
-            val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val rawColumns by if (displayMode != LibraryDisplayMode.List && displayMode != LibraryDisplayMode.YokaiGrid) {
             remember(isLandscape) { getColumnsForOrientation(isLandscape) }
         } else {
             remember { mutableIntStateOf(0) }
+        }
+        val columns = if (!isLandscape && displayMode != LibraryDisplayMode.List && displayMode != LibraryDisplayMode.YokaiGrid) {
+            resolveEffectivePortraitGridColumns(rawColumns, configuration.screenWidthDp)
+        } else {
+            rawColumns
         }
 
         val onClickManga: (LibraryManga) -> Unit = remember(category.id, onClickManga) {

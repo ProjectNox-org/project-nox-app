@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.library
 
 import eu.kanade.presentation.library.components.calculateYokaiGridColumns
+import eu.kanade.presentation.library.components.resolveEffectivePortraitGridColumns
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -65,5 +66,15 @@ class LibraryParityR21Test {
             }
             assertTrue(found.isNotEmpty(), "Missing action_display_source_icon_badge in $loc")
         }
+    }
+
+    @Test
+    fun `portrait grid columns keep phone default and adapt on wide tablets`() {
+        assertEquals(2, resolveEffectivePortraitGridColumns(2, 360))
+        assertEquals(2, resolveEffectivePortraitGridColumns(2, 411))
+        assertEquals(0, resolveEffectivePortraitGridColumns(2, 600))
+        assertEquals(0, resolveEffectivePortraitGridColumns(2, 800))
+        assertEquals(4, resolveEffectivePortraitGridColumns(4, 800))
+        assertEquals(0, resolveEffectivePortraitGridColumns(0, 411))
     }
 }
