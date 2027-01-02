@@ -41,36 +41,77 @@
   let sessionSynced = $state(false);
 
   const isSchicksal = (() =>
+    targetSrc === '4679942111973328872' ||
     targetPkg.toLowerCase() === 'eu.kanade.tachiyomi.extension.pt.projectnox' ||
     targetBaseUrl.toLowerCase().includes('projectschicksal.org'))();
-  let schicksalProfile = $state<{ username: string; displayName: string; level: number; ageStatus: string; rankPosition: number } | null>(null);
+  type SchicksalUiState = 'disconnected' | 'connecting' | 'awaiting_auth' | 'connected' | 'expired' | 'connection_error';
+  let schicksalState = $state<SchicksalUiState>('disconnected');
+  let schicksalProfile = $state<{
+    username: string;
+    displayName: string;
+    avatarUrl?: string;
+    level: number;
+    seasonXp?: number;
+    ageStatus: string;
+    xpEligible?: boolean;
+    xpReason?: string;
+    rankPosition: number;
+  } | null>(null);
   let schicksalErr = $state('');
+  let schicksalInfo = $state('');
   let schicksalBusy = $state(false);
   let schicksalId = $state('');
   let schicksalPw = $state('');
   let schicksalTotp = $state('');
   let schicksalNeeds2fa = $state(false);
   let schicksalShowPw = $state(false);
+  let schicksalShowWebRecover = $state(false);
   let deviceUserCode = $state('');
   let deviceVerifyUrl = $state('');
   let devicePolling = $state(false);
   let devicePollTimer: number | null = null;
+  let devicePollErrors = 0;
 
-  function stopDevicePolling() {
+  const schicksalStateLabel = $derived.by(() => {
+    switch (schicksalState) {
+      case 'connecting': return 'Conectando';
+      case 'awaiting_auth': return 'Aguardando autenticação';
+      case 'connected': return 'Conectado';
+      case 'expired': return 'Sessão expirada';
+      case 'connection_error': return 'Falha de conexão';
+      default: return 'Desconectado';
+    }
+  });
+
+  function sanitizeTotp(raw: string): string {
+    return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  }
+
+  function stopDevicePolling(cancelRemote = false) {
     if (devicePollTimer !== null) {
-      clearInterval(devicePollTimer);
+      clearTimeout(devicePollTimer);
       devicePollTimer = null;
     }
     devicePolling = false;
+    devicePollErrors = 0;
+    if (cancelRemote) {
+      void invoke('schicksal_device_auth_cancel').catch(() => {});
+      deviceUserCode = '';
+      deviceVerifyUrl = '';
+      if (schicksalState === 'awaiting_auth') schicksalState = 'disconnected';
+    }
   }
 
   async function refreshSchicksalStatus() {
     schicksalErr = '';
+    schicksalInfo = '';
+    if (!sessionSynced) schicksalState = 'connecting';
     try {
-      const r = await invoke<{ connected: boolean; profile?: any; error?: string }>('schicksal_auth_status');
+      const r = await invoke<{ connected: boolean; state?: SchicksalUiState; profile?: any; error?: string }>('schicksal_auth_status');
       if (!mounted) return;
       sessionSynced = Boolean(r?.connected);
       schicksalProfile = r?.connected && r?.profile ? r.profile : null;
+      schicksalState = r?.connected ? 'connected' : (r?.state || 'disconnected');
       if (!r?.connected && r?.error && r.error !== 'Conta não conectada.') {
         schicksalErr = r.error;
       }
@@ -78,6 +119,7 @@
       if (mounted) {
         sessionSynced = false;
         schicksalProfile = null;
+        schicksalState = 'connection_error';
         schicksalErr = toFriendlyError(e).message;
       }
     }
@@ -88,85 +130,174 @@
       schicksalErr = 'Informe seu e-mail/@usuário e sua senha.';
       return;
     }
+    if (schicksalNeeds2fa && !sanitizeTotp(schicksalTotp)) {
+      schicksalErr = 'Informe o código 2FA enviado ou gerado no seu aplicativo autenticador.';
+      return;
+    }
     schicksalBusy = true;
     schicksalErr = '';
+    schicksalInfo = '';
+    schicksalState = 'connecting';
     try {
+      const cleanTotp = sanitizeTotp(schicksalTotp);
       const r = await invoke<{ ok?: boolean; connected?: boolean; requires2fa?: boolean; message?: string; profile?: any }>(
         'schicksal_login_credentials',
-        { identifier: schicksalId.trim(), password: schicksalPw, totpCode: schicksalTotp.trim() || null }
+        { identifier: schicksalId.trim(), password: schicksalPw, totpCode: cleanTotp || null }
       );
       if (!mounted) return;
       if (r?.requires2fa) {
         schicksalNeeds2fa = true;
-        schicksalErr = r.message || 'Informe o código 2FA.';
+        schicksalState = 'awaiting_auth';
+        schicksalInfo = r.message || 'Conta com 2FA ativo. Informe o código de verificação.';
         return;
       }
       if (r?.connected) {
         sessionSynced = true;
+        schicksalState = 'connected';
         schicksalProfile = r.profile || null;
         schicksalPw = '';
         schicksalTotp = '';
         schicksalNeeds2fa = false;
+        schicksalShowWebRecover = false;
         onNotify(`Conectado como @${r.profile?.username || 'conta'}!`, 'ok');
         onSessionChanged?.();
       }
     } catch (e) {
-      if (mounted) schicksalErr = toFriendlyError(e).message;
+      if (mounted) {
+        schicksalState = schicksalNeeds2fa ? 'awaiting_auth' : 'disconnected';
+        schicksalErr = toFriendlyError(e).message;
+      }
     } finally {
       if (mounted) schicksalBusy = false;
     }
   }
 
+  async function recoverSchicksalPassword() {
+    const clean = schicksalId.trim();
+    if (!clean) {
+      schicksalShowWebRecover = true;
+      schicksalInfo = '';
+      schicksalErr = 'Informe seu e-mail ou @usuário acima para solicitar a recuperação.';
+      return;
+    }
+    schicksalBusy = true;
+    schicksalErr = '';
+    schicksalInfo = '';
+    try {
+      const r = await invoke<{ ok?: boolean; message?: string }>('schicksal_recover_password', { identifier: clean });
+      if (!mounted) return;
+      schicksalShowWebRecover = true;
+      schicksalInfo = r?.message || 'Se a conta existir e estiver ativa, enviamos as instruções para seu e-mail.';
+    } catch (e) {
+      if (mounted) {
+        schicksalShowWebRecover = true;
+        schicksalErr = toFriendlyError(e).message;
+      }
+    } finally {
+      if (mounted) schicksalBusy = false;
+    }
+  }
+
+  function scheduleDevicePoll(stepMs: number) {
+    if (!mounted || !devicePolling) return;
+    devicePollTimer = window.setTimeout(async () => {
+      if (!mounted || !devicePolling) return;
+      try {
+        const p = await invoke<{ status: string; profile?: any; message?: string; intervalSec?: number }>('schicksal_device_auth_poll');
+        if (!mounted || !devicePolling) return;
+        devicePollErrors = 0;
+        if (p.status === 'idle') {
+          stopDevicePolling(false);
+          deviceUserCode = '';
+          deviceVerifyUrl = '';
+          if (schicksalState === 'awaiting_auth') schicksalState = 'disconnected';
+          return;
+        }
+        if (p.status === 'authorized') {
+          stopDevicePolling(false);
+          deviceUserCode = '';
+          deviceVerifyUrl = '';
+          sessionSynced = true;
+          schicksalState = 'connected';
+          schicksalProfile = p.profile || null;
+          invoke('source_webview_action', { sourceId: targetSrc, action: 'close', url: null }).catch(() => {});
+          webviewOpen = false;
+          onNotify(`Conectado como @${p.profile?.username || 'conta'}!`, 'ok');
+          onSessionChanged?.();
+          return;
+        }
+        if (p.status === 'denied' || p.status === 'expired' || p.status === 'error') {
+          stopDevicePolling(false);
+          deviceUserCode = '';
+          deviceVerifyUrl = '';
+          schicksalState = p.status === 'expired' ? 'expired' : 'disconnected';
+          schicksalErr = p.message || 'Autorização cancelada ou expirada.';
+          return;
+        }
+        const nextMs = Math.max(2000, Math.min(30000, (p.intervalSec || stepMs / 1000) * 1000));
+        scheduleDevicePoll(nextMs);
+      } catch (e) {
+        devicePollErrors += 1;
+        if (devicePollErrors >= 5) {
+          stopDevicePolling(false);
+          schicksalState = 'connection_error';
+          if (mounted) schicksalErr = toFriendlyError(e).message;
+        } else {
+          scheduleDevicePoll(Math.min(15000, stepMs + 2000));
+        }
+      }
+    }, stepMs);
+  }
+
   async function startSchicksalDeviceAuth() {
     schicksalBusy = true;
     schicksalErr = '';
-    stopDevicePolling();
+    schicksalInfo = '';
+    stopDevicePolling(false);
     try {
       const r = await invoke<{ userCode: string; verificationUrl: string; intervalSec: number }>('schicksal_device_auth_start');
       if (!mounted) return;
       deviceUserCode = r.userCode;
       deviceVerifyUrl = r.verificationUrl;
       devicePolling = true;
+      devicePollErrors = 0;
+      schicksalState = 'awaiting_auth';
       await invoke('open_external_url', { url: r.verificationUrl }).catch(() => {});
       const stepMs = Math.max(2000, Math.min(10000, (r.intervalSec || 3) * 1000));
-      devicePollTimer = window.setInterval(async () => {
-        if (!mounted) { stopDevicePolling(); return; }
-        try {
-          const p = await invoke<{ status: string; profile?: any; message?: string }>('schicksal_device_auth_poll');
-          if (!mounted) return;
-          if (p.status === 'authorized') {
-            stopDevicePolling();
-            deviceUserCode = '';
-            deviceVerifyUrl = '';
-            sessionSynced = true;
-            schicksalProfile = p.profile || null;
-            onNotify(`Conectado como @${p.profile?.username || 'conta'}!`, 'ok');
-            onSessionChanged?.();
-          } else if (p.status === 'denied' || p.status === 'expired' || p.status === 'error') {
-            stopDevicePolling();
-            schicksalErr = p.message || 'Autorização cancelada ou expirada.';
-          }
-        } catch (e) {
-          stopDevicePolling();
-          if (mounted) schicksalErr = toFriendlyError(e).message;
-        }
-      }, stepMs);
+      scheduleDevicePoll(stepMs);
     } catch (e) {
-      if (mounted) schicksalErr = toFriendlyError(e).message;
+      if (mounted) {
+        schicksalState = 'connection_error';
+        schicksalErr = toFriendlyError(e).message;
+      }
     } finally {
       if (mounted) schicksalBusy = false;
     }
   }
 
+  async function copyDeviceCode() {
+    if (!deviceUserCode) return;
+    try {
+      await navigator.clipboard.writeText(deviceUserCode);
+      onNotify('Código copiado.', 'ok');
+    } catch {
+      onNotify('Não foi possível copiar automaticamente.', 'info');
+    }
+  }
+
   async function logoutSchicksal() {
     schicksalBusy = true;
-    stopDevicePolling();
+    stopDevicePolling(true);
     try {
       await invoke('schicksal_logout');
       if (mounted) {
         sessionSynced = false;
+        schicksalState = 'disconnected';
         schicksalProfile = null;
+        schicksalNeeds2fa = false;
+        schicksalTotp = '';
         schicksalErr = '';
+        schicksalInfo = '';
         onNotify('Conta Project Schicksal desconectada.', 'ok');
         onSessionChanged?.();
       }
@@ -261,7 +392,7 @@
       .catch(() => {});
     return () => {
       mounted = false;
-      stopDevicePolling();
+      stopDevicePolling(true);
       window.removeEventListener('keydown', onKeyDown, true);
       if (unlistenSession) unlistenSession();
       for (const k of Object.keys(editTimers)) {
@@ -420,9 +551,9 @@
       await invoke('clear_source_cookies', { pkgName: targetPkg, sourceId: targetSrc, url: target });
       if (mounted) {
         webviewOpen = false;
-        sessionSynced = false;
+        if (!isSchicksal) sessionSynced = false;
       }
-      onNotify('Cookies e sessão da fonte limpos.', 'ok');
+      onNotify(isSchicksal ? 'Cookies da WebView limpos (a sessão Bearer oficial permanece intacta).' : 'Cookies e sessão da fonte limpos.', 'ok');
     } catch (e) {
       onNotify(toFriendlyError(e).message, 'err');
     }
@@ -455,25 +586,42 @@
     <div class="wv-panel">
       {#if isSchicksal}
         <div class="wv-info">
-          <Icon name={sessionSynced ? 'check' : 'user'} size={20} />
+          {#if sessionSynced && schicksalProfile?.avatarUrl}
+            <img src={schicksalProfile.avatarUrl} alt="" class="schicksal-avatar" referrerpolicy="no-referrer" />
+          {:else}
+            <Icon name={sessionSynced ? 'check' : 'user'} size={20} />
+          {/if}
           <div style="flex:1;min-width:0">
-            <strong>{sessionSynced && schicksalProfile ? `Conectado como @${schicksalProfile.username}` : 'Conta Project Schicksal (Mihon v1)'}</strong>
+            <div class="schicksal-head-row">
+              <strong>{sessionSynced && schicksalProfile ? `${schicksalProfile.displayName} (@${schicksalProfile.username})` : 'Conta Project Schicksal'}</strong>
+              <span class="schicksal-state-badge state-{schicksalState}">{schicksalStateLabel}</span>
+            </div>
             <div class="wv-sub">
               {#if sessionSynced && schicksalProfile}
-                {schicksalProfile.displayName} · Nível {schicksalProfile.level}{schicksalProfile.rankPosition > 0 ? ` · #${schicksalProfile.rankPosition}` : ''} · Verificado ao vivo em /api/mihon/v1/me.
+                Nível {schicksalProfile.level}
+                {#if typeof schicksalProfile.seasonXp === 'number'} · {schicksalProfile.seasonXp.toLocaleString('pt-BR')} XP{/if}
+                {#if schicksalProfile.rankPosition > 0} · #{schicksalProfile.rankPosition}{/if}
+                · XP: {schicksalProfile.xpEligible ? 'Ativo' : 'Indisponível'}
+                · +18: {schicksalProfile.ageStatus === 'ADULT' ? 'Elegível' : schicksalProfile.ageStatus === 'MINOR' ? 'Bloqueado (menor)' : 'Indefinido'}
               {:else}
-                Autentique via aprovação no site (PKCE) ou com e-mail/@usuário e senha. Tokens Bearer ficam protegidos fora de backups e Nox Sync.
+                Entre pelo navegador oficial (PKCE) ou com e-mail/@usuário e senha. Tokens ficam no cofre criptografado local, fora de backups e Nox Sync.
               {/if}
             </div>
           </div>
         </div>
         {#if schicksalErr}
-          <div class="schicksal-err">{schicksalErr}</div>
+          <div class="schicksal-err" role="alert">{schicksalErr}</div>
+        {/if}
+        {#if schicksalInfo}
+          <div class="schicksal-info" role="status">{schicksalInfo}</div>
         {/if}
         {#if sessionSynced}
           <div class="wv-actions">
             <button type="button" class="btn btn-tonal btn-sm" disabled={schicksalBusy} onclick={() => void refreshSchicksalStatus()}>
               <Icon name="refresh" size={15} /> Verificar sessão
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick={() => invoke('open_external_url', { url: 'https://projectschicksal.org/perfil' }).catch(() => {})}>
+              <Icon name="external" size={15} /> Abrir perfil no site
             </button>
             <button type="button" class="btn btn-ghost btn-sm" disabled={schicksalBusy} onclick={() => void logoutSchicksal()}>
               Desconectar
@@ -482,29 +630,67 @@
         {:else}
           <div class="wv-actions">
             <button type="button" class="btn btn-primary btn-sm" disabled={schicksalBusy} onclick={() => void startSchicksalDeviceAuth()}>
-              <Icon name="globe" size={15} /> {devicePolling ? 'Aguardando aprovação no site...' : 'Aprovar pelo site (PKCE)'}
+              <Icon name="globe" size={15} /> {devicePolling ? 'Aguardando aprovação no site...' : 'Entrar pelo navegador (PKCE)'}
             </button>
             {#if deviceUserCode}
-              <span class="device-code-pill">Código: <strong>{deviceUserCode}</strong></span>
+              <button type="button" class="device-code-pill" onclick={() => void copyDeviceCode()} title="Copiar código">
+                Código: <strong>{deviceUserCode}</strong>
+              </button>
               <button type="button" class="btn btn-ghost btn-sm" onclick={() => invoke('open_external_url', { url: deviceVerifyUrl }).catch(() => {})}>Reabrir navegador</button>
-              <button type="button" class="btn btn-ghost btn-sm" onclick={stopDevicePolling}>Cancelar</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick={() => {
+                invoke('open_source_webview', { sourceId: targetSrc, url: deviceVerifyUrl, title: 'Project Schicksal — Aprovação', userAgent: null })
+                  .then(() => { if (mounted) webviewOpen = true; })
+                  .catch((e) => onNotify(toFriendlyError(e).message, 'err'));
+              }}>Aprovar na WebView integrada</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick={() => stopDevicePolling(true)}>Cancelar</button>
             {/if}
           </div>
-          <div class="schicksal-login-grid">
-            <input class="nox-input" type="text" placeholder="E-mail ou @usuário" bind:value={schicksalId} autocomplete="username" onkeydown={(e) => { if (e.key === 'Enter') void submitSchicksalLogin(); }} />
-            <div class="pref-inline-input">
-              <input class="nox-input" type={schicksalShowPw ? 'text' : 'password'} placeholder="Senha" bind:value={schicksalPw} autocomplete="current-password" onkeydown={(e) => { if (e.key === 'Enter') void submitSchicksalLogin(); }} />
-              <button type="button" class="icon-btn" aria-label={schicksalShowPw ? 'Ocultar senha' : 'Mostrar senha'} onclick={() => (schicksalShowPw = !schicksalShowPw)}>
-                <Icon name={schicksalShowPw ? 'eyeOff' : 'eye'} size={16} />
+          {#if schicksalNeeds2fa}
+            <div class="schicksal-2fa-step">
+              <div class="wv-sub">Verificação em dois fatores para <strong>{schicksalId.trim()}</strong></div>
+              <div class="schicksal-login-grid">
+                <input
+                  class="nox-input"
+                  type="text"
+                  inputmode="text"
+                  autocomplete="one-time-code"
+                  placeholder="Código 2FA (ex.: 123456)"
+                  bind:value={schicksalTotp}
+                  oninput={(e) => { schicksalTotp = (e.currentTarget as HTMLInputElement).value.replace(/[^a-zA-Z0-9\-\s]/g, '').slice(0, 12); schicksalErr = ''; }}
+                  onkeydown={(e) => { if (e.key === 'Enter') void submitSchicksalLogin(); }}
+                />
+                <button type="button" class="btn btn-primary btn-sm" disabled={schicksalBusy} onclick={() => void submitSchicksalLogin()}>
+                  {schicksalBusy ? 'Verificando...' : 'Confirmar código'}
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" disabled={schicksalBusy} onclick={() => { schicksalNeeds2fa = false; schicksalTotp = ''; schicksalErr = ''; schicksalInfo = ''; schicksalState = 'disconnected'; }}>
+                  <Icon name="back" size={14} /> Voltar
+                </button>
+              </div>
+            </div>
+          {:else}
+            <div class="schicksal-login-grid">
+              <input class="nox-input" type="text" placeholder="E-mail ou @usuário" bind:value={schicksalId} autocomplete="username" onkeydown={(e) => { if (e.key === 'Enter') void submitSchicksalLogin(); }} />
+              <div class="pref-inline-input">
+                <input class="nox-input" type={schicksalShowPw ? 'text' : 'password'} placeholder="Senha" bind:value={schicksalPw} autocomplete="current-password" onkeydown={(e) => { if (e.key === 'Enter') void submitSchicksalLogin(); }} />
+                <button type="button" class="icon-btn" aria-label={schicksalShowPw ? 'Ocultar senha' : 'Mostrar senha'} onclick={() => (schicksalShowPw = !schicksalShowPw)}>
+                  <Icon name={schicksalShowPw ? 'eyeOff' : 'eye'} size={16} />
+                </button>
+              </div>
+              <button type="button" class="btn btn-tonal btn-sm" disabled={schicksalBusy} onclick={() => void submitSchicksalLogin()}>
+                {schicksalBusy ? 'Entrando...' : 'Entrar com senha'}
               </button>
             </div>
-            {#if schicksalNeeds2fa}
-              <input class="nox-input" type="text" inputmode="numeric" placeholder="Código 2FA (6 dígitos)" bind:value={schicksalTotp} onkeydown={(e) => { if (e.key === 'Enter') void submitSchicksalLogin(); }} />
-            {/if}
-            <button type="button" class="btn btn-tonal btn-sm" disabled={schicksalBusy} onclick={() => void submitSchicksalLogin()}>
-              {schicksalBusy ? 'Entrando...' : 'Entrar com senha'}
-            </button>
-          </div>
+            <div class="wv-actions">
+              <button type="button" class="btn btn-ghost btn-sm" disabled={schicksalBusy} onclick={() => void recoverSchicksalPassword()}>
+                Esqueci minha senha
+              </button>
+              {#if schicksalShowWebRecover}
+                <button type="button" class="btn btn-ghost btn-sm" onclick={() => invoke('open_external_url', { url: 'https://projectschicksal.org/recuperar' }).catch(() => {})}>
+                  <Icon name="external" size={14} /> Abrir recuperação no site
+                </button>
+              {/if}
+            </div>
+          {/if}
         {/if}
         <details class="wv-advanced">
           <summary>Avançado</summary>
@@ -693,6 +879,14 @@
   .wv-advanced summary { cursor: pointer; font-size: 0.8rem; color: var(--text-dim); user-select: none; }
   .wv-advanced summary:hover { color: var(--text); }
   .schicksal-err { font-size: 0.82rem; color: #f87171; background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 10px; padding: 8px 10px; }
-  .device-code-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; padding: 4px 10px; border-radius: 8px; background: var(--surface-container); border: 1px solid var(--outline-variant); color: var(--text); }
+  .schicksal-info { font-size: 0.82rem; color: #fde68a; background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 10px; padding: 8px 10px; }
+  .schicksal-head-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .schicksal-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; border: 1px solid var(--accent); flex-shrink: 0; }
+  .schicksal-state-badge { font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--outline-variant); color: var(--text-dim); background: var(--surface-container); }
+  .schicksal-state-badge.state-connected { color: #4ade80; border-color: rgba(74, 222, 128, 0.4); background: rgba(74, 222, 128, 0.12); }
+  .schicksal-state-badge.state-connecting, .schicksal-state-badge.state-awaiting_auth { color: #fbbf24; border-color: rgba(251, 191, 36, 0.4); background: rgba(251, 191, 36, 0.12); }
+  .schicksal-state-badge.state-expired, .schicksal-state-badge.state-connection_error { color: #f87171; border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.12); }
+  .schicksal-2fa-step { display: flex; flex-direction: column; gap: 8px; }
+  .device-code-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; padding: 4px 10px; border-radius: 8px; background: var(--surface-container); border: 1px solid var(--outline-variant); color: var(--text); cursor: pointer; }
   .schicksal-login-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; align-items: center; }
 </style>

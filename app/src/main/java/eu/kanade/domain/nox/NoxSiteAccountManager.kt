@@ -295,8 +295,9 @@ class NoxSiteAccountManager(
                 verificationUrl = targetUrl,
             )
 
-            val intervalMs = (dto.interval.coerceIn(2, 10)) * 1000L
+            var intervalMs = (dto.interval.coerceIn(2, 10)) * 1000L
             val deadlineMs = System.currentTimeMillis() + (dto.expiresIn.coerceIn(60, 900) * 1000L)
+            var authorized = false
 
             while (isActive && System.currentTimeMillis() < deadlineMs) {
                 delay(intervalMs)
@@ -317,6 +318,7 @@ class NoxSiteAccountManager(
                 } ?: continue
 
                 if (tokenDto.ok && tokenDto.accessToken.isNotBlank()) {
+                    authorized = true
                     val initial = NoxVaultSession(
                         accessToken = tokenDto.accessToken,
                         refreshToken = tokenDto.refreshToken,
@@ -339,21 +341,27 @@ class NoxSiteAccountManager(
 
                 when (tokenDto.error) {
                     "authorization_pending" -> Unit
+                    "slow_down" -> {
+                        intervalMs = (intervalMs + 5_000L).coerceAtMost(30_000L)
+                    }
                     "access_denied" -> {
                         _deviceAuthState.value = NoxDeviceAuthState.Error("Autorização recusada no site.")
-                        break
+                        return@launch
                     }
                     "expired_token" -> {
                         _deviceAuthState.value = NoxDeviceAuthState.Error("Código expirado. Gere um novo.")
-                        break
+                        return@launch
                     }
                     else -> {
                         _deviceAuthState.value = NoxDeviceAuthState.Error(
                             tokenDto.message.ifBlank { "Falha ao concluir autorização." },
                         )
-                        break
+                        return@launch
                     }
                 }
+            }
+            if (!authorized && isActive) {
+                _deviceAuthState.value = NoxDeviceAuthState.Error("Código expirado. Gere um novo.")
             }
         }
     }
@@ -393,11 +401,15 @@ class NoxSiteAccountManager(
             .ifBlank { "Dispositivo Project Schicksal" }
             .take(60)
 
+        val cleanTotp = totpCode
+            ?.filter { it.isLetterOrDigit() }
+            ?.uppercase()
+            ?.takeIf { it.isNotEmpty() }
         val payload = json.encodeToString(
             NoxDirectLoginRequest(
                 identifier = cleanId,
                 password = password,
-                totpCode = totpCode?.trim()?.takeIf { it.isNotEmpty() },
+                totpCode = cleanTotp,
                 deviceName = deviceName,
                 clientKind = ProjectNoxConstants.CLIENT_KIND_NOX_APP,
             ),
@@ -498,8 +510,7 @@ class NoxSiteAccountManager(
         vault.saveSession(temp)
         _session.value = temp
         refreshProfile().getOrElse { err ->
-            vault.clearSession()
-            _session.value = null
+            clearLocalSession(preserveQueue = true)
             throw err
         }.also {
             flushOfflineQueue()
@@ -671,13 +682,21 @@ class NoxSiteAccountManager(
 
     suspend fun logout() {
         runCatching {
-            if (_session.value != null) {
-                executeJsonRequest(
-                    url = "${ProjectNoxConstants.OFFICIAL_SITE_URL}/api/mihon/v1/auth/revoke",
-                    method = "POST",
-                    jsonBody = "{}",
-                    authenticated = true,
-                ).close()
+            val cur = vault.loadSession() ?: _session.value
+            if (cur != null && cur.accessToken.isNotBlank()) {
+                val body = if (cur.refreshToken.isNotBlank()) {
+                    json.encodeToString(NoxRefreshRequest(cur.refreshToken))
+                } else {
+                    "{}"
+                }
+                apiClient.newCall(
+                    buildRequest(
+                        url = "${ProjectNoxConstants.OFFICIAL_SITE_URL}/api/mihon/v1/auth/revoke",
+                        method = "POST",
+                        jsonBody = body,
+                        token = cur.accessToken,
+                    ),
+                ).await().close()
             }
         }
         clearLocalSession()
@@ -837,6 +856,9 @@ class NoxSiteAccountManager(
             }
             editor.apply()
             if (identityChanged) {
+                if (newUserId != prevUserId) {
+                    setAdultCatalogConfig(enabled = false)
+                }
                 _catalogConfigVersion.value = _catalogConfigVersion.value + 1L
             }
         }
@@ -1604,10 +1626,11 @@ class NoxSiteAccountManager(
         val req = buildRequest(url, method, jsonBody, tokenToUse)
         val firstResp = apiClient.newCall(req).await()
         if (authenticated && firstResp.code == 401 && tokenToUse != null) {
-            firstResp.close()
-            val newToken =
-                refreshAccessToken(failedToken = tokenToUse) ?: return apiClient.newCall(req).await()
-            return apiClient.newCall(buildRequest(url, method, jsonBody, newToken)).await()
+            val newToken = refreshAccessToken(failedToken = tokenToUse)
+            if (newToken != null) {
+                firstResp.close()
+                return apiClient.newCall(buildRequest(url, method, jsonBody, newToken)).await()
+            }
         }
         return firstResp
     }
@@ -1669,7 +1692,7 @@ class NoxSiteAccountManager(
 
         resp.use {
             if (!it.isSuccessful) {
-                if (it.code == 401) {
+                if (it.code == 401 || it.code == 403) {
                     clearLocalSession(preserveQueue = true)
                 }
                 return@withLock null

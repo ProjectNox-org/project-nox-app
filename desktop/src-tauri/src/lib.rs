@@ -2821,20 +2821,42 @@ async fn call_ext(
     call_ext_with_timeout(state, pkg_name, method, params, None).await
 }
 
+fn bridge_schicksal_push_mutex() -> &'static tokio::sync::Mutex<()> {
+    static SLOT: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn last_pushed_schicksal_fingerprint() -> &'static std::sync::Mutex<Option<String>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<String>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 async fn push_schicksal_auth_to_bridge(
     state: &AppState,
     auth: Option<(&schicksal_auth::SchicksalSessionSecret, &schicksal_auth::SchicksalProfileMeta)>,
 ) {
+    let gen_before = schicksal_auth::auth_generation().load(Ordering::SeqCst);
+    let _guard = bridge_schicksal_push_mutex().lock().await;
     let Ok(ext) = state.db.get_extension(schicksal_auth::OFFICIAL_SCHICKSAL_PKG) else {
         return;
     };
     let Ok(jar_name) = BridgeManager::jar_filename(std::path::Path::new(&ext.jar_path)) else {
         return;
     };
-    let (method, payload) = match auth {
+    // Re-read vault/db if auth generation changed while waiting so stale push never overrides logout/switch.
+    let gen_now = schicksal_auth::auth_generation().load(Ordering::SeqCst);
+    let vault_dir = state.data_root.join("vault");
+    let current_pair = if gen_now != gen_before {
+        schicksal_auth::load_session_secret(&vault_dir, &state.db)
+            .map(|s| (s, schicksal_auth::load_profile_meta(&state.db).unwrap_or_default()))
+    } else {
+        auth.map(|(s, m)| (s.clone(), m.clone()))
+    };
+    let (method, payload, next_fp) = match current_pair {
         Some((sec, meta)) => (
             "set_nox_host_auth",
-            schicksal_auth::build_bridge_auth_payload(sec, meta),
+            schicksal_auth::build_bridge_auth_payload(&sec, &meta),
+            format!("on:{}:{}", sec.fingerprint(), meta.last_verified_epoch_ms),
         ),
         None => (
             "clear_nox_host_auth",
@@ -2842,9 +2864,10 @@ async fn push_schicksal_auth_to_bridge(
                 "sourceId": schicksal_auth::OFFICIAL_SCHICKSAL_SOURCE_ID,
                 "baseUrl": schicksal_auth::schicksal_base_url(),
             }),
+            "off".to_string(),
         ),
     };
-    let _ = state
+    let ok = state
         .bridge
         .ensure_loaded_and_call_with_timeout(
             &ext.trust_origin,
@@ -2855,7 +2878,59 @@ async fn push_schicksal_auth_to_bridge(
             payload,
             Some(12),
         )
+        .await
+        .is_ok();
+    if ok && schicksal_auth::auth_generation().load(Ordering::SeqCst) == gen_now {
+        if let Ok(mut g) = last_pushed_schicksal_fingerprint().lock() {
+            *g = Some(next_fp);
+        }
+    }
+}
+
+async fn sync_schicksal_rotation_from_bridge(
+    state: &AppState,
+    trust_origin: &str,
+    jar_name: &str,
+    pkg_name: &str,
+    ext_class: &str,
+    expected_access_token: &str,
+) {
+    let res = state
+        .bridge
+        .ensure_loaded_and_call_with_timeout(
+            trust_origin,
+            jar_name,
+            pkg_name,
+            ext_class,
+            "get_nox_host_auth",
+            json!({}),
+            Some(5),
+        )
         .await;
+    if let Ok(v) = res {
+        let access = v.get("accessToken").and_then(|x| x.as_str()).unwrap_or("");
+        let refresh = v.get("refreshToken").and_then(|x| x.as_str()).unwrap_or("");
+        let exp = v.get("expiresAtEpochMs").and_then(|x| x.as_i64()).unwrap_or(0);
+        let vault_dir = state.data_root.join("vault");
+        if schicksal_auth::persist_rotated_from_bridge(
+            &vault_dir,
+            &state.db,
+            expected_access_token,
+            access,
+            refresh,
+            exp,
+        )
+        .await
+        .unwrap_or(false)
+        {
+            if let Some(sec) = schicksal_auth::load_session_secret(&vault_dir, &state.db) {
+                let meta = schicksal_auth::load_profile_meta(&state.db).unwrap_or_default();
+                if let Ok(mut g) = last_pushed_schicksal_fingerprint().lock() {
+                    *g = Some(format!("on:{}:{}", sec.fingerprint(), meta.last_verified_epoch_ms));
+                }
+            }
+        }
+    }
 }
 
 async fn call_ext_with_timeout(
@@ -2874,31 +2949,51 @@ async fn call_ext_with_timeout(
     let ext = state.db.get_extension(pkg_name)?;
     let ext = maybe_auto_reconvert_extension(state, ext).await;
     let jar_name = BridgeManager::jar_filename(std::path::Path::new(&ext.jar_path))?;
-    if schicksal_auth::is_schicksal_source(pkg_name, "")
+    let is_schicksal_call = schicksal_auth::is_schicksal_source(pkg_name, "")
         && !matches!(
             method,
             "set_nox_host_auth"
                 | "clear_nox_host_auth"
+                | "get_nox_host_auth"
                 | "fetch_cover"
                 | "fetch_image"
                 | "fetch_page_image"
-        )
-    {
-        if let Some(sec) = schicksal_auth::load_session_secret(&state.db) {
+        );
+    let mut expected_schicksal_access: Option<String> = None;
+    if is_schicksal_call {
+        let _guard = bridge_schicksal_push_mutex().lock().await;
+        let vault_dir = state.data_root.join("vault");
+        let gen_now = schicksal_auth::auth_generation().load(Ordering::SeqCst);
+        if let Some(sec) = schicksal_auth::load_session_secret(&vault_dir, &state.db) {
+            expected_schicksal_access = Some(sec.access_token.clone());
             let meta = schicksal_auth::load_profile_meta(&state.db).unwrap_or_default();
-            let payload = schicksal_auth::build_bridge_auth_payload(&sec, &meta);
-            let _ = state
-                .bridge
-                .ensure_loaded_and_call_with_timeout(
-                    &ext.trust_origin,
-                    &jar_name,
-                    &ext.pkg_name,
-                    &ext.ext_class,
-                    "set_nox_host_auth",
-                    payload,
-                    Some(10),
-                )
-                .await;
+            let fp = format!("on:{}:{}", sec.fingerprint(), meta.last_verified_epoch_ms);
+            let needs_push = last_pushed_schicksal_fingerprint()
+                .lock()
+                .ok()
+                .map(|g| g.as_deref() != Some(fp.as_str()))
+                .unwrap_or(true);
+            if needs_push {
+                let payload = schicksal_auth::build_bridge_auth_payload(&sec, &meta);
+                let ok = state
+                    .bridge
+                    .ensure_loaded_and_call_with_timeout(
+                        &ext.trust_origin,
+                        &jar_name,
+                        &ext.pkg_name,
+                        &ext.ext_class,
+                        "set_nox_host_auth",
+                        payload,
+                        Some(10),
+                    )
+                    .await
+                    .is_ok();
+                if ok && schicksal_auth::auth_generation().load(Ordering::SeqCst) == gen_now {
+                    if let Ok(mut g) = last_pushed_schicksal_fingerprint().lock() {
+                        *g = Some(fp);
+                    }
+                }
+            }
         }
     }
     let first_res = state
@@ -2913,6 +3008,17 @@ async fn call_ext_with_timeout(
             custom_timeout_sec,
         )
         .await;
+    if let Some(ref expected) = expected_schicksal_access {
+        sync_schicksal_rotation_from_bridge(
+            state,
+            &ext.trust_origin,
+            &jar_name,
+            &ext.pkg_name,
+            &ext.ext_class,
+            expected,
+        )
+        .await;
+    }
     match first_res {
         Ok(v) => Ok(v),
         Err(err) if error_suggests_reconvert(&err) => {
@@ -5430,16 +5536,28 @@ async fn sync_webview_cookies(
 
 #[tauri::command]
 async fn schicksal_auth_status(state: State<'_, AppState>) -> Result<Value, String> {
-    match schicksal_auth::verify_session_live(&state.http_client, &state.db).await {
+    let vault_dir = state.data_root.join("vault");
+    match schicksal_auth::verify_session_live(&state.http_client, &vault_dir, &state.db).await {
         Ok((sec, meta)) => {
             push_schicksal_auth_to_bridge(&state, Some((&sec, &meta))).await;
-            Ok(json!({ "connected": true, "hasSession": true, "profile": meta }))
+            Ok(json!({ "connected": true, "hasSession": true, "state": "connected", "profile": meta }))
         }
-        Err(msg) => {
-            if schicksal_auth::load_session_secret(&state.db).is_none() {
+        Err(err) => {
+            if schicksal_auth::load_session_secret(&vault_dir, &state.db).is_none() {
                 push_schicksal_auth_to_bridge(&state, None).await;
             }
-            Ok(json!({ "connected": false, "hasSession": false, "error": msg }))
+            let ui_state = match err.kind {
+                "disconnected" => "disconnected",
+                "expired" => "expired",
+                _ => "connection_error",
+            };
+            Ok(json!({
+                "connected": false,
+                "hasSession": schicksal_auth::load_session_secret(&vault_dir, &state.db).is_some(),
+                "state": ui_state,
+                "errorKind": err.kind,
+                "error": err.message,
+            }))
         }
     }
 }
@@ -5451,8 +5569,10 @@ async fn schicksal_login_credentials(
     password: String,
     totp_code: Option<String>,
 ) -> Result<Value, String> {
+    let vault_dir = state.data_root.join("vault");
     let res = schicksal_auth::login_with_credentials(
         &state.http_client,
+        &vault_dir,
         &state.db,
         &identifier,
         &password,
@@ -5460,24 +5580,34 @@ async fn schicksal_login_credentials(
     )
     .await?;
     if res.get("connected").and_then(|v| v.as_bool()) == Some(true) {
-        if let Some(sec) = schicksal_auth::load_session_secret(&state.db) {
+        if let Some(sec) = schicksal_auth::load_session_secret(&vault_dir, &state.db) {
             let meta = schicksal_auth::load_profile_meta(&state.db).unwrap_or_default();
             push_schicksal_auth_to_bridge(&state, Some((&sec, &meta))).await;
         }
     }
     Ok(res)
+}
+
+#[tauri::command]
+async fn schicksal_recover_password(
+    state: State<'_, AppState>,
+    identifier: String,
+) -> Result<Value, String> {
+    schicksal_auth::request_password_recovery(&state.http_client, &identifier).await
 }
 
 #[tauri::command]
 async fn schicksal_device_auth_start(state: State<'_, AppState>) -> Result<Value, String> {
-    schicksal_auth::start_device_auth(&state.http_client, &state.db).await
+    let vault_dir = state.data_root.join("vault");
+    schicksal_auth::start_device_auth(&state.http_client, &vault_dir, &state.db).await
 }
 
 #[tauri::command]
 async fn schicksal_device_auth_poll(state: State<'_, AppState>) -> Result<Value, String> {
-    let res = schicksal_auth::poll_device_auth(&state.http_client, &state.db).await?;
+    let vault_dir = state.data_root.join("vault");
+    let res = schicksal_auth::poll_device_auth(&state.http_client, &vault_dir, &state.db).await?;
     if res.get("status").and_then(|v| v.as_str()) == Some("authorized") {
-        if let Some(sec) = schicksal_auth::load_session_secret(&state.db) {
+        if let Some(sec) = schicksal_auth::load_session_secret(&vault_dir, &state.db) {
             let meta = schicksal_auth::load_profile_meta(&state.db).unwrap_or_default();
             push_schicksal_auth_to_bridge(&state, Some((&sec, &meta))).await;
         }
@@ -5486,10 +5616,18 @@ async fn schicksal_device_auth_poll(state: State<'_, AppState>) -> Result<Value,
 }
 
 #[tauri::command]
+async fn schicksal_device_auth_cancel(state: State<'_, AppState>) -> Result<Value, String> {
+    let vault_dir = state.data_root.join("vault");
+    schicksal_auth::cancel_device_auth(&vault_dir, &state.db);
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
 async fn schicksal_logout(state: State<'_, AppState>) -> Result<Value, String> {
-    schicksal_auth::revoke_and_logout(&state.http_client, &state.db).await;
+    let vault_dir = state.data_root.join("vault");
+    schicksal_auth::revoke_and_logout(&state.http_client, &vault_dir, &state.db).await;
     push_schicksal_auth_to_bridge(&state, None).await;
-    Ok(json!({ "ok": true, "connected": false }))
+    Ok(json!({ "ok": true, "connected": false, "state": "disconnected" }))
 }
 
 #[tauri::command]
@@ -5503,16 +5641,17 @@ async fn check_source_session(
         return Ok(json!({ "hasSession": false, "count": 0 }));
     }
     if schicksal_auth::is_schicksal_source(&pkg_name, trimmed) {
-        return match schicksal_auth::verify_session_live(&state.http_client, &state.db).await {
+        let vault_dir = state.data_root.join("vault");
+        return match schicksal_auth::verify_session_live(&state.http_client, &vault_dir, &state.db).await {
             Ok((sec, meta)) => {
                 push_schicksal_auth_to_bridge(&state, Some((&sec, &meta))).await;
-                Ok(json!({ "hasSession": true, "count": 1, "authMode": "mihon_v1_bearer", "profile": meta }))
+                Ok(json!({ "hasSession": true, "count": 1, "authMode": "mihon_v1_bearer", "state": "connected", "profile": meta }))
             }
-            Err(msg) => {
-                if schicksal_auth::load_session_secret(&state.db).is_none() {
+            Err(err) => {
+                if schicksal_auth::load_session_secret(&vault_dir, &state.db).is_none() {
                     push_schicksal_auth_to_bridge(&state, None).await;
                 }
-                Ok(json!({ "hasSession": false, "count": 0, "authMode": "mihon_v1_bearer", "error": msg }))
+                Ok(json!({ "hasSession": false, "count": 0, "authMode": "mihon_v1_bearer", "errorKind": err.kind, "error": err.message }))
             }
         };
     }
@@ -11016,8 +11155,10 @@ pub fn run() {
             check_source_session,
             schicksal_auth_status,
             schicksal_login_credentials,
+            schicksal_recover_password,
             schicksal_device_auth_start,
             schicksal_device_auth_poll,
+            schicksal_device_auth_cancel,
             schicksal_logout,
             clear_source_cookies,
             get_bridge_status,

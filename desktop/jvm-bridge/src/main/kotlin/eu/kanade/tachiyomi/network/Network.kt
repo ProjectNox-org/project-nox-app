@@ -225,6 +225,7 @@ class ProjectNoxAuthInterceptor : okhttp3.Interceptor {
             req.newBuilder()
                 .removeHeader("Cookie")
                 .removeHeader("Origin")
+                .removeHeader("Referer")
                 .build()
         } else {
             req

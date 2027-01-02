@@ -3525,6 +3525,13 @@ impl AppDb {
         Ok(())
     }
 
+    pub fn delete_setting(&self, key: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.execute("DELETE FROM app_settings WHERE key=?1", params![key])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         match conn.query_row("SELECT value_json FROM app_settings WHERE key=?1", params![key], |r| r.get(0)) {
@@ -4017,6 +4024,7 @@ impl AppDb {
             !Self::is_secret_setting_key(k)
                 && !k.starts_with("sync.last_outbound_")
                 && !k.starts_with("migration.r26_1_ext_source_id_")
+                && !k.starts_with("schicksal.")
         });
         if let Some(ref r) = roots {
             for (k, v) in settings.iter_mut() {
@@ -4297,7 +4305,7 @@ impl AppDb {
             (0usize, 0usize, 0usize, 0usize, 0usize);
         if let Some(obj) = payload.get("settings").and_then(|v| v.as_object()) {
             for (k, v) in obj {
-                if Self::is_secret_setting_key(k) {
+                if Self::is_secret_setting_key(k) || k.starts_with("schicksal.") {
                     skipped_secrets += 1;
                     continue;
                 }
@@ -4583,7 +4591,10 @@ impl AppDb {
         let mut skipped_foreign_paths = 0usize;
         if let Some(obj) = payload.get("settings").and_then(|v| v.as_object()) {
             for (k, v) in obj {
-                if Self::is_secret_setting_key(k) || k.starts_with("sync.last_outbound_") {
+                if Self::is_secret_setting_key(k)
+                    || k.starts_with("sync.last_outbound_")
+                    || k.starts_with("schicksal.")
+                {
                     continue;
                 }
                 if let Some(s) = v.as_str() {
