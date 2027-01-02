@@ -6,9 +6,12 @@ import { repoUrlDedupeKey, validateRepoUrlClient, redactRepoUrl } from '../repoU
 import { cloneFilters, countActiveFilters } from '../sourceFilters.ts';
 import { matchesSourceSearch, dedupeByKey, recordSearchHistoryEntry } from '../sourceSearch.ts';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-const MOCK_SCRIPT = '/home/awerkori/.local/share/opencode/nox-workspace/laboratorios/nox-desktop/r26-work/scripts/mock_repo_and_scale_server.py';
+const MOCK_SCRIPT =
+  process.env.R26_MOCK_SCRIPT ||
+  path.join(os.homedir(), '.local', 'share', 'opencode', 'nox-workspace', 'laboratorios', 'nox-desktop', 'r26-work', 'scripts', 'mock_repo_and_scale_server.py');
 
 function naturalCmpJs(a, b) {
   const re = /(\d+(?:\.\d+)?)/;
@@ -75,7 +78,11 @@ test('R26 PR #116 percent-encoding preserved once without double-encoding', () =
   assert.ok(!parsed.toString().includes('%2520'), 'must never double-encode %20');
 });
 
-test('R26 loopback mock server validates 0..200 scale, BOM, empty, HTML, 429 Retry-After, 503, cycle, JS, Stremio', async () => {
+test('R26 loopback mock server validates 0..200 scale, BOM, empty, HTML, 429 Retry-After, 503, cycle, JS, Stremio', async (t) => {
+  if (!fs.existsSync(MOCK_SCRIPT)) {
+    t.skip('Optional local loopback fixture server not present on CI runner');
+    return;
+  }
   const { proc, port } = await startMockServer();
   const base = `http://127.0.0.1:${port}`;
   try {
