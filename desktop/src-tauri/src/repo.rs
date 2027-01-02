@@ -368,12 +368,40 @@ fn dedup_extensions(exts: Vec<RepoExtension>) -> Vec<RepoExtension> {
     out
 }
 
+fn validate_redirect_target(url: &Url) -> Result<(), String> {
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Redirecionamento bloqueado: credenciais embutidas não são permitidas.".to_string());
+    }
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let is_loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]");
+    match url.scheme() {
+        "https" if !host.is_empty() => Ok(()),
+        "http" if is_loopback => Ok(()),
+        other => Err(format!(
+            "Redirecionamento bloqueado ({other}): somente HTTPS (ou loopback de teste) é permitido."
+        )),
+    }
+}
+
+fn repo_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("Muitos redirecionamentos (máximo 10).");
+        }
+        match validate_redirect_target(attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(msg) => attempt.error(msg),
+        }
+    })
+}
+
 pub fn shared_http_client() -> Result<reqwest::Client, String> {
     if let Some(c) = SHARED_HTTP.get() {
         return Ok(c.clone());
     }
     let client = reqwest::Client::builder()
         .dns_resolver(std::sync::Arc::new(crate::dns_resolver::NoxDnsResolver))
+        .redirect(repo_redirect_policy())
         .timeout(Duration::from_secs(25))
         .connect_timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(12)
@@ -390,6 +418,7 @@ pub fn build_http_client(timeout_sec: u64) -> Result<reqwest::Client, String> {
     }
     reqwest::Client::builder()
         .dns_resolver(std::sync::Arc::new(crate::dns_resolver::NoxDnsResolver))
+        .redirect(repo_redirect_policy())
         .timeout(Duration::from_secs(timeout_sec))
         .connect_timeout(Duration::from_secs(timeout_sec.min(15)))
         .user_agent("ProjectNoxDesktop/0.4.1")
@@ -2007,5 +2036,50 @@ mod tests {
         assert!(!sanitized.contains("secretpass"), "password leaked: {sanitized}");
         assert!(!sanitized.contains("topsecret"), "token leaked: {sanitized}");
         assert_eq!(sanitized, "https://example.com/repo/index.pb");
+    }
+
+    #[tokio::test]
+    async fn repo_redirect_policy_blocks_remote_http_downgrade_and_credentials() {
+        let https_ok = Url::parse("https://cdn.example.invalid/index.pb").unwrap();
+        assert!(validate_redirect_target(&https_ok).is_ok());
+        let loopback_ok = Url::parse("http://127.0.0.1:8080/index.pb").unwrap();
+        assert!(validate_redirect_target(&loopback_ok).is_ok());
+        let ipv6_loopback_ok = Url::parse("http://[::1]:8080/index.pb").unwrap();
+        assert!(validate_redirect_target(&ipv6_loopback_ok).is_ok());
+
+        let downgrade = Url::parse("http://remote.example.invalid/evil.pb").unwrap();
+        assert!(validate_redirect_target(&downgrade).is_err());
+        let creds = Url::parse("https://user:pass@cdn.example.invalid/index.pb").unwrap();
+        assert!(validate_redirect_target(&creds).is_err());
+        let file_url = Url::parse("file:///etc/passwd").unwrap();
+        assert!(validate_redirect_target(&file_url).is_err());
+
+        // End-to-end redirect test against a local loopback server redirecting to remote HTTP
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: http://remote.example.invalid/evil.pb\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let client = reqwest::Client::builder()
+            .redirect(repo_redirect_policy())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let target = Url::parse(&format!("http://127.0.0.1:{port}/repo.json")).unwrap();
+        let err = client.get(target).send().await.expect_err("redirect to remote http must fail");
+        let msg = format!("{err:?}");
+        assert!(
+            msg.contains("Redirecionamento bloqueado"),
+            "expected redirect policy rejection, got: {msg}"
+        );
+        let _ = handle.join();
     }
 }

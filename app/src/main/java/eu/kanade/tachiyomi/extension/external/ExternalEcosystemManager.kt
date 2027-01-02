@@ -39,6 +39,11 @@ class ExternalEcosystemManager(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+            chain.proceed(chain.request())
+        }
         .build(),
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
@@ -50,7 +55,9 @@ class ExternalEcosystemManager(
     fun listRepos(): List<RegisteredExternalRepo> {
         if (!storeFile.isFile) return emptyList()
         return runCatching {
-            json.decodeFromString<List<RegisteredExternalRepo>>(storeFile.readText(StandardCharsets.UTF_8))
+            json.decodeFromString<List<RegisteredExternalRepo>>(
+                storeFile.readText(StandardCharsets.UTF_8).removePrefix("\uFEFF"),
+            )
         }.getOrDefault(emptyList())
     }
 

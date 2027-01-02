@@ -320,6 +320,16 @@ private fun serve(dataDir: File, idleSec: Long) {
         kotlinx.serialization.protobuf.ProtoBuf.Default,
     )
 
+    // Separate bounded lanes so slow cover/image fetches never starve catalog/search/episode/video RPCs
+    val generalCounter = AtomicInteger(1)
+    val generalPool = Executors.newFixedThreadPool(6) { r ->
+        Thread(r, "nox-rpc-${generalCounter.getAndIncrement()}").apply { isDaemon = true }
+    }
+    val mediaCounter = AtomicInteger(1)
+    val mediaPool = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "nox-media-${mediaCounter.getAndIncrement()}").apply { isDaemon = true }
+    }
+
     // Idle watchdog so the JVM helper never lingers indefinitely
     val watchdog = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "nox-idle-watchdog").apply { isDaemon = true }
@@ -329,19 +339,10 @@ private fun serve(dataDir: File, idleSec: Long) {
             val idleMs = System.currentTimeMillis() - lastActivity.get()
             if (inFlight.get() == 0 && idleMs > idleSec * 1000L) {
                 System.err.println("[BRIDGE] Idle timeout (${idleSec}s) reached, shutting down.")
+                shutdownBridgeResources(generalPool, mediaPool, watchdog, 500L)
                 exitProcess(0)
             }
         }, 10, 10, TimeUnit.SECONDS)
-    }
-
-    // Separate bounded lanes so slow cover/image fetches never starve catalog/search/episode/video RPCs
-    val generalCounter = AtomicInteger(1)
-    val generalPool = Executors.newFixedThreadPool(6) { r ->
-        Thread(r, "nox-rpc-${generalCounter.getAndIncrement()}").apply { isDaemon = true }
-    }
-    val mediaCounter = AtomicInteger(1)
-    val mediaPool = Executors.newFixedThreadPool(4) { r ->
-        Thread(r, "nox-media-${mediaCounter.getAndIncrement()}").apply { isDaemon = true }
     }
 
     fun dispatchRpc(

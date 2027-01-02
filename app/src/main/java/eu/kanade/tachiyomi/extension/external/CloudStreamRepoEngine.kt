@@ -146,9 +146,18 @@ class CloudStreamRepoParser(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+            chain.proceed(chain.request())
+        }
         .build(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    companion object {
+        const val MAX_PLUGIN_LISTS = 20
+    }
 
     fun fetchRepository(rawUrl: String): CloudStreamRepoManifest {
         val safeUrl = ExternalUrlGuard.normalizeAndValidate(rawUrl)
@@ -160,6 +169,7 @@ class CloudStreamRepoParser(
             val desc = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val pluginLists = (obj["pluginLists"] as? JsonArray)
                 ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }
+                ?.take(MAX_PLUGIN_LISTS)
                 .orEmpty()
             require(pluginLists.isNotEmpty()) { "CloudStream repo.json missing pluginLists" }
             val plugins = mutableListOf<CloudStreamPluginEntry>()

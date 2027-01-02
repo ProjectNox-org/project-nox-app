@@ -257,8 +257,17 @@ const reposModal = fs.readFileSync(path.join(root, 'src/components/RepositoriesM
 const streamingView = fs.readFileSync(path.join(root, 'src/components/StreamingView.svelte'), 'utf8');
 const stylesCss = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8');
 const tokensCss = fs.readFileSync(path.join(root, 'src/styles/tokens.css'), 'utf8');
-assert.ok(reposModal.includes('repo-modal-head') && reposModal.includes('min(760px, 94vw)'), 'RepositoriesModal must use responsive wide header');
+assert.ok(reposModal.includes('repo-modal-head') && reposModal.includes('max-width: min(760px, 94vw)'), 'RepositoriesModal must override .modal-card max-width to min(760px, 94vw)');
+assert.ok(reposModal.includes('.repo-modal-head {\n      flex-wrap: nowrap;'), 'RepositoriesModal header must stay single-row at >=720px');
+assert.ok(reposModal.includes('direction: ltr;') && reposModal.includes('unicode-bidi: isolate;'), 'RepositoriesModal URL must isolate LTR ellipsis in RTL mode');
 assert.ok(reposModal.includes('t.r22RepoSync') && reposModal.includes('t.r22RepoImport'), 'RepositoriesModal must localize actions');
+const i18nSrc = fs.readFileSync(path.join(root, 'src/lib/i18n.ts'), 'utf8');
+const arStart = i18nSrc.indexOf('  ar: {');
+const arEnd = i18nSrc.indexOf('  de: {', arStart);
+const arBlock = i18nSrc.slice(arStart, arEnd);
+for (const arKey of ['refresh', 'cancel', 'save', 'close', 'remove', 'externalReposTitle', 'externalReposHint', 'extensionsCount']) {
+  assert.ok(new RegExp(`\\b${arKey}:\\s*['"]`).test(arBlock), `ar locale missing RepositoriesModal key: ${arKey}`);
+}
 assert.ok(!streamingView.includes("emptyStateKind !== 'no_addons'"), 'StreamingView must NOT suppress no_addons empty state');
 assert.ok(streamingView.includes('loadingPlugins') && streamingView.includes('pluginsLoadError'), 'StreamingView must distinguish loading and load_error');
 assert.ok(streamingView.includes("return sourceSearch.trim() ? 'search_empty' : 'filtered_out'"), 'StreamingView must distinguish search_empty vs filtered_out');

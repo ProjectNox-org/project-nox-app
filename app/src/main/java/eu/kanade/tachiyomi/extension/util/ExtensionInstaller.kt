@@ -58,6 +58,13 @@ internal class ExtensionInstaller(
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
+            .followSslRedirects(false)
+            .addNetworkInterceptor { chain ->
+                require(isAllowedDownloadUrl(chain.request().url.toString())) {
+                    "Redirect URL não permitida (somente HTTPS)"
+                }
+                chain.proceed(chain.request())
+            }
             .apply {
                 interceptors().removeAll { it.javaClass.name.contains("Cloudflare", ignoreCase = true) }
             }
