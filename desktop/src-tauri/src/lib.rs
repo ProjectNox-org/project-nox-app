@@ -1141,6 +1141,108 @@ fn delete_history_item(
 }
 
 #[tauri::command]
+fn list_reading_history_paged(
+    state: State<'_, AppState>,
+    content_type: Option<String>,
+    query: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<db::HistoryPageDto, String> {
+    let mut page = state.db.list_history_paged(
+        content_type.as_deref(),
+        query.as_deref(),
+        limit.unwrap_or(100),
+        offset.unwrap_or(0),
+    )?;
+    for it in &mut page.items {
+        it.cover_url = hydrate_cover_for_ui(it.cover_url.take(), true);
+    }
+    Ok(page)
+}
+
+#[tauri::command]
+fn delete_history_item_all(
+    state: State<'_, AppState>,
+    content_type: String,
+    source_pkg: String,
+    manga_url: String,
+) -> Result<usize, String> {
+    state.db.delete_history_item_all(&content_type, &source_pkg, &manga_url)
+}
+
+#[tauri::command]
+fn list_library_updates(
+    state: State<'_, AppState>,
+    content_type: Option<String>,
+    source_id: Option<i64>,
+    unread_only: Option<bool>,
+    bookmarked_only: Option<bool>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<db::LibraryUpdateDto>, String> {
+    let mut rows = state.db.list_library_updates(
+        content_type.as_deref(),
+        source_id,
+        unread_only.unwrap_or(false),
+        bookmarked_only.unwrap_or(false),
+        limit.unwrap_or(200),
+        offset.unwrap_or(0),
+    )?;
+    for r in &mut rows {
+        r.cover_url = hydrate_cover_for_ui(r.cover_url.take(), true);
+    }
+    Ok(rows)
+}
+
+#[tauri::command]
+fn upsert_library_updates(
+    state: State<'_, AppState>,
+    items: Vec<db::LibraryUpdateDto>,
+) -> Result<usize, String> {
+    state.db.upsert_library_updates(&items)
+}
+
+#[tauri::command]
+fn set_updates_read(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    read: bool,
+) -> Result<usize, String> {
+    state.db.set_updates_read(&ids, read)
+}
+
+#[tauri::command]
+fn set_updates_bookmarked(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    bookmarked: bool,
+) -> Result<usize, String> {
+    state.db.set_updates_bookmarked(&ids, bookmarked)
+}
+
+#[tauri::command]
+fn clear_library_updates(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.clear_library_updates()
+}
+
+#[tauri::command]
+fn rename_library_category(
+    state: State<'_, AppState>,
+    old_name: String,
+    new_name: String,
+) -> Result<usize, String> {
+    state.db.rename_library_category(&old_name, &new_name)
+}
+
+#[tauri::command]
+fn delete_library_category(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<usize, String> {
+    state.db.delete_library_category(&name)
+}
+
+#[tauri::command]
 fn clear_history(state: State<'_, AppState>, content_type: Option<String>) -> Result<usize, String> {
     state.db.clear_history(content_type.as_deref())
 }
@@ -3439,6 +3541,13 @@ fn showcase_save_profile(
     profile_data: profile::ShowcaseProfile,
 ) -> Result<profile::ShowcaseProfile, String> {
     profile::save_profile(&state.db, profile_data)
+}
+
+#[tauri::command]
+fn showcase_reset_profile(
+    state: State<'_, AppState>,
+) -> Result<profile::ShowcaseProfile, String> {
+    profile::reset_profile(&state.db)
 }
 
 #[tauri::command]
@@ -8474,6 +8583,16 @@ async fn download_cancel(state: State<'_, AppState>, id: String) -> Result<(), S
 }
 
 #[tauri::command]
+async fn download_cancel_all(state: State<'_, AppState>) -> Result<usize, String> {
+    Ok(state.downloads.cancel_all().await)
+}
+
+#[tauri::command]
+async fn download_reorder(state: State<'_, AppState>, ids: Vec<String>) -> Result<Vec<downloads::DownloadEventPayload>, String> {
+    Ok(state.downloads.reorder(ids).await)
+}
+
+#[tauri::command]
 async fn download_retry(state: State<'_, AppState>, id: String) -> Result<(), String> {
     state.downloads.retry(&id).await
 }
@@ -9571,7 +9690,16 @@ pub fn run() {
             migrate_library_work,
             record_reading_history,
             list_reading_history,
+            list_reading_history_paged,
             delete_history_item,
+            delete_history_item_all,
+            list_library_updates,
+            upsert_library_updates,
+            set_updates_read,
+            set_updates_bookmarked,
+            clear_library_updates,
+            rename_library_category,
+            delete_library_category,
             clear_history,
             get_chapter_progress,
             upsert_chapter_progress,
@@ -9765,6 +9893,8 @@ pub fn run() {
             download_pause_all,
             download_resume_all,
             download_cancel,
+            download_cancel_all,
+            download_reorder,
             download_retry,
             download_clear_done,
             download_remove_task,
@@ -9782,6 +9912,7 @@ pub fn run() {
             open_external_url,
             showcase_get_snapshot,
             showcase_save_profile,
+            showcase_reset_profile,
             showcase_record_event,
             showcase_record_metric,
             save_local_perf_diagnostic,

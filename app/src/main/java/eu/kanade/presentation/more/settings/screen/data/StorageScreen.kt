@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,12 +31,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.hippo.unifile.UniFile
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -44,8 +50,40 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_clear
+import tachiyomi.i18n.storage_bucket_autobackups_desc
+import tachiyomi.i18n.storage_bucket_autobackups_title
+import tachiyomi.i18n.storage_bucket_chapter_cache_desc
+import tachiyomi.i18n.storage_bucket_chapter_cache_title
+import tachiyomi.i18n.storage_bucket_cover_cache_desc
+import tachiyomi.i18n.storage_bucket_cover_cache_title
+import tachiyomi.i18n.storage_bucket_dl_anime_desc
+import tachiyomi.i18n.storage_bucket_dl_anime_title
+import tachiyomi.i18n.storage_bucket_dl_manga_desc
+import tachiyomi.i18n.storage_bucket_dl_manga_title
+import tachiyomi.i18n.storage_bucket_dl_novel_desc
+import tachiyomi.i18n.storage_bucket_dl_novel_title
+import tachiyomi.i18n.storage_bucket_ocr_cache_desc
+import tachiyomi.i18n.storage_bucket_ocr_cache_title
+import tachiyomi.i18n.storage_bucket_ocr_models_desc
+import tachiyomi.i18n.storage_bucket_ocr_models_title
+import tachiyomi.i18n.storage_bucket_tr_orphans_desc
+import tachiyomi.i18n.storage_bucket_tr_orphans_title
+import tachiyomi.i18n.storage_bucket_translations_desc
+import tachiyomi.i18n.storage_bucket_translations_title
+import tachiyomi.i18n.storage_clear_confirm_body
+import tachiyomi.i18n.storage_clear_confirm_title
+import tachiyomi.i18n.storage_library_safe_note
+import tachiyomi.i18n.storage_overview_title
+import tachiyomi.i18n.storage_scanning
+import tachiyomi.i18n.storage_total_managed
 import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -103,8 +141,11 @@ object StorageScreen : Screen() {
                 val coverCacheDir = context.getExternalFilesDir("covers") ?: File(context.filesDir, "covers")
                 val coverCacheBytes = DiskUtil.getDirectorySize(coverCacheDir)
                 val translationsDir = storageManager.getTranslationsDirectory()
+                val translationsBytes = uniFileSize(translationsDir)
                 val ocrCacheDir = File(context.cacheDir, "ocr_cache")
+                val ocrCacheBytes = DiskUtil.getDirectorySize(ocrCacheDir)
                 val ocrModelsDir = File(context.filesDir, "ocr_models")
+                val ocrModelsBytes = DiskUtil.getDirectorySize(ocrModelsDir)
                 val trTmpFiles = mutableListOf<UniFile>()
                 val trOrphanDirs = mutableListOf<UniFile>()
                 fun scanTrExtras(dir: UniFile?) {
@@ -122,33 +163,37 @@ object StorageScreen : Screen() {
                 scanTrExtras(translationsDir)
                 val trTmpBytes = trTmpFiles.sumOf { it.length().coerceAtLeast(0L) }
                 val backupsDir = storageManager.getAutomaticBackupsDirectory()
+                val backupsBytes = uniFileSize(backupsDir)
                 val mangaDlDir = storageManager.getDownloadsDirectory()
+                val mangaDlBytes = uniFileSize(mangaDlDir)
                 val animeDlDir = storageManager.getAnimeDownloadsDirectory()
+                val animeDlBytes = uniFileSize(animeDlDir)
                 val novelDlDir = storageManager.getNovelDownloadsDirectory()
+                val novelDlBytes = uniFileSize(novelDlDir)
 
                 listOf(
                     StorageBucket(
                         id = "chapter_cache",
-                        title = "Cache de capítulos",
-                        description = "Páginas temporárias carregadas durante a leitura online. Sua biblioteca permanece intacta.",
+                        title = context.ctxStringResource(MR.strings.storage_bucket_chapter_cache_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_chapter_cache_desc),
                         bytes = chapterCacheBytes,
                         canClear = chapterCacheBytes > 0L,
                         clearAction = { chapterCache.clear() },
                     ),
                     StorageBucket(
                         id = "cover_cache",
-                        title = "Cache de capas",
-                        description = "Capas em cache local (capas personalizadas salvas são preservadas).",
+                        title = context.ctxStringResource(MR.strings.storage_bucket_cover_cache_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_cover_cache_desc),
                         bytes = coverCacheBytes,
                         canClear = coverCacheBytes > 0L,
                         clearAction = { coverCacheDir.listFiles()?.forEach { f -> if (f.name != "custom") f.deleteRecursively() } },
                     ),
                     StorageBucket(
                         id = "translations",
-                        title = "Traduções salvas",
-                        description = "Arquivos de tradução em disco (inclui capítulos completos e parciais). Não remove obras nem downloads originais.",
-                        bytes = uniFileSize(translationsDir),
-                        canClear = uniFileSize(translationsDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_translations_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_translations_desc),
+                        bytes = translationsBytes,
+                        canClear = translationsBytes > 0L,
                         clearAction = {
                             deleteUniFileContents(translationsDir)
                             eu.kanade.translation.TranslatedChapterIndex.invalidate()
@@ -156,24 +201,24 @@ object StorageScreen : Screen() {
                     ),
                     StorageBucket(
                         id = "ocr_cache",
-                        title = "Cache de OCR",
-                        description = "Resultados temporários de reconhecimento de texto. Não apaga traduções concluídas.",
-                        bytes = DiskUtil.getDirectorySize(ocrCacheDir),
-                        canClear = DiskUtil.getDirectorySize(ocrCacheDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_ocr_cache_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_ocr_cache_desc),
+                        bytes = ocrCacheBytes,
+                        canClear = ocrCacheBytes > 0L,
                         clearAction = { ocrCacheDir.deleteRecursively() },
                     ),
                     StorageBucket(
                         id = "ocr_models",
-                        title = "Modelos locais de OCR/Tradução",
-                        description = "Modelos baixados para processamento 100% offline.",
-                        bytes = DiskUtil.getDirectorySize(ocrModelsDir),
-                        canClear = DiskUtil.getDirectorySize(ocrModelsDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_ocr_models_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_ocr_models_desc),
+                        bytes = ocrModelsBytes,
+                        canClear = ocrModelsBytes > 0L,
                         clearAction = { ocrModelsDir.deleteRecursively() },
                     ),
                     StorageBucket(
                         id = "translation_temp_orphans",
-                        title = "Temporários e órfãos de tradução (${trTmpFiles.size} arq / ${trOrphanDirs.size} pastas)",
-                        description = "Arquivos incompletos (.tmp/.part) e pastas vazias. Seguro limpar sem afetar originais.",
+                        title = context.ctxStringResource(MR.strings.storage_bucket_tr_orphans_title, trTmpFiles.size, trOrphanDirs.size),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_tr_orphans_desc),
                         bytes = trTmpBytes,
                         canClear = trTmpFiles.isNotEmpty() || trOrphanDirs.isNotEmpty(),
                         clearAction = {
@@ -184,34 +229,34 @@ object StorageScreen : Screen() {
                     ),
                     StorageBucket(
                         id = "autobackups",
-                        title = "Backups automáticos",
-                        description = "Cópias locais geradas automaticamente. Recomendado manter ao menos a mais recente.",
-                        bytes = uniFileSize(backupsDir),
-                        canClear = uniFileSize(backupsDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_autobackups_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_autobackups_desc),
+                        bytes = backupsBytes,
+                        canClear = backupsBytes > 0L,
                         clearAction = { deleteUniFileContents(backupsDir) },
                     ),
                     StorageBucket(
                         id = "downloads_manga",
-                        title = "Downloads de mangá",
-                        description = "Capítulos baixados. Limpar aqui não remove mangás da biblioteca.",
-                        bytes = uniFileSize(mangaDlDir),
-                        canClear = uniFileSize(mangaDlDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_dl_manga_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_dl_manga_desc),
+                        bytes = mangaDlBytes,
+                        canClear = mangaDlBytes > 0L,
                         clearAction = { deleteUniFileContents(mangaDlDir) },
                     ),
                     StorageBucket(
                         id = "downloads_anime",
-                        title = "Downloads de anime",
-                        description = "Episódios baixados. Limpar aqui não remove animes da biblioteca.",
-                        bytes = uniFileSize(animeDlDir),
-                        canClear = uniFileSize(animeDlDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_dl_anime_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_dl_anime_desc),
+                        bytes = animeDlBytes,
+                        canClear = animeDlBytes > 0L,
                         clearAction = { deleteUniFileContents(animeDlDir) },
                     ),
                     StorageBucket(
                         id = "downloads_novel",
-                        title = "Downloads de Light Novel",
-                        description = "Capítulos baixados. Limpar aqui não remove novels da biblioteca.",
-                        bytes = uniFileSize(novelDlDir),
-                        canClear = uniFileSize(novelDlDir) > 0L,
+                        title = context.ctxStringResource(MR.strings.storage_bucket_dl_novel_title),
+                        description = context.ctxStringResource(MR.strings.storage_bucket_dl_novel_desc),
+                        bytes = novelDlBytes,
+                        canClear = novelDlBytes > 0L,
                         clearAction = { deleteUniFileContents(novelDlDir) },
                     ),
                 )
@@ -219,14 +264,23 @@ object StorageScreen : Screen() {
             isScanning = false
         }
 
-        val totalBytes = remember(buckets) { buckets.sumOf { it.bytes } }
+        val totalBytes = remember(buckets) {
+            buckets.filterNot { it.id == "translation_temp_orphans" }.sumOf { it.bytes }
+        }
 
+        val parentBgActive = LocalNoxBackgroundActive.current
+        val uiPreferences = remember { Injekt.get<UiPreferences>() }
+        val bgStyle by uiPreferences.appBackgroundStyle.collectPrefAsState()
+        val bgActive = parentBgActive || bgStyle != AppBackgroundStyle.NONE
+        val scaffoldContent: @Composable () -> Unit = {
         Scaffold(
+            containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = { scrollBehavior ->
                 AppBar(
-                    title = "Visão geral de armazenamento",
+                    title = stringResource(MR.strings.storage_overview_title),
                     navigateUp = navigator::pop,
                     scrollBehavior = scrollBehavior,
+                    backgroundColor = if (bgActive) Color.Transparent else null,
                 )
             },
         ) { paddingValues ->
@@ -254,15 +308,18 @@ object StorageScreen : Screen() {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = if (isScanning) {
-                                    "Calculando uso do Project Nox..."
+                                    stringResource(MR.strings.storage_scanning)
                                 } else {
-                                    "Total gerenciado pelo Nox: ${Formatter.formatFileSize(context, totalBytes)}"
+                                    stringResource(
+                                        MR.strings.storage_total_managed,
+                                        Formatter.formatFileSize(context, totalBytes),
+                                    )
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Nenhuma obra da biblioteca é excluída automaticamente.",
+                                text = stringResource(MR.strings.storage_library_safe_note),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -293,6 +350,11 @@ object StorageScreen : Screen() {
                                     text = bucket.title,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
                                 )
                                 Text(
                                     text = Formatter.formatFileSize(context, bucket.bytes),
@@ -320,7 +382,7 @@ object StorageScreen : Screen() {
                                             contentColor = MaterialTheme.colorScheme.error,
                                         ),
                                     ) {
-                                        Text("Limpar")
+                                        Text(stringResource(MR.strings.action_clear))
                                     }
                                 }
                             }
@@ -333,11 +395,13 @@ object StorageScreen : Screen() {
         confirmTarget?.let { bucket ->
             AlertDialog(
                 onDismissRequest = { confirmTarget = null },
-                title = { Text("Limpar ${bucket.title}?") },
+                title = { Text(stringResource(MR.strings.storage_clear_confirm_title, bucket.title)) },
                 text = {
                     Text(
-                        "Isso removerá ${Formatter.formatFileSize(context, bucket.bytes)}. " +
-                            "Sua biblioteca, progresso e favoritos serão preservados.",
+                        stringResource(
+                            MR.strings.storage_clear_confirm_body,
+                            Formatter.formatFileSize(context, bucket.bytes),
+                        ),
                     )
                 },
                 confirmButton = {
@@ -349,9 +413,9 @@ object StorageScreen : Screen() {
                                 runCatching {
                                     withContext(Dispatchers.IO) { target.clearAction() }
                                 }.onSuccess {
-                                    context.toast("${target.title} limpo")
+                                    context.toast("${target.title} ✓")
                                 }.onFailure {
-                                    context.toast("Falha ao limpar ${target.title}")
+                                    context.toast("${target.title} ✕")
                                 }
                                 reloadTick++
                             }
@@ -360,15 +424,29 @@ object StorageScreen : Screen() {
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
                     ) {
-                        Text("Limpar")
+                        Text(stringResource(MR.strings.action_clear))
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { confirmTarget = null }) {
-                        Text("Cancelar")
+                        Text(stringResource(MR.strings.action_cancel))
                     }
                 },
             )
+        }
+        }
+
+        if (parentBgActive) {
+            scaffoldContent()
+        } else {
+            CompositionLocalProvider(LocalNoxBackgroundActive provides bgActive) {
+                NoxAppBackground(
+                    modifier = Modifier.fillMaxSize(),
+                    animationsOverride = if (navigator.lastItem != this) false else null,
+                ) {
+                    scaffoldContent()
+                }
+            }
         }
     }
 }

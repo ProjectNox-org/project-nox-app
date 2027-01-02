@@ -4,21 +4,27 @@ import android.view.LayoutInflater
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -29,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -45,19 +52,25 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.components.NestedMenuItem
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.databinding.DownloadListBinding
 import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_asc
+import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.action_cancel_all
 import tachiyomi.i18n.action_desc
 import tachiyomi.i18n.action_newest
+import tachiyomi.i18n.action_ok
 import tachiyomi.i18n.action_oldest
 import tachiyomi.i18n.action_order_by_upload_date
 import tachiyomi.i18n.action_sort
@@ -71,6 +84,9 @@ import tachiyomi.presentation.core.components.Pill
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
 
 object AnimeDownloadQueueScreen : Screen() {
@@ -95,6 +111,7 @@ object AnimeDownloadQueueScreen : Screen() {
 
         val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
         var fabExpanded by remember { mutableStateOf(true) }
+        var showCancelAllConfirm by remember { mutableStateOf(false) }
         val nestedScrollConnection = remember {
             // All this lines just for fab state :/
             object : NestedScrollConnection {
@@ -117,10 +134,21 @@ object AnimeDownloadQueueScreen : Screen() {
             }
         }
 
-        Scaffold(
-            topBar = {
-                AppBar(
-                    titleContent = {
+        val uiPreferences = remember { Injekt.get<UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectPrefAsState()
+        val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
+
+        CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
+            ) {
+                Scaffold(
+                    containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
+                    topBar = {
+                        AppBar(
+                            backgroundColor = if (isBackgroundActive) Color.Transparent else null,
+                            titleContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = stringResource(MR.strings.label_download_queue),
@@ -210,7 +238,7 @@ object AnimeDownloadQueueScreen : Screen() {
                                     ),
                                     AppBar.OverflowAction(
                                         title = stringResource(MR.strings.action_cancel_all),
-                                        onClick = { screenModel.clearQueue() },
+                                        onClick = { showCancelAllConfirm = true },
                                     ),
                                 ),
                             )
@@ -257,7 +285,21 @@ object AnimeDownloadQueueScreen : Screen() {
             val left = with(density) { contentPadding.calculateLeftPadding(layoutDirection).toPx().roundToInt() }
             val top = with(density) { contentPadding.calculateTopPadding().toPx().roundToInt() }
             val right = with(density) { contentPadding.calculateRightPadding(layoutDirection).toPx().roundToInt() }
-            val bottom = with(density) { contentPadding.calculateBottomPadding().toPx().roundToInt() }
+            val bottom = with(density) { (contentPadding.calculateBottomPadding() + 88.dp).toPx().roundToInt() }
+
+            LaunchedEffect(screenModel) {
+                screenModel.getDownloadStatusFlow()
+                    .collect(screenModel::onStatusChange)
+            }
+            LaunchedEffect(screenModel) {
+                screenModel.getDownloadProgressFlow()
+                    .collect(screenModel::onUpdateDownloadedPages)
+            }
+            DisposableEffect(screenModel) {
+                onDispose {
+                    screenModel.adapter = null
+                }
+            }
 
             Box(modifier = Modifier.nestedScroll(nestedScrollConnection)) {
                 AndroidView(
@@ -273,15 +315,6 @@ object AnimeDownloadQueueScreen : Screen() {
 
                         ViewCompat.setNestedScrollingEnabled(screenModel.controllerBinding.root, true)
 
-                        scope.launchUI {
-                            screenModel.getDownloadStatusFlow()
-                                .collect(screenModel::onStatusChange)
-                        }
-                        scope.launchUI {
-                            screenModel.getDownloadProgressFlow()
-                                .collect(screenModel::onUpdateDownloadedPages)
-                        }
-
                         screenModel.controllerBinding.root
                     },
                     update = {
@@ -296,6 +329,29 @@ object AnimeDownloadQueueScreen : Screen() {
                         screenModel.adapter?.updateDataSet(downloadList)
                     },
                 )
+            }
+        }
+        if (showCancelAllConfirm) {
+            AlertDialog(
+                onDismissRequest = { showCancelAllConfirm = false },
+                title = { Text(stringResource(MR.strings.action_cancel_all)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showCancelAllConfirm = false
+                            screenModel.clearQueue()
+                        },
+                    ) {
+                        Text(stringResource(MR.strings.action_ok))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCancelAllConfirm = false }) {
+                        Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
             }
         }
     }

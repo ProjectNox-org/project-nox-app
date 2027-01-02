@@ -22,8 +22,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.data.animedownload.AnimeDownloadManager
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.extension.novel.download.NovelDownloadManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.migration.models.MigrationFlag
@@ -131,6 +134,7 @@ class MigrateDialogViewModel(
     private val sourcePreference: SourcePreferences = Injekt.get(),
     private val coverCache: CoverCache = Injekt.get(),
     private val downloadManager: DownloadManager = Injekt.get(),
+    private val animeDownloadManager: AnimeDownloadManager = Injekt.get(),
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
 ) : StateViewModel<MigrateDialogViewModel.State>(State()) {
 
@@ -142,7 +146,10 @@ class MigrateDialogViewModel(
                     MigrationFlag.CATEGORY -> true
                     MigrationFlag.CUSTOM_COVER -> current.hasCustomCover(coverCache)
                     MigrationFlag.NOTES -> current.notes.isNotBlank()
-                    MigrationFlag.REMOVE_DOWNLOAD -> downloadManager.getDownloadCount(current) > 0
+                    MigrationFlag.REMOVE_DOWNLOAD ->
+                        downloadManager.getDownloadCount(current) > 0 ||
+                            animeDownloadManager.getDownloadCount(current) > 0 ||
+                            NovelDownloadManager.getDownloadCount(current.id) > 0
                 }
                 if (applicable) add(it)
             }
@@ -169,12 +176,22 @@ class MigrateDialogViewModel(
 
     suspend fun migrateManga(replace: Boolean) {
         val state = state.value
+        if (state.isMigrating || state.isMigrated) return
         val current = state.current ?: return
         val target = state.target ?: return
         sourcePreference.migrationFlags.set(state.selectedFlags)
         mutableState.update { it.copy(isMigrating = true) }
-        migrateManga(current, target, replace)
-        mutableState.update { it.copy(isMigrating = false, isMigrated = true) }
+        var succeeded = false
+        try {
+            migrateManga(current, target, replace)
+            succeeded = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            succeeded = false
+        } finally {
+            mutableState.update { it.copy(isMigrating = false, isMigrated = succeeded) }
+        }
     }
 
     data class State(

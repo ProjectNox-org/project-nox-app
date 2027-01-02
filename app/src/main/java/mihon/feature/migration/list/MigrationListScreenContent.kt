@@ -51,12 +51,14 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.manga.components.MangaCover
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.presentation.util.rememberResourceBitmapPainter
 import eu.kanade.tachiyomi.R
 import mihon.feature.migration.list.models.MigratingManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_menu_overflow_description
 import tachiyomi.i18n.migrationListScreenTitle
 import tachiyomi.i18n.migrationListScreenTitleWithProgress
 import tachiyomi.i18n.migrationListScreen_copyActionLabel
@@ -68,6 +70,7 @@ import tachiyomi.i18n.migrationListScreen_noMatchFoundText
 import tachiyomi.i18n.migrationListScreen_searchManuallyActionLabel
 import tachiyomi.i18n.migrationListScreen_skipActionLabel
 import tachiyomi.i18n.migrationListScreen_unknownLatestChapter
+import tachiyomi.i18n.no_results_found
 import tachiyomi.presentation.core.components.Badge
 import tachiyomi.presentation.core.components.BadgeGroup
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
@@ -75,6 +78,7 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.components.material.topSmallPaddingValues
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.util.plus
 
 @Composable
@@ -88,15 +92,20 @@ fun MigrationListScreenContent(
     onMigrate: (Long) -> Unit,
     onCopy: (Long) -> Unit,
     openMigrationDialog: (Boolean) -> Unit,
+    navigateUp: (() -> Unit)? = null,
 ) {
+    val bgActive = LocalNoxBackgroundActive.current
     Scaffold(
+        containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
+                backgroundColor = if (bgActive) Color.Transparent else null,
                 title = if (items.isNotEmpty()) {
                     stringResource(MR.strings.migrationListScreenTitleWithProgress, finishedCount, items.size)
                 } else {
                     stringResource(MR.strings.migrationListScreenTitle)
                 },
+                navigateUp = navigateUp,
                 actions = {
                     AppBarActions(
                         listOf(
@@ -104,13 +113,13 @@ fun MigrationListScreenContent(
                                 title = stringResource(MR.strings.migrationListScreen_copyActionLabel),
                                 icon = if (items.size == 1) Icons.Outlined.ContentCopy else Icons.Outlined.CopyAll,
                                 onClick = { openMigrationDialog(true) },
-                                enabled = migrationComplete,
+                                enabled = migrationComplete && items.isNotEmpty(),
                             ),
                             AppBar.Action(
                                 title = stringResource(MR.strings.migrationListScreen_migrateActionLabel),
                                 icon = if (items.size == 1) Icons.Outlined.Done else Icons.Outlined.DoneAll,
                                 onClick = { openMigrationDialog(false) },
-                                enabled = migrationComplete,
+                                enabled = migrationComplete && items.isNotEmpty(),
                             ),
                         ),
                     )
@@ -119,6 +128,13 @@ fun MigrationListScreenContent(
             )
         },
     ) { contentPadding ->
+        if (items.isEmpty()) {
+            EmptyScreen(
+                stringRes = MR.strings.no_results_found,
+                modifier = Modifier.padding(contentPadding),
+            )
+            return@Scaffold
+        }
         FastScrollLazyColumn(contentPadding = contentPadding + topSmallPaddingValues) {
             items(items, key = { it.manga.id }) { item ->
                 Row(
@@ -328,7 +344,7 @@ private fun MigrationListItemAction(
                 IconButton(onClick = onSkip) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = null,
+                        contentDescription = stringResource(MR.strings.migrationListScreen_skipActionLabel),
                     )
                 }
             }
@@ -336,13 +352,13 @@ private fun MigrationListItemAction(
                 IconButton(onClick = { menuExpanded = true }) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = null,
+                        contentDescription = stringResource(MR.strings.action_menu_overflow_description),
                     )
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = closeMenu,
-                    offset = DpOffset(8.dp, (-56).dp),
+                    offset = DpOffset.Zero,
                 ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(MR.strings.migrationListScreen_searchManuallyActionLabel)) },

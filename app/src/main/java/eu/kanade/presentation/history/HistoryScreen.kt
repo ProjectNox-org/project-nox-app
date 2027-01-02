@@ -89,7 +89,13 @@ fun HistoryScreen(
     val entryMediaTypeRepository = remember { Injekt.get<EntryMediaTypeRepository>() }
     val mediaVisibility by rememberMediaVisibility()
 
-    val entryMediaTypes by produceState<Map<Long, ContentType>>(initialValue = emptyMap(), state.list?.size) {
+    val historyMangaIds = remember(state.list) {
+        state.list
+            ?.filterIsInstance<HistoryUiModel.Item>()
+            ?.mapTo(HashSet()) { it.item.mangaId }
+            ?: emptySet()
+    }
+    val entryMediaTypes by produceState<Map<Long, ContentType>>(initialValue = emptyMap(), historyMangaIds) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { entryMediaTypeRepository.all() }.getOrDefault(emptyMap())
         }
@@ -106,7 +112,7 @@ fun HistoryScreen(
         val list = state.list ?: return@remember null
         val itemModels = list.filterIsInstance<HistoryUiModel.Item>()
         val visibleItems = itemModels.filter { model ->
-            val mediaType = MediaVisibility.resolveContentTypeFilterKey(
+            val mediaType = model.mediaKey ?: MediaVisibility.resolveContentTypeFilterKey(
                 sourceId = model.item.coverData.sourceId,
                 storedContentType = entryMediaTypes[model.item.mangaId],
                 sourceManager = sourceManager,
@@ -173,10 +179,11 @@ fun HistoryScreen(
         },
     ) { contentPadding ->
         val layoutDirection = LocalLayoutDirection.current
-        val bottomInset = maxOf(
-            contentPadding.calculateBottomPadding(),
-            homeBottomBarPadding,
-        ) + 24.dp
+        val bottomInset = if (homeBottomBarPadding > 0.dp) {
+            maxOf(contentPadding.calculateBottomPadding(), homeBottomBarPadding) + 24.dp
+        } else {
+            24.dp
+        }
         val listContentPadding = PaddingValues(bottom = bottomInset)
         Column(
             modifier = Modifier
@@ -188,14 +195,12 @@ fun HistoryScreen(
                     end = contentPadding.calculateEndPadding(layoutDirection),
                 ),
         ) {
-            if (state.searchQuery == null) {
-                MediaFilterChips(
-                    selectedMedia = selectedMediaFilter,
-                    onSelectMedia = { selectedMediaFilter = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    visibility = mediaVisibility,
-                )
-            }
+            MediaFilterChips(
+                selectedMedia = selectedMediaFilter,
+                onSelectMedia = { selectedMediaFilter = it },
+                modifier = Modifier.fillMaxWidth(),
+                visibility = mediaVisibility,
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -269,6 +274,7 @@ private fun HistoryScreenContent(
                         modifier = Modifier.animateItem(),
                         history = value,
                         progressBadge = item.progressBadge,
+                        mediaKey = item.mediaKey,
                         onClickCover = { onClickCover(value) },
                         onClickResume = { onClickResume(value) },
                         onClickDelete = { onClickDelete(value) },
@@ -282,9 +288,16 @@ private fun HistoryScreenContent(
 
 sealed interface HistoryUiModel {
     data class Header(val date: LocalDate) : HistoryUiModel
+    sealed interface ProgressBadge {
+        data object Completed : ProgressBadge
+        data class Watching(val timestamp: String) : ProgressBadge
+        data class Reading(val page: Long) : ProgressBadge
+        data object NotStarted : ProgressBadge
+    }
     data class Item(
         val item: HistoryWithRelations,
-        val progressBadge: String? = null,
+        val progressBadge: ProgressBadge? = null,
+        val mediaKey: String? = null,
     ) : HistoryUiModel
 }
 

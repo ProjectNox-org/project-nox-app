@@ -1,8 +1,38 @@
 package eu.kanade.tachiyomi.ui.translation
 
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_close
+import tachiyomi.i18n.action_move_down
+import tachiyomi.i18n.action_move_up
+import tachiyomi.i18n.action_pause
+import tachiyomi.i18n.action_resume
+import tachiyomi.i18n.completed
 import tachiyomi.i18n.label_translation_queue
+import tachiyomi.i18n.translation_history_pages_progress
+import tachiyomi.i18n.translation_history_title
+import tachiyomi.i18n.translation_queue_cancel_all
+import tachiyomi.i18n.translation_queue_cancel_all_body
+import tachiyomi.i18n.translation_queue_cancel_all_title
+import tachiyomi.i18n.translation_queue_cancel_item
+import tachiyomi.i18n.translation_queue_clear_completed
+import tachiyomi.i18n.translation_queue_completed_cleared
+import tachiyomi.i18n.translation_queue_empty
+import tachiyomi.i18n.translation_queue_empty_subtitle
+import tachiyomi.i18n.translation_queue_error_details
+import tachiyomi.i18n.translation_queue_failed
+import tachiyomi.i18n.translation_queue_move_to_top
+import tachiyomi.i18n.translation_queue_no_failed
+import tachiyomi.i18n.translation_queue_pause_all
+import tachiyomi.i18n.translation_queue_pending
+import tachiyomi.i18n.translation_queue_resume_all
+import tachiyomi.i18n.translation_queue_resume_incomplete
+import tachiyomi.i18n.translation_queue_resumed_count
+import tachiyomi.i18n.translation_queue_retried_count
+import tachiyomi.i18n.translation_queue_retry_failed
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,14 +81,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.translation.PersistedTranslationJob
@@ -96,8 +132,14 @@ object TranslationQueueScreen : Screen() {
             onDispose { }
         }
 
-        val persistedJobs = remember(liveQueue, refreshTick) {
-            queueStore.loadAll()
+        val persistedJobs by androidx.compose.runtime.produceState<List<PersistedTranslationJob>>(
+            initialValue = emptyList(),
+            key1 = liveQueue,
+            key2 = refreshTick,
+        ) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { queueStore.loadAll() }.getOrDefault(emptyList())
+            }
         }
         val pendingCount = remember(persistedJobs) {
             persistedJobs.count {
@@ -124,67 +166,88 @@ object TranslationQueueScreen : Screen() {
         val failedCount = remember(persistedJobs) {
             persistedJobs.count { it.state == PersistedTranslationState.FAILED }
         }
-        val isRunning = manager.isRunning
+        val isRunning = remember(liveQueue, refreshTick) {
+            manager.isRunning || liveQueue.any {
+                it.status == eu.kanade.translation.model.Translation.State.TRANSLATING
+            }
+        }
 
-        Scaffold(
-            topBar = { scrollBehavior ->
-                AppBar(
-                    title = if (pendingCount > 0) "${stringResource(MR.strings.label_translation_queue)} ($pendingCount)" else stringResource(MR.strings.label_translation_queue),
-                    navigateUp = navigator::pop,
-                    scrollBehavior = scrollBehavior,
-                    actions = {
-                        AppBarActions(
-                            listOf(
-                                AppBar.Action(
-                                    title = "Histórico de traduções",
-                                    icon = Icons.Outlined.History,
-                                    onClick = { navigator.push(TranslationHistoryScreen) },
-                                ),
-                                AppBar.OverflowAction(
-                                    title = "Tentar novamente falhas",
-                                    onClick = {
-                                        val retried = queueStore.retryFailed()
-                                        if (retried > 0) {
-                                            manager.startTranslation()
-                                            context.toast("$retried item(ns) recolocado(s) na fila")
-                                        } else {
-                                            context.toast("Nenhuma falha para tentar novamente")
-                                        }
-                                        refreshTick++
-                                    },
-                                ),
-                                AppBar.OverflowAction(
-                                    title = "Retomar incompletas",
-                                    onClick = {
-                                        val resumed = queueStore.resumeIncomplete()
-                                        if (resumed > 0) {
-                                            manager.startTranslation()
-                                            context.toast("$resumed tradução(ões) retomada(s)")
-                                        }
-                                        refreshTick++
-                                    },
-                                ),
-                                AppBar.OverflowAction(
-                                    title = "Limpar concluídos da fila",
-                                    onClick = {
-                                        queueStore.clearCompleted()
-                                        context.toast("Concluídos removidos da fila")
-                                        refreshTick++
-                                    },
-                                ),
-                                AppBar.OverflowAction(
-                                    title = "Cancelar toda a fila",
-                                    onClick = { confirmCancelAll = true },
-                                ),
-                            ),
+        val uiPreferences = remember { Injekt.get<UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectPrefAsState()
+        val isBackgroundActive = backgroundStyle != AppBackgroundStyle.NONE
+
+        CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
+            ) {
+                Scaffold(
+                    containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
+                    topBar = { scrollBehavior ->
+                        AppBar(
+                            title = if (pendingCount > 0) "${stringResource(MR.strings.label_translation_queue)} ($pendingCount)" else stringResource(MR.strings.label_translation_queue),
+                            navigateUp = navigator::pop,
+                            scrollBehavior = scrollBehavior,
+                            backgroundColor = if (isBackgroundActive) Color.Transparent else null,
+                            actions = {
+                                AppBarActions(
+                                    listOf(
+                                        AppBar.Action(
+                                            title = stringResource(MR.strings.translation_history_title),
+                                            icon = Icons.Outlined.History,
+                                            onClick = { navigator.push(TranslationHistoryScreen) },
+                                        ),
+                                        AppBar.OverflowAction(
+                                            title = stringResource(MR.strings.translation_queue_retry_failed),
+                                            onClick = {
+                                                val retried = queueStore.retryFailed()
+                                                if (retried > 0) {
+                                                    manager.startTranslation()
+                                                    context.toast(context.ctxStringResource(MR.strings.translation_queue_retried_count, retried))
+                                                } else {
+                                                    context.toast(context.ctxStringResource(MR.strings.translation_queue_no_failed))
+                                                }
+                                                refreshTick++
+                                            },
+                                        ),
+                                        AppBar.OverflowAction(
+                                            title = stringResource(MR.strings.translation_queue_resume_incomplete),
+                                            onClick = {
+                                                val resumed = queueStore.resumeIncomplete()
+                                                if (resumed > 0) {
+                                                    manager.startTranslation()
+                                                    context.toast(context.ctxStringResource(MR.strings.translation_queue_resumed_count, resumed))
+                                                }
+                                                refreshTick++
+                                            },
+                                        ),
+                                        AppBar.OverflowAction(
+                                            title = stringResource(MR.strings.translation_queue_clear_completed),
+                                            onClick = {
+                                                queueStore.clearCompleted()
+                                                context.toast(context.ctxStringResource(MR.strings.translation_queue_completed_cleared))
+                                                refreshTick++
+                                            },
+                                        ),
+                                        AppBar.OverflowAction(
+                                            title = stringResource(MR.strings.translation_queue_cancel_all),
+                                            onClick = { confirmCancelAll = true },
+                                        ),
+                                    ),
+                                )
+                            },
                         )
                     },
-                )
-            },
             floatingActionButton = {
                 if (persistedJobs.isNotEmpty()) {
                     SmallExtendedFloatingActionButton(
-                        text = { Text(if (isRunning) "Pausar todas" else "Retomar todas") },
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (isRunning) MR.strings.translation_queue_pause_all else MR.strings.translation_queue_resume_all,
+                                ),
+                            )
+                        },
                         icon = {
                             Icon(
                                 imageVector = if (isRunning) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
@@ -223,9 +286,9 @@ object TranslationQueueScreen : Screen() {
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        SummaryMetric("Pendentes", pendingCount)
-                        SummaryMetric("Concluídos", completedCount)
-                        SummaryMetric("Falhas", failedCount)
+                        SummaryMetric(stringResource(MR.strings.translation_queue_pending), pendingCount)
+                        SummaryMetric(stringResource(MR.strings.completed), completedCount)
+                        SummaryMetric(stringResource(MR.strings.translation_queue_failed), failedCount)
                     }
                 }
 
@@ -245,13 +308,13 @@ object TranslationQueueScreen : Screen() {
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "Nenhuma tradução na fila",
+                            text = stringResource(MR.strings.translation_queue_empty),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Adicione capítulos a partir da tela de uma obra ou ative a tradução automática após download.",
+                            text = stringResource(MR.strings.translation_queue_empty_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -332,7 +395,11 @@ object TranslationQueueScreen : Screen() {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        val pagesText = if (totalPages > 0) "$donePages/$totalPages págs" else ""
+                                        val pagesText = if (totalPages > 0) {
+                                            stringResource(MR.strings.translation_history_pages_progress, donePages, totalPages)
+                                        } else {
+                                            ""
+                                        }
                                         val detail = listOfNotNull(
                                             job.state.displayLabelPtBr(),
                                             pagesText.takeIf { it.isNotBlank() },
@@ -352,22 +419,22 @@ object TranslationQueueScreen : Screen() {
                                     ) {
                                         if (index > 0) {
                                             IconButton(onClick = { queueStore.moveToTop(job.chapterId); refreshTick++ }) {
-                                                Icon(Icons.Outlined.VerticalAlignTop, contentDescription = "Priorizar")
+                                                Icon(Icons.Outlined.VerticalAlignTop, contentDescription = stringResource(MR.strings.translation_queue_move_to_top))
                                             }
                                             IconButton(onClick = { queueStore.moveJob(job.chapterId, -1); refreshTick++ }) {
-                                                Icon(Icons.Outlined.ArrowUpward, contentDescription = "Mover para cima")
+                                                Icon(Icons.Outlined.ArrowUpward, contentDescription = stringResource(MR.strings.action_move_up))
                                             }
                                         }
                                         if (index < persistedJobs.lastIndex) {
                                             IconButton(onClick = { queueStore.moveJob(job.chapterId, +1); refreshTick++ }) {
-                                                Icon(Icons.Outlined.ArrowDownward, contentDescription = "Mover para baixo")
+                                                Icon(Icons.Outlined.ArrowDownward, contentDescription = stringResource(MR.strings.action_move_down))
                                             }
                                         }
                                         if (!job.errorMessage.isNullOrBlank()) {
                                             IconButton(onClick = { errorDetailJob = job }) {
                                                 Icon(
                                                     Icons.Outlined.ErrorOutline,
-                                                    contentDescription = "Detalhes do erro",
+                                                    contentDescription = stringResource(MR.strings.translation_queue_error_details),
                                                     tint = MaterialTheme.colorScheme.error,
                                                 )
                                             }
@@ -386,7 +453,7 @@ object TranslationQueueScreen : Screen() {
                                             ) {
                                                 Icon(
                                                     if (job.state == PersistedTranslationState.FAILED) Icons.Outlined.Refresh else Icons.Outlined.PlayArrow,
-                                                    contentDescription = "Retomar",
+                                                    contentDescription = stringResource(MR.strings.action_resume),
                                                 )
                                             }
                                         } else if (job.state != PersistedTranslationState.COMPLETED &&
@@ -398,7 +465,7 @@ object TranslationQueueScreen : Screen() {
                                                     refreshTick++
                                                 },
                                             ) {
-                                                Icon(Icons.Outlined.Pause, contentDescription = "Pausar")
+                                                Icon(Icons.Outlined.Pause, contentDescription = stringResource(MR.strings.action_pause))
                                             }
                                         }
                                         IconButton(
@@ -408,7 +475,7 @@ object TranslationQueueScreen : Screen() {
                                                 refreshTick++
                                             },
                                         ) {
-                                            Icon(Icons.Outlined.Cancel, contentDescription = "Cancelar item")
+                                            Icon(Icons.Outlined.Cancel, contentDescription = stringResource(MR.strings.translation_queue_cancel_item))
                                         }
                                     }
                                 }
@@ -422,8 +489,8 @@ object TranslationQueueScreen : Screen() {
         if (confirmCancelAll) {
             AlertDialog(
                 onDismissRequest = { confirmCancelAll = false },
-                title = { Text("Cancelar toda a fila de traduções?") },
-                text = { Text("Os capítulos baixados e as traduções completas já salvas serão preservados.") },
+                title = { Text(stringResource(MR.strings.translation_queue_cancel_all_title)) },
+                text = { Text(stringResource(MR.strings.translation_queue_cancel_all_body)) },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -433,10 +500,10 @@ object TranslationQueueScreen : Screen() {
                             refreshTick++
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text("Cancelar todas") }
+                    ) { Text(stringResource(MR.strings.action_cancel)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmCancelAll = false }) { Text("Voltar") }
+                    TextButton(onClick = { confirmCancelAll = false }) { Text(stringResource(MR.strings.action_close)) }
                 },
             )
         }
@@ -444,12 +511,14 @@ object TranslationQueueScreen : Screen() {
         errorDetailJob?.let { j ->
             AlertDialog(
                 onDismissRequest = { errorDetailJob = null },
-                title = { Text("Detalhes do erro") },
+                title = { Text(stringResource(MR.strings.translation_queue_error_details)) },
                 text = { Text("${j.mangaTitle} — ${j.chapterName}\n\n${j.errorMessage.orEmpty()}") },
                 confirmButton = {
-                    TextButton(onClick = { errorDetailJob = null }) { Text("Fechar") }
+                    TextButton(onClick = { errorDetailJob = null }) { Text(stringResource(MR.strings.action_close)) }
                 },
             )
+        }
+            }
         }
     }
 

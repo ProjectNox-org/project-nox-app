@@ -46,6 +46,7 @@ import tachiyomi.i18n.crash_screen_description
 import tachiyomi.i18n.crash_screen_restart_application
 import tachiyomi.i18n.crash_screen_title
 import tachiyomi.i18n.pref_dump_crash_logs
+import tachiyomi.i18n.unknown_error
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.InfoScreen
@@ -98,10 +99,11 @@ private fun CrashScreenContent(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val fullTrace = remember(exception) {
+    val fallbackUnknownError = stringResource(MR.strings.unknown_error)
+    val fullTrace = remember(exception, fallbackUnknownError) {
         exception?.stackTraceToString()?.takeIf { it.isNotBlank() }
             ?: exception?.toString()
-            ?: "Unknown error"
+            ?: fallbackUnknownError
     }
 
     InfoScreen(
@@ -111,7 +113,7 @@ private fun CrashScreenContent(
         acceptText = stringResource(MR.strings.pref_dump_crash_logs),
         onAcceptClick = {
             scope.launch {
-                CrashLogUtil(context).dumpLogs(exception)
+                runCatching { CrashLogUtil(context).dumpLogs(exception) }
             }
         },
         rejectText = stringResource(MR.strings.crash_screen_restart_application),

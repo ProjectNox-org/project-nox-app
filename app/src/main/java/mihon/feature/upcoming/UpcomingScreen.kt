@@ -2,6 +2,7 @@ package mihon.feature.upcoming
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +11,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,6 +25,8 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import tachiyomi.core.common.preference.TriState
@@ -35,6 +39,8 @@ import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.util.collectAsState
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 class UpcomingScreen : Screen() {
 
@@ -45,23 +51,34 @@ class UpcomingScreen : Screen() {
         val viewModel = viewModel<UpcomingViewModel>()
         val state by viewModel.state.collectAsState()
 
-        when (state.dialog) {
-            is UpcomingViewModel.Dialog.FilterSheet -> {
-                UpcomingFilterDialog(
-                    viewModel = viewModel,
+        val uiPreferences = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectAsState()
+        val isBackgroundActive = backgroundStyle != eu.kanade.domain.ui.model.AppBackgroundStyle.NONE
+
+        CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
+            ) {
+                when (state.dialog) {
+                    is UpcomingViewModel.Dialog.FilterSheet -> {
+                        UpcomingFilterDialog(
+                            viewModel = viewModel,
+                        )
+                    }
+
+                    null -> {}
+                }
+
+                UpcomingScreenContent(
+                    state = state,
+                    setSelectedYearMonth = viewModel::setSelectedYearMonth,
+                    onClickUpcoming = { navigator.push(MangaScreen(it.id)) },
+                    hasActiveFilters = state.hasActiveFilters,
+                    onClickFilter = viewModel::showFilterDialog,
                 )
             }
-
-            null -> {}
         }
-
-        UpcomingScreenContent(
-            state = state,
-            setSelectedYearMonth = viewModel::setSelectedYearMonth,
-            onClickUpcoming = { navigator.push(MangaScreen(it.id)) },
-            hasActiveFilters = state.hasActiveFilters,
-            onClickFilter = viewModel::showFilterDialog,
-        )
     }
 }
 
@@ -91,24 +108,17 @@ private fun ColumnScope.CategoryFilterSheet(
     val excluded by viewModel.upcomingPreferences.filterExcludedCategories.collectAsState()
     val included by viewModel.upcomingPreferences.filterIncludedCategories.collectAsState()
 
-    val selected = remember {
-        allCategories.map { category ->
-            when (category.id) {
+    Column {
+        allCategories.fastForEachIndexed { _, category ->
+            val state = when (category.id) {
                 in included -> TriState.ENABLED_IS
                 in excluded -> TriState.ENABLED_NOT
                 else -> TriState.DISABLED
             }
-        }.toMutableStateList()
-    }
-
-    Column {
-        allCategories.fastForEachIndexed { idx, category ->
-            val state = selected[idx]
             TriStateItem(
                 label = category.visualName,
                 state = state,
                 onClick = {
-                    selected[idx] = state.next()
                     viewModel.cycleCategory(category)
                 },
             )

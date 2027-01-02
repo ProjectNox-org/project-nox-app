@@ -138,6 +138,12 @@ pub struct ShowcaseStats {
     pub manga_completed: i64,
     pub anime_completed: i64,
     pub novel_completed: i64,
+    #[serde(default)]
+    pub streaming_library: i64,
+    #[serde(default)]
+    pub streaming_completed: i64,
+    #[serde(default)]
+    pub streaming_watched: i64,
     pub unlocked_count: i64,
     pub total_achievements: i64,
 }
@@ -577,6 +583,13 @@ pub fn save_profile(db: &AppDb, mut profile: ShowcaseProfile) -> Result<Showcase
     Ok(profile)
 }
 
+pub fn reset_profile(db: &AppDb) -> Result<ShowcaseProfile, String> {
+    let mut fresh = ShowcaseProfile::default();
+    let current = load_profile(db);
+    fresh.gamification_enabled = current.gamification_enabled;
+    save_profile(db, fresh)
+}
+
 fn compute_streaks(active_dates: &HashSet<String>) -> (i64, Vec<StreakDayView>) {
     let today = chrono::Local::now().date_naive();
     let mut last_5 = Vec::with_capacity(5);
@@ -618,12 +631,15 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
     let mut manga_lib = 0i64;
     let mut anime_lib = 0i64;
     let mut novel_lib = 0i64;
+    let mut streaming_lib = 0i64;
     let mut manga_done = 0i64;
     let mut anime_done = 0i64;
     let mut novel_done = 0i64;
+    let mut streaming_done = 0i64;
     let mut manga_read = 0i64;
     let mut anime_read = 0i64;
     let mut novel_read = 0i64;
+    let mut streaming_read = 0i64;
     let mut has_long_manga = false;
     let mut has_long_novel = false;
     let mut has_jojo = false;
@@ -638,6 +654,11 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
                 anime_lib += 1;
                 if done { anime_done += 1; }
                 anime_read += it.chapters_read;
+            }
+            "streaming" => {
+                streaming_lib += 1;
+                if done { streaming_done += 1; }
+                streaming_read += it.chapters_read;
             }
             "novel" => {
                 novel_lib += 1;
@@ -658,12 +679,14 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
     let mut distinct_manga_hist = HashSet::new();
     let mut distinct_anime_hist = HashSet::new();
     let mut distinct_novel_hist = HashSet::new();
+    let mut distinct_streaming_hist = HashSet::new();
     for h in &history {
         if h.read_at.len() >= 10 {
             active_dates.insert(h.read_at[..10].to_string());
         }
         match h.content_type.as_str() {
             "anime" => { distinct_anime_hist.insert(format!("{}::{}", h.manga_url, h.chapter_url)); }
+            "streaming" => { distinct_streaming_hist.insert(format!("{}::{}", h.manga_url, h.chapter_url)); }
             "novel" => { distinct_novel_hist.insert(format!("{}::{}", h.manga_url, h.chapter_url)); }
             _ => { distinct_manga_hist.insert(format!("{}::{}", h.manga_url, h.chapter_url)); }
         }
@@ -671,6 +694,7 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
     manga_read = manga_read.max(distinct_manga_hist.len() as i64);
     anime_read = anime_read.max(distinct_anime_hist.len() as i64);
     novel_read = novel_read.max(distinct_novel_hist.len() as i64);
+    streaming_read = streaming_read.max(distinct_streaming_hist.len() as i64);
 
     let (current_streak, last_5_days) = compute_streaks(&active_dates);
     let stored_longest = db
@@ -684,9 +708,9 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
         let _ = db.set_setting("nox_gamification_longest_streak", &longest_streak.to_string());
     }
 
-    let lib_total = (manga_lib + anime_lib + novel_lib) as i64;
-    let done_total = manga_done + anime_done + novel_done;
-    let total_content = manga_read + anime_read + novel_read;
+    let lib_total = (manga_lib + anime_lib + novel_lib + streaming_lib) as i64;
+    let done_total = manga_done + anime_done + novel_done + streaming_done;
+    let total_content = manga_read + anime_read + novel_read + streaming_read;
     let min_all = manga_read.min(anime_read).min(novel_read);
     let min_lib_all = manga_lib.min(anime_lib).min(novel_lib);
     let base_xp = total_content * XP_PER_CHAPTER;
@@ -1041,8 +1065,8 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
 
     let total_xp = base_xp + bonus_xp;
     let level = level_from_total_xp(total_xp);
-    let current_level_xp = current_level_progress_xp(total_xp, level);
-    let next_level_xp = xp_for_level(level + 1);
+    let next_level_xp = if level >= 200 { xp_for_level(200) } else { xp_for_level(level + 1) };
+    let current_level_xp = if level >= 200 { next_level_xp } else { current_level_progress_xp(total_xp, level).min(next_level_xp.max(0)) };
     let achievements: Vec<AchievementView> = raw_progress
         .into_iter()
         .map(|(d, p)| {
@@ -1087,6 +1111,9 @@ pub fn build_showcase_snapshot(db: &AppDb) -> Result<ShowcaseSnapshot, String> {
             manga_completed: manga_done,
             anime_completed: anime_done,
             novel_completed: novel_done,
+            streaming_library: streaming_lib,
+            streaming_completed: streaming_done,
+            streaming_watched: streaming_read,
             unlocked_count,
             total_achievements,
         },

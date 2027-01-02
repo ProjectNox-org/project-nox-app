@@ -102,6 +102,7 @@ internal fun Modifier.aura(clock: State<Float>?, color: Color, levelUp: Boolean)
     return drawBehind {
         val t = clock.value
         val radius = size.minDimension * 0.5f
+        if (radius <= 0f) return@drawBehind
         val extent = radius * (1.48f + 0.08f * sin(t * 2f))
         drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.54f), Color.Transparent), radius = extent), extent)
         repeat(12) { i ->
@@ -161,8 +162,10 @@ internal fun entryFraction(): State<Float> {
 
 @Composable
 internal fun countedValue(value: String): String {
-    val count = value.substringBefore(" / ").toIntOrNull() ?: return value
+    val match = Regex("^(\\d+)(\\s*/\\s*.*)$").find(value) ?: return value
+    val count = match.groupValues[1].toIntOrNull() ?: return value
+    val suffix = match.groupValues[2]
     val fraction by entryFraction()
     if (fraction >= 1f) return value
-    return (count * fraction).toInt().toString() + value.removePrefix(count.toString())
+    return (count * fraction).toInt().toString() + suffix
 }

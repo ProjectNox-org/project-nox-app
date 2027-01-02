@@ -124,6 +124,7 @@ pub struct DownloadManager {
     global_paused: AtomicBool,
     active_ids: Mutex<HashSet<String>>,
     last_emit: Mutex<HashMap<String, Instant>>,
+    custom_order: Mutex<Vec<String>>,
 }
 
 impl DownloadManager {
@@ -159,6 +160,7 @@ impl DownloadManager {
             global_paused: AtomicBool::new(false),
             active_ids: Mutex::new(HashSet::new()),
             last_emit: Mutex::new(HashMap::new()),
+            custom_order: Mutex::new(Vec::new()),
         }
     }
 
@@ -174,8 +176,43 @@ impl DownloadManager {
             .values()
             .map(DownloadEventPayload::from)
             .collect();
-        out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        let order = self.custom_order.lock().await;
+        if order.is_empty() {
+            out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        } else {
+            let pos: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+            out.sort_by(|a, b| {
+                match (pos.get(a.id.as_str()), pos.get(b.id.as_str())) {
+                    (Some(ia), Some(ib)) => ia.cmp(ib),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => b.updated_at.cmp(&a.updated_at),
+                }
+            });
+        }
         out
+    }
+
+    pub async fn cancel_all(&self) -> usize {
+        self.global_paused.store(true, Ordering::SeqCst);
+        let ids: Vec<String> = self
+            .tasks
+            .lock()
+            .await
+            .values()
+            .filter(|r| matches!(r.status.as_str(), "queued" | "preparing" | "downloading" | "paused"))
+            .map(|r| r.id.clone())
+            .collect();
+        let count = ids.len();
+        for id in ids {
+            let _ = self.cancel(&id).await;
+        }
+        count
+    }
+
+    pub async fn reorder(&self, ids: Vec<String>) -> Vec<DownloadEventPayload> {
+        *self.custom_order.lock().await = ids;
+        self.snapshot().await
     }
 
     fn make_task_id(req: &EnqueueDownloadRequest) -> String {

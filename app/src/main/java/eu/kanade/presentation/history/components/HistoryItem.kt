@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.history.HistoryUiModel
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.presentation.util.formatChapterNumber
@@ -36,7 +37,11 @@ import tachiyomi.i18n.action_delete
 import tachiyomi.i18n.add_to_library
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.i18n.aniyomi.recent_anime_time
+import tachiyomi.i18n.chapter_progress
+import tachiyomi.i18n.completed
+import tachiyomi.i18n.label_started
 import tachiyomi.i18n.recent_manga_time
+import tachiyomi.i18n.unread
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
@@ -52,20 +57,25 @@ fun HistoryItem(
     onClickDelete: () -> Unit,
     onClickFavorite: () -> Unit,
     modifier: Modifier = Modifier,
-    progressBadge: String? = null,
+    progressBadge: HistoryUiModel.ProgressBadge? = null,
+    mediaKey: String? = null,
 ) {
     val sourceManager = remember { Injekt.get<SourceManager>() }
-    val isAnime = remember(history.coverData.sourceId) {
-        try {
-            val fastBucket = sourceManager.getFastSourceBucket(history.coverData.sourceId)
-            if (fastBucket != null) {
-                fastBucket == "Anime"
-            } else {
-                val source = sourceManager.get(history.coverData.sourceId)
-                source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
+    val isVideo = remember(history.coverData.sourceId, mediaKey) {
+        if (mediaKey != null) {
+            mediaKey == "ANIME" || mediaKey == "STREAMING"
+        } else {
+            try {
+                val fastBucket = sourceManager.getFastSourceBucket(history.coverData.sourceId)
+                if (fastBucket != null) {
+                    fastBucket == "Anime"
+                } else {
+                    val source = sourceManager.get(history.coverData.sourceId)
+                    source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
+                }
+            } catch (e: Throwable) {
+                false
             }
-        } catch (e: Throwable) {
-            false
         }
     }
     Row(
@@ -94,16 +104,17 @@ fun HistoryItem(
                 style = textStyle,
             )
             val readAt = remember(history.readAt) { history.readAt?.toTimestampString() ?: "" }
+            val hasValidChapterNumber = history.chapterNumber.isFinite() && history.chapterNumber > -1.0
             Text(
-                text = if (history.chapterNumber > -1) {
-                    val stringRes = if (isAnime) {
+                text = if (hasValidChapterNumber) {
+                    val stringRes = if (isVideo) {
                         AYMR.strings.recent_anime_time
                     } else {
                         MR.strings.recent_manga_time
                     }
                     stringResource(
                         stringRes,
-                        if (isAnime) {
+                        if (isVideo) {
                             formatEpisodeNumber(history.chapterNumber)
                         } else {
                             formatChapterNumber(history.chapterNumber)
@@ -115,15 +126,26 @@ fun HistoryItem(
                 },
                 modifier = Modifier.padding(top = 4.dp),
                 style = textStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (!progressBadge.isNullOrBlank()) {
+            val badgeText = when (progressBadge) {
+                HistoryUiModel.ProgressBadge.Completed -> stringResource(MR.strings.completed)
+                is HistoryUiModel.ProgressBadge.Watching ->
+                    "${stringResource(MR.strings.label_started)} • ${progressBadge.timestamp}"
+                is HistoryUiModel.ProgressBadge.Reading ->
+                    "${stringResource(MR.strings.label_started)} • ${stringResource(MR.strings.chapter_progress, progressBadge.page)}"
+                HistoryUiModel.ProgressBadge.NotStarted -> stringResource(MR.strings.unread)
+                null -> null
+            }
+            if (!badgeText.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
                     modifier = Modifier.padding(top = 4.dp),
                 ) {
                     Text(
-                        text = progressBadge,
+                        text = badgeText,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,

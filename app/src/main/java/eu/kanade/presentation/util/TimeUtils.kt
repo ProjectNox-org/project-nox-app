@@ -18,16 +18,17 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 fun Duration.toDurationString(context: Context, fallback: String): String {
+    if (isNegative() || this == Duration.ZERO) return fallback
     return toComponents { days, hours, minutes, seconds, _ ->
         buildList(4) {
-            if (days != 0L) add(context.stringResource(MR.strings.day_short, days))
-            if (hours != 0) add(context.stringResource(MR.strings.hour_short, hours))
-            if (minutes != 0 && (days == 0L || hours == 0)) {
+            if (days > 0L) add(context.stringResource(MR.strings.day_short, days))
+            if (hours > 0) add(context.stringResource(MR.strings.hour_short, hours))
+            if (minutes > 0 && (days == 0L || hours == 0)) {
                 add(
                     context.stringResource(MR.strings.minute_short, minutes),
                 )
             }
-            if (seconds != 0 && days == 0L && hours == 0) add(context.stringResource(MR.strings.seconds_short, seconds))
+            if (seconds > 0 && days == 0L && hours == 0) add(context.stringResource(MR.strings.seconds_short, seconds))
         }.joinToString(" ").ifBlank { fallback }
     }
 }

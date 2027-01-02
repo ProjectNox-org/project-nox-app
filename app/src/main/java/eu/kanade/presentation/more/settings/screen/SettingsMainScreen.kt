@@ -143,8 +143,8 @@ object SettingsMainScreen : Screen() {
         val backPress = LocalBackPress.currentOrThrow
         val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
         val containerColor = when {
-            twoPane -> getPalerSurface()
             bgActive -> Color.Transparent
+            twoPane -> getPalerSurface()
             else -> MaterialTheme.colorScheme.surface
         }
         val topBarState = rememberTopAppBarState()
@@ -179,7 +179,7 @@ object SettingsMainScreen : Screen() {
                         )
                     },
                     scrollBehavior = scrollBehavior,
-                    backgroundColor = if (bgActive && !twoPane) Color.Transparent else null,
+                    backgroundColor = if (bgActive) Color.Transparent else null,
                 )
             },
             containerColor = containerColor,

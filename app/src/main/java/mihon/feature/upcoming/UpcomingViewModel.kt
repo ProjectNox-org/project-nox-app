@@ -50,10 +50,16 @@ class UpcomingViewModel(
             combine(
                 getUpcomingItemPreferenceFlow()
                     .distinctUntilChanged()
-                    .flatMapLatest {
+                    .flatMapLatest { prefs ->
+                        mutableState.update {
+                            it.copy(
+                                hasActiveFilters = prefs.filterExcludedCategories.isNotEmpty() ||
+                                    prefs.filterIncludedCategories.isNotEmpty(),
+                            )
+                        }
                         getUpcomingManga.subscribe(
-                            excludedCategories = it.filterExcludedCategories,
-                            includedCategories = it.filterIncludedCategories,
+                            excludedCategories = prefs.filterExcludedCategories,
+                            includedCategories = prefs.filterIncludedCategories,
                         )
                             .distinctUntilChanged()
                     },
@@ -73,6 +79,7 @@ class UpcomingViewModel(
                     mutableState.update { state ->
                         val upcomingItems = it.toUpcomingUIModels()
                         state.copy(
+                            isLoading = false,
                             items = upcomingItems,
                             events = upcomingItems.toEvents(),
                             headerIndexes = upcomingItems.getHeaderIndexes(),
@@ -164,6 +171,7 @@ class UpcomingViewModel(
     )
 
     data class State(
+        val isLoading: Boolean = true,
         val selectedYearMonth: YearMonth = Clock.System.now()
             .toLocalDateTime(TimeZone.currentSystemDefault())
             .date

@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,11 +42,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.domain.ui.model.AppBackgroundStyle
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import eu.kanade.translation.memory.AiGlossaryGenerator
 import eu.kanade.translation.memory.AiGlossaryResult
 import eu.kanade.translation.memory.GlossaryCategory
@@ -142,6 +152,7 @@ class TranslationGlossaryScreen(
         var target by remember { mutableStateOf("") }
         var message by remember { mutableStateOf<String?>(null) }
         var showClearDialog by remember { mutableStateOf(false) }
+        var showClearLearnedAllDialog by remember { mutableStateOf(false) }
         var showBulkDialog by remember { mutableStateOf(false) }
         var showSmartFilterDialog by remember { mutableStateOf(false) }
         var showAiConfirmDialog by remember { mutableStateOf(false) }
@@ -173,15 +184,20 @@ class TranslationGlossaryScreen(
             totalLearnedLibraries = allLearned.sumOf { it.terms.size }
         }
 
+        val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+        val parentBgActive = LocalNoxBackgroundActive.current
+        val uiPreferences = remember { Injekt.get<UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectPrefAsState()
+        val isBackgroundActive = parentBgActive || backgroundStyle != AppBackgroundStyle.NONE
+        val body: @Composable () -> Unit = {
         Scaffold(
+            containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
-                    title = { Text(stringResource(ATMR.strings.translation_glossary_title)) },
-                    navigationIcon = {
-                        TextButton(onClick = navigator::pop) {
-                            Text(stringResource(MR.strings.action_webview_back))
-                        }
-                    },
+                AppBar(
+                    title = stringResource(ATMR.strings.translation_glossary_title),
+                    navigateUp = navigator::pop,
+                    scrollBehavior = scrollBehavior,
+                    backgroundColor = if (isBackgroundActive) Color.Transparent else null,
                     actions = {
                         if (entries.isNotEmpty()) {
                             TextButton(onClick = { showClearDialog = true }) {
@@ -189,9 +205,6 @@ class TranslationGlossaryScreen(
                             }
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
                 )
             },
         ) { contentPadding ->
@@ -460,11 +473,7 @@ class TranslationGlossaryScreen(
                             }
                             if (totalLearnedLibraries > 0) {
                                 OutlinedButton(
-                                    onClick = {
-                                        LearnedGlossaryStore.clearAll()
-                                        refresh()
-                                        message = context.stringResource(ATMR.strings.translation_glossary_cleared)
-                                    },
+                                    onClick = { showClearLearnedAllDialog = true },
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Text(stringResource(ATMR.strings.glossary_learned_clear_all))
@@ -627,6 +636,31 @@ class TranslationGlossaryScreen(
             )
         }
 
+        if (showClearLearnedAllDialog) {
+            AlertDialog(
+                onDismissRequest = { showClearLearnedAllDialog = false },
+                title = { Text(stringResource(ATMR.strings.glossary_learned_clear_all)) },
+                text = { Text(stringResource(ATMR.strings.translation_glossary_clear_confirm_text)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            LearnedGlossaryStore.clearAll()
+                            refresh()
+                            showClearLearnedAllDialog = false
+                            message = context.stringResource(ATMR.strings.translation_glossary_cleared)
+                        },
+                    ) {
+                        Text(stringResource(MR.strings.action_clear))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearLearnedAllDialog = false }) {
+                        Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
+
         if (showAiConfirmDialog) {
             AlertDialog(
                 onDismissRequest = { showAiConfirmDialog = false },
@@ -643,13 +677,16 @@ class TranslationGlossaryScreen(
                             isGeneratingAi = true
                             message = context.stringResource(MR.strings.glossary_ai_generating, mangaTitle)
                             coroutineScope.launch {
-                                val result = AiGlossaryGenerator.generateAndApply(
-                                    context = translationContext,
-                                    mangaTitle = mangaTitle,
-                                    mangaGenresText = mangaGenresText,
-                                    mangaDescription = mangaDescription,
-                                )
-                                isGeneratingAi = false
+                                val result = try {
+                                    AiGlossaryGenerator.generateAndApply(
+                                        context = translationContext,
+                                        mangaTitle = mangaTitle,
+                                        mangaGenresText = mangaGenresText,
+                                        mangaDescription = mangaDescription,
+                                    )
+                                } finally {
+                                    isGeneratingAi = false
+                                }
                                 when (result) {
                                     is AiGlossaryResult.Success -> {
                                         refresh()
@@ -679,6 +716,20 @@ class TranslationGlossaryScreen(
                     }
                 },
             )
+        }
+        }
+
+        if (parentBgActive) {
+            body()
+        } else {
+            CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+                NoxAppBackground(
+                    modifier = Modifier.fillMaxSize(),
+                    animationsOverride = if (navigator.lastItem != this) false else null,
+                ) {
+                    body()
+                }
+            }
         }
     }
 }
