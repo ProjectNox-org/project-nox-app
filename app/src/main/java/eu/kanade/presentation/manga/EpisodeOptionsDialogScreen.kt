@@ -148,7 +148,7 @@ class EpisodeOptionsDialogScreen(
     }
 
     companion object {
-        var onDismissDialog: () -> Unit = {}
+        var onDismissDialog: (() -> Unit)? = null
     }
 }
 
@@ -186,9 +186,14 @@ class EpisodeOptionsDialogScreenModel(
         val hasFoundPreferredVideo = AtomicBoolean(false)
 
         screenModelScope.launchIO {
-            val episode = Injekt.get<GetEpisode>().await(episodeId)!!
-            val anime = Injekt.get<GetAnime>().await(animeId)!!
-            val source = sourceManager.getOrStub(sourceId) as eu.kanade.tachiyomi.animesource.AnimeSource
+            val episode = Injekt.get<GetEpisode>().await(episodeId)
+            val anime = Injekt.get<GetAnime>().await(animeId)
+            val rawSource = sourceManager.getOrStub(sourceId)
+            val source = rawSource as? eu.kanade.tachiyomi.animesource.AnimeSource
+            if (episode == null || anime == null || source == null) {
+                _hosterState.update { _ -> Result.failure(IllegalStateException("Fonte ou episódio indisponível.")) }
+                return@launchIO
+            }
 
             _episode.update { _ -> episode }
             _anime.update { _ -> anime }
@@ -466,13 +471,13 @@ fun EpisodeOptionsDialog(
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        val onError: () -> Unit = {
-            logcat(LogPriority.ERROR) { "Error getting links" }
-            scope.launchUI { context.toast(AYMR.strings.no_available_videos) }
-            EpisodeOptionsDialogScreen.onDismissDialog()
-        }
-        if (resultList?.isFailure == true) {
-            onError()
+        val hasError = resultList?.isFailure == true || (resultList != null && resultList.getOrNull().isNullOrEmpty())
+        androidx.compose.runtime.LaunchedEffect(hasError) {
+            if (hasError) {
+                logcat(LogPriority.ERROR) { "Error getting links" }
+                context.toast(AYMR.strings.no_available_videos)
+                EpisodeOptionsDialogScreen.onDismissDialog?.invoke()
+            }
         }
 
         if (resultList == null || episode == null || anime == null || currentVideo == null) {
@@ -494,8 +499,6 @@ fun EpisodeOptionsDialog(
                     onClickVideo = onClickVideo,
                     getHosterList = getHosterList,
                 )
-            } else {
-                onError()
             }
         }
     }
@@ -547,8 +550,8 @@ private fun VideoList(
                 }
 
                 QualityOptions(
-                    onDownloadClicked = { downloadEpisode(useExternalDownloader) },
-                    onExtDownloadClicked = { downloadEpisode(!useExternalDownloader) },
+                    onDownloadClicked = { downloadEpisode(false) },
+                    onExtDownloadClicked = { downloadEpisode(true) },
                     onCopyClicked = {
                         scope.launch {
                             val clipEntry = ClipData.newPlainText(
@@ -681,7 +684,7 @@ private fun QualityOptions(
     onExtPlayerClicked: () -> Unit = {},
     onIntPlayerClicked: () -> Unit = {},
 ) {
-    val closeMenu = { EpisodeOptionsDialogScreen.onDismissDialog() }
+    val closeMenu = { EpisodeOptionsDialogScreen.onDismissDialog?.invoke() }
 
     Column {
         ClickableRow(

@@ -232,4 +232,9 @@
         <item quantity="many">%d تفضيلًا</item>
         <item quantity="other">%d تفضيل</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">حلقة مفقودة واحدة (%1$s)</item>
+        <item quantity="other">%1$s حلقات مفقودة</item>
+    </plurals>
 </resources>

@@ -3338,4 +3338,9 @@
     <string name="pref_category_debrid">Debrid services</string>
     <string name="pref_debrid_summary">TorBox, Real-Debrid, AllDebrid, Premiumize, and Debrid-Link</string>
     <string name="backup_summary_title">Backup summary</string>
+
+    <string name="action_select_translated">Select translated</string>
+    <string name="action_export_epub">Export EPUB</string>
+    <string name="action_delete_translations">Delete translations</string>
+    <string name="label_filler">FILLER</string>
 </resources>

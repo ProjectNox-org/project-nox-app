@@ -628,6 +628,9 @@
   const coverInFlight = new Set<string>();
   let searchGen = 0;
   let detailsGen = 0;
+  let workDetailRef = $state<any>(null);
+  let favoriteBusy = $state(false);
+  let streamingDetailMeta = $state<{ provFormat: 'Stremio' | 'CloudStream'; provUrl: string; provId: string; origin?: string; providerName?: string; metaType: string; metaId: string } | null>(null);
   let openSessionGen = 0;
   let inFlightChapterKey = '';
   let playerModalOpen = $state(false);
@@ -2140,6 +2143,14 @@
       }
     }
     const targetScroll = s.scrollTop;
+    if (s.showWorkDetail && s.selectedWork) {
+      const sw = s.selectedWork;
+      if ((sw.contentType || s.mediaTab) === 'streaming') {
+        void openStreamingLibraryWork(sw as LibraryItem);
+      } else {
+        void openWorkDetails(sw, false, true);
+      }
+    }
     tick().then(() => requestAnimationFrame(() => {
       if (scrollEl) scrollEl.scrollTop = targetScroll;
       requestAnimationFrame(() => {
@@ -2174,6 +2185,9 @@
         document.exitFullscreen?.().catch(() => {});
         return true;
       }
+    }
+    if (showWorkDetail && workDetailRef?.dismissOverlay?.()) {
+      return true;
     }
     // Priority 1: popovers / dropdown menus / context menus / child dialogs
     if (showExtMenu) { showExtMenu = false; return true; }
@@ -2338,7 +2352,9 @@
         return;
       }
       if (e.ctrlKey && e.key.toLowerCase() === 'f') {
-        const inp = document.querySelector<HTMLInputElement>('.search-box input');
+        const inp = (showWorkDetail
+          ? document.querySelector<HTMLInputElement>('[data-testid="wd-chapter-search"]')
+          : null) ?? document.querySelector<HTMLInputElement>('.search-box input');
         if (inp) { e.preventDefault(); inp.focus(); inp.select(); }
         return;
       }
@@ -4512,26 +4528,229 @@
     return out;
   }
 
+  async function openStreamingLibraryWork(item: any) {
+    const gen = ++detailsGen;
+    const rawUrl = String(item?.url || '');
+    mediaTab = 'streaming';
+    showWorkDetail = true;
+    chaptersError = null;
+    detailsLoading = true;
+    workChapters = [];
+    workTrackerCount = 0;
+    streamingDetailMeta = null;
+    selectedWork = { ...item, contentType: 'streaming' };
+    activeExtPkg = '';
+    activeSourceId = 'streaming';
+    activeSourceName = item?.author || 'Streaming';
+    const m = rawUrl.match(/^(stremio|streaming):\/\/([^/]+)\/([^/]+)(?:\/(.+))?$/i);
+    if (!m) {
+      workChapters = localChaptersForWork(item?.title || '', 'streaming');
+      detailsLoading = false;
+      return;
+    }
+    const scheme = m[1].toLowerCase();
+    const provId = m[2];
+    const metaType = m[4] ? m[3] : 'series';
+    const metaId = decodeURIComponent(m[4] ? m[4] : m[3]);
+    activeSourceId = provId;
+    activeExtPkg = `streaming.${provId}`;
+    try {
+      if (scheme === 'stremio') {
+        let repo = externalRepos.find((r) => r.id === provId && r.format === 'Stremio');
+        if (!repo?.url) {
+          try {
+            externalRepos = await invoke<ExternalRepo[]>('list_external_repos');
+            repo = externalRepos.find((r) => r.id === provId && r.format === 'Stremio');
+          } catch {}
+        }
+        if (!repo?.url) {
+          throw new Error('Addon Stremio não encontrado ou desativado.');
+        }
+        activeSourceName = repo.name;
+        const meta = await invoke<any>('stremio_meta', {
+          manifestUrl: repo.url,
+          contentType: metaType,
+          itemId: metaId,
+        });
+        if (gen !== detailsGen) return;
+        streamingDetailMeta = {
+          provFormat: 'Stremio',
+          provUrl: repo.url,
+          provId,
+          metaType: meta?.type || metaType,
+          metaId: meta?.id || metaId,
+        };
+        selectedWork = {
+          ...selectedWork,
+          title: meta?.name || selectedWork.title,
+          description: meta?.description || selectedWork.description || '',
+          coverUrl: meta?.poster || selectedWork.coverUrl || '',
+          thumbnailUrl: meta?.poster || selectedWork.thumbnailUrl || '',
+          background: meta?.background || '',
+          genres: Array.isArray(meta?.genres) ? meta.genres : [],
+          releaseInfo: meta?.release_info || '',
+          imdbRating: meta?.imdb_rating || '',
+          runtime: meta?.runtime || '',
+          cast: Array.isArray(meta?.cast) ? meta.cast : [],
+          director: Array.isArray(meta?.director) ? meta.director : [],
+          country: meta?.country || '',
+          type: meta?.type || metaType,
+        };
+        workChapters = Array.isArray(meta?.videos)
+          ? meta.videos.map((v: any) => ({
+              url: v.id,
+              name: v.title || (v.episode != null ? `Episódio ${v.episode}` : 'Episódio'),
+              season: v.season ?? null,
+              episode: v.episode ?? null,
+              episodeNumber: v.episode ?? -1,
+              overview: v.overview || '',
+              previewUrl: v.thumbnail || '',
+              released: v.released || '',
+            }))
+          : [];
+      } else {
+        const plugins = await invoke<any[]>('list_installed_external_plugins').catch(() => []);
+        const pl = (Array.isArray(plugins) ? plugins : []).find((p) => p.id === provId);
+        if (!pl) {
+          throw new Error('Fonte de Streaming não encontrada ou desativada.');
+        }
+        const origin = `cs3:${pl.pluginClass}`;
+        const providerName = pl.providerNames?.[0] || pl.name;
+        activeSourceName = pl.name;
+        const det = await invoke<any>('cs3_load_details', {
+          origin,
+          provider: providerName,
+          url: metaId,
+        });
+        if (gen !== detailsGen) return;
+        streamingDetailMeta = {
+          provFormat: 'CloudStream',
+          provUrl: '',
+          provId,
+          origin,
+          providerName,
+          metaType: det?.type || metaType,
+          metaId,
+        };
+        selectedWork = {
+          ...selectedWork,
+          title: det?.name || selectedWork.title,
+          description: det?.plot || selectedWork.description || '',
+          coverUrl: det?.posterUrl || selectedWork.coverUrl || '',
+          thumbnailUrl: det?.posterUrl || selectedWork.thumbnailUrl || '',
+          background: det?.backgroundPosterUrl || '',
+          genres: Array.isArray(det?.tags) ? det.tags : [],
+          year: det?.year || null,
+          duration: det?.duration || null,
+          score: det?.score || null,
+          showStatus: det?.showStatus || '',
+          type: det?.type || metaType,
+        };
+        workChapters = Array.isArray(det?.episodes)
+          ? det.episodes.map((ep: any) => ({
+              url: ep.data,
+              name: ep.name || (ep.episode != null ? `Episódio ${ep.episode}` : 'Episódio'),
+              season: ep.season ?? null,
+              episode: ep.episode ?? null,
+              episodeNumber: ep.episode ?? -1,
+              dubStatus: ep.dubStatus || '',
+              previewUrl: ep.posterUrl || '',
+            }))
+          : [];
+      }
+    } catch (e) {
+      if (gen !== detailsGen) return;
+      workChapters = localChaptersForWork(item?.title || '', 'streaming');
+      if (workChapters.length === 0) chaptersError = toFriendlyError(e);
+    } finally {
+      if (gen === detailsGen) detailsLoading = false;
+    }
+  }
+
+  async function openStreamingChapter(ch: any) {
+    const info = streamingDetailMeta;
+    if (!info) {
+      notify('Abra a fonte de Streaming para reproduzir este item.', 'err');
+      return;
+    }
+    const videoId = String(ch?.url || info.metaId);
+    const title = String(ch?.name || selectedWork?.title || 'Streaming');
+    try {
+      let streamsList: any[] = [];
+      if (info.provFormat === 'Stremio') {
+        const [res, subs] = await Promise.all([
+          invoke<any[]>('stremio_streams', {
+            manifestUrl: info.provUrl,
+            contentType: info.metaType,
+            videoId,
+          }),
+          invoke<any[]>('stremio_aggregate_subtitles', {
+            contentType: info.metaType,
+            videoId,
+          }).catch(() => []),
+        ]);
+        streamsList = (Array.isArray(res) ? res : []).map((s) => ({
+          ...s,
+          subtitles: [...(Array.isArray(s.subtitles) ? s.subtitles : []), ...(Array.isArray(subs) ? subs : [])],
+        }));
+      } else {
+        const res = await invoke<any>('cs3_extract_links', {
+          origin: info.origin,
+          provider: info.providerName,
+          data: videoId,
+        });
+        const subs = Array.isArray(res?.subtitles) ? res.subtitles : [];
+        streamsList = (Array.isArray(res?.links) ? res.links : []).map((l: any) => ({
+          url: l.url,
+          quality: l.name || (l.quality ? `${l.quality}p` : 'Stream'),
+          headers: l.headers && Object.keys(l.headers).length ? l.headers : (l.referer ? { Referer: l.referer } : {}),
+          subtitles: subs,
+        }));
+      }
+      const playable = streamsList.find((s) => s?.url && !s.is_torrent_info_hash && !s.info_hash);
+      if (!playable) {
+        notify('Nenhum link direto disponível para reprodução imediata.', 'err');
+        return;
+      }
+      const httpOpts = streamsList
+        .filter((s) => s?.url && !s.is_torrent_info_hash && !s.info_hash)
+        .map((s) => ({ url: s.url, quality: s.quality || s.title || s.name || undefined, headers: s.headers || {} }));
+      const subUrls = Array.isArray(playable.subtitles)
+        ? playable.subtitles.map((x: any) => String(x?.url || '').trim()).filter(Boolean)
+        : [];
+      playerEpisodes = [];
+      playerIsStreaming = true;
+      playerCoverUrl = String(selectedWork?.coverUrl || selectedWork?.thumbnailUrl || '');
+      playerWorkUrl = String(selectedWork?.url || '');
+      playerEpisodeUrl = videoId;
+      playerEpisodeName = title;
+      playerSourcePkg = `streaming.${info.provId}`;
+      playerSourceId = info.provId;
+      playerStartSec = 0;
+      playerOpenUrl = playable.url;
+      playerOpenTitle = selectedWork?.title && title !== selectedWork.title ? `${selectedWork.title} — ${title}` : title;
+      playerVideoOptions = httpOpts;
+      playerSubtitlePaths = subUrls;
+      playerHeaders = playable.headers || {};
+      playerModalOpen = true;
+    } catch (e) {
+      notify(typeof e === 'string' ? e : 'Erro ao buscar links de reprodução.', 'err');
+    }
+  }
+
   function openLibraryWork(item: LibraryItem) {
     pushNavHistory();
     const itemMedia = (item.contentType || mediaTab || 'manga') as MediaTab;
-    if ((item.url || '').startsWith('stremio://')) {
-      const rest = item.url.slice('stremio://'.length);
-      const addonId = rest.split('/')[0] || '';
-      initialStreamingAddonId = addonId;
-      mediaTab = itemMedia === 'streaming' && !hideStreaming ? 'streaming' : (!hideAnimes ? 'anime' : mediaTab);
-      activeTab = 'browse';
-      browseTab = 'sources';
-      activeSourceId = '';
-      selectedWork = null;
-      showWorkDetail = false;
+    mediaTab = itemMedia;
+    workOriginTab = 'library';
+    if (itemMedia === 'streaming' || (item.url || '').startsWith('stremio://') || (item.url || '').startsWith('streaming://')) {
+      void openStreamingLibraryWork(item);
       return;
     }
     const itemSid = exactSourceId(item);
     const matchExt = installed.find(
       (ex) => (ex.mediaType || 'manga') === itemMedia && ex.sources.some((s) => String(s.id) === itemSid)
     );
-    workOriginTab = 'library';
     if (matchExt) {
       activeExtPkg = matchExt.pkgName;
       activeSourceId = itemSid;
@@ -4546,6 +4765,8 @@
       activeSourceName = 'Fonte local';
       openWorkDetails(item, false, true);
     } else {
+      ++detailsGen;
+      void invoke('cancel_bridge_request', { method: null }).catch(() => {});
       activeExtPkg = '';
       activeSourceId = itemSid || 'local';
       activeSourceName = resolveSourceName(itemSid, itemMedia);
@@ -4650,7 +4871,22 @@
 
   async function openWorkDetails(work: any, forceRefresh = false, skipPushNav = false) {
     const gen = ++detailsGen;
-    const sameWork = Boolean(showWorkDetail && selectedWork && selectedWork.url === work.url);
+    const nextMedia = (work?.contentType || mediaTab) as MediaTab;
+    const nextSid = String(work?.sourceIdStr || work?.sourceId || activeSourceId || '');
+    const sameWork = Boolean(
+      showWorkDetail &&
+        selectedWork &&
+        selectedWork.url === work.url &&
+        (selectedWork.contentType || mediaTab) === nextMedia &&
+        String(selectedWork.sourceIdStr || selectedWork.sourceId || activeSourceId || '') === nextSid
+    );
+    if (!sameWork) {
+      void invoke('cancel_bridge_request', { method: 'chapter_list' }).catch(() => {});
+      void invoke('cancel_bridge_request', { method: 'manga_details' }).catch(() => {});
+      void invoke('cancel_bridge_request', { method: 'anime_details' }).catch(() => {});
+      void invoke('cancel_bridge_request', { method: 'anime_episodes' }).catch(() => {});
+      streamingDetailMeta = null;
+    }
     if (!skipPushNav && !sameWork) pushNavHistory();
     selectedWork = sameWork ? { ...selectedWork, ...work } : work;
     if (!sameWork) workTrackerCount = 0;
@@ -4679,9 +4915,7 @@
     }
     const coverCandidate = work.originalCoverUrl || work.thumbnailUrl || work.coverUrl;
     if (coverCandidate && !isLocalEbook) {
-      void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, false).finally(() => {
-        void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, true);
-      });
+      void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, false);
     }
     try {
       if (isLocalEbook) {
@@ -4873,50 +5107,49 @@
   }
 
   async function toggleFavorite(work: any, categoryOverride?: string) {
-    if (!work?.url) return;
-    const ct = work.contentType || mediaTab;
-    const sid = work.sourceIdStr || String(work.sourceId ?? activeSourceId);
-    const existing = libraryItems.find(
-      (it) => it.contentType === ct && (it.sourceIdStr || String(it.sourceId)) === sid && it.url === work.url
-    );
-    if (existing) {
-      try {
+    if (!work?.url || favoriteBusy) return;
+    favoriteBusy = true;
+    try {
+      const ct = work.contentType || mediaTab;
+      const sid = work.sourceIdStr || String(work.sourceId ?? activeSourceId);
+      const existing = libraryItems.find(
+        (it) => it.contentType === ct && (it.sourceIdStr || String(it.sourceId)) === sid && it.url === work.url
+      );
+      if (existing) {
         await invoke('remove_library_item', { stableId: existing.stableId });
         libraryItems = libraryItems.filter((it) => it.stableId !== existing.stableId);
         notify('Removido da biblioteca.');
-      } catch (e) {
-        notify(typeof e === 'string' ? e : 'Erro ao remover da biblioteca.', 'err');
+        return;
       }
-      return;
-    }
-    if (!categoryOverride && defaultLibCategory === '__ask__' && visibleLibCategories.length > 0) {
-      pickCatTargetWork = work;
-      showPickCatModal = true;
-      return;
-    }
-    const chosenCat = categoryOverride || (defaultLibCategory && defaultLibCategory !== '__ask__' ? defaultLibCategory : 'Default');
-    const stableId = `${ct}:${sid}:${work.url}`;
-    const item: LibraryItem = {
-      stableId,
-      contentType: ct,
-      sourceId: sid,
-      sourceIdStr: sid,
-      url: work.url,
-      title: work.title || 'Sem título',
-      author: work.author || null,
-      coverUrl: coverRefForDb(work.originalCoverUrl || work.thumbnailUrl || work.coverUrl),
-      category: chosenCat,
-      favorite: true,
-      chaptersRead: 0,
-      chaptersTotal: workChapters.length,
-      updatedAt: new Date().toISOString(),
-    };
-    try {
+      if (!categoryOverride && defaultLibCategory === '__ask__' && visibleLibCategories.length > 0) {
+        pickCatTargetWork = work;
+        showPickCatModal = true;
+        return;
+      }
+      const chosenCat = categoryOverride || (defaultLibCategory && defaultLibCategory !== '__ask__' ? defaultLibCategory : 'Default');
+      const stableId = `${ct}:${sid}:${work.url}`;
+      const item: LibraryItem = {
+        stableId,
+        contentType: ct,
+        sourceId: sid,
+        sourceIdStr: sid,
+        url: work.url,
+        title: work.title || 'Sem título',
+        author: work.author || null,
+        coverUrl: coverRefForDb(work.originalCoverUrl || work.thumbnailUrl || work.coverUrl),
+        category: chosenCat,
+        favorite: true,
+        chaptersRead: workChapters.reduce((acc, c) => acc + (c?.read ? 1 : 0), 0),
+        chaptersTotal: workChapters.length,
+        updatedAt: new Date().toISOString(),
+      };
       await invoke('upsert_library_item', { item });
       libraryItems = [item, ...libraryItems.filter((it) => it.stableId !== stableId)];
       notify('Adicionado à biblioteca!');
     } catch (e) {
-      notify(typeof e === 'string' ? e : 'Erro ao adicionar à biblioteca.', 'err');
+      notify(typeof e === 'string' ? e : 'Erro ao atualizar biblioteca.', 'err');
+    } finally {
+      favoriteBusy = false;
     }
   }
 
@@ -5406,7 +5639,18 @@
     if (openDetailsOnly) {
       pushNavHistory();
       workOriginTab = 'history';
-      await openWorkDetails(selectedWork, false, true);
+      if (targetMedia === 'streaming') {
+        await openStreamingLibraryWork(selectedWork);
+      } else {
+        await openWorkDetails(selectedWork, false, true);
+      }
+      return;
+    }
+    if (targetMedia === 'streaming') {
+      pushNavHistory();
+      workOriginTab = 'history';
+      playerEpisodes = [];
+      await openStreamingLibraryWork(selectedWork);
       return;
     }
     const isLocalPath =
@@ -6016,36 +6260,24 @@
       <div class="nox-page-shell" class:narrow={activeTab === 'history' || activeTab === 'more' || Boolean(selectedWork)}>
       <!-- === CONTEXTUAL WORK DETAIL (preserves origin tab, category, filters & scroll) === -->
       {#if showWorkDetail && selectedWork && activeTab !== 'more'}
-        {#if mediaTab === 'manga' && workChapters.length > 0}
-          <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap;margin-bottom:8px">
-            <button
-              type="button"
-              class="btn btn-tonal btn-sm"
-              disabled={bulkDownloadBusy}
-              onclick={() => downloadChaptersBulk(nextChaptersToDownload(5))}
-            >
-              <Icon name="download" size={14} /> <span>Baixar próximos 5</span>
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost btn-sm"
-              disabled={bulkDownloadBusy}
-              onclick={() => downloadChaptersBulk([...workChapters].reverse())}
-            >
-              <Icon name="download" size={14} /> <span>Baixar todos ({workChapters.length})</span>
-            </button>
-          </div>
-        {/if}
+        {@const wdCt = selectedWork.contentType || mediaTab}
+        {@const wdSid = selectedWork.sourceIdStr || String(selectedWork.sourceId ?? activeSourceId)}
+        {@const matchingLibItem = libraryItems.find(
+          (it) => it.contentType === wdCt && (it.sourceIdStr || String(it.sourceId)) === wdSid && it.url === selectedWork.url
+        ) || null}
         <WorkDetail
+          bind:this={workDetailRef}
           work={selectedWork}
-          {mediaTab}
+          mediaTab={wdCt as any}
           sourceId={activeSourceId}
           sourcePkg={activeExtPkg}
           sourceName={activeSourceName}
           sourceBaseUrl={installedSourcesList.find((x) => x.sourceId === activeSourceId)?.baseUrl || ''}
           sourceLang={installedSourcesList.find((x) => x.sourceId === activeSourceId)?.lang || ''}
-          coverSrc={coverDisplaySrc(selectedWork.thumbnailUrl || selectedWork.coverUrl, false)}
+          coverSrc={coverDisplaySrc(selectedWork.originalCoverUrl || selectedWork.thumbnailUrl || selectedWork.coverUrl, false)}
           inLibrary={isInLibrary(selectedWork)}
+          stableId={matchingLibItem?.stableId || ''}
+          categories={visibleLibCategories}
           trackerCount={workTrackerCount}
           chapters={workChapters}
           {detailsLoading}
@@ -6053,14 +6285,48 @@
           {chapterFilter}
           {chapterSortAsc}
           hideMissingChapters={libHideMissingChapters}
-          lastReadChapterUrl={historyItems.find((h) => h.mangaUrl === selectedWork.url)?.chapterUrl || ''}
+          lastReadChapterUrl={historyItems.find((h) => h.mangaUrl === selectedWork.url && (h.contentType || 'manga') === wdCt)?.chapterUrl || ''}
           relatedWorks={relatedFranchiseWorks}
           detailStyle={workDetailStyle}
           {noxAmbientEnabled}
           {noxAmbientIntensity}
+          dateFormatPrefs={{ ...datePrefs, locale }}
+          {locale}
           onBack={navigateBackContextual}
           onSelectRecommendation={(rw) => void openLibraryWork(rw)}
           onToggleLibrary={() => toggleFavorite(selectedWork)}
+          onChangeCategory={async (cat) => {
+            if (!matchingLibItem) return;
+            try {
+              const updated = await invoke<LibraryItem>('edit_library_item_metadata', {
+                stableId: matchingLibItem.stableId,
+                title: matchingLibItem.title,
+                author: matchingLibItem.author || null,
+                category: cat,
+              });
+              libraryItems = libraryItems.map((it) => (it.stableId === updated.stableId ? updated : it));
+              selectedWork = { ...selectedWork, category: updated.category };
+              notify(`Categoria alterada para "${updated.category}".`, 'ok');
+            } catch (e) {
+              notify(typeof e === 'string' ? e : 'Erro ao alterar categoria.', 'err');
+            }
+          }}
+          onMigrate={() => {
+            if (matchingLibItem) startMigrateForWork(matchingLibItem);
+          }}
+          onTagSearch={(tag) => {
+            browseQuery = tag;
+            showGlobalSearchModal = true;
+          }}
+          onAuthorSearch={(author) => {
+            browseQuery = author;
+            showGlobalSearchModal = true;
+          }}
+          onCoverChanged={(newUrl) => {
+            if (newUrl && selectedWork) {
+              selectedWork = { ...selectedWork, coverUrl: newUrl, thumbnailUrl: newUrl };
+            }
+          }}
           onEditMetadata={async (patch) => {
             const ct = selectedWork.contentType || mediaTab;
             const sid = selectedWork.sourceIdStr || String(selectedWork.sourceId ?? activeSourceId);
@@ -6076,7 +6342,16 @@
                 category: patch.category || 'Default',
               });
               libraryItems = libraryItems.map((it) => (it.stableId === updated.stableId ? updated : it));
-              selectedWork = { ...selectedWork, title: updated.title, author: updated.author, category: updated.category };
+              selectedWork = {
+                ...selectedWork,
+                title: updated.title,
+                author: updated.author,
+                artist: patch.artist ?? selectedWork.artist,
+                description: patch.description ?? selectedWork.description,
+                genre: patch.genres ?? selectedWork.genre,
+                status: patch.status ?? selectedWork.status,
+                category: updated.category,
+              };
               notify('Metadados atualizados!', 'ok');
             } catch (e) {
               notify(typeof e === 'string' ? e : 'Erro ao atualizar metadados.', 'err');
@@ -6104,27 +6379,35 @@
             }
             invoke('open_external_url', { url: targetUrl || s?.baseUrl || '' }).catch(() => {});
           }}
-          onOpenChapter={(ch) => openChapter(ch)}
+          onOpenChapter={(ch) => {
+            if (wdCt === 'streaming') {
+              void openStreamingChapter(ch);
+            } else {
+              void openChapter(ch);
+            }
+          }}
           onDownloadChapter={(ch) => downloadChapterNow(ch)}
+          onDownloadBatch={(chs) => void downloadChaptersBulk(chs)}
           onBatchTranslateChapters={(chs) => void runBatchTranslateChapters(chs)}
           batchTranslateStatus={batchTranslateStatus}
           onCancelBatchTranslate={() => { batchTranslateCancel = true; }}
           onDeleteDownloadsBatch={async (chs) => {
             await invoke('delete_chapter_downloads_batch', {
-              mediaType: mediaTab,
+              mediaType: wdCt,
               sourceName: activeSourceName || 'Fonte',
               workTitle: selectedWork?.title || '',
               chapters: chs.map((c) => String(c.name || '')).filter(Boolean),
             });
             downloadStore.markDeletedFromDisk(
-              mediaTab,
+              wdCt,
               selectedWork?.title || '',
               chs.map((c) => String(c.name || '')),
               chs.map((c) => String(c.url || ''))
             );
           }}
           onUploadTelegramCloud={(ch) => {
-            const lp = ch?.localPath;
+            const dlMatch = downloadStore.getForItem(wdCt, activeSourceId, selectedWork?.title || '', ch?.name || '', ch?.url || '');
+            const lp = ch?.localPath || (dlMatch as any)?.savedPath;
             if (!lp) { notify('Baixe este item antes de enviar para o Telegram Cloud.', 'err'); return; }
             const effectiveMedia = String(selectedWork?.contentType || mediaTab || 'manga').toUpperCase();
             invoke('telegram_cloud_enqueue_upload', {
@@ -6139,7 +6422,10 @@
               .then(() => notify('Enviado para o Telegram Cloud!', 'ok'))
               .catch((err) => notify(`Telegram Cloud: ${String(err)}`, 'err'));
           }}
-          onRefresh={() => openWorkDetails(selectedWork, true)}
+          onRefresh={() => {
+            if (wdCt === 'streaming') void openStreamingLibraryWork(selectedWork);
+            else void openWorkDetails(selectedWork, true);
+          }}
           onFilterChange={(v) => (chapterFilter = v)}
           onToggleSort={() => (chapterSortAsc = !chapterSortAsc)}
           onNotify={(msg, kind) => notify(msg, kind === 'err' ? 'err' : 'ok')}
@@ -6598,6 +6884,7 @@
             onResetFilter={() => resetSrcFilterForMedia('streaming')}
             onPlayStream={async (url, title, opts, subs, reqHdrs, meta) => {
               activeTorrentInfoHash = meta?.infoHash || '';
+              playerEpisodes = [];
               playerIsStreaming = true;
               playerCoverUrl = String((meta as any)?.coverUrl || (meta as any)?.poster || '');
               playerWorkUrl = String((meta as any)?.workUrl || '');

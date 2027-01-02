@@ -87,4 +87,9 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d tùy chọn</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Thiếu %1$s tập</item>
+        <item quantity="other">Thiếu %1$s tập</item>
+    </plurals>
 </resources>

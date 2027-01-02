@@ -25,8 +25,11 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,23 +68,27 @@ fun MangaNotesTextArea(
     val scope = rememberCoroutineScope()
     val richTextState = rememberRichTextState()
     val primaryColor = MaterialTheme.colorScheme.primary
+    var isInitialized by remember { mutableStateOf(false) }
 
     DisposableEffect(scope, richTextState) {
         snapshotFlow { richTextState.annotatedString }
             .debounce(0.25.seconds)
             .distinctUntilChanged()
             .map { richTextState.toMarkdown() }
-            .onEach { onUpdate(it) }
+            .onEach { if (isInitialized) onUpdate(it) }
             .launchIn(scope)
 
         onDispose {
-            onUpdate(richTextState.toMarkdown())
+            if (isInitialized) {
+                onUpdate(richTextState.toMarkdown())
+            }
         }
     }
     LaunchedEffect(Unit) {
         richTextState.setMarkdown(state.notes)
         richTextState.config.unorderedListIndent = 4
         richTextState.config.orderedListIndent = 20
+        isInitialized = true
     }
     LaunchedEffect(primaryColor) {
         richTextState.config.linkColor = primaryColor
@@ -207,9 +214,9 @@ fun MangaNotesTextAreaButton(
         Icon(
             imageVector = icon,
             contentDescription = icon.name,
-            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
             modifier = Modifier
-                .background(color = if (isSelected) MaterialTheme.colorScheme.onBackground else Color.Transparent)
+                .background(color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                 .padding(MaterialTheme.padding.extraSmall),
         )
     }

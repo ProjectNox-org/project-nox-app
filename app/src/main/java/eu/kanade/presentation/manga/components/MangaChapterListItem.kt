@@ -51,6 +51,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.translation.model.Translation
 import eu.kanade.translation.model.TranslationProgress
 import eu.kanade.translation.model.TranslationStage
+import tachiyomi.i18n.label_filler
 import tachiyomi.i18n.unread
 import tachiyomi.i18n.at.translation_waiting_translator_saved
 import tachiyomi.i18n.at.translation_waiting_translator_resume_time
@@ -110,25 +111,34 @@ fun MangaChapterListItem(
     onLiveTranslateWhole: (() -> Unit)? = null,
     onLiveTranslateStop: (() -> Unit)? = null,
     liveTranslateProgress: eu.kanade.translation.live.LiveProgress? = null,
+    selectionActive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var summaryExpanded by remember { mutableStateOf(false) }
-    val start = getSwipeAction(
-        action = chapterSwipeStartAction,
-        read = read,
-        bookmark = bookmark,
-        downloadState = downloadStateProvider(),
-        background = MaterialTheme.colorScheme.primaryContainer,
-        onSwipe = { onChapterSwipe(chapterSwipeStartAction) },
-    )
-    val end = getSwipeAction(
-        action = chapterSwipeEndAction,
-        read = read,
-        bookmark = bookmark,
-        downloadState = downloadStateProvider(),
-        background = MaterialTheme.colorScheme.primaryContainer,
-        onSwipe = { onChapterSwipe(chapterSwipeEndAction) },
-    )
+    val start = if (selectionActive) {
+        null
+    } else {
+        getSwipeAction(
+            action = chapterSwipeStartAction,
+            read = read,
+            bookmark = bookmark,
+            downloadState = downloadStateProvider(),
+            background = MaterialTheme.colorScheme.primaryContainer,
+            onSwipe = { onChapterSwipe(chapterSwipeStartAction) },
+        )
+    }
+    val end = if (selectionActive) {
+        null
+    } else {
+        getSwipeAction(
+            action = chapterSwipeEndAction,
+            read = read,
+            bookmark = bookmark,
+            downloadState = downloadStateProvider(),
+            background = MaterialTheme.colorScheme.primaryContainer,
+            onSwipe = { onChapterSwipe(chapterSwipeEndAction) },
+        )
+    }
 
     SwipeableActionsBox(
         modifier = Modifier.clipToBounds(),
@@ -180,11 +190,15 @@ fun MangaChapterListItem(
                         )
                     }
                     if (bookmark) {
+                        val bmMaxH = if (textHeight > 0) {
+                            with(LocalDensity.current) { (textHeight.toDp() - 2.dp).coerceAtLeast(12.dp) }
+                        } else {
+                            16.dp
+                        }
                         Icon(
                             imageVector = Icons.Filled.Bookmark,
                             contentDescription = stringResource(MR.strings.action_filter_bookmarked),
-                            modifier = Modifier
-                                .sizeIn(maxHeight = with(LocalDensity.current) { textHeight.toDp() - 2.dp }),
+                            modifier = Modifier.sizeIn(maxHeight = bmMaxH),
                             tint = MaterialTheme.colorScheme.tertiary,
                         )
                     }
@@ -194,7 +208,7 @@ fun MangaChapterListItem(
                             shape = MaterialTheme.shapes.extraSmall,
                         ) {
                             Text(
-                                text = "FILLER",
+                                text = stringResource(MR.strings.label_filler),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
@@ -252,7 +266,7 @@ fun MangaChapterListItem(
                         color = LocalContentColor.current.copy(alpha = if (read) DISABLED_ALPHA else SECONDARY_ALPHA),
                         maxLines = if (summaryExpanded) Int.MAX_VALUE else 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable { summaryExpanded = !summaryExpanded },
+                        modifier = if (selectionActive) Modifier else Modifier.clickable { summaryExpanded = !summaryExpanded },
                     )
                 }
 

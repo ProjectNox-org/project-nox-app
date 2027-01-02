@@ -43,6 +43,7 @@ import eu.kanade.translation.model.TranslationStage
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.action_delete
+import tachiyomi.i18n.action_translate_downloaded_chapters
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.i18n.at.manga_translate
 import tachiyomi.i18n.at.translation_action_resume
@@ -294,7 +295,7 @@ private fun TranslatedIndicator(
     ) {
         Icon(
             imageVector = Icons.Outlined.Translate,
-            contentDescription = null,
+            contentDescription = stringResource(MR.strings.action_translate_downloaded_chapters),
             modifier = Modifier.size(IndicatorSize),
             tint = MaterialTheme.colorScheme.tertiary,
         )

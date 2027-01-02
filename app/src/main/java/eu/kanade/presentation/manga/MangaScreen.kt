@@ -736,6 +736,7 @@ fun MangaScreen(
                     onClick = {
                         pendingCloudChapters = null
                         pendingCloudPreview = null
+                        showWorkTopicInput = false
                     },
                 ) {
                     androidx.compose.material3.Text(stringResource(MR.strings.action_cancel))
@@ -1132,13 +1133,10 @@ private fun MangaScreenSmallImpl(
                         key = MangaScreenItem.CHAPTER_HEADER,
                         contentType = MangaScreenItem.CHAPTER_HEADER,
                     ) {
-                        val missingChapterCount = remember(chapters) {
-                            chapters.map { it.chapter.chapterNumber }.missingChaptersCount()
-                        }
                         ChapterHeader(
                             enabled = !isAnySelected,
                             chapterCount = chapters.size,
-                            missingChapterCount = missingChapterCount,
+                            missingChapterCount = state.missingChapterCount,
                             onClick = onFilterClicked,
                             isAnime = state.isAnime,
                         )
@@ -1254,6 +1252,12 @@ fun MangaScreenLargeImpl(
     var topBarHeight by remember { mutableIntStateOf(0) }
 
     val chapterListState = rememberLazyListState()
+    val leftPaneScrollState = rememberScrollState()
+    val tabletTitleThresholdPx = with(density) { 120.dp.roundToPx() }
+    val tabletTitleAlpha by animateFloatAsState(
+        if (leftPaneScrollState.value > tabletTitleThresholdPx) 1f else 0f,
+        label = "Tablet Top Bar Title",
+    )
 
     BackHandler(enabled = isAnySelected) {
         onAllChapterSelected(false)
@@ -1294,7 +1298,7 @@ fun MangaScreenLargeImpl(
                 onSelectAll = { onAllChapterSelected(true) },
                 onInvertSelection = { onInvertSelection() },
                 onSelectTranslated = onSelectTranslated.takeIf { !state.isAnime },
-                titleAlphaProvider = { 1f },
+                titleAlphaProvider = { tabletTitleAlpha },
                 backgroundAlphaProvider = { 1f },
             )
         },
@@ -1365,7 +1369,7 @@ fun MangaScreenLargeImpl(
                 startContent = {
                     Column(
                         modifier = Modifier
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(leftPaneScrollState)
                             // Scrolls to its end above the system navigation bar (edge-to-edge in landscape).
                             .padding(bottom = contentPadding.calculateBottomPadding())
                             .padding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues()),
@@ -1451,13 +1455,10 @@ fun MangaScreenLargeImpl(
                                 key = MangaScreenItem.CHAPTER_HEADER,
                                 contentType = MangaScreenItem.CHAPTER_HEADER,
                             ) {
-                                val missingChapterCount = remember(chapters) {
-                                    chapters.map { it.chapter.chapterNumber }.missingChaptersCount()
-                                }
                                 ChapterHeader(
                                     enabled = !isAnySelected,
                                     chapterCount = chapters.size,
-                                    missingChapterCount = missingChapterCount,
+                                    missingChapterCount = state.missingChapterCount,
                                     onClick = onFilterButtonClicked,
                                     isAnime = state.isAnime,
                                 )
@@ -1510,6 +1511,19 @@ private fun SharedMangaBottomActionMenu(
     var showNovelQueue by androidx.compose.runtime.saveable.rememberSaveable(novel, selected.isNotEmpty()) {
         mutableStateOf(false)
     }
+    var novelCachedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectedIdsKey = remember(selected) { selected.map { it.chapter.id } }
+    LaunchedEffect(novel, selectedIdsKey) {
+        if (!novel || selectedIdsKey.isEmpty()) {
+            novelCachedIds = emptySet()
+        } else {
+            novelCachedIds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                selectedIdsKey
+                    .filter { eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.hasCached(it) }
+                    .toSet()
+            }
+        }
+    }
     if (showNovelQueue && novel && selected.isNotEmpty() && onDownloadChapter != null) {
         eu.kanade.presentation.manga.components.NovelQueueDialog(
             chapters = allItems,
@@ -1545,7 +1559,7 @@ private fun SharedMangaBottomActionMenu(
             selected
                 .filter {
                     if (novel) {
-                        !eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.hasCached(it.chapter.id)
+                        it.chapter.id !in novelCachedIds
                     } else {
                         it.translationState != Translation.State.TRANSLATED
                     }
@@ -1554,7 +1568,7 @@ private fun SharedMangaBottomActionMenu(
         }.takeIf {
             onTranslationChapter != null && selected.fastAny {
                 if (novel) {
-                    !eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.hasCached(it.chapter.id)
+                    it.chapter.id !in novelCachedIds
                 } else {
                     it.translationState != Translation.State.TRANSLATED
                 }
@@ -1573,7 +1587,7 @@ private fun SharedMangaBottomActionMenu(
             onMultiDeleteTranslationsClicked != null &&
                 selected.fastAny {
                     if (novel) {
-                        eu.kanade.tachiyomi.extension.novel.translation.NovelTranslator.hasCached(it.chapter.id)
+                        it.chapter.id in novelCachedIds
                     } else {
                         it.translationState == Translation.State.TRANSLATED
                     }
@@ -1614,13 +1628,18 @@ private fun LazyListScope.sharedChapterItems(
                 is ChapterList.Item -> "chapter-${item.id}"
             }
         },
-        contentType = { MangaScreenItem.CHAPTER },
+        contentType = { item ->
+            when (item) {
+                is ChapterList.MissingCount -> MangaScreenItem.MISSING_CHAPTER
+                is ChapterList.Item -> MangaScreenItem.CHAPTER
+            }
+        },
     ) { item ->
         val haptic = LocalHapticFeedback.current
 
         when (item) {
             is ChapterList.MissingCount -> {
-                MissingChapterCountListItem(count = item.count)
+                MissingChapterCountListItem(count = item.count, isAnime = isAnime)
             }
             is ChapterList.Item -> {
                 val context = LocalContext.current
@@ -1656,22 +1675,24 @@ private fun LazyListScope.sharedChapterItems(
                     date = formattedDate,
                     readProgress = when {
                         isAnime -> {
-                            item.chapter.lastPageRead
-                                .takeIf { !item.chapter.read && it > 0L }
-                                ?.let {
+                            when {
+                                !item.chapter.read && item.chapter.lastPageRead > 0L -> {
                                     if (item.chapter.totalSeconds > 0L) {
                                         stringResource(
                                             AYMR.strings.episode_progress,
-                                            formatTime(it),
+                                            formatTime(item.chapter.lastPageRead),
                                             formatTime(item.chapter.totalSeconds),
                                         )
                                     } else {
                                         stringResource(
                                             AYMR.strings.episode_progress_no_total,
-                                            formatTime(it),
+                                            formatTime(item.chapter.lastPageRead),
                                         )
                                     }
                                 }
+                                item.chapter.totalSeconds > 0L -> formatTime(item.chapter.totalSeconds)
+                                else -> null
+                            }
                         }
                         isNovel -> {
                             item.chapter.lastPageRead
@@ -1755,6 +1776,7 @@ private fun LazyListScope.sharedChapterItems(
                         null
                     },
                     liveTranslateProgress = wholeLiveProgress[item.chapter.id],
+                    selectionActive = isAnyChapterSelected,
                 )
             }
         }

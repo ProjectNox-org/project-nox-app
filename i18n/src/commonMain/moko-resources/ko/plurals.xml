@@ -87,4 +87,9 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">설정 %d개</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s화 누락</item>
+        <item quantity="other">%1$s화 누락</item>
+    </plurals>
 </resources>

@@ -116,4 +116,9 @@
         <item quantity="one">%d tercih</item>
         <item quantity="other">%d tercih</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s bölüm eksik</item>
+        <item quantity="other">%1$s bölüm eksik</item>
+    </plurals>
 </resources>

@@ -57,6 +57,7 @@ import tachiyomi.i18n.action_cancel
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.filter_translated_only_any_lang
 import tachiyomi.i18n.aniyomi.AYMR
@@ -91,7 +92,7 @@ fun ChapterSettingsDialog(
         manga?.let { m ->
             try {
                 val source = Injekt.get<SourceManager>().get(m.source)
-                source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
+                source is AnimeSource
             } catch (e: Throwable) {
                 false
             }
@@ -105,7 +106,7 @@ fun ChapterSettingsDialog(
         )
     }
 
-    val downloadedOnly = remember { Injekt.get<BasePreferences>().downloadedOnly.get() }
+    val downloadedOnly by remember { Injekt.get<BasePreferences>().downloadedOnly }.collectAsState()
 
     TabbedDialog(
         onDismissRequest = onDismissRequest,

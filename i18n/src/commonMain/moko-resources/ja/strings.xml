@@ -3164,4 +3164,9 @@
     <string name="pref_category_debrid">Debrid サービス</string>
     <string name="pref_debrid_summary">TorBox、Real-Debrid、AllDebrid、Premiumize、Debrid-Link</string>
     <string name="backup_summary_title">バックアップの概要</string>
+
+    <string name="action_select_translated">翻訳済みを選択</string>
+    <string name="action_export_epub">EPUBをエクスポート</string>
+    <string name="action_delete_translations">翻訳を削除</string>
+    <string name="label_filler">番外</string>
 </resources>

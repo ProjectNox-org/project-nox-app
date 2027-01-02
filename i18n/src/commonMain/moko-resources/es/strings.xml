@@ -3173,4 +3173,9 @@
     <string name="pref_category_debrid">Servicios Debrid</string>
     <string name="pref_debrid_summary">TorBox, Real-Debrid, AllDebrid, Premiumize y Debrid-Link</string>
     <string name="backup_summary_title">Resumen de la copia de seguridad</string>
+
+    <string name="action_select_translated">Seleccionar traducidos</string>
+    <string name="action_export_epub">Exportar EPUB</string>
+    <string name="action_delete_translations">Eliminar traducciones</string>
+    <string name="label_filler">RELLENO</string>
 </resources>

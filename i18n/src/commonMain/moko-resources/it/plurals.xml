@@ -145,4 +145,9 @@
         <item quantity="many">%d preferenze</item>
         <item quantity="other">%d preferenze</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s episodio mancante</item>
+        <item quantity="other">%1$s episodi mancanti</item>
+    </plurals>
 </resources>

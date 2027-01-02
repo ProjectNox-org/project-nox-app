@@ -3171,4 +3171,9 @@
     <string name="pref_category_debrid">Debrid 서비스</string>
     <string name="pref_debrid_summary">TorBox, Real-Debrid, AllDebrid, Premiumize, Debrid-Link</string>
     <string name="backup_summary_title">백업 요약</string>
+
+    <string name="action_select_translated">번역됨 선택</string>
+    <string name="action_export_epub">EPUB 내보내기</string>
+    <string name="action_delete_translations">번역 삭제</string>
+    <string name="label_filler">필러</string>
 </resources>

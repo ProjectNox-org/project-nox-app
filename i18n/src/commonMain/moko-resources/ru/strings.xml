@@ -3171,4 +3171,9 @@
     <string name="pref_category_debrid">Сервисы Debrid</string>
     <string name="pref_debrid_summary">TorBox, Real-Debrid, AllDebrid, Premiumize и Debrid-Link</string>
     <string name="backup_summary_title">Сводка резервной копии</string>
+
+    <string name="action_select_translated">Выбрать переведённые</string>
+    <string name="action_export_epub">Экспорт EPUB</string>
+    <string name="action_delete_translations">Удалить переводы</string>
+    <string name="label_filler">ФИЛЛЕР</string>
 </resources>

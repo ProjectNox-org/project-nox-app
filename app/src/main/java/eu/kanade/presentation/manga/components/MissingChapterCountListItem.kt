@@ -14,6 +14,7 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.missing_chapters
+import tachiyomi.i18n.missing_episodes
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.util.secondaryItemAlpha
@@ -22,6 +23,7 @@ import tachiyomi.presentation.core.util.secondaryItemAlpha
 fun MissingChapterCountListItem(
     count: Int,
     modifier: Modifier = Modifier,
+    isAnime: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -35,7 +37,11 @@ fun MissingChapterCountListItem(
     ) {
         HorizontalDivider(modifier = Modifier.weight(1f))
         Text(
-            text = pluralStringResource(MR.plurals.missing_chapters, count = count, count),
+            text = pluralStringResource(
+                if (isAnime) MR.plurals.missing_episodes else MR.plurals.missing_chapters,
+                count = count,
+                count,
+            ),
             style = MaterialTheme.typography.labelMedium,
         )
         HorizontalDivider(modifier = Modifier.weight(1f))

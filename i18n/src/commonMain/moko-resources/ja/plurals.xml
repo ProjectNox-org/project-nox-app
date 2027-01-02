@@ -87,4 +87,9 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d件の設定</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s話が不足</item>
+        <item quantity="other">%1$s話が不足</item>
+    </plurals>
 </resources>

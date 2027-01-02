@@ -116,4 +116,9 @@
         <item quantity="one">%d Einstellung</item>
         <item quantity="other">%d Einstellungen</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s Episode fehlt</item>
+        <item quantity="other">%1$s Episoden fehlen</item>
+    </plurals>
 </resources>

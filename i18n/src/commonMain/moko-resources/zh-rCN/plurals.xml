@@ -87,4 +87,9 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d 项偏好设置</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">缺少 %1$s 集</item>
+        <item quantity="other">缺少 %1$s 集</item>
+    </plurals>
 </resources>

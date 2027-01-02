@@ -135,23 +135,10 @@ export function buildReleaseCalendar(libraryItems: LibraryItem[], historyItems: 
   return buckets;
 }
 
-export function detectDuplicateChapters(chapters: any[]): Set<string> {
-  const counts = new Map<string, string[]>();
-  for (const c of chapters || []) {
-    const m = String(c?.name || '').match(/(\d+(?:[.,]\d+)?)/);
-    if (!m) continue;
-    const num = m[1].replace(',', '.');
-    const arr = counts.get(num) ?? [];
-    arr.push(String(c.url || c.name));
-    counts.set(num, arr);
-  }
-  const dupUrls = new Set<string>();
-  for (const urls of counts.values()) {
-    if (urls.length > 1) {
-      for (let i = 1; i < urls.length; i++) dupUrls.add(urls[i]);
-    }
-  }
-  return dupUrls;
+import { detectDuplicateChaptersSmart } from './workDetailChapters';
+
+export function detectDuplicateChapters(chapters: any[], workTitle = ''): Set<string> {
+  return detectDuplicateChaptersSmart(chapters, workTitle);
 }
 
 export function computeAdvancedStats(

@@ -1015,9 +1015,163 @@ fn upsert_chapter_progress(app: tauri::AppHandle, state: State<'_, AppState>, pr
     if is_incognito_setting_on(&state.db) {
         return Ok(());
     }
-    state.db.upsert_chapter_progress(&progress)?;
+    let mut normalized = progress;
+    if normalized.source_pkg.trim().is_empty() {
+        normalized.source_pkg = "local".to_string();
+    }
+    state.db.upsert_chapter_progress(&normalized)?;
+    let _ = state.db.recompute_library_chapters_read(&normalized.content_type, &normalized.manga_url, false);
     emit_new_achievements(&app, &state.db);
     Ok(())
+}
+
+#[tauri::command]
+fn set_chapter_read_state(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    progress: ChapterProgressDto,
+) -> Result<Value, String> {
+    if is_incognito_setting_on(&state.db) {
+        return Ok(json!({ "persisted": false, "incognitoSkipped": true }));
+    }
+    let mut normalized = progress;
+    if normalized.source_pkg.trim().is_empty() {
+        normalized.source_pkg = "local".to_string();
+    }
+    state.db.set_chapter_progress_explicit(&normalized)?;
+    let _ = state.db.recompute_library_chapters_read(&normalized.content_type, &normalized.manga_url, true);
+    emit_new_achievements(&app, &state.db);
+    Ok(json!({ "persisted": true, "incognitoSkipped": false }))
+}
+
+#[tauri::command]
+fn batch_set_chapters_read(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<ChapterProgressDto>,
+) -> Result<Value, String> {
+    if is_incognito_setting_on(&state.db) {
+        return Ok(json!({ "updated": 0, "incognitoSkipped": true }));
+    }
+    let updated = state.db.batch_set_chapters_read(&items)?;
+    emit_new_achievements(&app, &state.db);
+    Ok(json!({ "updated": updated, "incognitoSkipped": false }))
+}
+
+#[tauri::command]
+fn get_work_detail_state_bundle(
+    state: State<'_, AppState>,
+    content_type: String,
+    source_pkg: String,
+    manga_url: String,
+    work_title: Option<String>,
+    chapters: Option<Vec<String>>,
+) -> Result<Value, String> {
+    let pkg = if source_pkg.trim().is_empty() { "local" } else { source_pkg.trim() };
+    let progress = state.db.list_chapter_progress_for_work(&content_type, pkg, &manga_url)?;
+    let work_key = format!("{pkg}|{manga_url}");
+    let detail_key = format!("{content_type}|{pkg}|{manga_url}");
+    let bookmarks_raw = state.db.get_setting(&format!("chapter.bookmarks.{work_key}"))?;
+    let bookmarks: Value = bookmarks_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_else(|| json!([]));
+    let notes_raw = state.db.get_setting(&format!("work.notes.{detail_key}"))?;
+    let notes = notes_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<String>(s).ok())
+        .unwrap_or_default();
+    let prefs_raw = state.db.get_setting(&format!("work.detailPrefs.{detail_key}"))?;
+    let detail_prefs: Value = prefs_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let interval_raw = state.db.get_setting(&format!("work.fetchInterval.{detail_key}"))?;
+    let fetch_interval_days: Value = interval_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let translated_chapters = if content_type != "anime" && content_type != "streaming" {
+        if let (Some(wt), Some(chs)) = (work_title.as_deref(), chapters.as_ref()) {
+            if !wt.trim().is_empty() && !chs.is_empty() {
+                let cfg = crate::storage::load_config(&state.data_root);
+                let tr_dir = crate::storage::effective_downloads_root(&cfg).join("translations");
+                list_translated_chapters_in_dir(&tr_dir, wt, chs)
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "progress": progress,
+        "bookmarks": bookmarks,
+        "notes": notes,
+        "detailPrefs": detail_prefs,
+        "fetchIntervalDays": fetch_interval_days,
+        "translatedChapters": translated_chapters,
+    }))
+}
+
+#[tauri::command]
+fn set_work_notes(state: State<'_, AppState>, work_key: String, notes: String) -> Result<(), String> {
+    let val = serde_json::to_string(&notes).map_err(|e| e.to_string())?;
+    state.db.set_setting(&format!("work.notes.{work_key}"), &val)
+}
+
+#[tauri::command]
+fn set_work_detail_prefs(state: State<'_, AppState>, work_key: String, prefs: Value) -> Result<(), String> {
+    let val = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
+    state.db.set_setting(&format!("work.detailPrefs.{work_key}"), &val)
+}
+
+#[tauri::command]
+fn set_work_fetch_interval(state: State<'_, AppState>, work_key: String, days: Option<i64>) -> Result<(), String> {
+    let val = serde_json::to_string(&days).map_err(|e| e.to_string())?;
+    state.db.set_setting(&format!("work.fetchInterval.{work_key}"), &val)
+}
+
+#[tauri::command]
+fn save_work_cover_to_file(state: State<'_, AppState>, cover_url: String, suggested_name: String) -> Result<String, String> {
+    let clean_name: String = suggested_name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
+        .collect();
+    let stem = clean_name.trim().chars().take(80).collect::<String>();
+    let stem = if stem.is_empty() { "nox_cover".to_string() } else { stem };
+    let cfg = crate::storage::load_config(&state.data_root);
+    let out_dir = crate::storage::effective_downloads_root(&cfg).join("covers");
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("Falha ao criar pasta de capas: {e}"))?;
+    let trimmed = cover_url.trim();
+    if let Some(key) = trimmed
+        .strip_prefix("noxcover://localhost/")
+        .or_else(|| trimmed.strip_prefix("http://noxcover.localhost/"))
+        .or_else(|| trimmed.strip_prefix("noxcover://"))
+        .or_else(|| trimmed.strip_prefix("noxthumb://localhost/"))
+        .or_else(|| trimmed.strip_prefix("http://noxthumb.localhost/"))
+        .or_else(|| trimmed.strip_prefix("noxthumb://"))
+    {
+        if let Some(blob) = state
+            .cache
+            .get_sync("covers", key)
+            .or_else(|| state.cache.get_sync("thumbs", key))
+        {
+            let ext = match blob.mime.as_str() {
+                "image/png" => "png",
+                "image/webp" => "webp",
+                "image/gif" => "gif",
+                "image/avif" => "avif",
+                _ => "jpg",
+            };
+            let dest = out_dir.join(format!("{stem}.{ext}"));
+            std::fs::write(&dest, &blob.bytes).map_err(|e| format!("Erro salvando capa: {e}"))?;
+            return Ok(dest.to_string_lossy().to_string());
+        }
+    }
+    Err("Não foi possível localizar os bytes desta capa em cache para salvar.".into())
 }
 
 #[tauri::command]
@@ -1027,7 +1181,8 @@ fn list_chapter_progress(
     source_pkg: String,
     manga_url: String,
 ) -> Result<Vec<ChapterProgressDto>, String> {
-    state.db.list_chapter_progress_for_work(&content_type, &source_pkg, &manga_url)
+    let pkg = if source_pkg.trim().is_empty() { "local" } else { source_pkg.trim() };
+    state.db.list_chapter_progress_for_work(&content_type, pkg, &manga_url)
 }
 
 #[tauri::command]
@@ -1081,8 +1236,8 @@ fn remove_library_item(state: State<'_, AppState>, stable_id: String) -> Result<
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let parsed = url::Url::parse(url.trim()).map_err(|e| format!("URL inválida: {e}"))?;
-    if parsed.scheme() != "https" {
-        return Err("Somente links HTTPS podem ser abertos externamente.".into());
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+        return Err("Somente links HTTP/HTTPS podem ser abertos externamente.".into());
     }
     let clean = parsed.to_string();
     #[cfg(target_os = "linux")]
@@ -4871,25 +5026,75 @@ async fn stremio_aggregate_streams(
     Ok(Value::Array(all_streams))
 }
 
+fn stremio_manifest_cache() -> &'static tokio::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String, String)>> {
+    static CACHE: std::sync::OnceLock<tokio::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String, String)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 #[tauri::command]
 async fn stremio_aggregate_subtitles(
     state: State<'_, AppState>,
     content_type: String,
     video_id: String,
 ) -> Result<Value, String> {
-    let repos = state.db.list_external_repos()?;
-    let mut all_subs: Vec<Value> = Vec::new();
-    for repo in repos.into_iter().filter(|r| r.enabled && r.format == "Stremio") {
-        let Ok((safe_url, _fmt, body)) = fetch_and_detect_repo(&repo.url).await else { continue };
-        let Ok(manifest) = parse_stremio_manifest(&safe_url, &body) else { continue };
-        if !is_resource_supported(&manifest, "subtitles", &content_type, Some(&video_id)) { continue; }
-        if let Ok(subs) = fetch_stremio_subtitles(&repo.url, &content_type, &video_id).await {
-            for sub in subs {
-                if let Ok(mut v) = serde_json::to_value(sub) {
-                    v["addonName"] = json!(repo.name);
-                    all_subs.push(v);
+    let repos: Vec<_> = state
+        .db
+        .list_external_repos()?
+        .into_iter()
+        .filter(|r| r.enabled && r.format == "Stremio")
+        .collect();
+    if repos.is_empty() {
+        return Ok(Value::Array(Vec::new()));
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for repo in repos {
+        let ct = content_type.clone();
+        let vid = video_id.clone();
+        set.spawn(async move {
+            let task = async move {
+                let (safe_url, body) = {
+                    let cache = stremio_manifest_cache();
+                    let guard = cache.lock().await;
+                    if let Some((ts, su, b)) = guard.get(&repo.url) {
+                        if ts.elapsed() < std::time::Duration::from_secs(900) {
+                            Some((su.clone(), b.clone()))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 }
-            }
+                .unwrap_or_else(|| (String::new(), String::new()));
+                let (safe_url, body) = if !safe_url.is_empty() {
+                    (safe_url, body)
+                } else {
+                    let (su, _fmt, b) = fetch_and_detect_repo(&repo.url).await.ok()?;
+                    let mut guard = stremio_manifest_cache().lock().await;
+                    guard.insert(repo.url.clone(), (std::time::Instant::now(), su.clone(), b.clone()));
+                    (su, b)
+                };
+                let manifest = parse_stremio_manifest(&safe_url, &body).ok()?;
+                if !is_resource_supported(&manifest, "subtitles", &ct, Some(&vid)) {
+                    return None;
+                }
+                let subs = fetch_stremio_subtitles(&repo.url, &ct, &vid).await.ok()?;
+                let mut out = Vec::new();
+                for sub in subs {
+                    if let Ok(mut v) = serde_json::to_value(sub) {
+                        v["addonName"] = json!(repo.name);
+                        out.push(v);
+                    }
+                }
+                Some(out)
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(4), task).await.ok().flatten()
+        });
+    }
+    let mut all_subs: Vec<Value> = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(mut chunk)) = res {
+            all_subs.append(&mut chunk);
         }
     }
     Ok(Value::Array(all_subs))
@@ -9044,6 +9249,13 @@ pub fn run() {
             clear_history,
             get_chapter_progress,
             upsert_chapter_progress,
+            set_chapter_read_state,
+            batch_set_chapters_read,
+            get_work_detail_state_bundle,
+            set_work_notes,
+            set_work_detail_prefs,
+            set_work_fetch_interval,
+            save_work_cover_to_file,
             list_chapter_progress,
             cache_get_stats,
             cache_clear,

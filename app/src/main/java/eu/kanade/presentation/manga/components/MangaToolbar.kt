@@ -17,7 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -37,12 +39,14 @@ import tachiyomi.i18n.action_disable_automatic_translation
 import tachiyomi.i18n.action_edit_categories
 import tachiyomi.i18n.action_edit_info
 import tachiyomi.i18n.action_enable_automatic_translation
+import tachiyomi.i18n.action_export_epub
 import tachiyomi.i18n.action_filter
 import tachiyomi.i18n.action_manage_sources
 import tachiyomi.i18n.action_migrate
 import tachiyomi.i18n.action_notes
 import tachiyomi.i18n.action_select_all
 import tachiyomi.i18n.action_select_inverse
+import tachiyomi.i18n.action_select_translated
 import tachiyomi.i18n.action_share
 import tachiyomi.i18n.action_translate_downloaded_chapters
 import tachiyomi.i18n.action_webview_refresh
@@ -101,22 +105,32 @@ fun MangaToolbar(
     val cloudManager = remember { Injekt.get<TelegramCloudManager>() }
     val telegramPrefs = remember { Injekt.get<TelegramPreferences>() }
     val bgActive = eu.kanade.presentation.theme.background.LocalNoxBackgroundActive.current
-    val resolvedToolbarBg = if (bgActive && !isActionMode) {
-        MaterialTheme.colorScheme.background.copy(alpha = 0.98f * backgroundAlphaProvider())
+    val baseToolbarColor = if (bgActive && !isActionMode) {
+        MaterialTheme.colorScheme.background
     } else {
-        MaterialTheme.colorScheme
-            .surfaceColorAtElevation(3.dp)
-            .copy(alpha = if (isActionMode) 1f else backgroundAlphaProvider())
+        MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)
     }
+    val resolvedToolbarBg = if (isActionMode) baseToolbarColor else Color.Transparent
     AppBar(
         titleContent = {
             if (isActionMode) {
                 AppBarTitle(actionModeCounter.toString())
             } else {
-                AppBarTitle(title, modifier = Modifier.alpha(titleAlphaProvider()))
+                AppBarTitle(
+                    title,
+                    modifier = Modifier.graphicsLayer { alpha = titleAlphaProvider() },
+                )
             }
         },
-        modifier = modifier,
+        modifier = modifier.drawBehind {
+            if (!isActionMode) {
+                val a = backgroundAlphaProvider().coerceIn(0f, 1f)
+                val targetAlpha = if (bgActive) 0.98f * a else a
+                if (targetAlpha > 0f) {
+                    drawRect(color = baseToolbarColor.copy(alpha = targetAlpha))
+                }
+            }
+        },
         backgroundColor = resolvedToolbarBg,
         navigateUp = navigateUp,
         actions = {
@@ -153,7 +167,7 @@ fun MangaToolbar(
                         if (onSelectTranslated != null) {
                             add(
                                 AppBar.Action(
-                                    title = "Selecionar traduzidos",
+                                    title = stringResource(MR.strings.action_select_translated),
                                     icon = Icons.Outlined.Translate,
                                     onClick = onSelectTranslated,
                                 ),
@@ -277,7 +291,7 @@ fun MangaToolbar(
                     if (onClickExportEpub != null) {
                         add(
                             AppBar.OverflowAction(
-                                title = "Exportar EPUB",
+                                title = stringResource(MR.strings.action_export_epub),
                                 onClick = onClickExportEpub,
                             ),
                         )
