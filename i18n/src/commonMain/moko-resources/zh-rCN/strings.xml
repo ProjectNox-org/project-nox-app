@@ -3316,4 +3316,9 @@
     <string name="gs_partial_failed_banner">%2$d 个图源中有 %1$d 个失败 — 显示可用结果。</string>
     <string name="ext_store_unknown_error">无法添加此仓库，请检查 URL 和网络连接。</string>
     <string name="ext_store_invalid_url">请输入有效的 HTTPS 仓库 URL。</string>
+
+    <string name="action_select_translated">选择已翻译</string>
+    <string name="action_export_epub">导出 EPUB</string>
+    <string name="action_delete_translations">删除翻译</string>
+    <string name="label_filler">原创</string>
 </resources>

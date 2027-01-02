@@ -94,7 +94,7 @@ class RecommendationsScreen(
             val srcId = item.sourceId
             when {
                 local != null -> navigator.push(MangaScreen(local.id, true))
-                srcId != null && item.url.isNotBlank() && !item.url.startsWith("http") -> {
+                srcId != null && item.url.isNotBlank() && (item.sourceId == srcId || !item.url.startsWith("http")) -> {
                     scope.launch {
                         val resolved = runCatching {
                             Injekt.get<NetworkToLocalManga>().invoke(

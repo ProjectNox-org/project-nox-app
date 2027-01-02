@@ -3305,4 +3305,9 @@
     <string name="gs_partial_failed_banner">%1$d з %2$d джерел не відповіли — показано доступні результати.</string>
     <string name="ext_store_unknown_error">Не вдалося додати репозиторій. Перевірте URL і з\'єднання.</string>
     <string name="ext_store_invalid_url">Введіть коректну HTTPS-URL репозиторію.</string>
+
+    <string name="action_select_translated">Вибрати перекладені</string>
+    <string name="action_export_epub">Експорт EPUB</string>
+    <string name="action_delete_translations">Видалити переклади</string>
+    <string name="label_filler">ФІЛЕР</string>
 </resources>

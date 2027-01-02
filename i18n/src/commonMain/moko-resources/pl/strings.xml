@@ -3313,4 +3313,9 @@
     <string name="gs_partial_failed_banner">%1$d z %2$d źródeł nie powiodło się — pokazano dostępne wyniki.</string>
     <string name="ext_store_unknown_error">Nie udało się dodać repozytorium. Sprawdź adres URL i połączenie.</string>
     <string name="ext_store_invalid_url">Wprowadź prawidłowy adres HTTPS repozytorium.</string>
+
+    <string name="action_select_translated">Wybierz przetłumaczone</string>
+    <string name="action_export_epub">Eksportuj EPUB</string>
+    <string name="action_delete_translations">Usuń tłumaczenia</string>
+    <string name="label_filler">FILLER</string>
 </resources>

@@ -174,4 +174,9 @@
         <item quantity="one">%1$d fonte installata è nascosta dai filtri (%2$s).</item>
         <item quantity="other">%1$d fonti installate sono nascoste dai filtri (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s episodio mancante</item>
+        <item quantity="other">%1$s episodi mancanti</item>
+    </plurals>
 </resources>

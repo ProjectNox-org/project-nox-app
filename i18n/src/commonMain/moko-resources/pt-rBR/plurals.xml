@@ -174,4 +174,9 @@
         <item quantity="one">Existe %1$d fonte instalada oculta pelos filtros (%2$s).</item>
         <item quantity="other">Existem %1$d fontes instaladas ocultas pelos filtros (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Faltando %1$s episódio</item>
+        <item quantity="other">Faltando %1$s episódios</item>
+    </plurals>
 </resources>

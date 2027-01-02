@@ -174,4 +174,9 @@
         <item quantity="one">%1$d source installée est masquée par les filtres (%2$s).</item>
         <item quantity="other">%1$d sources installées sont masquées par les filtres (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">%1$s épisode manquant</item>
+        <item quantity="other">%1$s épisodes manquants</item>
+    </plurals>
 </resources>

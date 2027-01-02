@@ -61,6 +61,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isLocalOrStub
+import tachiyomi.source.local.isLocal
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalAnimeSearchScreen
@@ -128,7 +129,7 @@ class MangaScreen(
         }
 
         val successState = state as MangaViewModel.State.Success
-        val isHttpSource = remember {
+        val isHttpSource = remember(successState.manga.id, successState.source.id) {
             val s = successState.source
             s is HttpSource || s is eu.kanade.tachiyomi.animesource.online.AnimeHttpSource || s is eu.kanade.tachiyomi.novelsource.online.NovelHttpSource
         }
@@ -198,10 +199,16 @@ class MangaScreen(
                             bitmap
                         }
                         if (softwareBitmap != null) {
-                            val palette = Palette.from(softwareBitmap).generate()
-                            val bestColor = palette.getBestColor()
-                            if (bestColor != null) {
-                                seedColor = Color(bestColor)
+                            try {
+                                val palette = Palette.from(softwareBitmap).generate()
+                                val bestColor = palette.getBestColor()
+                                if (bestColor != null) {
+                                    seedColor = Color(bestColor)
+                                }
+                            } finally {
+                                if (softwareBitmap !== bitmap) {
+                                    softwareBitmap.recycle()
+                                }
                             }
                         }
                     }
@@ -287,7 +294,7 @@ class MangaScreen(
                 val srcId = item.sourceId
                 when {
                     local != null -> navigator.push(MangaScreen(local.id, true))
-                    srcId != null && item.url.isNotBlank() && !item.url.startsWith("http") -> {
+                    srcId != null && item.url.isNotBlank() && (item.sourceId == srcId || !item.url.startsWith("http")) -> {
                         scope.launch {
                             val resolved = runCatching {
                                 Injekt.get<tachiyomi.domain.manga.interactor.NetworkToLocalManga>().invoke(
@@ -504,7 +511,9 @@ class MangaScreen(
                 scanlatorFilterActive = successState.scanlatorFilterActive,
                 onScanlatorFilterClicked = { showScanlatorsDialog = true },
                 translationFilter = successState.translationFilter,
-                onTranslationFilterChanged = viewModel::setTranslationFilter,
+                onTranslationFilterChanged = viewModel::setTranslationFilter.takeIf {
+                    !isAnime && !isNovel && !successState.manga.isLocal()
+                },
             )
             MangaViewModel.Dialog.TrackSheet -> {
                 NavigatorAdaptiveSheet(
@@ -563,7 +572,16 @@ class MangaScreen(
                 )
             }
             is MangaViewModel.Dialog.ShowQualities -> {
-                eu.kanade.presentation.manga.EpisodeOptionsDialogScreen.onDismissDialog = onDismissRequest
+                val safeDismiss = {
+                    eu.kanade.presentation.manga.EpisodeOptionsDialogScreen.onDismissDialog = null
+                    onDismissRequest()
+                }
+                eu.kanade.presentation.manga.EpisodeOptionsDialogScreen.onDismissDialog = safeDismiss
+                androidx.compose.runtime.DisposableEffect(dialog.episode.id) {
+                    onDispose {
+                        eu.kanade.presentation.manga.EpisodeOptionsDialogScreen.onDismissDialog = null
+                    }
+                }
                 val useExternalDownloader = remember {
                     uy.kohesive.injekt.Injekt.get<tachiyomi.domain.download.service.DownloadPreferences>().useExternalDownloader.get()
                 }
@@ -575,7 +593,7 @@ class MangaScreen(
                         animeId = dialog.anime.id,
                         sourceId = dialog.source.id,
                     ),
-                    onDismissRequest = onDismissRequest,
+                    onDismissRequest = safeDismiss,
                 )
             }
         }
@@ -694,17 +712,24 @@ class MangaScreen(
      * @param genreName the search genre to the parent controller
      */
     private suspend fun performGenreSearch(navigator: Navigator, genreName: String, source: Source, isAnime: Boolean, isNovel: Boolean) {
-        if (navigator.size < 2) {
-            return
+        if (navigator.size >= 2) {
+            val previousController = navigator.items[navigator.size - 2]
+            if (previousController is BrowseSourceScreen && (
+                    source is HttpSource ||
+                        source is eu.kanade.tachiyomi.animesource.online.AnimeHttpSource ||
+                        source is eu.kanade.tachiyomi.novelsource.online.NovelHttpSource
+                    )
+            ) {
+                navigator.pop()
+                previousController.searchGenre(genreName)
+                return
+            }
+            if (previousController is HomeScreen || previousController is BrowseSourceScreen) {
+                performSearch(navigator, genreName, global = false, isAnime, isNovel)
+                return
+            }
         }
-
-        val previousController = navigator.items[navigator.size - 2]
-        if (previousController is BrowseSourceScreen && source is HttpSource) {
-            navigator.pop()
-            previousController.searchGenre(genreName)
-        } else {
-            performSearch(navigator, genreName, global = false, isAnime, isNovel)
-        }
+        performSearch(navigator, genreName, global = true, isAnime, isNovel)
     }
 
     /**

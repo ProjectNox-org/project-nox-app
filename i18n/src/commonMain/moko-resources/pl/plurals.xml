@@ -211,4 +211,9 @@
         <item quantity="one">%1$d zainstalowane źródło jest ukryte przez filtry (%2$s).</item>
         <item quantity="other">%1$d zainstalowanych źródeł jest ukrytych przez filtry (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">Brak %1$s odcinka</item>
+        <item quantity="other">Brak %1$s odcinków</item>
+    </plurals>
 </resources>

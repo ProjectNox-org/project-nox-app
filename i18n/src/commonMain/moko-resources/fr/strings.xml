@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">%1$d source(s) sur %2$d en échec — affichage des résultats disponibles.</string>
     <string name="ext_store_unknown_error">Impossible d\'ajouter ce dépôt. Vérifiez l\'URL et votre connexion.</string>
     <string name="ext_store_invalid_url">Saisissez une URL HTTPS de dépôt valide.</string>
+
+    <string name="action_select_translated">Sélectionner traduits</string>
+    <string name="action_export_epub">Exporter EPUB</string>
+    <string name="action_delete_translations">Supprimer les traductions</string>
+    <string name="label_filler">HORS-SÉRIE</string>
 </resources>

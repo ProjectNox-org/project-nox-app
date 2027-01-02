@@ -878,9 +878,15 @@ pub struct StremioVideoEpisode {
     pub id: String,
     pub title: String,
     #[serde(default)]
-    pub season: i32,
+    pub season: Option<i32>,
     #[serde(default)]
-    pub episode: i32,
+    pub episode: Option<i32>,
+    #[serde(default)]
+    pub overview: String,
+    #[serde(default)]
+    pub thumbnail: String,
+    #[serde(default)]
+    pub released: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -891,9 +897,111 @@ pub struct StremioMetaDetail {
     #[serde(default)]
     pub poster: String,
     #[serde(default)]
+    pub background: String,
+    #[serde(default)]
+    pub logo: String,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub release_info: String,
+    #[serde(default)]
+    pub imdb_rating: String,
+    #[serde(default)]
+    pub runtime: String,
+    #[serde(default)]
+    pub cast: Vec<String>,
+    #[serde(default)]
+    pub director: Vec<String>,
+    #[serde(default)]
+    pub writer: Vec<String>,
+    #[serde(default)]
+    pub country: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
     pub videos: Vec<StremioVideoEpisode>,
+}
+
+fn json_string_vec(meta: &serde_json::Value, key: &str) -> Vec<String> {
+    meta.get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_stremio_meta_value(v: &serde_json::Value, content_type: &str, item_id: &str) -> StremioMetaDetail {
+    let meta = v.get("meta").unwrap_or(v);
+    let videos = meta
+        .get("videos")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|ep| {
+                    let id = ep.get("id")?.as_str()?.to_string();
+                    let title = ep
+                        .get("title")
+                        .or_else(|| ep.get("name"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    // Preserve Season 0 (Specials/OVAs) and null (unnumbered/extras) instead of coercing to 1.
+                    let season = ep.get("season").and_then(|x| x.as_i64()).map(|n| n as i32);
+                    let episode = ep
+                        .get("episode")
+                        .or_else(|| ep.get("number"))
+                        .and_then(|x| x.as_i64())
+                        .map(|n| n as i32);
+                    Some(StremioVideoEpisode {
+                        id,
+                        title,
+                        season,
+                        episode,
+                        overview: ep
+                            .get("overview")
+                            .or_else(|| ep.get("description"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        thumbnail: ep.get("thumbnail").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        released: ep.get("released").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let imdb_rating = match meta.get("imdbRating") {
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    StremioMetaDetail {
+        id: meta.get("id").and_then(|x| x.as_str()).unwrap_or(item_id).to_string(),
+        r#type: meta.get("type").and_then(|x| x.as_str()).unwrap_or(content_type).to_string(),
+        name: meta.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        poster: meta.get("poster").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        background: meta.get("background").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        logo: meta.get("logo").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        description: meta.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        genres: {
+            let g = json_string_vec(meta, "genres");
+            if g.is_empty() { json_string_vec(meta, "genre") } else { g }
+        },
+        release_info: meta.get("releaseInfo").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        imdb_rating,
+        runtime: meta.get("runtime").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        cast: json_string_vec(meta, "cast"),
+        director: json_string_vec(meta, "director"),
+        writer: json_string_vec(meta, "writer"),
+        country: meta.get("country").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        status: meta.get("status").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        videos,
+    }
 }
 
 fn manifest_base_url(manifest_url: &str) -> Result<String, ExternalError> {
@@ -973,31 +1081,7 @@ pub async fn fetch_stremio_meta(
     let client = external_http_client(15)?;
     let raw_bytes = get_bytes_with_retry(&client, &safe).await?;
     let v: serde_json::Value = serde_json::from_slice(&raw_bytes)?;
-    let meta = v.get("meta").unwrap_or(&v);
-    let videos = meta
-        .get("videos")
-        .and_then(|x| x.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|ep| {
-                    Some(StremioVideoEpisode {
-                        id: ep.get("id")?.as_str()?.to_string(),
-                        title: ep.get("title").or_else(|| ep.get("name")).and_then(|x| x.as_str()).unwrap_or("Episode").to_string(),
-                        season: ep.get("season").and_then(|x| x.as_i64()).unwrap_or(1) as i32,
-                        episode: ep.get("episode").or_else(|| ep.get("number")).and_then(|x| x.as_i64()).unwrap_or(1) as i32,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(StremioMetaDetail {
-        id: meta.get("id").and_then(|x| x.as_str()).unwrap_or(item_id).to_string(),
-        r#type: meta.get("type").and_then(|x| x.as_str()).unwrap_or(content_type).to_string(),
-        name: meta.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        poster: meta.get("poster").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        description: meta.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        videos,
-    })
+    Ok(parse_stremio_meta_value(&v, content_type, item_id))
 }
 
 pub async fn fetch_stremio_streams(
@@ -2081,5 +2165,47 @@ mod tests {
         let out = execute_nuvio_js_sandboxed(plugin, "module.exports.testMd5()").unwrap();
         assert_eq!(out["md5"], "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(out["hmac"], "9294727a3638bb1c13f48ef8158bfc9d");
+    }
+
+    #[test]
+    fn stremio_meta_preserves_season_zero_null_and_rich_fields() {
+        let sample = serde_json::json!({
+            "meta": {
+                "id": "tt1234567",
+                "type": "series",
+                "name": "86",
+                "poster": "https://img.example/p.jpg",
+                "background": "https://img.example/b.jpg",
+                "genres": ["Action", "Sci-Fi"],
+                "releaseInfo": "2021-",
+                "imdbRating": 8.4,
+                "runtime": "24 min",
+                "cast": ["Shoya Chiba"],
+                "director": ["Toshimasa Ishii"],
+                "status": "Completed",
+                "videos": [
+                    { "id": "tt:0:1", "title": "OVA Special", "season": 0, "episode": 1, "overview": "Extra story" },
+                    { "id": "tt:extra", "title": "Unnumbered Extra" },
+                    { "id": "tt:1:1", "title": "Undertaker", "season": 1, "episode": 1, "released": "2021-04-11T00:00:00Z" }
+                ]
+            }
+        });
+        let parsed = parse_stremio_meta_value(&sample, "series", "tt1234567");
+        assert_eq!(parsed.background, "https://img.example/b.jpg");
+        assert_eq!(parsed.genres, vec!["Action", "Sci-Fi"]);
+        assert_eq!(parsed.imdb_rating, "8.4");
+        assert_eq!(parsed.runtime, "24 min");
+        assert_eq!(parsed.videos.len(), 3);
+        assert_eq!(parsed.videos[0].season, Some(0));
+        assert_eq!(parsed.videos[0].episode, Some(1));
+        assert_eq!(parsed.videos[0].overview, "Extra story");
+        assert_eq!(parsed.videos[1].season, None);
+        assert_eq!(parsed.videos[1].episode, None);
+        assert_eq!(parsed.videos[2].season, Some(1));
+        assert_eq!(parsed.videos[2].released, "2021-04-11T00:00:00Z");
+
+        let movie = serde_json::json!({ "meta": { "id": "tt999", "type": "movie", "name": "Film" } });
+        let parsed_movie = parse_stremio_meta_value(&movie, "movie", "tt999");
+        assert!(parsed_movie.videos.is_empty());
     }
 }

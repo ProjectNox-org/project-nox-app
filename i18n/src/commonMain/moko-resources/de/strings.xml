@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">%1$d von %2$d Quelle(n) fehlgeschlagen — verfügbare Ergebnisse werden angezeigt.</string>
     <string name="ext_store_unknown_error">Repository konnte nicht hinzugefügt werden. URL und Verbindung prüfen.</string>
     <string name="ext_store_invalid_url">Gültige HTTPS-Repository-URL eingeben.</string>
+
+    <string name="action_select_translated">Übersetzte auswählen</string>
+    <string name="action_export_epub">EPUB exportieren</string>
+    <string name="action_delete_translations">Übersetzungen löschen</string>
+    <string name="label_filler">FILLER</string>
 </resources>

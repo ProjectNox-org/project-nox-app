@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">%2$d kaynaktan %1$d tanesi başarısız — mevcut sonuçlar gösteriliyor.</string>
     <string name="ext_store_unknown_error">Depo eklenemedi. URL\'yi ve bağlantınızı kontrol edin.</string>
     <string name="ext_store_invalid_url">Geçerli bir HTTPS depo URL\'si girin.</string>
+
+    <string name="action_select_translated">Çevrilenleri seç</string>
+    <string name="action_export_epub">EPUB dışa aktar</string>
+    <string name="action_delete_translations">Çevirileri sil</string>
+    <string name="label_filler">DOLDURMA</string>
 </resources>

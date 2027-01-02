@@ -3476,4 +3476,9 @@
     <string name="gs_partial_failed_banner">%1$d of %2$d source(s) failed — showing available results.</string>
     <string name="ext_store_unknown_error">Could not add this repository. Check the URL and your connection.</string>
     <string name="ext_store_invalid_url">Enter a valid HTTPS repository URL.</string>
+
+    <string name="action_select_translated">Select translated</string>
+    <string name="action_export_epub">Export EPUB</string>
+    <string name="action_delete_translations">Delete translations</string>
+    <string name="label_filler">FILLER</string>
 </resources>

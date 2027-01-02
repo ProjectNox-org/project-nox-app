@@ -277,4 +277,9 @@
         <item quantity="one">يوجد %1$d مصدر مثبت مخفي بالفلاتر (%2$s).</item>
         <item quantity="other">توجد %1$d مصادر مثبتة مخفية بالفلاتر (%2$s).</item>
     </plurals>
+
+    <plurals name="missing_episodes">
+        <item quantity="one">حلقة مفقودة واحدة (%1$s)</item>
+        <item quantity="other">%1$s حلقات مفقودة</item>
+    </plurals>
 </resources>

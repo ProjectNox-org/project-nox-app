@@ -3311,4 +3311,9 @@
     <string name="gs_partial_failed_banner">%1$d de %2$d fuente(s) fallaron — mostrando resultados disponibles.</string>
     <string name="ext_store_unknown_error">No se pudo añadir este repositorio. Comprueba la URL y tu conexión.</string>
     <string name="ext_store_invalid_url">Introduce una URL HTTPS válida de repositorio.</string>
+
+    <string name="action_select_translated">Seleccionar traducidos</string>
+    <string name="action_export_epub">Exportar EPUB</string>
+    <string name="action_delete_translations">Eliminar traducciones</string>
+    <string name="label_filler">RELLENO</string>
 </resources>

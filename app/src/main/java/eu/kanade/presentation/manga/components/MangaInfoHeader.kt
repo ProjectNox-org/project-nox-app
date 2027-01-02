@@ -176,7 +176,15 @@ private data class NoxAmbientPalette(
     val secondary: Color,
 )
 
-private val coverAmbientPaletteCache = ConcurrentHashMap<String, NoxAmbientPalette>(64)
+private const val MAX_AMBIENT_PALETTE_CACHE = 64
+private val coverAmbientPaletteCache: MutableMap<String, NoxAmbientPalette> =
+    java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, NoxAmbientPalette>(MAX_AMBIENT_PALETTE_CACHE, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, NoxAmbientPalette>?): Boolean {
+                return size > MAX_AMBIENT_PALETTE_CACHE
+            }
+        },
+    )
 
 private fun extractAmbientPaletteFromBitmap(bitmap: android.graphics.Bitmap): NoxAmbientPalette? {
     val w = bitmap.width
@@ -267,7 +275,7 @@ fun MangaInfoBox(
     modifier: Modifier = Modifier,
 ) {
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
-    var panoramaCover by remember { mutableStateOf(uiPreferences.panoramaCover.get()) }
+    val panoramaCover by uiPreferences.panoramaCover.collectAsState()
     val workDetailStyle by uiPreferences.workDetailStyle.collectAsState()
     val noxAmbientEnabled by uiPreferences.noxAmbientEnabled.collectAsState()
     val noxAmbientIntensity by uiPreferences.noxAmbientIntensity.collectAsState()
@@ -390,8 +398,7 @@ fun MangaInfoBox(
                     isCinematic = isCinematic,
                     onCoverClick = onCoverClick,
                     onCoverLongClick = {
-                        panoramaCover = !panoramaCover
-                        uiPreferences.panoramaCover.set(panoramaCover)
+                        uiPreferences.panoramaCover.set(!panoramaCover)
                     },
                     doSearch = doSearch,
                 )
@@ -407,8 +414,7 @@ fun MangaInfoBox(
                     isNoxOriginal = isNoxOriginal,
                     onCoverClick = onCoverClick,
                     onCoverLongClick = {
-                        panoramaCover = !panoramaCover
-                        uiPreferences.panoramaCover.set(panoramaCover)
+                        uiPreferences.panoramaCover.set(!panoramaCover)
                     },
                     doSearch = doSearch,
                 )
@@ -490,8 +496,8 @@ fun MangaActionRow(
                 )
             },
             icon = Icons.Default.HourglassEmpty,
-            color = if (isUserIntervalMode) MaterialTheme.colorScheme.primary else defaultActionButtonColor,
             onClick = { onEditIntervalClicked?.invoke() },
+            enabled = onEditIntervalClicked != null,
             isActive = isUserIntervalMode,
         )
         MangaActionButton(
@@ -557,58 +563,48 @@ fun ExpandableMangaDescription(
                     .animateContentSize(animationSpec = spring())
                     .fillMaxWidth(),
             ) {
-                var showMenu by remember { mutableStateOf(false) }
-                var tagSelected by remember { mutableStateOf("") }
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(MR.strings.action_search)) },
-                        onClick = {
-                            onTagSearch(tagSelected)
-                            showMenu = false
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(MR.strings.action_copy_to_clipboard)) },
-                        onClick = {
-                            onCopyTagToClipboard(tagSelected)
-                            showMenu = false
-                        },
-                    )
+                val renderTagChip: @Composable (String) -> Unit = { tag ->
+                    Box {
+                        var showMenu by remember { mutableStateOf(false) }
+                        TagsChip(
+                            modifier = DefaultTagChipModifier,
+                            text = tag,
+                            onClick = { showMenu = true },
+                        )
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(text = stringResource(MR.strings.action_search)) },
+                                onClick = {
+                                    onTagSearch(tag)
+                                    showMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(text = stringResource(MR.strings.action_copy_to_clipboard)) },
+                                onClick = {
+                                    onCopyTagToClipboard(tag)
+                                    showMenu = false
+                                },
+                            )
+                        }
+                    }
                 }
                 if (expanded) {
                     FlowRow(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
                     ) {
-                        tags.forEach {
-                            TagsChip(
-                                modifier = DefaultTagChipModifier,
-                                text = it,
-                                onClick = {
-                                    tagSelected = it
-                                    showMenu = true
-                                },
-                            )
-                        }
+                        tags.forEach { renderTagChip(it) }
                     }
                 } else {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = MaterialTheme.padding.medium),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
                     ) {
-                        items(items = tags) {
-                            TagsChip(
-                                modifier = DefaultTagChipModifier,
-                                text = it,
-                                onClick = {
-                                    tagSelected = it
-                                    showMenu = true
-                                },
-                            )
-                        }
+                        items(items = tags) { renderTagChip(it) }
                     }
                 }
             }
@@ -729,6 +725,14 @@ private fun MangaAndSourceTitlesSmall(
         horizontalArrangement = Arrangement.spacedBy(rowGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val context = LocalContext.current
+        val coverRequest = remember(manga.id, manga.thumbnailUrl, manga.coverLastModified, context) {
+            ImageRequest.Builder(context)
+                .data(manga)
+                .memoryCacheKey("${manga.thumbnailUrl};${manga.coverLastModified}#backdrop")
+                .crossfade(true)
+                .build()
+        }
         MangaCover.Book(
             modifier = Modifier
                 .widthIn(max = coverWidth)
@@ -745,11 +749,7 @@ private fun MangaAndSourceTitlesSmall(
                     shape = coverShape,
                 )
                 .align(Alignment.Top),
-            data = ImageRequest.Builder(LocalContext.current)
-                .data(manga)
-                .memoryCacheKey("${manga.thumbnailUrl};${manga.coverLastModified}#backdrop")
-                .crossfade(true)
-                .build(),
+            data = coverRequest,
             contentDescription = stringResource(MR.strings.manga_cover),
             shape = coverShape,
             onClick = onCoverClick,
@@ -827,12 +827,14 @@ private fun ColumnScope.MangaContentInfo(
                 fontWeight = FontWeight.Medium,
                 textDirection = androidx.compose.ui.text.style.TextDirection.Content,
             ),
-            modifier = Modifier.clickableNoIndication(
-                onLongClick = {
-                    if (!author.isNullOrBlank()) context.copyToClipboard(author, author)
-                },
-                onClick = { if (!author.isNullOrBlank()) doSearch(author, true) },
-            ),
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .clickableNoIndication(
+                    onLongClick = {
+                        if (!author.isNullOrBlank()) context.copyToClipboard(author, author)
+                    },
+                    onClick = { if (!author.isNullOrBlank()) doSearch(author, true) },
+                ),
             textAlign = textAlign,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -854,10 +856,12 @@ private fun ColumnScope.MangaContentInfo(
                     fontWeight = FontWeight.Medium,
                     textDirection = androidx.compose.ui.text.style.TextDirection.Content,
                 ),
-                modifier = Modifier.clickableNoIndication(
-                    onLongClick = { context.copyToClipboard(artist, artist) },
-                    onClick = { doSearch(artist, true) },
-                ),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clickableNoIndication(
+                        onLongClick = { context.copyToClipboard(artist, artist) },
+                        onClick = { doSearch(artist, true) },
+                    ),
                 textAlign = textAlign,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -898,8 +902,7 @@ private fun ColumnScope.MangaContentInfo(
         horizontalArrangement = Arrangement.spacedBy(6.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(
-            onClick = {},
+        androidx.compose.material3.Surface(
             shape = RoundedCornerShape(999.dp),
             color = pillBg,
             border = BorderStroke(0.6.dp, pillBorder),
@@ -1015,8 +1018,7 @@ private fun MangaSummary(
         targetValue = if (expanded) 1f else 0f,
         label = "summary",
     )
-    var infoHeight by remember { mutableIntStateOf(0) }
-    var visibleHeightPx by remember { mutableIntStateOf(0) }
+    var needsExpand by remember(description, notes) { mutableStateOf(true) }
     val bgActive = LocalNoxBackgroundActive.current
     Layout(
         modifier = modifier.clipToBounds(),
@@ -1032,53 +1034,27 @@ private fun MangaSummary(
             {
                 Column(
                     modifier = Modifier
-                        .onSizeChanged { size ->
-                            infoHeight = size.height
-                        }
                         .then(
                             if (bgActive) {
                                 // True alpha fade on the last collapsed synopsis lines so no opaque
                                 // black bar ever floats above the cosmic AMOLED purple background.
-                                val cachedFadeBrush = remember {
-                                    object {
-                                        var vh = -1f
-                                        var fadeH = -1f
-                                        var alpha = -1f
-                                        var brush: Brush? = null
-                                    }
-                                }
                                 Modifier
                                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                                     .drawWithContent {
                                         drawContent()
-                                        if (animProgress < 0.99f && visibleHeightPx > 0) {
-                                            val vh = visibleHeightPx.toFloat().coerceAtMost(size.height)
-                                            val fadeH = 34.dp.toPx().coerceAtMost(vh)
-                                            val brush = if (
-                                                cachedFadeBrush.brush != null &&
-                                                cachedFadeBrush.vh == vh &&
-                                                cachedFadeBrush.fadeH == fadeH &&
-                                                cachedFadeBrush.alpha == animProgress
-                                            ) {
-                                                cachedFadeBrush.brush!!
-                                            } else {
-                                                Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color.Black,
-                                                        Color.Black.copy(alpha = animProgress),
-                                                    ),
-                                                    startY = vh - fadeH,
-                                                    endY = vh,
-                                                ).also {
-                                                    cachedFadeBrush.vh = vh
-                                                    cachedFadeBrush.fadeH = fadeH
-                                                    cachedFadeBrush.alpha = animProgress
-                                                    cachedFadeBrush.brush = it
-                                                }
-                                            }
+                                        if (needsExpand && animProgress < 0.99f && size.height > 0f) {
+                                            val fadeH = 34.dp.toPx().coerceAtMost(size.height)
+                                            val brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Black,
+                                                    Color.Black.copy(alpha = animProgress),
+                                                ),
+                                                startY = size.height - fadeH,
+                                                endY = size.height,
+                                            )
                                             drawRect(
                                                 brush = brush,
-                                                topLeft = Offset(0f, vh - fadeH),
+                                                topLeft = Offset(0f, size.height - fadeH),
                                                 size = Size(size.width, fadeH),
                                                 blendMode = BlendMode.DstIn,
                                             )
@@ -1108,32 +1084,36 @@ private fun MangaSummary(
                 }
             },
             {
-                val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_caret_down)
-                if (bgActive) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = rememberAnimatedVectorPainter(image, !expanded),
-                            contentDescription = stringResource(
-                                if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
-                            ),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
+                if (needsExpand) {
+                    val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_caret_down)
+                    if (bgActive) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = rememberAnimatedVectorPainter(image, !expanded),
+                                contentDescription = stringResource(
+                                    if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
+                                ),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    } else {
+                        val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                        Box(
+                            modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = rememberAnimatedVectorPainter(image, !expanded),
+                                contentDescription = stringResource(
+                                    if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
+                                ),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.background(Brush.radialGradient(colors = colors.asReversed())),
+                            )
+                        }
                     }
                 } else {
-                    val colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
-                    Box(
-                        modifier = Modifier.background(Brush.verticalGradient(colors = colors)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = rememberAnimatedVectorPainter(image, !expanded),
-                            contentDescription = stringResource(
-                                if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand,
-                            ),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.background(Brush.radialGradient(colors = colors.asReversed())),
-                        )
-                    }
+                    Box(Modifier)
                 }
             },
         ),
@@ -1141,23 +1121,28 @@ private fun MangaSummary(
         val shrunkHeight = shrunk.single()
             .measure(constraints)
             .height
-        val heightDelta = infoHeight - shrunkHeight
-        val scrimHeight = 24.dp.roundToPx()
-
         val actualPlaceable = actual.single()
             .measure(constraints)
+        val actualHeight = actualPlaceable.height
+        val canExpand = actualHeight > shrunkHeight
+        if (needsExpand != canExpand) {
+            needsExpand = canExpand
+        }
+        val scrimHeight = if (canExpand) 24.dp.roundToPx() else 0
         val scrimPlaceable = scrim.single()
             .measure(Constraints.fixed(width = constraints.maxWidth, height = scrimHeight))
 
-        val currentHeight = shrunkHeight + ((heightDelta + scrimHeight) * animProgress).roundToInt()
-        if (visibleHeightPx != currentHeight) {
-            visibleHeightPx = currentHeight
+        val currentHeight = if (!canExpand) {
+            actualHeight
+        } else {
+            val heightDelta = (actualHeight - shrunkHeight).coerceAtLeast(0)
+            shrunkHeight + ((heightDelta + scrimHeight) * animProgress).roundToInt()
         }
         layout(constraints.maxWidth, currentHeight) {
             actualPlaceable.place(0, 0)
-
-            val scrimY = currentHeight - scrimHeight
-            scrimPlaceable.place(0, scrimY)
+            if (canExpand) {
+                scrimPlaceable.place(0, currentHeight - scrimHeight)
+            }
         }
     }
 }
@@ -1197,9 +1182,10 @@ private fun TagsChip(
 private fun RowScope.MangaActionButton(
     title: String,
     icon: ImageVector,
-    color: Color,
+    color: Color = Color.Unspecified,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
     isActive: Boolean = false,
     isLibraryAction: Boolean = false,
     isTrackingAction: Boolean = false,
@@ -1226,17 +1212,13 @@ private fun RowScope.MangaActionButton(
     } else {
         eu.kanade.presentation.theme.pickReadableForeground(highlightBg)
     }
-    val inactiveLibraryBg = if (isDefaultNoxPurple) {
-        if (isDarkSurface) Color(0xFF2E1065) else Color(0xFF3B0764)
-    } else {
-        lerp(Color(0xFF0A0612), primaryColor, 0.28f)
-    }
 
     val containerColor = when {
         isHighlighted -> if (isDarkSurface) highlightBg.copy(alpha = if (glassEnabled) 0.82f else 0.88f) else highlightBg
         else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (glassEnabled) 0.62f else 0.50f)
     }
     val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = DISABLED_ALPHA)
         isHighlighted -> highlightContent
         isActive -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -1247,27 +1229,26 @@ private fun RowScope.MangaActionButton(
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
     }
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val favScale by animateFloatAsState(
-        targetValue = 1.0f,
-        label = "favPulseIdle",
-    )
+    val prevHighlighted = remember { mutableStateOf(isHighlighted) }
     val favPulse = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(isHighlighted) {
-        if (isHighlighted) {
+        if (isHighlighted && !prevHighlighted.value) {
             favPulse.snapTo(1.16f)
             favPulse.animateTo(1f, androidx.compose.animation.core.tween(240))
         }
+        prevHighlighted.value = isHighlighted
     }
 
     // ADENDO 02: organic pill action button with circular icon capsule inside the Nox Action Pill Dock.
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
             .defaultMinSize(minHeight = 56.dp)
-            .glassPress(interactionSource),
-        onLongClick = onLongClick,
+            .then(if (enabled) Modifier.glassPress(interactionSource) else Modifier),
+        onLongClick = if (enabled) onLongClick else null,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(999.dp),
         color = if (isHighlighted) containerColor else Color.Transparent,
@@ -1299,19 +1280,19 @@ private fun RowScope.MangaActionButton(
                     modifier = Modifier
                         .size(16.dp)
                         .graphicsLayer {
-                            val s = if (isHighlighted) favPulse.value * favScale else 1f
+                            val s = if (isHighlighted) favPulse.value else 1f
                             scaleX = s
                             scaleY = s
                         },
                 )
             }
             Spacer(Modifier.height(3.dp))
-            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-            var fittedFontSize by remember(title, fontScale) { mutableStateOf(10.5.sp) }
+            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val resolvedFontSize = (10.5f / fontScale.coerceAtMost(1.35f)).coerceAtLeast(8.0f).sp
             Text(
                 text = title,
                 color = contentColor,
-                fontSize = fittedFontSize,
+                fontSize = resolvedFontSize,
                 lineHeight = 12.sp,
                 letterSpacing = (-0.15).sp,
                 fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
@@ -1319,11 +1300,6 @@ private fun RowScope.MangaActionButton(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                onTextLayout = { result ->
-                    if (result.hasVisualOverflow && fittedFontSize.value > 7.5f) {
-                        fittedFontSize = (fittedFontSize.value - 0.5f).coerceAtLeast(7.5f).sp
-                    }
-                },
             )
         }
     }

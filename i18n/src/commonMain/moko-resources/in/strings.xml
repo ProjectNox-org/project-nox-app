@@ -3309,4 +3309,9 @@
     <string name="gs_partial_failed_banner">%1$d dari %2$d sumber gagal — menampilkan hasil tersedia.</string>
     <string name="ext_store_unknown_error">Gagal menambahkan repositori. Periksa URL dan koneksi.</string>
     <string name="ext_store_invalid_url">Masukkan URL repositori HTTPS yang valid.</string>
+
+    <string name="action_select_translated">Pilih diterjemahkan</string>
+    <string name="action_export_epub">Ekspor EPUB</string>
+    <string name="action_delete_translations">Hapus terjemahan</string>
+    <string name="label_filler">FILLER</string>
 </resources>

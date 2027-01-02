@@ -1539,6 +1539,97 @@ impl AppDb {
         Ok(())
     }
 
+    /// Explicit read/unread mutation from WorkDetail: allows persisting completed=0.
+    pub fn set_chapter_progress_explicit(&self, p: &ChapterProgressDto) -> Result<(), String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.execute(
+            "INSERT INTO chapter_progress (
+                content_type, source_pkg, manga_url, chapter_url, chapter_name,
+                page_index, position_sec, duration_sec, completed, read_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            ON CONFLICT(content_type, source_pkg, manga_url, chapter_url) DO UPDATE SET
+                chapter_name=CASE WHEN excluded.chapter_name != '' THEN excluded.chapter_name ELSE chapter_progress.chapter_name END,
+                page_index=CASE WHEN excluded.completed = 0 THEN 0 ELSE MAX(chapter_progress.page_index, excluded.page_index) END,
+                position_sec=CASE WHEN excluded.completed = 0 THEN 0 ELSE MAX(chapter_progress.position_sec, excluded.position_sec) END,
+                duration_sec=CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE chapter_progress.duration_sec END,
+                completed=excluded.completed,
+                read_at=excluded.read_at",
+            params![
+                p.content_type, p.source_pkg, p.manga_url, p.chapter_url, p.chapter_name,
+                if p.completed { p.page_index } else { 0 },
+                if p.completed { p.position_sec } else { 0.0 },
+                p.duration_sec,
+                if p.completed { 1i64 } else { 0i64 },
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn batch_set_chapters_read(&self, items: &[ChapterProgressDto]) -> Result<usize, String> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut updated = 0usize;
+        let mut touched_works: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        for p in items {
+            if p.manga_url.trim().is_empty() || p.chapter_url.trim().is_empty() {
+                continue;
+            }
+            let src_pkg = if p.source_pkg.trim().is_empty() { "local" } else { p.source_pkg.trim() };
+            tx.execute(
+                "INSERT INTO chapter_progress (
+                    content_type, source_pkg, manga_url, chapter_url, chapter_name,
+                    page_index, position_sec, duration_sec, completed, read_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                ON CONFLICT(content_type, source_pkg, manga_url, chapter_url) DO UPDATE SET
+                    chapter_name=CASE WHEN excluded.chapter_name != '' THEN excluded.chapter_name ELSE chapter_progress.chapter_name END,
+                    page_index=CASE WHEN excluded.completed = 0 THEN 0 ELSE chapter_progress.page_index END,
+                    position_sec=CASE WHEN excluded.completed = 0 THEN 0 ELSE chapter_progress.position_sec END,
+                    duration_sec=CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE chapter_progress.duration_sec END,
+                    completed=excluded.completed,
+                    read_at=excluded.read_at",
+                params![
+                    p.content_type,
+                    src_pkg,
+                    p.manga_url,
+                    p.chapter_url,
+                    p.chapter_name,
+                    if p.completed { p.page_index } else { 0 },
+                    if p.completed { p.position_sec } else { 0.0 },
+                    p.duration_sec,
+                    if p.completed { 1i64 } else { 0i64 },
+                    now,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            updated += 1;
+            touched_works.insert((p.content_type.clone(), p.manga_url.clone()));
+        }
+        for (ct, m_url) in &touched_works {
+            let completed_count: i64 = tx
+                .query_row(
+                    "SELECT COUNT(DISTINCT chapter_url) FROM chapter_progress
+                     WHERE content_type = ?1 AND manga_url = ?2 AND completed = 1",
+                    params![ct, m_url],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE library_items SET chapters_read = ?1 WHERE content_type = ?2 AND url = ?3",
+                params![completed_count, ct, m_url],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
     pub fn list_chapter_progress_for_work(&self, content_type: &str, source_pkg: &str, manga_url: &str) -> Result<Vec<ChapterProgressDto>, String> {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         let mut stmt = conn
@@ -3849,7 +3940,14 @@ impl I64OrString {
         match self {
             I64OrString::Int(v) => Ok(v),
             I64OrString::Uint(v) => i64::try_from(v).map_err(|_| format!("sourceId fora do intervalo i64: {v}")),
-            I64OrString::Str(s) => s.trim().parse::<i64>().map_err(|_| format!("sourceId inválido: '{s}'")),
+            I64OrString::Str(s) => {
+                let trimmed = s.trim();
+                if trimmed.eq_ignore_ascii_case("local") || trimmed.eq_ignore_ascii_case("offline") || trimmed.is_empty() {
+                    Ok(0)
+                } else {
+                    trimmed.parse::<i64>().map_err(|_| format!("sourceId inválido: '{s}'"))
+                }
+            }
         }
     }
 }
@@ -3914,7 +4012,11 @@ impl<'de> Deserialize<'de> for LibraryItemDto {
         }
         let wire = LibraryItemDtoWire::deserialize(deserializer)?;
         let source_id = if let Some(s) = wire.source_id_str.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            s.parse::<i64>().map_err(serde::de::Error::custom)?
+            if s.eq_ignore_ascii_case("local") || s.eq_ignore_ascii_case("offline") {
+                0
+            } else {
+                s.parse::<i64>().map_err(serde::de::Error::custom)?
+            }
         } else if let Some(raw) = wire.source_id {
             raw.into_i64().map_err(serde::de::Error::custom)?
         } else {
@@ -5960,6 +6062,55 @@ mod tests {
         assert!(dst_db.get_setting("ui.theme").unwrap().is_none());
         assert!(dst_db.get_setting("extensions.reinstall_queue").unwrap().is_some());
         assert!(dst_db.get_setting("extensions.reinstall_external_queue").unwrap().is_some());
+    }
+
+    #[test]
+    fn r23_chapter_read_unread_batch_and_local_source_id_persist() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("r23_test.db");
+        let db = AppDb::open(&db_path).unwrap();
+
+        // Local sourceId string "local" must deserialize cleanly as 0.
+        let local_item: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"novel:local:/book.epub","contentType":"novel","sourceId":"local","url":"/book.epub","title":"Book","category":"Default","favorite":true,"chaptersRead":0,"chaptersTotal":3,"updatedAt":"2026-12-01T00:00:00Z"}"#
+        ).unwrap();
+        assert_eq!(local_item.source_id, 0);
+        db.upsert_library_item(&local_item).unwrap();
+
+        let mk = |ch_url: &str, ch_name: &str, completed: bool| ChapterProgressDto {
+            content_type: "novel".into(),
+            source_pkg: "local".into(),
+            manga_url: "/book.epub".into(),
+            chapter_url: ch_url.into(),
+            chapter_name: ch_name.into(),
+            page_index: if completed { 5 } else { 0 },
+            position_sec: 0.0,
+            duration_sec: 0.0,
+            completed,
+            read_at: "2026-12-01T00:00:00Z".into(),
+        };
+
+        // Mark 2 chapters read via batch transaction -> library chapters_read == 2
+        let count = db.batch_set_chapters_read(&[
+            mk("/book.epub#ch=0", "Cap 1", true),
+            mk("/book.epub#ch=1", "Cap 2", true),
+        ]).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(db.list_library_items(Some("novel")).unwrap()[0].chapters_read, 2);
+
+        // Automatic reader sync (upsert_chapter_progress) must NOT clear completed=1
+        db.upsert_chapter_progress(&mk("/book.epub#ch=0", "Cap 1", false)).unwrap();
+        assert!(db.get_chapter_progress("novel", "local", "/book.epub", "/book.epub#ch=0").unwrap().unwrap().completed);
+
+        // Explicit mark unread (set_chapter_progress_explicit) MUST persist completed=0 and lower chapters_read
+        db.set_chapter_progress_explicit(&mk("/book.epub#ch=0", "Cap 1", false)).unwrap();
+        db.recompute_library_chapters_read("novel", "/book.epub", true).unwrap();
+        drop(db);
+
+        let reopened = AppDb::open(&db_path).unwrap();
+        assert!(!reopened.get_chapter_progress("novel", "local", "/book.epub", "/book.epub#ch=0").unwrap().unwrap().completed);
+        assert!(reopened.get_chapter_progress("novel", "local", "/book.epub", "/book.epub#ch=1").unwrap().unwrap().completed);
+        assert_eq!(reopened.list_library_items(Some("novel")).unwrap()[0].chapters_read, 1);
     }
 
     #[test]

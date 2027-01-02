@@ -68,6 +68,8 @@ import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.aniyomi.anime_num_episodes
 import tachiyomi.i18n.action_add_anyway
 import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.cancelled
@@ -217,11 +219,17 @@ private fun DuplicateMangaListItem(
                     .padding(4.dp)
                     .align(Alignment.TopStart),
             ) {
+                val isAnimeEntry = remember(manga.source) {
+                    runCatching {
+                        uy.kohesive.injekt.Injekt.get<tachiyomi.domain.source.service.SourceManager>()
+                            .get(manga.source) is eu.kanade.tachiyomi.animesource.AnimeSource
+                    }.getOrDefault(false)
+                }
                 Badge(
                     color = MaterialTheme.colorScheme.secondary,
                     textColor = MaterialTheme.colorScheme.onSecondary,
                     text = pluralStringResource(
-                        MR.plurals.manga_num_chapters,
+                        if (isAnimeEntry) tachiyomi.i18n.aniyomi.AYMR.plurals.anime_num_episodes else MR.plurals.manga_num_chapters,
                         duplicate.chapterCount.toInt(),
                         duplicate.chapterCount,
                     ),
