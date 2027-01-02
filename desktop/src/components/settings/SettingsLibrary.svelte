@@ -56,6 +56,7 @@
     'library.lastUsedCategory': 0,
     'library.lastUsedCategoryAnime': 0,
     'library.lastUsedCategoryNovel': 0,
+    'library.lastUsedCategoryStreaming': 0,
     'library.filterCompleted': 'DISABLED',
     'library.filterIntervalCustom': 'DISABLED',
     'library.preferredMangaSources': [],
@@ -75,6 +76,7 @@
     'library.showDownloadBadge': true,
     'library.showLocalBadge': true,
     'library.showLanguageBadge': false,
+    'library.showSourceIconBadge': true,
     'library.showContinueReadingButton': false,
     'library.showCategoryTabs': true,
     'library.showItemCount': true,
@@ -146,6 +148,25 @@
         const next = v ? Array.from(new Set([...cur, 'wifi'])) : cur.filter((x) => x !== 'wifi');
         prefs = { ...prefs, 'library.autoUpdateDeviceRestrictions': next };
         await invoke('set_app_setting', { key: 'library.autoUpdateDeviceRestrictions', valueJson: JSON.stringify(next) });
+      }
+      if (
+        k === 'library.showUnreadBadge' ||
+        k === 'library.showDownloadBadge' ||
+        k === 'library.showLocalBadge' ||
+        k === 'library.showLanguageBadge' ||
+        k === 'library.showSourceIconBadge' ||
+        k === 'library.showContinueReadingButton'
+      ) {
+        const overlays = {
+          unreadBadge: Boolean(prefs['library.showUnreadBadge']),
+          downloadBadge: Boolean(prefs['library.showDownloadBadge']),
+          localBadge: Boolean(prefs['library.showLocalBadge']),
+          languageBadge: Boolean(prefs['library.showLanguageBadge']),
+          sourceIconBadge: Boolean(prefs['library.showSourceIconBadge']),
+          continueButton: Boolean(prefs['library.showContinueReadingButton']),
+        };
+        await invoke('set_app_setting', { key: 'library.overlays', valueJson: JSON.stringify(overlays) });
+        window.dispatchEvent(new CustomEvent('nox-library-pref-changed', { detail: { key: 'library.overlays', value: overlays } }));
       }
       window.dispatchEvent(new CustomEvent('nox-library-pref-changed', { detail: { key: k, value: v } }));
     } catch (e) {
@@ -293,11 +314,12 @@
     <div class="pref-row">
       <div class="pref-copy"><span class="pref-title">Modo de visualização</span></div>
       <NoxSelect
-        value={prefs['library.displayMode']}
+        value={prefs['library.displayMode'] === 'cover_only' ? 'cover_only_grid' : prefs['library.displayMode']}
         options={[
           { value: 'compact_grid', label: 'Grade compacta' },
           { value: 'comfortable_grid', label: 'Grade confortável' },
-          { value: 'cover_only', label: 'Somente capas' },
+          { value: 'cover_only_grid', label: 'Somente capas' },
+          { value: 'yokai_grid', label: 'Grade Yokai' },
           { value: 'list', label: 'Lista' },
         ]}
         onchange={(v) => save('library.displayMode', String(v))}
@@ -347,6 +369,7 @@
     <div class="pref-row"><div class="pref-copy"><span class="pref-title">Indicador de baixados</span></div><button role="switch" aria-checked={prefs['library.showDownloadBadge']} type="button" aria-label="Indicador de baixados" class="nox-switch" class:on={prefs['library.showDownloadBadge']} onclick={() => save('library.showDownloadBadge', !prefs['library.showDownloadBadge'])}></button></div>
     <div class="pref-row"><div class="pref-copy"><span class="pref-title">Indicador de pasta local</span></div><button role="switch" aria-checked={prefs['library.showLocalBadge']} type="button" aria-label="Indicador de pasta local" class="nox-switch" class:on={prefs['library.showLocalBadge']} onclick={() => save('library.showLocalBadge', !prefs['library.showLocalBadge'])}></button></div>
     <div class="pref-row"><div class="pref-copy"><span class="pref-title">Indicador de idioma</span></div><button role="switch" aria-checked={prefs['library.showLanguageBadge']} type="button" aria-label="Indicador de idioma" class="nox-switch" class:on={prefs['library.showLanguageBadge']} onclick={() => save('library.showLanguageBadge', !prefs['library.showLanguageBadge'])}></button></div>
+    <div class="pref-row"><div class="pref-copy"><span class="pref-title">Ícone da fonte</span></div><button role="switch" aria-checked={prefs['library.showSourceIconBadge']} type="button" aria-label="Ícone da fonte" class="nox-switch" class:on={prefs['library.showSourceIconBadge']} onclick={() => save('library.showSourceIconBadge', !prefs['library.showSourceIconBadge'])}></button></div>
   </div>
 
   <div class="group-label">Padrões de capítulos na obra</div>
@@ -604,6 +627,14 @@
           value={Number(prefs['library.lastUsedCategoryNovel'] || 0)}
           options={filterCategories.map((c, idx) => ({ value: idx, label: c.label }))}
           onchange={(v) => save('library.lastUsedCategoryNovel', Number(v))}
+        />
+      </div>
+      <div class="pref-row" style="padding:4px 0">
+        <div class="pref-copy"><span class="pref-title">Última categoria — Streaming</span></div>
+        <NoxSelect
+          value={Number(prefs['library.lastUsedCategoryStreaming'] || 0)}
+          options={filterCategories.map((c, idx) => ({ value: idx, label: c.label }))}
+          onchange={(v) => save('library.lastUsedCategoryStreaming', Number(v))}
         />
       </div>
     </div>

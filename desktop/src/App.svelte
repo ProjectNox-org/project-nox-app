@@ -96,6 +96,22 @@
     type SavedLibraryFilter,
   } from './lib/smartLibrary';
   import VirtualGrid from './components/VirtualGrid.svelte';
+  import LibraryCard from './components/LibraryCard.svelte';
+  import LibrarySelectionBar from './components/LibrarySelectionBar.svelte';
+  import LibraryEmptyState from './components/LibraryEmptyState.svelte';
+  import {
+    computeEffectiveColumns,
+    filterAndSortLibrary,
+    hasActiveLibraryFilters,
+    isLibraryItemLocal,
+    normalizeDisplayMode,
+    resolveEmptyStateKind,
+  } from './lib/libraryViewModel';
+  import {
+    resolveNextCoverFallback,
+    shouldUseFullResCover,
+    type CoverFallbackState,
+  } from './lib/coverPipeline';
   import LibrarySettingsSheet, {
     type LibraryDisplayMode,
     type LibraryFilterState,
@@ -208,9 +224,17 @@
     if (activeTab === 'browse') {
       lastBrowseTabByMedia[mediaTab] = browseTab;
     }
+    if (activeTab === 'library') {
+      lastLibCatByMedia[mediaTab] = selectedLibCat;
+    }
     mediaTab = safeNext;
     if (activeTab === 'updates') updatesMediaFilter = safeNext;
-    if (activeTab === 'library') void saveSetting('ui.lastUsedLibraryMedia', toAndroidMediaKey(safeNext));
+    if (activeTab === 'library') {
+      selectedLibCat = lastLibCatByMedia[safeNext] || 'ALL';
+      clearLibSelection();
+      void saveSetting('ui.lastUsedLibraryMedia', toAndroidMediaKey(safeNext));
+      void saveSetting('library.lastLibCatByMedia.v1', lastLibCatByMedia);
+    }
     if (activeTab === 'browse') void saveSetting('ui.lastUsedBrowseMedia', toAndroidMediaKey(safeNext));
     selectedWork = null;
     showWorkDetail = false;
@@ -302,6 +326,7 @@
   let showPickCatModal = $state(false);
   let pickCatTargetWork = $state<any | null>(null);
   let selectedLibCat = $state('ALL');
+  let lastLibCatByMedia = $state<Record<string, string>>({ manga: 'ALL', anime: 'ALL', novel: 'ALL', streaming: 'ALL' });
   let libDisplayMode = $state<LibraryDisplayMode>('compact_grid');
   let sourceDisplayMode = $state<LibraryDisplayMode>('compact_grid');
   let libGridColumns = $state(0);
@@ -347,8 +372,24 @@
     unreadBadge: true,
     localBadge: true,
     languageBadge: true,
+    sourceIconBadge: true,
     continueButton: false,
   });
+  let libSingleList = $state(false);
+  let libHiddenCategories = $state<string[]>([]);
+  let libSelectedIds = $state<Set<string>>(new Set());
+  let libLastSelectedIdx = $state(-1);
+  let libShowBatchMoveModal = $state(false);
+  let libShowBatchRemoveModal = $state(false);
+  let libShowCustomCoverModal = $state<LibraryItem | null>(null);
+  let libCustomCoverPath = $state('');
+  let libVisibleRange = $state<{ startIdx: number; endIdx: number; cols: number; cellWidth: number }>({
+    startIdx: 0,
+    endIdx: 60,
+    cols: 5,
+    cellWidth: 180,
+  });
+  const coverFallbackStates = new Map<string, CoverFallbackState>();
   let libShowCategoryTabs = $state(true);
   let libHideMissingChapters = $state(false);
   let browseHideInLibrary = $state(false);
@@ -1150,16 +1191,51 @@
   const logicalViewportH = $derived(viewportH / Math.max(0.5, effectiveUiScale));
   const isShortViewport = $derived(logicalViewportH <= 540);
   const isUltraShortViewport = $derived(logicalViewportH <= 400);
-  const libVirtualItemHeight = $derived.by(() => {
-    const base = libDisplayMode === 'cover_only_grid' || libDisplayMode === 'cover_only' ? 248 : libDisplayMode === 'comfortable_grid' ? 328 : 268;
-    if (!isShortViewport) return base;
-    if (isUltraShortViewport) return 96;
-    return Math.max(176, Math.min(232, Math.floor(logicalViewportH - 244)));
-  });
+  const effectiveLibDisplayMode = $derived(normalizeDisplayMode(libDisplayMode));
+  const libEffectiveCols = $derived(
+    computeEffectiveColumns(
+      effectiveLibDisplayMode,
+      libGridColumnsCompact,
+      libGridColumnsWide,
+      viewportW,
+      effectiveUiScale,
+    )
+  );
   const libVirtualMinWidth = $derived.by(() => {
-    const base = libDisplayMode === 'comfortable_grid' ? 190 : 164;
+    const base =
+      effectiveLibDisplayMode === 'comfortable_grid'
+        ? 188
+        : effectiveLibDisplayMode === 'yokai_grid'
+          ? 128
+          : effectiveLibDisplayMode === 'cover_only_grid'
+            ? 156
+            : 164;
     if (!isShortViewport) return base;
-    return isUltraShortViewport ? 280 : 186;
+    return isUltraShortViewport ? 210 : 168;
+  });
+  const libVirtualAspectRatio = $derived(
+    effectiveLibDisplayMode === 'list' || isUltraShortViewport ? 0 : 2 / 3
+  );
+  const libVirtualExtraRowHeight = $derived(
+    effectiveLibDisplayMode === 'list' || isUltraShortViewport
+      ? 0
+      : effectiveLibDisplayMode === 'comfortable_grid'
+        ? 48
+        : 0
+  );
+  const libVirtualItemHeight = $derived.by(() => {
+    if (effectiveLibDisplayMode === 'list') return 64;
+    const base =
+      effectiveLibDisplayMode === 'cover_only_grid'
+        ? 248
+        : effectiveLibDisplayMode === 'comfortable_grid'
+          ? 328
+          : effectiveLibDisplayMode === 'yokai_grid'
+            ? 212
+            : 268;
+    if (!isShortViewport) return base;
+    if (isUltraShortViewport) return 86;
+    return Math.max(176, Math.min(232, Math.floor(logicalViewportH - 244)));
   });
 
   $effect(() => {
@@ -1307,66 +1383,198 @@
     return set;
   });
 
-  // Single-pass filter + cached Intl.Collator sort (zero 8x array churn)
-  const filteredLibrary = $derived.by(() => {
-    const matchTri = (state: TriState, cond: boolean) =>
-      state === 'DISABLED' ? true : state === 'INCLUDE' ? cond : !cond;
-    const fDl = libFilters.downloaded;
-    const fUn = libFilters.unread;
-    const fSt = libFilters.started;
-    const fBm = libFilters.bookmarked;
-    const fCp = libFilters.completed;
-    const catFilter = selectedLibCat;
-    const q = libSearch.trim().toLowerCase();
-    const shelfSource = smartShelf === 'all' ? libraryItems : classifySmartShelf(libraryItems, historyItems, smartShelf);
-    const out: LibraryItem[] = [];
-    for (let i = 0; i < shelfSource.length; i++) {
-      const it = shelfSource[i];
-      if (!libraryAllMedia && it.contentType !== mediaTab) continue;
-      const isLocal = it.category === 'Local' || it.url.startsWith('local:') || it.url.startsWith('/') || /^[A-Za-z]:[\\/]/.test(it.url);
-      if (downloadedOnly && !isLocal) continue;
-      if (fDl !== 'DISABLED' && !matchTri(fDl, isLocal)) continue;
-      if (fUn !== 'DISABLED' && !matchTri(fUn, it.chaptersTotal > it.chaptersRead)) continue;
-      if (fSt !== 'DISABLED' && !matchTri(fSt, it.chaptersRead > 0)) continue;
-      if (fBm !== 'DISABLED' && !matchTri(fBm, Boolean(it.favorite))) continue;
-      if (fCp !== 'DISABLED' && !matchTri(fCp, it.chaptersTotal > 0 && it.chaptersRead >= it.chaptersTotal)) continue;
-      const fTr = libFilters.translated ?? 'DISABLED';
-      const fTrSt = libFilters.translationState || 'ANY';
-      const fTrLang = String(libFilters.translationLang || '').trim().toLowerCase();
-      if (fTr !== 'DISABLED' || fTrSt !== 'ANY' || fTrLang) {
-        const trInfo = verifiedTrByWork[it.title.toLowerCase()];
-        const hasAnyTr = Boolean(trInfo && (trInfo.fullCount > 0 || trInfo.partialCount > 0));
-        if (fTr !== 'DISABLED' && !matchTri(fTr, hasAnyTr)) continue;
-        if (fTrLang && (!trInfo || !(trInfo.languages || []).some((l: string) => l.toLowerCase().startsWith(fTrLang)))) continue;
-        if (fTrSt === 'FULL' && trInfo?.status !== 'FULL') continue;
-        if (fTrSt === 'PARTIAL' && trInfo?.status !== 'PARTIAL') continue;
-        if (fTrSt === 'PENDING' && !trInfo?.hasPending) continue;
-        if (fTrSt === 'FAILED' && !trInfo?.hasFailed) continue;
-        if (fTrSt === 'NONE' && hasAnyTr) continue;
+  const sourceMetaById = $derived.by(() => {
+    const map = new Map<string, { pkgName: string; lang: string; iconSrc: string }>();
+    for (const ex of installed) {
+      const iconSrc = sourceIconCache[ex.pkgName] || '';
+      for (const s of ex.sources || []) {
+        map.set(String(s.id), { pkgName: ex.pkgName, lang: s.lang || '', iconSrc });
       }
-      if (catFilter !== 'ALL' && (it.category || 'Default') !== catFilter) continue;
-      if (q && !it.title.toLowerCase().includes(q)) continue;
-      out.push(it);
     }
-    const dir = libSortAsc ? 1 : -1;
-    if (libSortMode === 'random') {
-      const h = (s: string) => {
-        let x = libRandomSeed | 0;
-        for (let i = 0; i < s.length; i++) x = (Math.imul(x, 31) + s.charCodeAt(i)) | 0;
-        return x >>> 0;
-      };
-      out.sort((a, b) => h(a.stableId) - h(b.stableId));
-    } else if (libSortMode === 'unread') {
-      out.sort((a, b) => ((a.chaptersTotal - a.chaptersRead) - (b.chaptersTotal - b.chaptersRead)) * dir);
-    } else if (libSortMode === 'total') {
-      out.sort((a, b) => (a.chaptersTotal - b.chaptersTotal) * dir);
-    } else if (libSortMode === 'last_update' || libSortMode === 'date_added' || libSortMode === 'last_read' || libSortMode === 'latest_chapter' || libSortMode === 'chapter_fetch_date') {
-      out.sort((a, b) => titleCollator.compare(String(a.updatedAt || ''), String(b.updatedAt || '')) * dir);
-    } else {
-      out.sort((a, b) => titleCollator.compare(a.title, b.title) * dir);
-    }
-    return out;
+    return map;
   });
+
+  const libCategoryCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    let total = 0;
+    const hiddenSet = new Set(libHiddenCategories);
+    for (const it of libraryItems) {
+      if (!libraryAllMedia && it.contentType !== mediaTab) continue;
+      const cat = it.category || 'Default';
+      if (!hiddenSet.has(cat)) total++;
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    counts.set('ALL', total);
+    return counts;
+  });
+
+  // Single-pass R21 ViewModel filter + full 10-mode sort (1:1 Android parity)
+  const filteredLibrary = $derived.by(() =>
+    filterAndSortLibrary(libraryItems, {
+      mediaTab,
+      libraryAllMedia,
+      singleList: libSingleList,
+      hiddenCategories: libHiddenCategories,
+      selectedCategory: selectedLibCat,
+      searchQuery: libSearch,
+      downloadedOnly,
+      filters: libFilters,
+      smartShelf,
+      sortMode: libSortMode,
+      sortAsc: libSortAsc,
+      randomSeed: libRandomSeed,
+      locale: locale || 'pt-BR',
+      historyItems,
+      verifiedTrByWork,
+    })
+  );
+
+  const libHasActiveFilters = $derived(hasActiveLibraryFilters(libFilters, smartShelf, downloadedOnly));
+  const libEmptyKind = $derived(
+    resolveEmptyStateKind({
+      totalInMedia: libCategoryCounts.get('ALL') ?? 0,
+      searchQuery: libSearch,
+      hasActiveFilters: libHasActiveFilters,
+      selectedCategory: selectedLibCat,
+    })
+  );
+  const libPreferFullCovers = $derived(
+    shouldUseFullResCover(libVisibleRange.cellWidth, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, effectiveUiScale)
+  );
+
+  function toggleLibSelectItem(item: LibraryItem, idx: number, shiftKey = false) {
+    const next = new Set(libSelectedIds);
+    if (shiftKey && libLastSelectedIdx >= 0 && libLastSelectedIdx < filteredLibrary.length) {
+      const a = Math.min(libLastSelectedIdx, idx);
+      const b = Math.max(libLastSelectedIdx, idx);
+      for (let i = a; i <= b; i++) next.add(filteredLibrary[i].stableId);
+    } else if (next.has(item.stableId)) {
+      next.delete(item.stableId);
+    } else {
+      next.add(item.stableId);
+    }
+    libSelectedIds = next;
+    libLastSelectedIdx = idx;
+  }
+
+  function clearLibSelection() {
+    libSelectedIds = new Set();
+    libLastSelectedIdx = -1;
+  }
+
+  function selectAllFilteredLib() {
+    libSelectedIds = new Set(filteredLibrary.map((it) => it.stableId));
+  }
+
+  function invertFilteredLibSelection() {
+    const next = new Set<string>();
+    for (const it of filteredLibrary) {
+      if (!libSelectedIds.has(it.stableId)) next.add(it.stableId);
+    }
+    libSelectedIds = next;
+  }
+
+  async function batchMoveLibCategory(targetCategory: string) {
+    const ids = Array.from(libSelectedIds);
+    libShowBatchMoveModal = false;
+    for (const id of ids) {
+      const it = libraryItems.find((x) => x.stableId === id);
+      if (!it) continue;
+      await invoke<LibraryItem>('edit_library_item_metadata', {
+        stableId: it.stableId,
+        title: it.title,
+        author: it.author || null,
+        category: targetCategory,
+      }).then((updated) => {
+        libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      }).catch(() => {});
+    }
+    clearLibSelection();
+    notify(`${ids.length} obra(s) movida(s) para ${targetCategory === 'Default' ? 'Padrão' : targetCategory}.`, 'ok');
+  }
+
+  async function batchMarkLibReadState(markRead: boolean) {
+    const ids = Array.from(libSelectedIds);
+    for (const id of ids) {
+      const it = libraryItems.find((x) => x.stableId === id);
+      if (!it) continue;
+      const nextRead = markRead ? Math.max(it.chaptersTotal, it.chaptersRead) : 0;
+      await invoke('upsert_library_item', {
+        item: { ...it, chaptersRead: nextRead, updatedAt: new Date().toISOString() },
+      }).catch(() => {});
+      libraryItems = libraryItems.map((x) => (x.stableId === id ? { ...x, chaptersRead: nextRead } : x));
+    }
+    clearLibSelection();
+    notify(markRead ? `${ids.length} obra(s) marcada(s) como lida(s).` : `${ids.length} obra(s) marcada(s) como não lida(s).`, 'ok');
+  }
+
+  async function batchRemoveLibSelected() {
+    const ids = Array.from(libSelectedIds);
+    libShowBatchRemoveModal = false;
+    for (const id of ids) {
+      await invoke('remove_library_item', { stableId: id }).catch(() => {});
+    }
+    libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null });
+    clearLibSelection();
+    notify(`${ids.length} obra(s) removida(s) da biblioteca.`, 'ok');
+  }
+
+  async function pickAndSetCustomCover(item: LibraryItem) {
+    libCustomCoverPath = '';
+    libShowCustomCoverModal = item;
+  }
+
+  async function applyCustomCoverPath() {
+    const item = libShowCustomCoverModal;
+    const chosen = libCustomCoverPath.trim();
+    if (!item || !chosen) return;
+    try {
+      const updated = await invoke<LibraryItem>('set_library_custom_cover', { stableId: item.stableId, filePath: chosen });
+      libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      libShowCustomCoverModal = null;
+      libCustomCoverPath = '';
+      notify('Capa personalizada aplicada!', 'ok');
+    } catch (e) {
+      notify(typeof e === 'string' ? e : 'Erro ao aplicar capa personalizada.', 'err');
+    }
+  }
+
+  async function resetCustomCoverFor(item: LibraryItem) {
+    try {
+      const updated = await invoke<LibraryItem>('reset_library_custom_cover', { stableId: item.stableId });
+      libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      notify('Capa original restaurada!', 'ok');
+    } catch (e) {
+      notify(typeof e === 'string' ? e : 'Esta obra não possui capa original para restaurar.', 'err');
+    }
+  }
+
+  function resetLibraryDisplayDefaults() {
+    libDisplayMode = 'compact_grid';
+    libGridColumns = 0;
+    libGridColumnsCompact = 0;
+    libGridColumnsWide = 0;
+    libOverlays = {
+      downloadBadge: false,
+      unreadBadge: true,
+      localBadge: true,
+      languageBadge: true,
+      sourceIconBadge: true,
+      continueButton: false,
+    };
+    libShowUnreadBadge = true;
+    libShowCategoryTabs = true;
+    libShowItemCount = true;
+    saveSetting('library.displayMode', 'compact_grid');
+    saveSetting('library.gridColumns', 0);
+    saveSetting('library.gridColumns.compact', 0);
+    saveSetting('library.gridColumns.wide', 0);
+    saveSetting('library.overlays', libOverlays);
+    saveSetting('library.showUnreadBadge', true);
+    saveSetting('library.showCategoryTabs', true);
+    saveSetting('library.showItemCount', true);
+    notify('Padrões de visualização restaurados.', 'ok');
+  }
 
   const libraryUrlsSet = $derived(new Set(libraryItems.map((it) => it.url)));
   const visibleSavedSearches = $derived(savedSearches.filter((ss) => isMediaVisible(ss.mediaType, visFlags)));
@@ -2180,6 +2388,9 @@
     if (showYokaiOverflow) { showYokaiOverflow = false; return true; }
     if (showSourceFilters) { showSourceFilters = false; return true; }
     if (historyCtxItem) { historyCtxItem = null; return true; }
+    if (libShowBatchMoveModal) { libShowBatchMoveModal = false; return true; }
+    if (libShowCustomCoverModal) { libShowCustomCoverModal = null; return true; }
+    if (libShowBatchRemoveModal) { libShowBatchRemoveModal = false; return true; }
     if (libCtxItem) { libCtxItem = null; return true; }
     if (migrateTarget) { migrateTarget = null; return true; }
     if (activeTab === 'more' && moreSection === 'settings' && settingsBackHandler?.()) {
@@ -2251,6 +2462,7 @@
       settingsSearchQuery = '';
       return;
     }
+    if (activeTab === 'library' && libSelectedIds.size > 0) { clearLibSelection(); return; }
     if (activeTab === 'library' && libSearch.trim()) { libSearch = ''; return; }
     if (activeTab === 'history' && historySearch.trim()) { historySearch = ''; return; }
     if (activeTab === 'browse' && !activeSourceId && browseTab === 'sources' && srcSearch.trim()) { srcSearch = ''; return; }
@@ -2365,6 +2577,11 @@
       if (e.ctrlKey && e.key === '0') {
         e.preventDefault();
         uiScaleMode = 'auto'; saveSetting('ui.scaleMode', 'auto');
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && activeTab === 'library' && !showWorkDetail && !showLibSettings) {
+        e.preventDefault();
+        selectAllFilteredLib();
         return;
       }
       if (!inInput && activeChapter && readerPages.length > 0 && readerMode !== 'webtoon' && readerMode !== 'vertical_paged') {
@@ -2533,6 +2750,11 @@
         const cleaned = vCats.filter((c): c is string => typeof c === 'string' && Boolean(c.trim()) && c !== 'Default' && c !== 'Padrão');
         libCategories = cleaned;
       }
+      const vLastCatMap = get('library.lastLibCatByMedia.v1');
+      if (vLastCatMap && typeof vLastCatMap === 'object') {
+        lastLibCatByMedia = { manga: 'ALL', anime: 'ALL', novel: 'ALL', streaming: 'ALL', ...(vLastCatMap as Record<string, string>) };
+        selectedLibCat = lastLibCatByMedia[mediaTab] || 'ALL';
+      }
       const vDisp = get('library.displayMode');
       if (typeof vDisp === 'string') libDisplayMode = vDisp as LibraryDisplayMode;
       const vSrcDisp = get('browse.sourceDisplayMode');
@@ -2571,6 +2793,10 @@
       if (typeof vBrowseBadges === 'boolean') browseShowRepoBadges = vBrowseBadges;
       const vOverlays = get('library.overlays');
       if (vOverlays && typeof vOverlays === 'object') { libOverlays = { ...libOverlays, ...vOverlays }; libShowUnreadBadge = libOverlays.unreadBadge; }
+      const vSingle = get('library.singleList');
+      if (typeof vSingle === 'boolean') libSingleList = vSingle;
+      const vHiddenCats = get('library.hiddenCategories');
+      if (Array.isArray(vHiddenCats)) libHiddenCategories = vHiddenCats.map(String);
       const vShowTabs = get('library.showCategoryTabs');
       if (typeof vShowTabs === 'boolean') libShowCategoryTabs = vShowTabs;
       const vShowCount = get('library.showItemCount');
@@ -2789,7 +3015,11 @@
       else if (key === 'library.sortMode') libSortMode = String(value) as LibrarySortKey;
       else if (key === 'library.showCategoryTabs') libShowCategoryTabs = Boolean(value);
       else if (key === 'library.showItemCount') libShowItemCount = Boolean(value);
-      else if (key === 'library.showUnreadBadge') libShowUnreadBadge = Boolean(value);
+      else if (key === 'library.showUnreadBadge') { libShowUnreadBadge = Boolean(value); libOverlays = { ...libOverlays, unreadBadge: Boolean(value) }; }
+      else if (key === 'library.overlays' && value && typeof value === 'object') { libOverlays = { ...libOverlays, ...value }; libShowUnreadBadge = Boolean(libOverlays.unreadBadge); }
+      else if (key === 'library.singleList') libSingleList = Boolean(value);
+      else if (key === 'library.hiddenCategories' && Array.isArray(value)) libHiddenCategories = value.map(String);
+      else if (key === 'library.randomSortSeed') libRandomSeed = Number(value) || 0;
     };
     const onPerfPref = (e: Event) => {
       const { key, value } = (e as CustomEvent).detail || {};
@@ -2912,6 +3142,11 @@
         const tv = String(value || 'amoled');
         theme = tv === 'light' || tv === 'obsidian' ? tv : 'amoled';
         applyFullThemeToDocument(appTheme, theme, pureAmoled, accentPrimaryHex || undefined, accentSecondaryHex || undefined);
+      } else if (key === 'ui.scaleMode') {
+        const sv = String(value || 'auto');
+        if (['auto', '100', '110', '125', '150', '175', '200'].includes(sv)) {
+          uiScaleMode = sv as UiScaleMode;
+        }
       }
     };
     const onBrowsePref = (e: Event) => {
@@ -4208,19 +4443,51 @@
     return '';
   }
 
-  function handleCoverError(rawUrl: string | undefined, pkgOverride?: string, srcOverride?: string, thumb = true) {
+  function handleCoverError(
+    rawUrl: string | undefined,
+    pkgOverride?: string,
+    srcOverride?: string,
+    thumb = true,
+    originalCoverUrl?: string | null,
+  ) {
     if (!rawUrl) return;
+    const prev = coverFallbackStates.get(rawUrl) ?? { triedThumb: false, triedFull: false, triedOriginal: false };
+    const { step, nextState, targetUrl } = resolveNextCoverFallback(prev, rawUrl, originalCoverUrl, thumb);
+    coverFallbackStates.set(rawUrl, nextState);
     const cacheId = thumb ? `t:${rawUrl}` : `f:${rawUrl}`;
-    if (thumb && rawUrl.includes('noxthumb')) {
-      coverCache.set(cacheId, rewriteThumbToCover(rawUrl));
+    if (step === 'try_full') {
+      coverCache.delete(cacheId);
+      if (rawUrl.includes('noxthumb')) {
+        coverCache.set(cacheId, targetUrl);
+      } else {
+        fetchCoverLazy(rawUrl, pkgOverride, srcOverride, false);
+      }
+      return;
+    }
+    if (step === 'try_original') {
+      coverCache.delete(cacheId);
+      invoke<string>('resolve_cover_url', {
+        pkgName: pkgOverride || '',
+        sourceId: srcOverride || 'local',
+        url: targetUrl,
+        thumb: false,
+        upgradeIfBetter: false,
+      })
+        .then((protoUrl) => {
+          if (protoUrl) {
+            coverCache.set(`t:${rawUrl}`, protoUrl);
+            coverCache.set(`f:${rawUrl}`, protoUrl);
+            coverCache.set(`f:${targetUrl}`, protoUrl);
+          } else {
+            coverFailed.set(cacheId, true);
+          }
+        })
+        .catch(() => {
+          coverFailed.set(cacheId, true);
+        });
       return;
     }
     coverFailed.set(cacheId, true);
-    if (rawUrl.startsWith('http')) {
-      coverCache.delete(cacheId);
-      hydratedCovers.delete(cacheId);
-      fetchCoverLazy(rawUrl, pkgOverride, srcOverride, false);
-    }
   }
 
   async function runSourceSearch(modeOverride?: 'popular' | 'latest' | 'search') {
@@ -4944,15 +5211,20 @@
 
   $effect(() => {
     if (searchLoading || isScrolling) return; // P0-07 / AD2-01: never compete with active source search or scroll
-    // Hydrate remote HTTP, noxcover://, un-offloaded data:, and local ebook covers inside Library & History lazily
+    // Hydrate visible viewport range of Library (+ small overscan) with O(1) source lookup and dynamic DPR resolution
+    const start = Math.max(0, libVisibleRange.startIdx - 12);
+    const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
+    const wantFull = libPreferFullCovers;
+    const modeTag = wantFull ? 'f' : 't';
     const libBatch = filteredLibrary
-      .slice(0, visibleLibCount)
-      .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`t:${x.coverUrl}`));
+      .slice(start, end)
+      .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
     for (const it of libBatch.slice(0, 60)) {
       if (!it.coverUrl) continue;
-      hydratedCovers.add(`t:${it.coverUrl}`);
+      hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
       const sid = it.sourceIdStr || String(it.sourceId || 'local');
-      fetchCoverLazy(it.coverUrl, findPkgForSourceId(sid), sid, true);
+      const meta = sourceMetaById.get(sid);
+      fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
     }
     const histBatch = historyItems
       .slice(0, visibleHistCount)
@@ -6155,111 +6427,132 @@
             </span>
           </div>
         {/if}
-        <div class="toolbar-row">
-          <div class="search-box">
-            <Icon name="search" size={18} />
-            <input type="text" placeholder={t.search} bind:value={libSearch} />
-            {#if libSearch}
-              <button class="icon-btn" style="width:28px;height:28px" onclick={() => (libSearch = '')}>
-                <Icon name="close" size={15} />
-              </button>
-            {/if}
-          </div>
-          <button type="button" class="icon-btn toolbar-icon-btn" onclick={() => (showLibSettings = true)} title="Filtrar, ordenar e visualizar" aria-label="Filtrar, ordenar e visualizar" style="position:relative">
-            <Icon name="filterList" size={20} />
-            {#if smartShelf !== 'all' || libFilters.downloaded !== 'DISABLED' || libFilters.unread !== 'DISABLED' || libFilters.started !== 'DISABLED' || libFilters.bookmarked !== 'DISABLED' || libFilters.completed !== 'DISABLED' || libFilters.tracked !== 'DISABLED'}
-              <span aria-hidden="true" style="position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:999px;background:var(--accent)"></span>
-            {/if}
-          </button>
-          <button type="button" class="icon-btn toolbar-icon-btn" onclick={() => refreshLibrary(false)} disabled={libRefreshing} title="Atualizar biblioteca" aria-label="Atualizar biblioteca">
-            <Icon name="refresh" size={20} />
-          </button>
-          <button type="button" class="icon-btn toolbar-icon-btn" data-testid="library-history-btn" onclick={() => { pushNavHistory(); activeTab = 'history'; }} title={t.history} aria-label={t.history}>
-            <Icon name="history" size={20} />
-          </button>
-          <button type="button" class="icon-btn toolbar-icon-btn" data-testid="open-release-calendar-btn" onclick={() => (showReleaseCalendarModal = true)} title="Calendário local de lançamentos" aria-label="Calendário local de lançamentos">
-            <Icon name="clock" size={20} />
-          </button>
-        </div>
 
-        {#if libShowCategoryTabs && visibleLibCategories.length > 0}
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
-            <button type="button" class="chip" class:active={selectedLibCat === 'ALL'} onclick={() => (selectedLibCat = 'ALL')}>Todas categorias</button>
-            {#each visibleLibCategories as cat}
-              <button type="button" class="chip" class:active={selectedLibCat === cat} onclick={() => (selectedLibCat = cat)}>{cat}</button>
-            {/each}
+        {#if libSelectedIds.size > 0}
+          <LibrarySelectionBar
+            count={libSelectedIds.size}
+            onCancel={clearLibSelection}
+            onSelectAll={selectAllFilteredLib}
+            onInvert={invertFilteredLibSelection}
+            onMoveCategory={() => (libShowBatchMoveModal = true)}
+            onMarkRead={() => void batchMarkLibReadState(true)}
+            onMarkUnread={() => void batchMarkLibReadState(false)}
+            onRemove={() => (libShowBatchRemoveModal = true)}
+          />
+        {:else}
+          <div class="toolbar-row">
+            <div class="search-box">
+              <Icon name="search" size={18} />
+              <input type="text" placeholder={t.search} aria-label={t.search} bind:value={libSearch} />
+              {#if libSearch}
+                <button type="button" class="icon-btn" style="width:28px;height:28px" aria-label="Limpar pesquisa" onclick={() => (libSearch = '')}>
+                  <Icon name="close" size={15} />
+                </button>
+              {/if}
+            </div>
+            <div class="toolbar-actions-group">
+              <button type="button" class="icon-btn toolbar-icon-btn" data-testid="library-settings-btn" onclick={() => (showLibSettings = true)} title="Filtrar, ordenar e visualizar" aria-label="Filtrar, ordenar e visualizar" style="position:relative">
+                <Icon name="filterList" size={20} />
+                {#if libHasActiveFilters}
+                  <span aria-hidden="true" style="position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:999px;background:var(--accent)"></span>
+                {/if}
+              </button>
+              <button type="button" class="icon-btn toolbar-icon-btn" onclick={() => refreshLibrary(false)} disabled={libRefreshing} title="Atualizar biblioteca" aria-label="Atualizar biblioteca">
+                <Icon name="refresh" size={20} />
+              </button>
+              <button type="button" class="icon-btn toolbar-icon-btn" data-testid="library-history-btn" onclick={() => { pushNavHistory(); activeTab = 'history'; }} title={t.history} aria-label={t.history}>
+                <Icon name="history" size={20} />
+              </button>
+              <button type="button" class="icon-btn toolbar-icon-btn" data-testid="open-release-calendar-btn" onclick={() => (showReleaseCalendarModal = true)} title="Calendário local de lançamentos" aria-label="Calendário local de lançamentos">
+                <Icon name="clock" size={20} />
+              </button>
+            </div>
           </div>
         {/if}
 
-        {#if filteredLibrary.length === 0}
-          <div class="empty-state">
-            <div class="empty-icon-ring"><Icon name="library" size={34} /></div>
-            <h3>{t.noLibraryTitle}</h3>
-            <p>{t.noLibraryDesc}</p>
-            <div style="display:flex;gap:10px;margin-top:8px;">
-              <button class="btn btn-primary" onclick={() => { pushNavHistory(); activeTab = 'browse'; setBrowseTabForCurrent('extensions'); }}>
-                <Icon name="browse" size={16} /> <span>{t.browse}</span>
+        {#if !libSingleList && libShowCategoryTabs && visibleLibCategories.length > 0}
+          {@const visibleCatsFiltered = visibleLibCategories.filter((c) => !libHiddenCategories.includes(c))}
+          {#if visibleCatsFiltered.length > 0}
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" role="tablist" aria-label="Categorias da biblioteca">
+              <button type="button" role="tab" aria-selected={selectedLibCat === 'ALL'} class="chip" class:active={selectedLibCat === 'ALL'} onclick={() => { selectedLibCat = 'ALL'; lastLibCatByMedia[mediaTab] = 'ALL'; saveSetting('library.lastLibCatByMedia.v1', lastLibCatByMedia); }}>
+                Todas categorias{#if libShowItemCount} <span style="opacity:0.75">({libCategoryCounts.get('ALL') ?? 0})</span>{/if}
               </button>
-              <button class="btn btn-tonal" onclick={() => openMoreSection('local')}>
-                <Icon name="folder" size={16} /> <span>{t.localFolder}</span>
-              </button>
-            </div>
-          </div>
-        {:else if libDisplayMode === 'list'}
-          <div class="chapter-list">
-            {#each filteredLibrary.slice(0, visibleLibCount) as item (item.stableId)}
-              {@const libSrc = coverDisplaySrc(item.coverUrl, true)}
-              <button class="chapter-row history-clickable" oncontextmenu={(e) => { e.preventDefault(); libCtxItem = item; }} onclick={() => openLibraryWork(item)}>
-                <div style="width:42px;height:58px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center">
-                  {#if libSrc}<img src={libSrc} alt={item.title} style="width:100%;height:100%;object-fit:cover" loading="lazy" decoding="async" onerror={() => handleCoverError(item.coverUrl, findPkgForSourceId(item.sourceIdStr || String(item.sourceId || 'local')), item.sourceIdStr || String(item.sourceId || 'local'), true)} />{:else}{item.title.slice(0, 1).toUpperCase()}{/if}
-                </div>
-                <div style="flex:1;min-width:0;text-align:start"><strong>{item.title}</strong><div style="font-size:12px;color:var(--text-dim)">{(item.category || 'Default') === 'Default' ? 'Padrão' : item.category}</div></div>
-                {#if libOverlays.unreadBadge && libShowUnreadBadge && item.chaptersTotal > item.chaptersRead}<span class="unread-badge" style="position:static">{item.chaptersTotal - item.chaptersRead}</span>{/if}
-              </button>
-            {/each}
-          </div>
-          {#if visibleLibCount < filteredLibrary.length}
-            <div style="text-align:center;margin:18px 0">
-              <button class="btn btn-tonal btn-sm" onclick={() => (visibleLibCount += 60)}>
-                Mostrar mais ({filteredLibrary.length - visibleLibCount} restantes)
-              </button>
+              {#each visibleCatsFiltered as cat (cat)}
+                <button type="button" role="tab" aria-selected={selectedLibCat === cat} class="chip" class:active={selectedLibCat === cat} onclick={() => { selectedLibCat = cat; lastLibCatByMedia[mediaTab] = cat; saveSetting('library.lastLibCatByMedia.v1', lastLibCatByMedia); }}>
+                  {cat}{#if libShowItemCount} <span style="opacity:0.75">({libCategoryCounts.get(cat) ?? 0})</span>{/if}
+                </button>
+              {/each}
             </div>
           {/if}
+        {/if}
+
+        {#if filteredLibrary.length === 0}
+          <LibraryEmptyState
+            kind={libEmptyKind}
+            searchQuery={libSearch}
+            emptyTitle={t.noLibraryTitle}
+            emptyDesc={t.noLibraryDesc}
+            browseLabel={t.browse}
+            localLabel={t.localFolder}
+            onBrowse={() => { pushNavHistory(); activeTab = 'browse'; setBrowseTabForCurrent('extensions'); }}
+            onOpenLocal={() => openMoreSection('local')}
+            onClearSearch={() => (libSearch = '')}
+            onGlobalSearch={() => { srcGlobalSearchQuery = libSearch; showGlobalSearchModal = true; }}
+            onClearFilters={() => {
+              smartShelf = 'all';
+              downloadedOnly = false;
+              libFilters = { downloaded: 'DISABLED', unread: 'DISABLED', started: 'DISABLED', bookmarked: 'DISABLED', completed: 'DISABLED', tracked: 'DISABLED', translated: 'DISABLED', translationState: 'ANY', translationLang: '' };
+              saveSetting('library.filters', libFilters);
+            }}
+            onShowAllCategories={() => (selectedLibCat = 'ALL')}
+          />
         {:else}
           <VirtualGrid
             items={filteredLibrary}
             minItemWidth={libVirtualMinWidth}
             itemHeight={libVirtualItemHeight}
-            gap={isShortViewport ? 10 : 14}
+            aspectRatio={libVirtualAspectRatio}
+            extraRowHeight={libVirtualExtraRowHeight}
+            gap={effectiveLibDisplayMode === 'list' ? 6 : effectiveLibDisplayMode === 'yokai_grid' ? 6 : isShortViewport ? 10 : 14}
             scrollEl={scrollEl}
-            columnsOverride={libGridColumns}
+            columnsOverride={libEffectiveCols}
             getKey={(it) => it.stableId}
+            onVisibleRangeChange={(r) => { libVisibleRange = r; }}
           >
-            {#snippet children(item)}
-              {@const libSrc = coverDisplaySrc(item.coverUrl, true)}
-              <button class="media-card" class:comfortable-card={libDisplayMode === 'comfortable_grid'} class:compact-row-card={isUltraShortViewport} style="width:100%;height:100%" oncontextmenu={(e) => { e.preventDefault(); libCtxItem = item; }} onclick={() => openLibraryWork(item)}>
-                <div class="cover-wrap">
-                  {#if libSrc}
-                    <img src={libSrc} alt={item.title} loading="lazy" decoding="async" onerror={() => handleCoverError(item.coverUrl, findPkgForSourceId(item.sourceIdStr || String(item.sourceId || 'local')), item.sourceIdStr || String(item.sourceId || 'local'), true)} />
-                  {:else}
-                    <div class="cover-fallback">{item.title.slice(0, 1).toUpperCase()}</div>
-                  {/if}
-                  {#if libOverlays.unreadBadge && libShowUnreadBadge && item.chaptersTotal > item.chaptersRead}
-                    <span class="unread-badge">{item.chaptersTotal - item.chaptersRead}</span>
-                  {/if}
-                  {#if libOverlays.localBadge && item.category === 'Local'}
-                    <span class="unread-badge" style="top:8px;inset-inline-end:8px;inset-inline-start:auto;background:rgba(124,58,237,0.92);color:#fff">Local</span>
-                  {/if}
-                  {#if !isUltraShortViewport && (libDisplayMode === 'compact_grid' || (!libSrc && libDisplayMode !== 'cover_only_grid' && libDisplayMode !== 'cover_only'))}
-                    <div class="cover-scrim">
-                      <span class="cover-title" dir="auto">{item.title}</span>
-                    </div>
-                  {/if}
-                </div>
-                {#if libDisplayMode === 'comfortable_grid' || isUltraShortViewport}
-                  <div class="cover-title-below" dir="auto">{item.title}</div>
-                {/if}
-              </button>
+            {#snippet children(item, itemIdx)}
+              {@const sid = item.sourceIdStr || String(item.sourceId || 'local')}
+              {@const srcMeta = sourceMetaById.get(sid)}
+              {@const libSrc = coverDisplaySrc(item.coverUrl, !libPreferFullCovers)}
+              {@const isLocalItem = isLibraryItemLocal(item)}
+              <LibraryCard
+                {item}
+                displayMode={effectiveLibDisplayMode}
+                coverSrc={libSrc}
+                isSelected={libSelectedIds.has(item.stableId)}
+                selectionMode={libSelectedIds.size > 0}
+                isUltraShort={isUltraShortViewport}
+                showUnreadBadge={libOverlays.unreadBadge && libShowUnreadBadge}
+                showDownloadBadge={libOverlays.downloadBadge}
+                showLocalBadge={libOverlays.localBadge}
+                showLanguageBadge={libOverlays.languageBadge}
+                showSourceIconBadge={libOverlays.sourceIconBadge !== false}
+                showContinueButton={libOverlays.continueButton}
+                downloadCount={isLocalItem ? 1 : 0}
+                isLocal={isLocalItem}
+                sourceLang={srcMeta?.lang || ''}
+                sourceIconSrc={srcMeta?.iconSrc || ''}
+                onOpen={(e) => {
+                  if (e.ctrlKey || e.metaKey || e.shiftKey || libSelectedIds.size > 0) {
+                    toggleLibSelectItem(item, itemIdx, e.shiftKey);
+                  } else {
+                    openLibraryWork(item);
+                  }
+                }}
+                onToggleSelect={(e) => toggleLibSelectItem(item, itemIdx, e.shiftKey)}
+                onContextMenu={(e) => { e.preventDefault(); libCtxItem = item; }}
+                onContinueReading={() => openLibraryWork(item)}
+                onCoverError={() => handleCoverError(item.coverUrl, srcMeta?.pkgName || findPkgForSourceId(sid), sid, !libPreferFullCovers, item.originalCoverUrl)}
+              />
             {/snippet}
           </VirtualGrid>
         {/if}
@@ -8021,10 +8314,10 @@
   {/if}
 
   {#if libCtxItem}
-    <div class="modal-backdrop" role="dialog" aria-modal="true" onclick={() => (libCtxItem = null)}>
-      <div class="modal-card" style="max-width:340px;display:flex;flex-direction:column;gap:8px" onclick={(e) => e.stopPropagation()}>
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={() => (libCtxItem = null)} onkeydown={(e) => { if (e.key === 'Escape') libCtxItem = null; }}>
+      <div class="modal-card" style="max-width:360px;display:flex;flex-direction:column;gap:8px" role="document" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
         <div class="modal-head">
-          <h3 style="margin:0;font-size:1rem">{libCtxItem.title}</h3>
+          <h3 style="margin:0;font-size:1rem;overflow-wrap:anywhere" dir="auto">{libCtxItem.title}</h3>
           <button type="button" class="icon-btn" aria-label="Fechar" onclick={() => (libCtxItem = null)}><Icon name="close" size={16} /></button>
         </div>
         <button type="button" class="btn btn-primary" onclick={() => {
@@ -8032,6 +8325,22 @@
           libCtxItem = null;
           openLibraryWork(item);
         }}>Abrir detalhes</button>
+        <button type="button" class="btn btn-tonal" onclick={() => {
+          const it = libCtxItem!;
+          libCtxItem = null;
+          const idx = filteredLibrary.findIndex((x) => x.stableId === it.stableId);
+          toggleLibSelectItem(it, Math.max(0, idx), false);
+        }}>Selecionar obra</button>
+        <button type="button" class="btn btn-tonal" onclick={() => {
+          const it = libCtxItem!;
+          libCtxItem = null;
+          libSelectedIds = new Set([it.stableId]);
+          libShowBatchMoveModal = true;
+        }}>Mover categoria</button>
+        <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; void pickAndSetCustomCover(it); }}>Alterar capa personalizada</button>
+        {#if libCtxItem.originalCoverUrl && libCtxItem.originalCoverUrl !== libCtxItem.coverUrl}
+          <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; void resetCustomCoverFor(it); }}>Restaurar capa original</button>
+        {/if}
         <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; startMigrateForWork(it); }}>Migrar de fonte</button>
         <button type="button" class="btn btn-tonal" onclick={() => { libCtxItem = null; openDuplicatesScan(); }}>Buscar duplicados</button>
         <button type="button" class="btn btn-danger" onclick={async () => {
@@ -8040,6 +8349,55 @@
           libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null });
           notify('Removido da biblioteca.');
         }}>Remover da biblioteca</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if libShowBatchMoveModal}
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={() => (libShowBatchMoveModal = false)} onkeydown={(e) => { if (e.key === 'Escape') libShowBatchMoveModal = false; }}>
+      <div class="modal-card" style="max-width:380px;display:flex;flex-direction:column;gap:8px" role="document" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
+        <div class="modal-head">
+          <h3 style="margin:0;font-size:1rem">Mover {libSelectedIds.size} obra(s) para...</h3>
+          <button type="button" class="icon-btn" aria-label="Fechar" onclick={() => (libShowBatchMoveModal = false)}><Icon name="close" size={16} /></button>
+        </div>
+        <button type="button" class="btn btn-tonal" onclick={() => void batchMoveLibCategory('Default')}>Padrão</button>
+        {#each visibleLibCategories as cat (cat)}
+          <button type="button" class="btn btn-tonal" onclick={() => void batchMoveLibCategory(cat)}>{cat}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
+  {#if libShowCustomCoverModal}
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={() => (libShowCustomCoverModal = null)} onkeydown={(e) => { if (e.key === 'Escape') libShowCustomCoverModal = null; }}>
+      <div class="modal-card" style="max-width:440px;display:flex;flex-direction:column;gap:10px" role="document" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
+        <div class="modal-head">
+          <h3 style="margin:0;font-size:1rem">Capa personalizada — {libShowCustomCoverModal.title}</h3>
+          <button type="button" class="icon-btn" aria-label="Fechar" onclick={() => (libShowCustomCoverModal = null)}><Icon name="close" size={16} /></button>
+        </div>
+        <input class="nox-input" placeholder="/caminho/para/capa.jpg, .png, .webp, .avif ou .gif" bind:value={libCustomCoverPath} onkeydown={(e) => e.key === 'Enter' && void applyCustomCoverPath()} />
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button type="button" class="btn btn-ghost" onclick={() => (libShowCustomCoverModal = null)}>Cancelar</button>
+          <button type="button" class="btn btn-primary" disabled={!libCustomCoverPath.trim()} onclick={() => void applyCustomCoverPath()}>Aplicar capa</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if libShowBatchRemoveModal}
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={() => (libShowBatchRemoveModal = false)} onkeydown={(e) => { if (e.key === 'Escape') libShowBatchRemoveModal = false; }}>
+      <div class="modal-card" style="max-width:400px;display:flex;flex-direction:column;gap:12px" role="document" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
+        <div class="modal-head">
+          <h3 style="margin:0;font-size:1rem">Remover obras selecionadas?</h3>
+          <button type="button" class="icon-btn" aria-label="Fechar" onclick={() => (libShowBatchRemoveModal = false)}><Icon name="close" size={16} /></button>
+        </div>
+        <p style="margin:0;font-size:0.9rem;color:var(--text-muted)">
+          Tem certeza de que deseja remover <strong>{libSelectedIds.size}</strong> obra(s) da sua biblioteca?
+        </p>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button type="button" class="btn btn-ghost" onclick={() => (libShowBatchRemoveModal = false)}>Cancelar</button>
+          <button type="button" class="btn btn-danger" onclick={() => void batchRemoveLibSelected()}>Remover</button>
+        </div>
       </div>
     </div>
   {/if}
@@ -8246,14 +8604,35 @@
     onSortChange={(sb, asc) => { libSortMode = sb; libSortAsc = asc; saveSetting('library.sortMode', sb); saveSetting('library.sortAsc', asc); }}
     onRandomRefresh={() => { libRandomSeed = (libRandomSeed + 1) | 0; }}
     onDisplayModeChange={(m) => { libDisplayMode = m; saveSetting('library.displayMode', m); }}
-    onGridColumnsChange={(c) => { libGridColumns = c; saveSetting('library.gridColumns', c); }}
-    onOverlaysChange={(next) => { libOverlays = next; libShowUnreadBadge = next.unreadBadge; saveSetting('library.overlays', next); saveSetting('library.showUnreadBadge', next.unreadBadge); }}
+    onGridColumnsChange={(c) => {
+      libGridColumns = c;
+      if ((viewportW / Math.max(0.5, effectiveUiScale)) < 900) {
+        libGridColumnsCompact = c;
+        saveSetting('library.gridColumns.compact', c);
+      } else {
+        libGridColumnsWide = c;
+        saveSetting('library.gridColumns.wide', c);
+      }
+      saveSetting('library.gridColumns', c);
+    }}
+    onOverlaysChange={(next) => {
+      libOverlays = next;
+      libShowUnreadBadge = next.unreadBadge;
+      saveSetting('library.overlays', next);
+      saveSetting('library.showUnreadBadge', next.unreadBadge);
+      saveSetting('library.showDownloadBadge', next.downloadBadge);
+      saveSetting('library.showLocalBadge', next.localBadge);
+      saveSetting('library.showLanguageBadge', next.languageBadge);
+      saveSetting('library.showSourceIconBadge', next.sourceIconBadge !== false);
+      saveSetting('library.showContinueReadingButton', next.continueButton);
+    }}
     onTabsChange={(next) => { libShowCategoryTabs = next.categoryTabs; libShowItemCount = next.categoryNumberOfItems; saveSetting('library.showCategoryTabs', next.categoryTabs); saveSetting('library.showItemCount', next.categoryNumberOfItems); }}
     onResetFilters={() => {
       smartShelf = 'all';
       libFilters = { downloaded: 'DISABLED', unread: 'DISABLED', started: 'DISABLED', bookmarked: 'DISABLED', completed: 'DISABLED', tracked: 'DISABLED', translated: 'DISABLED', translationState: 'ANY', translationLang: '' };
       saveSetting('library.filters', libFilters);
     }}
+    onResetDisplay={resetLibraryDisplayDefaults}
   />
 
   <!-- Modal: Installed Sources Filter (Adendo 05 AD5-01 — independent per mediaTab!) -->

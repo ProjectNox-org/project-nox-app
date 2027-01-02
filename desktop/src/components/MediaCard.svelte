@@ -16,7 +16,7 @@
   }: Props = $props();
 </script>
 
-<button type="button" class="media-card" onclick={onClick}>
+<button type="button" class="media-card" title={title} onclick={onClick}>
   <div class="cover-wrap">
     {#if coverSrc}
       <img src={coverSrc} alt={title} loading="lazy" decoding="async" onerror={() => onCoverError?.()} />
@@ -27,7 +27,7 @@
       <span class="mc-dl-badge" title="Disponível offline" aria-label="Disponível offline">✓</span>
     {/if}
     <div class="cover-scrim">
-      <span class="cover-title">{title}</span>
+      <span class="cover-title" dir="auto">{title}</span>
     </div>
   </div>
 </button>
@@ -49,5 +49,8 @@
     color: var(--accent-secondary, var(--accent, #fbbf24));
     border: 1px solid color-mix(in srgb, var(--accent-secondary, var(--accent, #fbbf24)) 55%, transparent);
     z-index: 2;
+  }
+  .cover-title {
+    overflow-wrap: anywhere;
   }
 </style>
