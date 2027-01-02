@@ -5,7 +5,9 @@ import eu.kanade.presentation.library.components.resolveEffectivePortraitGridCol
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
+import tachiyomi.domain.merge.model.ContentType
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
@@ -76,5 +78,36 @@ class LibraryParityR21Test {
         assertEquals(0, resolveEffectivePortraitGridColumns(2, 800))
         assertEquals(4, resolveEffectivePortraitGridColumns(4, 800))
         assertEquals(0, resolveEffectivePortraitGridColumns(0, 411))
+    }
+
+    @Test
+    fun `r21_1 streaming content type and category mask stay isolated`() {
+        assertEquals(0L, ContentType.MANGA.id)
+        assertEquals(1L, ContentType.NOVEL.id)
+        assertEquals(2L, ContentType.ANIME.id)
+        assertEquals(3L, ContentType.STREAMING.id)
+        assertEquals(ContentType.STREAMING, ContentType.fromId(3L))
+        assertEquals(0x08000000L, Category.MediaType.STREAMING.flag)
+    }
+
+    @Test
+    fun `r21_1 reader and update errors hardening guards exist`() {
+        val root = resolveRepoRoot()
+        val libVm = File(root, "app/src/main/java/eu/kanade/tachiyomi/ui/library/LibraryViewModel.kt").readText()
+        assertTrue(libVm.contains("existingType == ContentType.STREAMING"))
+        assertTrue(libVm.contains("listOf(ContentType.MANGA, ContentType.NOVEL, ContentType.ANIME, ContentType.STREAMING)"))
+
+        val webtoon = File(root, "app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webtoon/WebtoonViewer.kt").readText()
+        assertTrue(webtoon.contains("lastCompletedChapterId"))
+        assertTrue(webtoon.contains("notifyItemRangeChanged(start, (end - start + 1).coerceAtLeast(1))"))
+
+        val novelAct = File(root, "app/src/main/java/eu/kanade/tachiyomi/ui/reader/NovelReaderActivity.kt").readText()
+        assertTrue(novelAct.contains("for (idx in entries.lastIndex downTo 0)"))
+
+        val errScreen = File(root, "app/src/main/java/eu/kanade/tachiyomi/ui/library/UpdateErrorsScreen.kt").readText()
+        assertTrue(errScreen.contains("preferences.raw.changes()"))
+        assertTrue(errScreen.contains("AlertDialog"))
+        assertTrue(errScreen.contains("MangaScreen(entry.mangaId)"))
+        assertTrue(errScreen.contains("if (started)"))
     }
 }

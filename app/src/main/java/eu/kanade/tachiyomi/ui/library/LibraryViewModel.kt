@@ -713,6 +713,9 @@ class LibraryViewModel : StateViewModel<LibraryViewModel.State>(State()) {
                         .any { urlLower.endsWith(it) })
             val type = if (isLocalEbook) {
                 ContentType.NOVEL
+            } else if (existingType == ContentType.STREAMING) {
+                // Preserve explicit Streaming classification (e.g. Stremio/CS3/backup seed).
+                ContentType.STREAMING
             } else if (source == null || source is StubSource) {
                 // An uninstalled source cannot type the entry; the stored merge group can.
                 val stored = groupTypes ?: storedGroupTypes().also { groupTypes = it }
@@ -732,7 +735,7 @@ class LibraryViewModel : StateViewModel<LibraryViewModel.State>(State()) {
 
     /** Media type of every entry that is still stored in a merge group, across all content types. */
     private suspend fun storedGroupTypes(): Map<Long, ContentType> =
-        listOf(ContentType.MANGA, ContentType.NOVEL, ContentType.ANIME).flatMap { type ->
+        listOf(ContentType.MANGA, ContentType.NOVEL, ContentType.ANIME, ContentType.STREAMING).flatMap { type ->
             mergeGroupRepository.getAllMemberships(type).keys.map { it to type }
         }.toMap()
 
@@ -847,7 +850,7 @@ class LibraryViewModel : StateViewModel<LibraryViewModel.State>(State()) {
                     }
                 }
                 val storedType = storedTypes[manga.id]
-                val bucket = if (meta.source is StubSource && storedType != null) {
+                val bucket = if (storedType == ContentType.STREAMING || (meta.source is StubSource && storedType != null)) {
                     storedType.toBucket()
                 } else {
                     meta.mediaBucket

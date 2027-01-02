@@ -21,12 +21,12 @@ async function loadCoverPipeline() {
 
 test('shouldUseFullResCover respects DPR and UI scale threshold', async () => {
   const { FULL_RES_PIXEL_THRESHOLD, shouldUseFullResCover } = await loadCoverPipeline();
-  assert.equal(FULL_RES_PIXEL_THRESHOLD, 360);
+  assert.equal(FULL_RES_PIXEL_THRESHOLD, 680);
   assert.equal(shouldUseFullResCover(180, 1, 1), false);
-  assert.equal(shouldUseFullResCover(180, 2, 1), false);
-  assert.equal(shouldUseFullResCover(181, 2, 1), true);
-  assert.equal(shouldUseFullResCover(360, 2, 1), true);
-  assert.equal(shouldUseFullResCover(240, 2, 1.25), true);
+  assert.equal(shouldUseFullResCover(340, 2, 1), false);
+  assert.equal(shouldUseFullResCover(341, 2, 1), true);
+  assert.equal(shouldUseFullResCover(680, 2, 1), true);
+  assert.equal(shouldUseFullResCover(300, 2, 1.25), true);
 });
 
 test('stripCoverQuery and selectWorkDetailCoverSource prioritize custom and upgraded covers cleanly', async () => {

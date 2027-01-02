@@ -15,6 +15,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -78,9 +79,10 @@ internal fun LibraryTabs(
             ScrollableTabRow(
                 selectedTabIndex = currentPageIndex,
                 containerColor = rowContainerColor,
-                edgePadding = 8.dp,
+                edgePadding = 12.dp,
                 indicator = {},
                 divider = {},
+                modifier = Modifier.clipToBounds(),
             ) {
                 categories.forEachIndexed { index, category ->
                     val selected = currentPageIndex == index

@@ -114,6 +114,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
      * Currently active item. It can be a chapter page or a chapter transition.
      */
     private var currentPage: Any? = null
+    private var lastCompletedChapterId: Long? = null
 
     private val threshold: Int = readerPreferences.readerHideThreshold.get().threshold
 
@@ -392,7 +393,9 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         // Also cover very short final page when scroll container reaches the absolute bottom.
         if (!recycler.canScrollVertically(1) && item is ReaderPage) {
             val pages = item.chapter.pages
-            if (!pages.isNullOrEmpty() && item.index == pages.lastIndex) {
+            val chapterId = item.chapter.chapter.id
+            if (!pages.isNullOrEmpty() && item.index == pages.lastIndex && lastCompletedChapterId != chapterId) {
+                lastCompletedChapterId = chapterId
                 activity.viewModel.markChapterCompletedOnForwardTransition(item.chapter)
             }
         }
@@ -501,10 +504,11 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
     private fun refreshAdapter() {
         val position = layoutManager.findLastEndVisibleItemPosition()
         adapter.refresh()
-        adapter.notifyItemRangeChanged(
-            max(0, position - 3),
-            min(position + 3, adapter.itemCount - 1),
-        )
+        val start = max(0, position - 3)
+        val end = min(position + 3, adapter.itemCount - 1)
+        if (adapter.itemCount > 0 && end >= start) {
+            adapter.notifyItemRangeChanged(start, (end - start + 1).coerceAtLeast(1))
+        }
     }
 
     override fun refreshTranslations(page: ReaderPage, forceOverlay: Boolean) {

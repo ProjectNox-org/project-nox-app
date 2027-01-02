@@ -334,15 +334,18 @@
     background: var(--tertiary, #7c3aed);
     color: var(--on-tertiary, #fff);
   }
+  :global(.app.theme-light) .lib-badge-dl {
+    background: #a14a06;
+    color: #ffffff;
+  }
   .lib-badge-local {
-    background: rgba(124, 58, 237, 0.92);
+    background: rgba(109, 40, 217, 0.94);
     color: #fff;
   }
   .lib-badge-lang {
-    background: rgba(10, 8, 18, 0.72);
+    background: rgba(10, 8, 18, 0.86);
     color: #fff;
     padding: 1px 4px;
-    backdrop-filter: blur(4px);
   }
   .lib-src-icon {
     width: 15px;
