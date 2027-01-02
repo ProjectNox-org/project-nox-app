@@ -159,8 +159,9 @@
   let autoScaleFactor = $state(1);
   let downloadedOnly = $state(false);
   let incognitoMode = $state(false);
-  let isScrolling = $state(false);
+  let scrollingNow = false;
   let scrollIdleTimer: number | null = null;
+  let libHydrateTimer: number | null = null;
   let scrollRafPending = false;
   let discordNsfwOverrides = $state<Record<string, boolean>>({});
   const hydratedCovers = new Set<string>();
@@ -443,12 +444,13 @@
   let libShowBatchRemoveModal = $state(false);
   let libShowCustomCoverModal = $state<LibraryItem | null>(null);
   let libCustomCoverPath = $state('');
-  let libVisibleRange = $state<{ startIdx: number; endIdx: number; cols: number; cellWidth: number }>({
+  let libVisibleRange = {
     startIdx: 0,
     endIdx: 60,
     cols: 5,
     cellWidth: 180,
-  });
+  };
+  let libCellWidth = $state(180);
   const coverFallbackStates = new Map<string, CoverFallbackState>();
   let libShowCategoryTabs = $state(true);
   let libHideMissingChapters = $state(false);
@@ -741,7 +743,10 @@
 
   $effect(() => {
     void refreshGlobalTrBanner();
-    const timer = window.setInterval(() => void refreshGlobalTrBanner(), 3500);
+    const timer = window.setInterval(() => {
+      if (document.hidden || scrollingNow || Boolean(activeChapter) || novelReaderOpen) return;
+      void refreshGlobalTrBanner();
+    }, 3500);
     return () => window.clearInterval(timer);
   });
   let batchTranslateCancel = false;
@@ -1342,14 +1347,50 @@
     return () => window.removeEventListener('resize', upd);
   });
 
+  function scheduleLibraryCoverHydration() {
+    if (searchLoading || scrollingNow) return;
+    if (libHydrateTimer !== null) clearTimeout(libHydrateTimer);
+    libHydrateTimer = window.setTimeout(() => {
+      libHydrateTimer = null;
+      if (searchLoading || scrollingNow) return;
+      const start = Math.max(0, libVisibleRange.startIdx - 12);
+      const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
+      const wantFull = libPreferFullCovers;
+      const modeTag = wantFull ? 'f' : 't';
+      const libBatch = filteredLibrary
+        .slice(start, end)
+        .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
+      for (const it of libBatch.slice(0, 60)) {
+        if (!it.coverUrl) continue;
+        hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
+        const sid = it.sourceIdStr || String(it.sourceId || 'local');
+        const meta = sourceMetaById.get(sid);
+        fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
+      }
+      const histBatch = historyItems
+        .slice(0, visibleHistCount)
+        .filter((h) => h.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|\/|[A-Za-z]:[\\/])/i.test(h.coverUrl) && !hydratedCovers.has(`t:${h.coverUrl}`));
+      for (const h of histBatch.slice(0, 24)) {
+        if (!h.coverUrl) continue;
+        hydratedCovers.add(`t:${h.coverUrl}`);
+        fetchCoverLazy(h.coverUrl, h.sourcePkg || findPkgForSourceId(h.sourceId), h.sourceId, true);
+      }
+    }, 120);
+  }
+
   function handleContentScroll() {
     if (!scrollEl) return;
-    if (!isScrolling) isScrolling = true;
+    if (!scrollingNow) {
+      scrollingNow = true;
+      window.dispatchEvent(new CustomEvent('nox-scroll-active', { detail: true }));
+    }
     if (scrollIdleTimer !== null) clearTimeout(scrollIdleTimer);
     scrollIdleTimer = window.setTimeout(() => {
-      isScrolling = false;
+      scrollingNow = false;
       scrollIdleTimer = null;
-    }, 160);
+      window.dispatchEvent(new CustomEvent('nox-scroll-active', { detail: false }));
+      scheduleLibraryCoverHydration();
+    }, 180);
     if (scrollRafPending) return;
     scrollRafPending = true;
     requestAnimationFrame(() => {
@@ -1522,9 +1563,14 @@
       selectedCategory: selectedLibCat,
     })
   );
-  const libPreferFullCovers = $derived(
-    shouldUseFullResCover(libVisibleRange.cellWidth, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, effectiveUiScale)
-  );
+  let lastLibPreferFull = false;
+  const libPreferFullCovers = $derived.by(() => {
+    const estH = Math.round(libCellWidth * (libDisplayMode === 'yokai_grid' ? 1.5 : 1.45));
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const next = shouldUseFullResCover(libCellWidth, dpr, effectiveUiScale, estH, lastLibPreferFull);
+    lastLibPreferFull = next;
+    return next;
+  });
 
   function toggleLibSelectItem(item: LibraryItem, idx: number, shiftKey = false) {
     const next = new Set(libSelectedIds);
@@ -3192,6 +3238,9 @@
         if (get(migKey) !== true) saveSetting(migKey, true);
       }
     };
+    const w = window as any;
+    if (!w.__noxStartupTimings) w.__noxStartupTimings = { domMountMs: Math.round(performance.now()) };
+    const bootT0 = performance.now();
     const bootstrapPromise = invoke<{
       settings?: Record<string, string>;
       library?: LibraryItem[];
@@ -3199,10 +3248,16 @@
       repos?: ExtensionRepoMeta[];
     }>('bootstrap_app_state')
       .then((boot) => {
+        w.__noxStartupTimings.bootstrapIpcMs = Math.round(performance.now() - bootT0);
         if (boot?.settings) applySettings(boot.settings);
         if (Array.isArray(boot?.library)) libraryItems = boot.library;
         if (Array.isArray(boot?.extensions)) installed = boot.extensions;
         if (Array.isArray(boot?.repos)) savedRepos = boot.repos;
+        requestAnimationFrame(() => {
+          if (w.__noxStartupTimings.firstLibraryPaintMs === undefined) {
+            w.__noxStartupTimings.firstLibraryPaintMs = Math.round(performance.now());
+          }
+        });
       })
       .catch(async () => {
         await invoke<Record<string, string>>('get_all_app_settings').then(applySettings).catch(() => {});
@@ -5858,30 +5913,18 @@
   }
 
   $effect(() => {
-    if (searchLoading || isScrolling) return; // P0-07 / AD2-01: never compete with active source search or scroll
-    // Hydrate visible viewport range of Library (+ small overscan) with O(1) source lookup and dynamic DPR resolution
-    const start = Math.max(0, libVisibleRange.startIdx - 12);
-    const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
-    const wantFull = libPreferFullCovers;
-    const modeTag = wantFull ? 'f' : 't';
-    const libBatch = filteredLibrary
-      .slice(start, end)
-      .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
-    for (const it of libBatch.slice(0, 60)) {
-      if (!it.coverUrl) continue;
-      hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
-      const sid = it.sourceIdStr || String(it.sourceId || 'local');
-      const meta = sourceMetaById.get(sid);
-      fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
-    }
-    const histBatch = historyItems
-      .slice(0, visibleHistCount)
-      .filter((h) => h.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|\/|[A-Za-z]:[\\/])/i.test(h.coverUrl) && !hydratedCovers.has(`t:${h.coverUrl}`));
-    for (const h of histBatch.slice(0, 24)) {
-      if (!h.coverUrl) continue;
-      hydratedCovers.add(`t:${h.coverUrl}`);
-      fetchCoverLazy(h.coverUrl, h.sourcePkg || findPkgForSourceId(h.sourceId), h.sourceId, true);
-    }
+    void searchLoading;
+    void libPreferFullCovers;
+    void filteredLibrary.length;
+    void historyItems.length;
+    void visibleHistCount;
+    scheduleLibraryCoverHydration();
+    return () => {
+      if (libHydrateTimer !== null) {
+        clearTimeout(libHydrateTimer);
+        libHydrateTimer = null;
+      }
+    };
   });
 
   function cancelActiveChapterOpen(method?: string) {
@@ -6631,7 +6674,7 @@
   });
 </script>
 
-<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} class:scrolling={isScrolling} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
+<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
   <CosmicBackground {theme} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
   <AmbientOverlay effectId={ambientEffect} intensity={ambientIntensity} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
 
@@ -6949,7 +6992,7 @@
       </div>
     </header>
 
-    <div class="content-scroll" bind:this={scrollEl} onscroll={handleContentScroll}>
+    <div class="content-scroll" class:reader-occluded={Boolean(activeChapter) || novelReaderOpen} bind:this={scrollEl} onscroll={handleContentScroll}>
       <div class="nox-page-shell" class:narrow={activeTab === 'history' || activeTab === 'more' || Boolean(selectedWork)}>
       <!-- === CONTEXTUAL WORK DETAIL (preserves origin tab, category, filters & scroll) === -->
       {#if showWorkDetail && selectedWork && activeTab !== 'more'}
@@ -7224,7 +7267,11 @@
             scrollEl={scrollEl}
             columnsOverride={libEffectiveCols}
             getKey={(it) => it.stableId}
-            onVisibleRangeChange={(r) => { libVisibleRange = r; }}
+            onVisibleRangeChange={(r) => {
+              libVisibleRange = r;
+              if (Math.abs(r.cellWidth - libCellWidth) >= 2) libCellWidth = r.cellWidth;
+              if (!scrollingNow) scheduleLibraryCoverHydration();
+            }}
           >
             {#snippet children(item, itemIdx)}
               {@const sid = item.sourceIdStr || String(item.sourceId || 'local')}

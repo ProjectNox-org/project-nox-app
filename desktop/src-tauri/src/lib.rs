@@ -1407,19 +1407,24 @@ fn get_chapter_progress(
 }
 
 #[tauri::command]
-fn upsert_chapter_progress(app: tauri::AppHandle, state: State<'_, AppState>, progress: ChapterProgressDto) -> Result<(), String> {
-    // R10-AD2-14: Backend defensive gate — never persist reading/playback progress in Incognito Mode.
-    if is_incognito_setting_on(&state.db) {
-        return Ok(());
-    }
-    let mut normalized = progress;
-    if normalized.source_pkg.trim().is_empty() {
-        normalized.source_pkg = "local".to_string();
-    }
-    state.db.upsert_chapter_progress(&normalized)?;
-    let _ = state.db.recompute_library_chapters_read(&normalized.content_type, &normalized.manga_url, false);
-    emit_new_achievements(&app, &state.db);
-    Ok(())
+async fn upsert_chapter_progress(app: tauri::AppHandle, state: State<'_, AppState>, progress: ChapterProgressDto) -> Result<(), String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        // R10-AD2-14: Backend defensive gate — never persist reading/playback progress in Incognito Mode.
+        if is_incognito_setting_on(&db) {
+            return Ok(());
+        }
+        let mut normalized = progress;
+        if normalized.source_pkg.trim().is_empty() {
+            normalized.source_pkg = "local".to_string();
+        }
+        db.upsert_chapter_progress(&normalized)?;
+        let _ = db.recompute_library_chapters_read(&normalized.content_type, &normalized.manga_url, false);
+        emit_new_achievements(&app, &db);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Falha salvando progresso do capítulo: {e}"))?
 }
 
 #[tauri::command]
@@ -4126,59 +4131,113 @@ async fn pick_image_as_data_url(
 }
 
 #[tauri::command]
-fn load_local_image_data_url(state: State<'_, AppState>, path: String) -> Result<String, String> {
+async fn resolve_local_image_http(state: State<'_, AppState>, path: String) -> Result<String, String> {
     if path.trim().is_empty() {
         return Ok(String::new());
     }
-    let p = std::path::Path::new(&path);
-    if !p.is_file() {
+    let data_root = state.data_root.clone();
+    let rh = state.reader_http.clone();
+    tokio::task::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.is_file() {
+            return Ok(String::new());
+        }
+        let base_dir = PathBuf::from(&crate::storage::load_config(&data_root).base_dir);
+        let allowed_roots = vec![data_root, base_dir];
+        let safe_path = match crate::local_source::ensure_canonical_under_any_root(&allowed_roots, p) {
+            Ok(sp) => sp,
+            Err(_) => return Ok(String::new()),
+        };
+        let ext = safe_path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if !reader_http::is_supported_image_ext(ext) {
+            return Ok(String::new());
+        }
+        let meta = std::fs::metadata(&safe_path).ok();
+        let mtime_ms = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        if len == 0 || len > 24 * 1024 * 1024 {
+            return Ok(String::new());
+        }
+        let key = crate::cache::GlobalCacheManager::hash_key(
+            "local_img",
+            &format!("{}:{len}:{mtime_ms}", safe_path.to_string_lossy()),
+        );
+        let mime = reader_http::mime_for_ext(ext).to_string();
+        let src = reader_http::OfflinePageSource::File {
+            path: safe_path,
+            mime,
+        };
+        let dto = rh.register_offline_page(0, String::new(), &key, src, None, || None::<std::io::Empty>);
+        Ok(dto.url)
+    })
+    .await
+    .map_err(|e| format!("Falha interna ao registrar imagem local: {e}"))?
+}
+
+#[tauri::command]
+async fn load_local_image_data_url(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    if path.trim().is_empty() {
         return Ok(String::new());
     }
-    let base_dir = PathBuf::from(&crate::storage::load_config(&state.data_root).base_dir);
-    let allowed_roots = vec![state.data_root.clone(), base_dir];
-    let safe_path = match crate::local_source::ensure_canonical_under_any_root(&allowed_roots, p) {
-        Ok(sp) => sp,
-        Err(_) => return Ok(String::new()),
-    };
-    let bytes = match std::fs::read(&safe_path) {
-        Ok(b) => b,
-        Err(_) => return Ok(String::new()),
-    };
-    if bytes.is_empty() || bytes.len() > 24 * 1024 * 1024 {
-        return Ok(String::new());
-    }
-    let mime = if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        let valid = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes))
-            .ok()
-            .and_then(|d| {
-                use image::AnimationDecoder;
-                d.into_frames().next().and_then(|r| r.ok())
-            })
-            .is_some();
-        if !valid {
+    let data_root = state.data_root.clone();
+    tokio::task::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.is_file() {
             return Ok(String::new());
         }
-        "image/gif"
-    } else if bytes.starts_with(b"\x89PNG") {
-        if image::load_from_memory(&bytes).is_err() {
+        let base_dir = PathBuf::from(&crate::storage::load_config(&data_root).base_dir);
+        let allowed_roots = vec![data_root, base_dir];
+        let safe_path = match crate::local_source::ensure_canonical_under_any_root(&allowed_roots, p) {
+            Ok(sp) => sp,
+            Err(_) => return Ok(String::new()),
+        };
+        let bytes = match std::fs::read(&safe_path) {
+            Ok(b) => b,
+            Err(_) => return Ok(String::new()),
+        };
+        if bytes.is_empty() || bytes.len() > 24 * 1024 * 1024 {
             return Ok(String::new());
         }
-        "image/png"
-    } else if bytes.starts_with(b"\xFF\xD8\xFF") {
-        if image::load_from_memory(&bytes).is_err() {
+        let mime = if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            let valid = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes))
+                .ok()
+                .and_then(|d| {
+                    use image::AnimationDecoder;
+                    d.into_frames().next().and_then(|r| r.ok())
+                })
+                .is_some();
+            if !valid {
+                return Ok(String::new());
+            }
+            "image/gif"
+        } else if bytes.starts_with(b"\x89PNG") {
+            if image::load_from_memory(&bytes).is_err() {
+                return Ok(String::new());
+            }
+            "image/png"
+        } else if bytes.starts_with(b"\xFF\xD8\xFF") {
+            if image::load_from_memory(&bytes).is_err() {
+                return Ok(String::new());
+            }
+            "image/jpeg"
+        } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+            if image::load_from_memory(&bytes).is_err() {
+                return Ok(String::new());
+            }
+            "image/webp"
+        } else {
             return Ok(String::new());
-        }
-        "image/jpeg"
-    } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
-        if image::load_from_memory(&bytes).is_err() {
-            return Ok(String::new());
-        }
-        "image/webp"
-    } else {
-        return Ok(String::new());
-    };
-    use base64::Engine;
-    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+        };
+        use base64::Engine;
+        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+    })
+    .await
+    .map_err(|e| format!("Falha carregando imagem local: {e}"))?
 }
 
 #[tauri::command]
@@ -8737,23 +8796,28 @@ fn get_app_setting(state: State<'_, AppState>, key: String) -> Result<Option<Str
 }
 
 #[tauri::command]
-fn set_app_setting(state: State<'_, AppState>, key: String, value_json: String) -> Result<(), String> {
-    let canonical = if key == "reader.splitDoublePages" {
-        "reader.dualPageSplit".to_string()
-    } else {
-        key
-    };
-    state.db.set_setting(&canonical, &value_json)?;
-    if canonical == "network.dohProvider" {
-        if let Ok(p) = serde_json::from_str::<i32>(&value_json) {
-            crate::dns_resolver::set_doh_provider(p);
+async fn set_app_setting(state: State<'_, AppState>, key: String, value_json: String) -> Result<(), String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let canonical = if key == "reader.splitDoublePages" {
+            "reader.dualPageSplit".to_string()
+        } else {
+            key
+        };
+        db.set_setting(&canonical, &value_json)?;
+        if canonical == "network.dohProvider" {
+            if let Ok(p) = serde_json::from_str::<i32>(&value_json) {
+                crate::dns_resolver::set_doh_provider(p);
+            }
+        } else if canonical == "network.defaultUserAgent" {
+            if let Ok(ua) = serde_json::from_str::<String>(&value_json) {
+                crate::dns_resolver::set_default_user_agent(ua);
+            }
         }
-    } else if canonical == "network.defaultUserAgent" {
-        if let Ok(ua) = serde_json::from_str::<String>(&value_json) {
-            crate::dns_resolver::set_default_user_agent(ua);
-        }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Falha salvando configuração: {e}"))?
 }
 
 #[tauri::command]
@@ -9603,14 +9667,18 @@ fn inspect_local_ebook(state: State<'_, AppState>, path: String) -> Result<nox_c
 }
 
 #[tauri::command]
-fn read_ebook_chapter(
+async fn read_ebook_chapter(
     state: State<'_, AppState>,
     path: String,
     chapter_index: usize,
 ) -> Result<nox_core_ebook::EbookChapter, String> {
     let cache_root = state.data_root.join("ebook_cache");
-    nox_core_ebook::load_ebook_chapter(std::path::Path::new(&path), chapter_index, &cache_root)
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        nox_core_ebook::load_ebook_chapter(std::path::Path::new(&path), chapter_index, &cache_root)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Falha ao ler capítulo do ebook: {e}"))?
 }
 
 #[tauri::command]
@@ -9783,11 +9851,8 @@ pub fn run() {
             eprintln!("[NOX] Legacy history repair completed: {summary}");
         }
     }
-    if let Ok(vac) = db.maybe_vacuum_if_needed(&db_path) {
-        if vac.get("vacuumed").and_then(|v| v.as_bool()) == Some(true) {
-            eprintln!("[NOX] Conditional VACUUM completed: {vac}");
-        }
-    }
+    let db_for_bg_maint = db.clone();
+    let db_path_for_bg_maint = db_path.clone();
     if let Ok(all_settings) = db.get_all_settings() {
         apply_network_settings(&all_settings);
     }
@@ -9821,7 +9886,6 @@ pub fn run() {
     mpv.set_shaders_dir(data_root.join("components").join("anime4k-shaders"));
     let ocr = Arc::new(DesktopOcrService::with_vault_dir(data_root.join("vault")));
     let tdlib = Arc::new(telegram::TdlibClient::new(data_root.join("tdlib_session")));
-    let _ = db.mark_interrupted_tg_jobs_queued();
     let tg_cloud_rt = Arc::new(telegram_cloud::TelegramCloudRuntime::new());
     let torrent = Arc::new(nox_core_torrent::TorrentSessionManager::new(data_root.join("torrent_cache")));
     let torrent_for_exit = torrent.clone();
@@ -9883,6 +9947,16 @@ pub fn run() {
                 }
             }
             sync_for_setup.start_background();
+            let db_bg = db_for_bg_maint.clone();
+            let db_path_bg = db_path_for_bg_maint.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = db_bg.mark_interrupted_tg_jobs_queued();
+                if let Ok(vac) = db_bg.maybe_vacuum_if_needed(&db_path_bg) {
+                    if vac.get("vacuumed").and_then(|v| v.as_bool()) == Some(true) {
+                        eprintln!("[NOX] Conditional VACUUM completed: {vac}");
+                    }
+                }
+            });
             if let Some(l) = reader_http_listener_opt.take() {
                 reader_http_for_setup.spawn_accept_loop(l);
             }
@@ -10409,6 +10483,7 @@ pub fn run() {
             showcase_record_metric,
             save_local_perf_diagnostic,
             pick_image_as_data_url,
+            resolve_local_image_http,
             load_local_image_data_url,
             remove_local_image,
             anime_popular,

@@ -511,19 +511,30 @@
   function updateCosmicTelemetry(styleKey: string, sampleX: number, sampleY: number) {
     if (typeof window === 'undefined') return;
     const w = window as any;
-    const prev = w.__noxAnimTelemetry || {};
-    w.__noxAnimTelemetry = {
-      ...prev,
-      bgStyle: styleKey,
-      cosmicElapsed,
-      cosmicFrames,
-      cosmicResetCount,
-      cosmicPaused: cosmicIsPaused,
-      cosmicSampleX: Number(sampleX.toFixed(2)),
-      cosmicSampleY: Number(sampleY.toFixed(2)),
-      cosmicLastTs: performance.now(),
-    };
+    let t = w.__noxAnimTelemetry;
+    if (!t) {
+      t = {};
+      w.__noxAnimTelemetry = t;
+    }
+    t.bgStyle = styleKey;
+    t.cosmicElapsed = cosmicElapsed;
+    t.cosmicFrames = cosmicFrames;
+    t.cosmicResetCount = cosmicResetCount;
+    t.cosmicPaused = cosmicIsPaused;
+    t.cosmicSampleX = Number(sampleX.toFixed(2));
+    t.cosmicSampleY = Number(sampleY.toFixed(2));
+    t.cosmicLastTs = performance.now();
   }
+
+  let scrollPaused = $state(false);
+  $effect(() => {
+    if (typeof window === 'undefined') return;
+    const onScrollAct = (e: Event) => {
+      scrollPaused = Boolean((e as CustomEvent).detail);
+    };
+    window.addEventListener('nox-scroll-active', onScrollAct);
+    return () => window.removeEventListener('nox-scroll-active', onScrollAct);
+  });
 
   const isCustom = $derived((bgStyle === 'CUSTOM_PNG' || bgStyle === 'CUSTOM_GIF') && Boolean(customDataUrl));
   const useStaticCanvas = $derived(!isCustom && !STATIC_GRAD[bgStyle]);
@@ -533,7 +544,7 @@
       : Math.max(0, Math.min(90, particleDensity)),
   );
   const useParticles = $derived(animEnabled && !systemReduceMotion && particleCount > 0);
-  const pauseParticles = $derived(paused || !useParticles);
+  const pauseParticles = $derived(paused || scrollPaused || !useParticles);
 
   $effect(() => {
     const p = pauseParticles;
@@ -620,9 +631,10 @@
     const haloSprite = createHaloSprite(rgb);
 
     const resize = () => {
-      const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
       width = Math.max(1, el.clientWidth || window.innerWidth);
       height = Math.max(1, el.clientHeight || window.innerHeight);
+      const rawDpr = window.devicePixelRatio || 1;
+      const dpr = width >= 2400 ? 1 : Math.min(Math.max(rawDpr, 1), 1.5);
       const pw = Math.max(1, Math.round(width * dpr));
       const ph = Math.max(1, Math.round(height * dpr));
       if (el.width !== pw) el.width = pw;
