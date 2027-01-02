@@ -2021,6 +2021,12 @@
     <string name="pref_update_errors">Erros de atualização</string>
     <string name="pref_update_errors_summary">Obras que falharam durante a última atualização da biblioteca</string>
     <string name="pref_update_errors_empty">Nenhuma falha registrada.</string>
+    <string name="update_errors_clear_title">Limpar erros de atualização?</string>
+    <string name="update_errors_clear_message">Todos os registros exibidos serão removidos desta lista.</string>
+    <string name="action_retry_all">Tentar todos</string>
+    <string name="update_errors_retrying_single">Tentando atualizar \"%1$s\" novamente.</string>
+    <string name="update_errors_already_running">Uma atualização da biblioteca já está em andamento.</string>
+    <string name="update_errors_retry_all_started">Atualização iniciada para %1$d obra(s).</string>
     <string name="pref_auto_webtoon">Abrir webtoons automaticamente</string>
     <string name="pref_auto_webtoon_summary">Detecta manhwa/manhua/webtoon pelas tags e pelo nome da fonte</string>
     <string name="saved_search_save">Salvar pesquisa</string>

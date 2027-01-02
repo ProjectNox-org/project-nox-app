@@ -1966,6 +1966,12 @@
     <string name="pref_update_errors">Помилки оновлення</string>
     <string name="pref_update_errors_summary">Записи, які не вдалося оновити під час останнього оновлення бібліотеки</string>
     <string name="pref_update_errors_empty">Помилок не зафіксовано.</string>
+    <string name="update_errors_clear_title">Очистити помилки оновлення?</string>
+    <string name="update_errors_clear_message">Усі відображені записи буде видалено з цього списку.</string>
+    <string name="action_retry_all">Повторити всі</string>
+    <string name="update_errors_retrying_single">Повторна спроба оновлення «%1$s».</string>
+    <string name="update_errors_already_running">Оновлення бібліотеки вже виконується.</string>
+    <string name="update_errors_retry_all_started">Оновлення розпочато для %1$d записів.</string>
     <string name="pref_auto_webtoon">Відкривати вебтуни автоматично</string>
     <string name="pref_auto_webtoon_summary">Визначає манхву/маньхуа/вебтуни за тегами та назвою джерела</string>
     <string name="saved_search_save">Зберегти пошук</string>
