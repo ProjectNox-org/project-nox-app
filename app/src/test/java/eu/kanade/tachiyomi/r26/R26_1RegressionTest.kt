@@ -310,4 +310,16 @@ class R26_1RegressionTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `addendum sources group ordering places other after online languages`() {
+        val src = File("src/main/java/eu/kanade/tachiyomi/ui/browse/source/SourcesViewModel.kt").readText()
+        assertTrue(src.contains("""d1 == "other" && d2 != "other" && d2 != "" -> 1"""))
+        assertTrue(src.contains("""d2 == "other" && d1 != "other" && d1 != "" -> -1"""))
+        val addons = File("src/main/java/eu/kanade/tachiyomi/ui/browse/external/AddonsStoreTab.kt").readText()
+        assertTrue(addons.contains("streaming_ext_prefs"))
+        assertTrue(addons.contains("Agrupar por repositório"))
+        assertTrue(addons.contains("collapsed_repos"))
+        assertTrue(addons.contains("Expandir todos"))
+    }
 }

@@ -237,3 +237,39 @@ test('R26.1 Addendum: Local Source and Telegram appear only in normal list with 
   assert.match(sv, /__builtin_telegram_streaming__/);
   assert.ok(!sv.includes('Telegram Cloud acima'), 'empty-state copy must not refer to removed top cards');
 });
+
+test('R26.1 Visual Parity Addendum: vertical Settings & More, Streaming group-by-repo, and clean i18n copy', () => {
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const settings = fs.readFileSync(path.join(root, 'src/components/SettingsView.svelte'), 'utf8');
+  assert.match(settings, /data-testid="settings-vertical-list"/);
+  assert.ok(!settings.includes('grid-template-columns: repeat(2'), 'SettingsView must not use 2-column square grid');
+
+  const app = fs.readFileSync(path.join(root, 'src/App.svelte'), 'utf8');
+  assert.match(app, /data-testid="more-vertical-list"/);
+  assert.ok(!/\.more-grid\s*\{[^}]*repeat\(2/.test(app), 'More screen must not use 2-column grid');
+  const idxQuick = app.indexOf('moreQuickModes');
+  const idxMgmt = app.indexOf('moreManagement');
+  const idxInfo = app.indexOf('moreSettingsInfo');
+  assert.ok(idxQuick > 0 && idxMgmt > idxQuick && idxInfo > idxMgmt, 'More screen must keep exact Android order: Quick modes -> Management -> Settings & info');
+  assert.match(app, /ext\.groupByRepo\.\$\{mediaTab\}/);
+  assert.match(app, /ext-group-toggle/);
+
+  const addons = fs.readFileSync(path.join(root, 'src/components/AddonsStoreView.svelte'), 'utf8');
+  assert.match(addons, /data-testid="streaming-ext-group-repo-toggle"/);
+  assert.match(addons, /data-testid="streaming-ext-group-toggle"/);
+  assert.match(addons, /data-testid="streaming-ext-expand-collapse-all"/);
+  assert.match(addons, /data-testid="streaming-ext-sort-select"/);
+  assert.match(addons, /ext\.streaming\.groupByRepo/);
+  assert.match(addons, /ext\.streaming\.collapsedRepos/);
+  assert.match(addons, /ext\.streaming\.sort/);
+  assert.match(addons, /repoMap\.get\(p\.repoId\)/);
+
+  const sv = fs.readFileSync(path.join(root, 'src/components/StreamingView.svelte'), 'utf8');
+  assert.match(sv, /width:48px;height:48px/);
+  assert.ok(!sv.includes('minmax(380px,1fr)'));
+
+  const i18n = fs.readFileSync(path.join(root, 'src/lib/i18n.ts'), 'utf8');
+  assert.ok(!i18n.includes('Telegram Cloud acima'));
+  assert.ok(!i18n.includes('Telegram Cloud above'));
+  assert.ok(!i18n.includes('Telegram Cloud أعلاه'));
+});
