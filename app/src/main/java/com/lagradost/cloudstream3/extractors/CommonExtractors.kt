@@ -173,3 +173,85 @@ open class VixCloud : ExtractorApi() {
     override val mainUrl: String = "https://vixcloud.co"
     override val requiresReferer: Boolean = true
 }
+
+/**
+ * Clean-room Dailymotion extractor using Dailymotion's public player metadata JSON endpoint
+ * (no DRM/auth bypass). Resolves `/embed/video/<id>`, `/video/<id>`, `?video=<id>`, and `dai.ly/<id>`.
+ */
+open class Dailymotion : ExtractorApi() {
+    override val name: String = "Dailymotion"
+    override val mainUrl: String = "https://www.dailymotion.com"
+    override val requiresReferer: Boolean = false
+
+    private val idRegex = Regex("""(?:dailymotion\.com/(?:embed/)?video/|dai\.ly/|[?&]video=)([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE)
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+        callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
+    ) {
+        val videoId = idRegex.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return
+        val metaUrl = "https://www.dailymotion.com/player/metadata/video/$videoId"
+        val resp = runCatching {
+            com.lagradost.cloudstream3.app.get(
+                metaUrl,
+                headers = mapOf("Accept" to "application/json"),
+                referer = "https://www.dailymotion.com/embed/video/$videoId",
+                timeout = 12L,
+            )
+        }.getOrNull() ?: return
+        if (!resp.isSuccessful || resp.text.isBlank()) return
+        val root = runCatching { com.lagradost.cloudstream3.mapper.readTree(resp.text) }.getOrNull() ?: return
+        val subtitlesNode = root.path("subtitles").path("data")
+        if (subtitlesNode.isObject) {
+            subtitlesNode.fields().forEach { (lang, entry) ->
+                val urls = entry.path("urls")
+                val subUrl = if (urls.isArray && urls.size() > 0) urls[0].asText("") else ""
+                if (subUrl.startsWith("http")) {
+                    subtitleCallback(com.lagradost.cloudstream3.SubtitleFile(lang, subUrl))
+                }
+            }
+        }
+        val qualitiesNode = root.path("qualities")
+        val seen = mutableSetOf<String>()
+        if (qualitiesNode.isObject) {
+            qualitiesNode.fields().forEach { (qKey, arr) ->
+                if (!arr.isArray) return@forEach
+                arr.forEach { item ->
+                    val streamUrl = item.path("url").asText("").trim()
+                    if (streamUrl.isBlank() || !seen.add(streamUrl)) return@forEach
+                    val mime = item.path("type").asText("").lowercase()
+                    val isM3u8 = mime.contains("mpegurl") || streamUrl.contains(".m3u8", ignoreCase = true)
+                    if (isM3u8) {
+                        val generated = com.lagradost.cloudstream3.utils.M3u8Helper.generateM3u8(
+                            source = name,
+                            streamUrl = streamUrl,
+                            referer = "https://www.dailymotion.com/",
+                            quality = com.lagradost.cloudstream3.utils.getQualityFromName(qKey),
+                            headers = mapOf("Origin" to "https://www.dailymotion.com", "Referer" to "https://www.dailymotion.com/"),
+                            name = name,
+                        )
+                        generated.forEach(callback)
+                    } else if (streamUrl.startsWith("http")) {
+                        callback(
+                            com.lagradost.cloudstream3.utils.ExtractorLink(
+                                source = name,
+                                name = "$name ${qKey}p",
+                                url = streamUrl,
+                                referer = "https://www.dailymotion.com/",
+                                quality = com.lagradost.cloudstream3.utils.getQualityFromName(qKey),
+                                type = com.lagradost.cloudstream3.utils.ExtractorLinkType.VIDEO,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+open class DailymotionShort : Dailymotion() {
+    override val name: String = "Dailymotion"
+    override val mainUrl: String = "https://dai.ly"
+}

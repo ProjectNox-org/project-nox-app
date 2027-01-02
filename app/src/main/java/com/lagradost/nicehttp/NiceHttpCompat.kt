@@ -39,7 +39,7 @@ class NiceResponse(
     val url: String,
     val code: Int,
     val text: String,
-    val headers: Map<String, String> = emptyMap(),
+    val headers: okhttp3.Headers = okhttp3.Headers.Builder().build(),
     val body: okhttp3.ResponseBody = text.toResponseBody("text/html; charset=utf-8".toMediaType()),
     val okhttpResponse: okhttp3.Response? = null,
 ) {
@@ -48,15 +48,13 @@ class NiceResponse(
     val isSuccessful: Boolean get() = code in 200..299
     val cookies: Map<String, String> by lazy {
         val out = LinkedHashMap<String, String>()
-        headers.entries.forEach { (k, v) ->
-            if (k.equals("set-cookie", ignoreCase = true) && v.isNotBlank()) {
-                val pair = v.substringBefore(';')
-                val eq = pair.indexOf('=')
-                if (eq > 0) {
-                    val ck = pair.substring(0, eq).trim()
-                    val cv = pair.substring(eq + 1).trim()
-                    if (ck.isNotEmpty()) out[ck] = cv
-                }
+        headers.values("Set-Cookie").forEach { v ->
+            val pair = v.substringBefore(';')
+            val eq = pair.indexOf('=')
+            if (eq > 0) {
+                val ck = pair.substring(0, eq).trim()
+                val cv = pair.substring(eq + 1).trim()
+                if (ck.isNotEmpty()) out[ck] = cv
             }
         }
         out
@@ -132,12 +130,11 @@ open class Requests(
         applyHeadersAndCookies(reqBuilder, headers, referer, cookies)
         val cli = buildClient(allowRedirects, timeout, interceptor)
         cli.newCall(reqBuilder.build()).execute().use { r ->
-            val hdrs = r.headers.names().associateWith { r.header(it).orEmpty() }
             NiceResponse(
                 url = r.request.url.toString(),
                 code = r.code,
                 text = r.body.string(),
-                headers = hdrs,
+                headers = r.headers,
             ).apply {
                 if (responseParser != null) parser = responseParser
             }
@@ -178,12 +175,11 @@ open class Requests(
         applyHeadersAndCookies(reqBuilder, headers, referer, cookies)
         val cli = buildClient(allowRedirects, timeout, interceptor)
         cli.newCall(reqBuilder.build()).execute().use { r ->
-            val hdrs = r.headers.names().associateWith { r.header(it).orEmpty() }
             NiceResponse(
                 url = r.request.url.toString(),
                 code = r.code,
                 text = r.body.string(),
-                headers = hdrs,
+                headers = r.headers,
             ).apply {
                 if (responseParser != null) parser = responseParser
             }

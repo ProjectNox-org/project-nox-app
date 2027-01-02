@@ -845,7 +845,7 @@ impl BridgeManager {
         }))
         .map_err(|e| format!("Erro serializando RPC: {e}"))?;
 
-        let (tx, rx) = oneshot::channel::<RpcOutcome>();
+        let (tx, mut rx) = oneshot::channel::<RpcOutcome>();
         {
             let mut pending = handle
                 .pending
@@ -928,7 +928,45 @@ impl BridgeManager {
 
         handle.touch();
 
-        match tokio::time::timeout(timeout, rx).await {
+        // Wait in 2s slices so an active interactive verification WebView (e.g. Cloudflare Turnstile
+        // dialog opened visibly for the user) automatically extends the RPC timeout up to 180s
+        // instead of aborting `page_list` at 45s mid-interaction, and resumes cleanly afterwards.
+        const INTERACTIVE_MAX_WAIT: Duration = Duration::from_secs(180);
+        let wait_start = std::time::Instant::now();
+        let mut saw_interactive = false;
+        let mut post_interactive_grace_end: Option<std::time::Instant> = None;
+        let wait_result = loop {
+            let now_interactive = self
+                .get_webview_rpc_server()
+                .is_some_and(|s| s.has_active_interactive());
+            if now_interactive {
+                saw_interactive = true;
+                post_interactive_grace_end = None;
+            } else if saw_interactive && post_interactive_grace_end.is_none() {
+                post_interactive_grace_end = Some(std::time::Instant::now() + Duration::from_secs(15));
+            }
+            let elapsed = wait_start.elapsed();
+            let effective_cap = if now_interactive {
+                timeout.max(INTERACTIVE_MAX_WAIT)
+            } else if let Some(grace_end) = post_interactive_grace_end {
+                let rem_grace = grace_end.saturating_duration_since(std::time::Instant::now());
+                timeout.max(elapsed + rem_grace).min(INTERACTIVE_MAX_WAIT + Duration::from_secs(20))
+            } else {
+                timeout
+            };
+            if elapsed >= effective_cap {
+                break Err(());
+            }
+            let slice = effective_cap
+                .saturating_sub(elapsed)
+                .min(Duration::from_secs(2));
+            match tokio::time::timeout(slice, &mut rx).await {
+                Ok(inner) => break Ok(inner),
+                Err(_) => continue,
+            }
+        };
+
+        match wait_result {
             Ok(Ok(RpcOutcome::Response(res))) => {
                 waiter_guard.armed = false;
                 if !is_isolated_media_method(method) {

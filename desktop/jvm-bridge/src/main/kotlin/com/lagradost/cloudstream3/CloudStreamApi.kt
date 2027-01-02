@@ -238,6 +238,17 @@ interface LoadResponse {
             if (names.isNullOrEmpty()) return
             this.actors = names.map { ActorData(actor = Actor(it)) }
         }
+        fun LoadResponse.addActors(actors: List<*>?) {
+            if (actors.isNullOrEmpty()) return
+            this.actors = actors.mapNotNull { item ->
+                when (item) {
+                    is ActorData -> item
+                    is Actor -> ActorData(actor = item)
+                    is String -> ActorData(actor = Actor(item))
+                    else -> null
+                }
+            }
+        }
         fun LoadResponse.addActorsOnly(actors: List<Actor>?) {
             if (actors.isNullOrEmpty()) return
             this.actors = actors.map { ActorData(actor = it) }
@@ -308,6 +319,8 @@ data class MovieLoadResponse(
 ) : LoadResponse {
     var backgroundPosterUrl: String? = null
     var logoUrl: String? = null
+    var contentRating: String? = null
+    var comingSoon: Boolean = false
 }
 
 data class LiveStreamLoadResponse(
@@ -391,7 +404,10 @@ abstract class MainAPI {
 
 object APIHolder {
     val allProviders: MutableList<MainAPI> = mutableListOf()
-    val allExtractors: MutableList<ExtractorApi> = mutableListOf()
+    val allExtractors: MutableList<ExtractorApi> = mutableListOf(
+        com.lagradost.cloudstream3.extractors.Dailymotion(),
+        com.lagradost.cloudstream3.extractors.DailymotionShort(),
+    )
 
     fun registerProvider(api: MainAPI) {
         allProviders.removeAll { it.name == api.name && it.lang == api.lang }
@@ -618,6 +634,21 @@ suspend fun MainAPI.newMovieLoadResponse(
     )
     res.initializer()
     return res
+}
+
+suspend fun MainAPI.newMovieLoadResponse(
+    name: String,
+    url: String,
+    type: TvType,
+    data: Any?,
+    initializer: suspend MovieLoadResponse.() -> Unit = {},
+): MovieLoadResponse {
+    val dataStr = when (data) {
+        null -> ""
+        is String -> data
+        else -> runCatching { mapper.writeValueAsString(data) }.getOrDefault(data.toString())
+    }
+    return newMovieLoadResponse(name, url, type, dataStr, initializer)
 }
 
 suspend fun MainAPI.newTvSeriesLoadResponse(

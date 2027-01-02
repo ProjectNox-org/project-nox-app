@@ -20,6 +20,10 @@ public class WebView extends ViewGroup {
     private WebSettings settings = new WebSettings();
     private volatile String currentUrl = "";
     private volatile boolean destroyed = false;
+    private volatile boolean interactiveVisible = false;
+    private volatile boolean lastLoadChallengeDetected = false;
+    private volatile boolean lastLoadInteractiveChallenge = false;
+    private volatile Runnable onInteractiveClosed = null;
     private volatile boolean capturingInitScripts = false;
     private final java.util.List<String> pendingInitScripts = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final java.util.Map<String, Object> jsInterfaces = new java.util.concurrent.ConcurrentHashMap<>();
@@ -46,6 +50,24 @@ public class WebView extends ViewGroup {
     public String getProfileKey() { return profileKey; }
     public void setProfileKey(String pk) { if (pk != null && !pk.trim().isEmpty()) this.profileKey = pk.trim(); }
     public String getUrl() { return currentUrl; }
+    public boolean isDestroyed() { return destroyed; }
+    public boolean isInteractiveVisible() { return interactiveVisible; }
+    public void setInteractiveVisible(boolean visible) { this.interactiveVisible = visible; }
+    public boolean isLastLoadChallengeDetected() { return lastLoadChallengeDetected; }
+    public boolean isLastLoadInteractiveChallenge() { return lastLoadInteractiveChallenge; }
+    public void setLastLoadChallengeState(boolean challengeDetected, boolean interactiveChallenge) {
+        this.lastLoadChallengeDetected = challengeDetected;
+        this.lastLoadInteractiveChallenge = interactiveChallenge;
+    }
+    public void setOnInteractiveClosed(Runnable callback) { this.onInteractiveClosed = callback; }
+    public void notifyInteractiveWindowClosed() {
+        this.interactiveVisible = false;
+        Runnable cb = this.onInteractiveClosed;
+        this.onInteractiveClosed = null;
+        if (cb != null) {
+            try { cb.run(); } catch (Throwable ignored) {}
+        }
+    }
     public void setWebViewClient(WebViewClient client) { this.client = client != null ? client : new WebViewClient(); }
     WebViewClient getClient() { return this.client; }
     public void setWebChromeClient(WebChromeClient client) { this.chromeClient = client != null ? client : new WebChromeClient(); }
@@ -107,7 +129,8 @@ public class WebView extends ViewGroup {
         if (!"default".equals(derived) || this.profileKey.isEmpty()) {
             this.profileKey = derived;
         }
-        WebViewRpcBridge.loadUrl(this, client, chromeClient, instanceId, this.profileKey, url, settings.getUserAgentString(), additionalHttpHeaders);
+        String effUa = settings.isUserAgentExplicitlySet() ? settings.getUserAgentString() : "";
+        WebViewRpcBridge.loadUrl(this, client, chromeClient, instanceId, this.profileKey, url, effUa, additionalHttpHeaders);
     }
 
     public void loadDataWithBaseURL(String baseUrl, String data, String mimeType, String encoding, String historyUrl) {
@@ -157,6 +180,8 @@ public class WebView extends ViewGroup {
     public void destroy() {
         if (destroyed) return;
         destroyed = true;
+        interactiveVisible = false;
+        onInteractiveClosed = null;
         WebViewRpcBridge.unregisterView(this);
         WebViewRpcBridge.destroy(instanceId, profileKey);
     }
@@ -168,6 +193,8 @@ public class WebView extends ViewGroup {
     public void destroyNonBlocking() {
         if (destroyed) return;
         destroyed = true;
+        interactiveVisible = false;
+        onInteractiveClosed = null;
         WebViewRpcBridge.unregisterView(this);
         WebViewRpcBridge.destroyFireAndForget(instanceId, profileKey);
     }

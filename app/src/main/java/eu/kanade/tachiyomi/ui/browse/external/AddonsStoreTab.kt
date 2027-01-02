@@ -218,12 +218,24 @@ object ExternalAddonsStore {
 
     fun uninstallPlugin(context: Context, id: String): List<InstalledExternalPlugin> {
         val current = listPlugins(context)
-        current.firstOrNull { it.id == id }?.localPath?.takeIf { it.isNotBlank() }?.let { path ->
-            runCatching { File(path).delete() }
-        }
+        val removed = current.firstOrNull { it.id == id }
         val next = current.filterNot { it.id == id }
+        removed?.localPath?.takeIf { it.isNotBlank() }?.let { path ->
+            // Only delete the script/archive if no other installed plugin shares the same localPath.
+            if (next.none { it.localPath == path }) {
+                runCatching { File(path).delete() }
+            }
+        }
         savePlugins(context, next)
         return next
+    }
+
+    internal fun nuvioScriptFileName(pluginId: String, internalId: String): String {
+        val safeInternal = internalId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "plugin" }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(pluginId.toByteArray(Charsets.UTF_8))
+        val hashPrefix = digest.take(4).joinToString("") { "%02x".format(it) }
+        return "${safeInternal}_${hashPrefix}.js"
     }
 
     fun add(context: Context, rawUrl: String, formatHint: String = ""): Result<ExternalAddonEntry> = runCatching {
@@ -545,13 +557,14 @@ fun addonsStoreTab(): TabContent {
                                 resp.body.string()
                             }
                             NuvioPluginSafety.validateScriptSource(src)
+                            val pluginId = "nuvio:${repo.id}:${p.id}"
                             val dir = File(context.applicationContext.filesDir, "external_ecosystems/nuvio").apply { mkdirs() }
-                            val file = File(dir, "${p.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.js")
+                            val file = File(dir, ExternalAddonsStore.nuvioScriptFileName(pluginId, p.id))
                             file.writeText(src, Charsets.UTF_8)
                             ExternalAddonsStore.installPlugin(
                                 context,
                                 InstalledExternalPlugin(
-                                    id = "nuvio:${repo.id}:${p.id}",
+                                    id = pluginId,
                                     repoId = repo.id,
                                     name = p.name,
                                     format = "Nuvio JS",
@@ -939,7 +952,7 @@ fun addonsStoreTab(): TabContent {
                                                             }
                                                             NuvioPluginSafety.validateScriptSource(src)
                                                             val dir = File(context.applicationContext.filesDir, "external_ecosystems/nuvio").apply { mkdirs() }
-                                                            val file = File(dir, "${p.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.js")
+                                                            val file = File(dir, ExternalAddonsStore.nuvioScriptFileName(pluginId, p.id))
                                                             file.writeText(src, Charsets.UTF_8)
                                                             ExternalAddonsStore.installPlugin(
                                                                 context,
@@ -1352,7 +1365,7 @@ fun addonsStoreTab(): TabContent {
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(plugin.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${plugin.format} · ${plugin.language.uppercase()} · ${plugin.version}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("${plugin.format} · ${plugin.language.uppercase()} · ${plugin.version}${if (groupLabel.isNotBlank()) " · $groupLabel" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Switch(checked = plugin.enabled, onCheckedChange = { ExternalAddonsStore.togglePlugin(context, plugin.id, it) })
                                         TextButton(onClick = { ExternalAddonsStore.uninstallPlugin(context, plugin.id) }) { Text("Remover") }

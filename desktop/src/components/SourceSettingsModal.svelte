@@ -519,25 +519,25 @@
         </details>
       {:else}
         <div class="wv-info">
-          <Icon name={sessionSynced ? 'check' : 'user'} size={20} />
+          <Icon name={sessionSynced ? 'check' : 'globe'} size={20} />
           <div style="flex:1;min-width:0">
-            <strong>{sessionSynced ? 'Conta conectada' : 'Acesso e sessão'}</strong>
+            <strong>{sessionSynced ? 'Sessão do site ativa' : 'WebView e sessão do site'}</strong>
             <div class="wv-sub">
               {#if sessionSynced}
-                Sessão ativa e sincronizada automaticamente com esta fonte.
+                Cookies de sessão/segurança sincronizados automaticamente com esta fonte.
               {:else}
-                Entre com sua conta abaixo ou diretamente pelo site; a sessão será mantida automaticamente.
+                Use a WebView integrada para concluir verificações de segurança (Cloudflare/Turnstile) ou, se a fonte exigir, fazer login opcional.
               {/if}
             </div>
           </div>
         </div>
         <div class="wv-actions">
           <button type="button" class="btn btn-primary btn-sm" onclick={openWebView}>
-            <Icon name="globe" size={15} /> {sessionSynced ? 'Gerenciar acesso no site' : 'Entrar pelo site'}
+            <Icon name="globe" size={15} /> Abrir WebView do site
           </button>
           {#if sessionSynced}
             <button type="button" class="btn btn-ghost btn-sm" onclick={clearCookies}>
-              Desconectar
+              Limpar sessão
             </button>
           {/if}
         </div>

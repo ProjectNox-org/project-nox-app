@@ -39,12 +39,26 @@ object DesktopCookieJar : CookieJar {
     @Volatile
     private var storeFile: File? = null
 
+    private fun isCloudflareDomainCookie(name: String): Boolean {
+        val n = name.trim().lowercase()
+        return n == "cf_clearance" || n == "__cf_bm" || n.startsWith("cf_chl_")
+    }
+
+    private fun normalizeStoredCookie(sc: StoredCookie): StoredCookie {
+        val shouldDomainScope = !sc.name.startsWith("__Host-") &&
+            sc.domain.isNotBlank() &&
+            isCloudflareDomainCookie(sc.name) &&
+            sc.hostOnly
+        return if (shouldDomainScope) sc.copy(hostOnly = false) else sc
+    }
+
     fun init(file: File) {
         synchronized(this) {
             storeFile = file
             file.parentFile?.mkdirs()
             cookies.clear()
             agents.clear()
+            var repaired = false
             if (file.isFile) {
                 try {
                     val text = file.readText(StandardCharsets.UTF_8).trim()
@@ -55,12 +69,22 @@ object DesktopCookieJar : CookieJar {
                             val type = object : TypeToken<List<StoredCookie>>() {}.type
                             val loaded: List<StoredCookie>? = gson.fromJson(root, type)
                             if (loaded != null) {
-                                cookies.addAll(loaded.filter { it.expiresAt > now })
+                                for (raw in loaded) {
+                                    if (raw.expiresAt <= now) continue
+                                    val norm = normalizeStoredCookie(raw)
+                                    if (norm != raw) repaired = true
+                                    cookies.add(norm)
+                                }
                             }
                         } else if (root.isJsonObject) {
                             val env = gson.fromJson(root, CookieStoreEnvelope::class.java)
                             if (env?.cookies != null) {
-                                cookies.addAll(env.cookies.filter { it.expiresAt > now })
+                                for (raw in env.cookies) {
+                                    if (raw.expiresAt <= now) continue
+                                    val norm = normalizeStoredCookie(raw)
+                                    if (norm != raw) repaired = true
+                                    cookies.add(norm)
+                                }
                             }
                             if (env?.agents != null) {
                                 for ((k, v) in env.agents) {
@@ -72,6 +96,9 @@ object DesktopCookieJar : CookieJar {
                                 }
                             }
                         }
+                    }
+                    if (repaired) {
+                        persistLocked()
                     }
                 } catch (e: Throwable) {
                     System.err.println("[COOKIE-JAR] Arquivo corrompido movido para quarentena: ${e.javaClass.simpleName}")
@@ -129,6 +156,9 @@ object DesktopCookieJar : CookieJar {
             val parent = parts.subList(i, parts.size).joinToString(".")
             agents[parent]?.let { return it }
         }
+        if (!key.startsWith("www.")) {
+            agents["www.$key"]?.let { return it }
+        }
         return null
     }
 
@@ -139,6 +169,12 @@ object DesktopCookieJar : CookieJar {
         if (key.isEmpty() || cleanUa.isEmpty()) return
         synchronized(this) {
             agents[key] = cleanUa
+            if (key.startsWith("www.")) {
+                val apex = key.removePrefix("www.")
+                if (apex.contains('.') && (!agents.containsKey(apex) || cleanUa.contains("AppleWebKit/"))) {
+                    agents[apex] = cleanUa
+                }
+            }
             persistLocked()
         }
     }
@@ -249,15 +285,17 @@ object DesktopCookieJar : CookieJar {
         }
         val cleanPath = path?.trim().orEmpty().ifBlank { "/" }
         val normExpires = normalizeExpiresAt(expiresAt)
-        val sc = StoredCookie(
-            name = cleanName,
-            value = cleanValue,
-            domain = cleanDomain,
-            hostOnly = isHostOnly,
-            path = cleanPath,
-            expiresAt = normExpires,
-            secure = secure,
-            httpOnly = httpOnly,
+        val sc = normalizeStoredCookie(
+            StoredCookie(
+                name = cleanName,
+                value = cleanValue,
+                domain = cleanDomain,
+                hostOnly = isHostOnly,
+                path = cleanPath,
+                expiresAt = normExpires,
+                secure = secure,
+                httpOnly = httpOnly,
+            ),
         )
         // Validate via OkHttp Cookie.Builder before storing (allows expired cookies so they delete existing ones)
         val probe = sc.copy(expiresAt = System.currentTimeMillis() + 60_000L).toOkHttp() ?: return false
@@ -276,7 +314,8 @@ object DesktopCookieJar : CookieJar {
         val url = urlStr.toHttpUrlOrNull() ?: return
         synchronized(this) {
             val now = System.currentTimeMillis()
-            for (sc in items) {
+            for (raw in items) {
+                val sc = normalizeStoredCookie(raw)
                 val dom = sc.domain.ifBlank { url.host }
                 this.cookies.removeIf {
                     it.name == sc.name &&

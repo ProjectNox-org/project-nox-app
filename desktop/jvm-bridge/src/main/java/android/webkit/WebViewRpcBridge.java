@@ -22,6 +22,11 @@ public final class WebViewRpcBridge {
 
     private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> ACTIVE_POLLERS =
         new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong> POLLER_DEADLINES =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long INTERACTIVE_TIMEOUT_MS = 180_000L;
+    private static final long DEFAULT_JS_POLLER_MS = 25_000L;
+    private static final long DEFAULT_PASSIVE_POLLER_MS = 10_000L;
 
     // R10-03/04: Multiplexed stdio reverse-RPC transport (bypasses Windows AppContainer loopback WFP block).
     private static volatile java.util.function.Consumer<String> STDIO_SENDER = null;
@@ -91,6 +96,80 @@ public final class WebViewRpcBridge {
         return u != null && !u.trim().isEmpty();
     }
 
+    public static boolean isInteractiveAllowed() {
+        if (!isAvailable()) return false;
+        String flag = firstNonEmpty(System.getProperty("nox.wv.no.interactive"), System.getenv("NOX_WEBVIEW_NO_INTERACTIVE"));
+        return !("1".equals(flag) || "true".equalsIgnoreCase(flag));
+    }
+
+    public static void refreshEngineInfo() {
+        if (!isAvailable()) return;
+        try {
+            org.json.JSONObject req = new org.json.JSONObject();
+            req.put("op", "engine_info");
+            org.json.JSONObject resp = post(req);
+            if (resp != null) {
+                String ua = resp.optString("nativeUserAgent", "").trim();
+                if (!ua.isEmpty()) {
+                    WebSettings.setNativeHostUserAgent(ua);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static boolean setInteractiveVisible(WebView view, boolean visible, String title) {
+        if (!isAvailable() || view == null || view.isDestroyed()) return false;
+        if (visible && !isInteractiveAllowed()) return false;
+        String id = view.getInstanceId();
+        String pk = resolveProfileKey(view, null, view.getUrl());
+        org.json.JSONObject req = new org.json.JSONObject();
+        req.put("op", "set_visible");
+        req.put("id", id);
+        if (!"default".equals(pk)) req.put("profileKey", pk);
+        req.put("visible", visible);
+        if (title != null && !title.trim().isEmpty()) req.put("title", title.trim());
+        if (view.getUrl() != null && !view.getUrl().trim().isEmpty()) req.put("url", view.getUrl());
+        org.json.JSONObject resp = post(req);
+        boolean ok = resp != null && resp.optBoolean("ok", false);
+        if (visible) {
+            if (ok) {
+                view.setInteractiveVisible(true);
+                extendJsCallPoller(view, id, pk, INTERACTIVE_TIMEOUT_MS);
+            } else {
+                view.setInteractiveVisible(false);
+            }
+        } else {
+            view.setInteractiveVisible(false);
+        }
+        return ok;
+    }
+
+    public static org.json.JSONObject pollInteractiveSession(WebView view, String url) {
+        if (!isAvailable() || view == null || view.isDestroyed()) return null;
+        String id = view.getInstanceId();
+        String pk = resolveProfileKey(view, null, url);
+        org.json.JSONObject req = new org.json.JSONObject();
+        req.put("op", "poll_js_calls");
+        req.put("id", id);
+        if (!"default".equals(pk)) req.put("profileKey", pk);
+        req.put("includeCookies", true);
+        req.put("includeChallengeProbe", true);
+        if (url != null && !url.trim().isEmpty()) req.put("url", url);
+        org.json.JSONObject resp = post(req);
+        if (resp != null && !resp.has("error")) {
+            if (resp.optBoolean("userClosed", false)) {
+                view.notifyInteractiveWindowClosed();
+                return resp;
+            }
+            if (url != null && !url.trim().isEmpty()) {
+                syncResponseCookies(url, resp.optString("finalUrl", url), resp, true);
+            }
+            dispatchJsCalls(view, resp.optJSONArray("jsCalls"));
+            replayInterceptedRequests(view, view.getClient(), resp.optJSONArray("requests"));
+        }
+        return resp;
+    }
+
     /**
      * Derives a stable, filesystem-safe WebView profile key from the URL origin/host
      * so cookies persist across WebView lifecycles without reusing random instance IDs.
@@ -136,16 +215,14 @@ public final class WebViewRpcBridge {
     }
 
     private static void syncResponseCookies(String initialUrl, String finalUrl, org.json.JSONObject resp) {
+        syncResponseCookies(initialUrl, finalUrl, resp, false);
+    }
+
+    private static void syncResponseCookies(String initialUrl, String finalUrl, org.json.JSONObject resp, boolean syncUa) {
         String target = (finalUrl != null && !finalUrl.isEmpty()) ? finalUrl : initialUrl;
-        String respUa = resp.optString("userAgent", "").trim();
-        if (!respUa.isEmpty()) {
-            DesktopCookieJar.setUserAgent(target, respUa);
-            if (initialUrl != null && !initialUrl.isEmpty() && !initialUrl.equals(target)) {
-                DesktopCookieJar.setUserAgent(initialUrl, respUa);
-            }
-        }
         org.json.JSONArray cookieList = resp.optJSONArray("cookieList");
         boolean syncedStructured = false;
+        boolean earnedClearance = false;
         if (cookieList != null && cookieList.length() > 0) {
             for (int i = 0; i < cookieList.length(); i++) {
                 org.json.JSONObject co = cookieList.optJSONObject(i);
@@ -171,7 +248,10 @@ public final class WebViewRpcBridge {
                         initialUrl, cName, cValue, cDomain, cPath, cSecure, cHttpOnly, cExpiresAt, cHostOnly
                     );
                 }
-                if (stored) syncedStructured = true;
+                if (stored) {
+                    syncedStructured = true;
+                    if ("cf_clearance".equals(cName)) earnedClearance = true;
+                }
             }
         }
         if (!syncedStructured) {
@@ -179,7 +259,21 @@ public final class WebViewRpcBridge {
             if (!newCookies.isEmpty()) {
                 for (String part : newCookies.split(";")) {
                     String p = part.trim();
-                    if (!p.isEmpty()) CookieManager.getInstance().setCookie(target, p);
+                    if (!p.isEmpty()) {
+                        CookieManager.getInstance().setCookie(target, p);
+                        if (p.startsWith("cf_clearance=")) earnedClearance = true;
+                    }
+                }
+            }
+        }
+        // Only overwrite the host User-Agent on full navigation / interactive polling or when cf_clearance
+        // was earned — never clobber OkHttp's Chrome UA with WebKitGTK's Safari UA during inline Turnstile dialogs.
+        if (syncUa || earnedClearance) {
+            String respUa = resp.optString("userAgent", "").trim();
+            if (!respUa.isEmpty()) {
+                DesktopCookieJar.setUserAgent(target, respUa);
+                if (initialUrl != null && !initialUrl.isEmpty() && !initialUrl.equals(target)) {
+                    DesktopCookieJar.setUserAgent(initialUrl, respUa);
                 }
             }
         }
@@ -348,12 +442,16 @@ public final class WebViewRpcBridge {
             return;
         }
         if (view != null) {
+            view.setLastLoadChallengeState(
+                resp.optBoolean("challengeDetected", false),
+                resp.optBoolean("interactiveChallenge", false)
+            );
             dispatchJsCalls(view, resp.optJSONArray("jsCalls"));
         }
 
         // Sync cookies learned by real WebView back into OkHttp DesktopCookieJar (structured preferred, legacy fallback)
         String finalUrl = resp.optString("finalUrl", url);
-        syncResponseCookies(url, finalUrl, resp);
+        syncResponseCookies(url, finalUrl, resp, true);
         // Replay intercepted subresource requests to WebViewClient.shouldInterceptRequest (e.g. animeq m3u8 / mangafire tokens!)
         replayInterceptedRequests(view, client, resp.optJSONArray("requests"));
         // Replay console messages to WebChromeClient.onConsoleMessage
@@ -414,8 +512,10 @@ public final class WebViewRpcBridge {
         if (view != null) {
             org.json.JSONObject ifaces = view.describeJsInterfaces();
             if (ifaces.length() > 0) req.put("jsInterfaces", ifaces);
-            String ua = view.getSettings().getUserAgentString();
-            if (ua != null && !ua.trim().isEmpty()) req.put("userAgent", ua);
+            if (view.getSettings().isUserAgentExplicitlySet()) {
+                String ua = view.getSettings().getUserAgentString();
+                if (ua != null && !ua.trim().isEmpty()) req.put("userAgent", ua);
+            }
         }
         String ck = baseUrl != null ? CookieManager.getInstance().getCookie(baseUrl) : null;
         if (ck != null && !ck.isEmpty()) req.put("cookies", ck);
@@ -430,7 +530,7 @@ public final class WebViewRpcBridge {
             return;
         }
         if (baseUrl != null && !baseUrl.trim().isEmpty()) {
-            syncResponseCookies(baseUrl, resp.optString("finalUrl", baseUrl), resp);
+            syncResponseCookies(baseUrl, resp.optString("finalUrl", baseUrl), resp, false);
         }
         if (view != null) {
             dispatchJsCalls(view, resp.optJSONArray("jsCalls"));
@@ -572,36 +672,78 @@ public final class WebViewRpcBridge {
         return resp.optString("value", "null");
     }
 
+    private static void extendJsCallPoller(WebView view, String id, String profileKey, long durationMs) {
+        if (!isAvailable() || view == null || id == null || id.isEmpty()) return;
+        long nextDeadline = System.currentTimeMillis() + durationMs;
+        java.util.concurrent.atomic.AtomicLong dl = POLLER_DEADLINES.computeIfAbsent(
+            id, k -> new java.util.concurrent.atomic.AtomicLong(nextDeadline)
+        );
+        dl.updateAndGet(cur -> Math.max(cur, nextDeadline));
+        java.util.concurrent.atomic.AtomicBoolean running = ACTIVE_POLLERS.get(id);
+        if (running == null || !running.get()) {
+            startJsCallPoller(view, id, profileKey);
+        }
+    }
+
     private static void startJsCallPoller(WebView view, String id, String profileKey) {
         if (!isAvailable() || view == null || id == null || id.isEmpty()) return;
+        long initialMs = view.isInteractiveVisible()
+            ? INTERACTIVE_TIMEOUT_MS
+            : (view.describeJsInterfaces().length() > 0 ? DEFAULT_JS_POLLER_MS : DEFAULT_PASSIVE_POLLER_MS);
+        long initialDeadline = System.currentTimeMillis() + initialMs;
+        java.util.concurrent.atomic.AtomicLong deadline = POLLER_DEADLINES.computeIfAbsent(
+            id, k -> new java.util.concurrent.atomic.AtomicLong(initialDeadline)
+        );
+        deadline.updateAndGet(cur -> Math.max(cur, initialDeadline));
         java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
         java.util.concurrent.atomic.AtomicBoolean prev = ACTIVE_POLLERS.put(id, running);
         if (prev != null) prev.set(false);
         Thread t = new Thread(() -> {
             try {
-                long deadline = System.currentTimeMillis() + (view.describeJsInterfaces().length() > 0 ? 25_000L : 10_000L);
                 int quietAfterHit = 0;
                 boolean sawCall = false;
-                while (running.get() && !Thread.currentThread().isInterrupted() && System.currentTimeMillis() < deadline) {
-                    try { Thread.sleep(150L); } catch (InterruptedException ie) { break; }
-                    if (!running.get()) break;
+                while (running.get() && !view.isDestroyed() && !Thread.currentThread().isInterrupted() && System.currentTimeMillis() < deadline.get()) {
+                    long sleepMs = view.isInteractiveVisible() ? 350L : 150L;
+                    try { Thread.sleep(sleepMs); } catch (InterruptedException ie) { break; }
+                    if (!running.get() || view.isDestroyed()) break;
                     org.json.JSONObject req = new org.json.JSONObject();
                     req.put("op", "poll_js_calls");
                     req.put("id", id);
                     if (profileKey != null && !profileKey.trim().isEmpty() && !"default".equals(profileKey)) {
                         req.put("profileKey", profileKey.trim());
                     }
+                    boolean interactive = view.isInteractiveVisible();
+                    if (interactive) {
+                        req.put("includeCookies", true);
+                    }
                     org.json.JSONObject resp = post(req);
                     if (resp == null || resp.has("error")) break;
+                    if (resp.optBoolean("userClosed", false)) {
+                        view.notifyInteractiveWindowClosed();
+                        break;
+                    }
+                    if (interactive && view.getUrl() != null && !view.getUrl().trim().isEmpty()) {
+                        syncResponseCookies(view.getUrl(), resp.optString("finalUrl", view.getUrl()), resp, false);
+                    }
                     org.json.JSONArray calls = resp.optJSONArray("jsCalls");
                     org.json.JSONArray reqs = resp.optJSONArray("requests");
                     boolean hasCalls = calls != null && calls.length() > 0;
                     boolean hasReqs = reqs != null && reqs.length() > 0;
                     if (hasCalls) dispatchJsCalls(view, calls);
                     if (hasReqs) replayInterceptedRequests(view, view.getClient(), reqs);
+                    if (view.isInteractiveVisible()) {
+                        // Never stop early while the user is interacting with a visible verification dialog.
+                        quietAfterHit = 0;
+                        sawCall = sawCall || hasCalls || hasReqs;
+                        continue;
+                    }
                     if (hasCalls || hasReqs) {
                         sawCall = true;
                         quietAfterHit = 0;
+                    } else if (sawCall && view.describeJsInterfaces().length() > 0) {
+                        // Wait generously after intermediate events (e.g. postMessage('show') / 'hide')
+                        // so a delayed token callback still reaches the extension cleanly.
+                        if (++quietAfterHit >= 100) break;
                     } else if (sawCall && ++quietAfterHit >= 3) {
                         break;
                     } else if (!sawCall && view.describeJsInterfaces().length() == 0 && ++quietAfterHit >= 8) {
@@ -610,6 +752,7 @@ public final class WebViewRpcBridge {
                 }
             } finally {
                 ACTIVE_POLLERS.remove(id, running);
+                POLLER_DEADLINES.remove(id, deadline);
             }
         }, "nox-wv-poll-" + id);
         t.setDaemon(true);
@@ -619,6 +762,7 @@ public final class WebViewRpcBridge {
     private static void stopJsCallPoller(String id) {
         if (id == null) return;
         java.util.concurrent.atomic.AtomicBoolean running = ACTIVE_POLLERS.remove(id);
+        POLLER_DEADLINES.remove(id);
         if (running != null) running.set(false);
     }
 

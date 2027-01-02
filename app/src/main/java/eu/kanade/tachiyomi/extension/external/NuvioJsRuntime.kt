@@ -41,6 +41,7 @@ class NuvioJsRuntime(
 
     @Keep
     interface SandboxHostBridge {
+        fun sleepMs(ms: Long)
         fun fetchText(url: String, headersJson: String): String
         fun fetchFull(
             url: String,
@@ -83,7 +84,19 @@ class NuvioJsRuntime(
     private var handle: QuickJs? = runOnSandboxThread(timeoutMs = 10_000L) {
         val qjs = QuickJs.create()
         try {
+            var remainingSleepBudgetMs = 6_000L
             val bridge = object : SandboxHostBridge {
+                override fun sleepMs(ms: Long) {
+                    val clamped = ms.coerceIn(0L, 1_500L).coerceAtMost(remainingSleepBudgetMs)
+                    if (clamped <= 0L) return
+                    remainingSleepBudgetMs -= clamped
+                    try {
+                        Thread.sleep(clamped)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+
                 override fun fetchText(url: String, headersJson: String): String {
                     val safeUrl = ExternalUrlGuard.normalizeAndValidate(url)
                     val reqBuilder = Request.Builder().url(safeUrl).get()
@@ -228,6 +241,9 @@ class NuvioJsRuntime(
             qjs.set(HOST_BRIDGE_NAME, SandboxHostBridge::class.java, bridge)
             qjs.evaluate(
                 """
+                globalThis.__noxHostSleepMs = function(ms) {
+                    return $HOST_BRIDGE_NAME.sleepMs(Number(ms) || 0);
+                };
                 globalThis.__noxHostFetchFull = function(url, method, headersJson, body, followRedirects) {
                     return $HOST_BRIDGE_NAME.fetchFull(
                         String(url),

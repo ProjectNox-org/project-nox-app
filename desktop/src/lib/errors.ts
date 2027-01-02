@@ -147,7 +147,7 @@ export function toFriendlyError(err: unknown): FriendlyError {
     return {
       kind: 'auth',
       title: 'Autenticação necessária',
-      message: 'Esta fonte exige login ou validação nas configurações/WebView antes de carregar este conteúdo.',
+      message: 'Autenticação necessária — faça login nas configurações da fonte ou na WebView.',
       technical: raw,
     };
   }
@@ -166,8 +166,8 @@ export function toFriendlyError(err: unknown): FriendlyError {
   ) {
     return {
       kind: 'challenge',
-      title: 'Verificação interativa necessária',
-      message: 'Este site pediu uma verificação de segurança. Clique em "Abrir WebView", conclua a verificação manualmente e recarregue.',
+      title: 'Verificação de segurança necessária',
+      message: 'Verificação de segurança necessária — conclua na WebView integrada; o carregamento será retomado automaticamente.',
       technical: raw,
     };
   }

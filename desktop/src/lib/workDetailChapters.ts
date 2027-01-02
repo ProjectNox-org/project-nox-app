@@ -186,6 +186,10 @@ export function extractVolumeNumber(name: string): number | null {
 
 export function extractSeasonNumber(raw: any): number | null {
   if (raw?.season === 0 || raw?.season === '0') return 0;
+  // Preserve explicit `season: null` metadata (unseasoned Stremio/CS3 extras) instead of coercing to Season 0 (`Especiais`).
+  if (raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'season') && raw.season === null) {
+    return null;
+  }
   if (raw?.season !== null && raw?.season !== undefined && raw?.season !== '') {
     const n = Number(raw.season);
     if (Number.isFinite(n) && n >= 0) return Math.floor(n);

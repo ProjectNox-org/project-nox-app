@@ -29,6 +29,11 @@ fun getQualityFromName(qualityName: String?): Int {
     }
 }
 
+/**
+ * Matches CloudStream3 `ExtractorApiKt.INFER_TYPE` sentinel used by `newExtractorLink`.
+ */
+val INFER_TYPE: ExtractorLinkType = ExtractorLinkType.VIDEO
+
 suspend fun newExtractorLink(
     source: String,
     name: String,
@@ -36,11 +41,22 @@ suspend fun newExtractorLink(
     type: ExtractorLinkType = ExtractorLinkType.VIDEO,
     initializer: suspend ExtractorLink.() -> Unit = {},
 ): ExtractorLink {
+    val resolvedType = if (type == INFER_TYPE) {
+        val lo = url.lowercase()
+        when {
+            lo.contains(".m3u8") -> ExtractorLinkType.M3U8
+            lo.contains(".mpd") -> ExtractorLinkType.DASH
+            lo.startsWith("magnet:") -> ExtractorLinkType.MAGNET
+            else -> ExtractorLinkType.VIDEO
+        }
+    } else {
+        type
+    }
     val link = ExtractorLink(
         source = source,
         name = name,
         url = url,
-        type = type,
+        type = resolvedType,
     )
     link.initializer()
     return link
@@ -60,10 +76,8 @@ suspend fun loadExtractor(
 ): Boolean {
     val cleanUrl = url.trim()
     val matchers = APIHolder.allExtractors.asReversed().filter { ext ->
-        ext.mainUrl.isNotBlank() && cleanUrl.contains(
-            ext.mainUrl.removePrefix("https://").removePrefix("http://").trimEnd('/'),
-            ignoreCase = true,
-        )
+        val host = ext.mainUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/')
+        host.isNotBlank() && cleanUrl.contains(host, ignoreCase = true)
     }
     var emitted = false
     for (match in matchers) {

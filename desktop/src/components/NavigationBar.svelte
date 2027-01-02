@@ -52,10 +52,6 @@
   }
 </script>
 
-{#if position === 'bottom_floating' && !hidden}
-  <div class="nav-bottom-scrim" aria-hidden="true"></div>
-{/if}
-
 <nav
   class="nox-nav pos-{position}"
   class:horizontal={isHorizontal}
@@ -120,19 +116,7 @@
     background: color-mix(in srgb, var(--surface-high, #150e24) 90%, transparent) !important;
   }
 
-  .nav-bottom-scrim {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 96px;
-    background: linear-gradient(to bottom, transparent 0%, rgba(var(--surface-rgb, 6, 3, 14), 0.84) 48%, rgba(var(--surface-rgb, 0, 0, 0), 0.98) 100%);
-    pointer-events: none;
-    z-index: 35;
-  }
-  :global(.theme-light) .nav-bottom-scrim {
-    background: linear-gradient(to bottom, transparent 0%, rgba(var(--surface-rgb, 244, 240, 250), 0.86) 48%, rgba(var(--surface-rgb, 244, 240, 250), 0.99) 100%);
-  }
+  /* Bottom scrim removed for Android v0.4.0 parity ("zero outer box fills"). */
 
   /* === 1. Bottom Floating (DEFAULT — matches Android Nox/Tadami pill with Liquid Glass) === */
   .nox-nav.pos-bottom_floating {
@@ -144,10 +128,10 @@
     width: min(580px, calc(100% - 24px));
     min-width: 0;
     max-width: calc(100% - 24px);
-    border-radius: 34px;
+    border-radius: 32px;
     background: var(--nav-bg);
     background-image: var(--glass-sheen, none);
-    border: 1px solid var(--glass-border, rgba(var(--primary-rgb, 147, 51, 234), 0.42));
+    border: 1px solid var(--nav-border, var(--glass-border, rgba(var(--primary-rgb, 147, 51, 234), 0.44)));
     box-shadow: var(--shadow-pop), 0 0 0 1px rgba(var(--primary-rgb, 147, 51, 234), 0.16) inset;
     padding: 0 10px;
   }
@@ -224,16 +208,16 @@
   .nox-nav.pos-left { left: 14px; }
   .nox-nav.pos-right { right: 14px; }
 
-  :global(.theme-amoled) .nox-nav.pos-bottom_floating,
-  :global(.theme-amoled) .nox-nav.pos-top,
-  :global(.theme-amoled) .nox-nav.pos-left,
-  :global(.theme-amoled) .nox-nav.pos-right {
+  :global(.theme-amoled[data-bg-style="NONE"]) .nox-nav.pos-bottom_floating,
+  :global(.theme-amoled[data-bg-style="NONE"]) .nox-nav.pos-top,
+  :global(.theme-amoled[data-bg-style="NONE"]) .nox-nav.pos-left,
+  :global(.theme-amoled[data-bg-style="NONE"]) .nox-nav.pos-right {
     background: var(--nav-bg);
     background-image: none;
     border-color: rgba(255, 255, 255, 0.14);
     box-shadow: var(--shadow-pop);
   }
-  :global(.theme-amoled) .nox-nav.scroll-light {
+  :global(.theme-amoled[data-bg-style="NONE"]) .nox-nav.scroll-light {
     background: var(--nav-bg) !important;
     background-image: none;
   }
@@ -256,7 +240,7 @@
   .nav-item {
     border: none;
     background: transparent;
-    color: var(--text-muted);
+    color: var(--nav-inactive, var(--text-muted));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -301,8 +285,8 @@
     background: rgba(var(--primary-rgb, 147, 51, 234), 0.14);
   }
   .nav-item.active .nav-pill {
-    background: var(--primary-container);
-    color: var(--on-primary-container);
+    background: var(--nav-pill-bg, var(--primary-container));
+    color: var(--nav-active, var(--active-color, #fbbf24));
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset;
     transform: scale(1.04);
   }
@@ -313,7 +297,7 @@
     box-shadow: inset 0 0 0 1.5px rgba(var(--primary-rgb, 147, 51, 234), 0.72), 0 0 0 1px rgba(255, 255, 255, 0.18) inset;
   }
   .nav-item.active {
-    color: var(--primary);
+    color: var(--nav-active, var(--active-color, #fbbf24));
   }
 
   .nav-label {
@@ -347,10 +331,6 @@
   }
 
   /* High-scale / short logical viewport: dock bottom bar cleanly in flex column so content never hides behind it */
-  :global(.app.short-viewport.navpos-bottom_floating.nav-visible) .nav-bottom-scrim,
-  :global(.app.short-viewport) .nav-bottom-scrim {
-    display: none;
-  }
   :global(.app.short-viewport) .nox-nav.pos-bottom_floating {
     position: relative;
     left: auto;

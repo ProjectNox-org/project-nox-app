@@ -2631,4 +2631,20 @@ mod tests {
         eprintln!("BOA_SUMMARY ok={ok_count} failures={}", failures.len());
         assert!(ok_count >= 8, "Expected 8/8 real Nuvio scrapers loaded in Boa, got {ok_count}; failures={failures:#?}");
     }
+
+    #[test]
+    fn nuvio_repeated_ids_across_repos_have_distinct_identities_and_source_ids() {
+        let manifest_a = r#"{"name":"Repo A","scrapers":[{"id":"4khdhub","name":"4KHDHub","filename":"a/4khdhub.js"},{"id":"videasy","name":"VIDEASY","filename":"a/videasy.js"},{"id":"peachify","name":"Peachify","filename":"a/peachify.js"}]}"#;
+        let manifest_b = r#"{"name":"Repo B","scrapers":[{"id":"4khdhub","name":"4KHDHub","filename":"b/4khdhub.js"},{"id":"videasy","name":"VidEasy","filename":"b/videasy.js"},{"id":"peachify","name":"🍑 Peachify","filename":"b/peachify.js"}]}"#;
+        let (_, pa) = parse_nuvio_repo_plugins_json("repo_a", "https://repo-a.example/manifest.json", manifest_a).unwrap();
+        let (_, pb) = parse_nuvio_repo_plugins_json("repo_b", "https://repo-b.example/manifest.json", manifest_b).unwrap();
+        assert_eq!(pa.len(), 3);
+        assert_eq!(pb.len(), 3);
+        for (a, b) in pa.iter().zip(pb.iter()) {
+            assert_eq!(a.internal_name, b.internal_name);
+            assert_ne!(a.id, b.id, "repo-scoped plugin id must differ for {}", a.internal_name);
+            assert_ne!(a.source_id, b.source_id, "source_id must differ for {}", a.internal_name);
+            assert_ne!(a.url, b.url);
+        }
+    }
 }
