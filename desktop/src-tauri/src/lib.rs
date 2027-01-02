@@ -3872,6 +3872,29 @@ async fn set_source_preference(
 }
 
 #[tauri::command]
+async fn reset_source_preferences(
+    state: State<'_, AppState>,
+    pkg_name: String,
+    source_id: String,
+) -> Result<Value, String> {
+    let mt = state
+        .db
+        .get_extension(&pkg_name)
+        .ok()
+        .map(|e| e.media_type)
+        .unwrap_or_else(|| "manga".into());
+    let res = call_ext(
+        &state,
+        &pkg_name,
+        "reset_source_preferences",
+        json!({ "sourceId": source_id, "mediaType": mt }),
+    )
+    .await?;
+    let _ = state.db.clear_metadata_cache();
+    Ok(res)
+}
+
+#[tauri::command]
 async fn open_source_webview(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -5108,12 +5131,18 @@ async fn cancel_bridge_request(
     method: Option<String>,
     tag: Option<String>,
 ) -> Result<usize, String> {
-    let _ = tag;
     let method_filter = method
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    Ok(state.bridge.cancel_active_requests(method_filter).await)
+    let tag_filter = tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    Ok(state
+        .bridge
+        .cancel_active_requests_tagged(method_filter, tag_filter)
+        .await)
 }
 
 #[tauri::command]
@@ -10127,6 +10156,7 @@ pub fn run() {
             resolve_cover_url,
             get_source_preferences,
             set_source_preference,
+            reset_source_preferences,
             open_source_webview,
             source_webview_action,
             sync_webview_cookies,

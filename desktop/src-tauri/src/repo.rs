@@ -304,6 +304,9 @@ pub fn validate_repo_url(raw: &str) -> Result<Url, String> {
             if parsed.host_str().is_none_or(|h| h.trim().is_empty()) {
                 return Err("URL inválida: host ausente.".to_string());
             }
+            if !parsed.username().is_empty() || parsed.password().is_some() {
+                return Err("URL inválida: credenciais embutidas (user:pass@) não são permitidas.".to_string());
+            }
             Ok(parsed)
         }
         other => Err(format!(
@@ -448,8 +451,29 @@ fn maybe_decompress_gzip(raw: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
+}
+
 fn first_non_ws(bytes: &[u8]) -> Option<u8> {
-    bytes.iter().copied().find(|b| !b.is_ascii_whitespace())
+    strip_utf8_bom(bytes)
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+}
+
+fn parse_novel_version_code(ver: &str) -> i64 {
+    let clean = ver.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next().unwrap_or(clean);
+    let mut parts = core.split('.');
+    let major = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 999);
+    let minor = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 999);
+    let patch = parts.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 999);
+    major
+        .saturating_mul(1_000_000)
+        .saturating_add(minor.saturating_mul(1_000))
+        .saturating_add(patch)
+        .max(1)
 }
 
 fn pb_store_to_extensions(
@@ -644,7 +668,24 @@ pub async fn fetch_catalog_for_media(
     media_type: &str,
     timeout_sec: u64,
 ) -> Result<RepoCatalog, String> {
+    let mut visited = std::collections::HashSet::new();
+    fetch_catalog_for_media_inner(raw_url, media_type, timeout_sec, 0, &mut visited).await
+}
+
+async fn fetch_catalog_for_media_inner(
+    raw_url: &str,
+    media_type: &str,
+    timeout_sec: u64,
+    depth: usize,
+    visited: &mut std::collections::HashSet<String>,
+) -> Result<RepoCatalog, String> {
+    if depth > 2 {
+        return Err("Profundidade máxima de redirecionamento index_v2 excedida.".into());
+    }
     let parsed = validate_repo_url(raw_url)?;
+    if !visited.insert(parsed.as_str().to_string()) {
+        return Err("Referência index_v2 circular detectada em repo.json.".into());
+    }
     let client = build_http_client(timeout_sec)?;
     let resp = get_with_retry(&client, &parsed).await?;
     if !resp.status().is_success() {
@@ -660,8 +701,9 @@ pub async fn fetch_catalog_for_media(
         ));
     }
     let raw = read_bounded(resp, MAX_CATALOG_BYTES).await?;
-    let payload = maybe_decompress_gzip(&raw)?;
-    let first = first_non_ws(&payload).ok_or("Catálogo vazio.")?;
+    let payload_owned = maybe_decompress_gzip(&raw)?;
+    let payload = strip_utf8_bom(&payload_owned);
+    let first = first_non_ws(payload).ok_or("Catálogo vazio.")?;
 
     if first == b'<' {
         return Err("Recebido HTML/XML em vez de catálogo válido (index.min.json, plugins.min.json ou index.pb).".into());
@@ -683,11 +725,7 @@ pub async fn fetch_catalog_for_media(
                     .map(|n| {
                         let lang = canonicalize_lang(&n.lang);
                         let pkg = format!("novel.{}", n.id.trim().replace('/', "."));
-                        let vc = n
-                            .version
-                            .split('.')
-                            .filter_map(|p| p.parse::<i64>().ok())
-                            .fold(0i64, |acc, x| acc.saturating_mul(1000).saturating_add(x));
+                        let vc = parse_novel_version_code(&n.version);
                         RepoExtension {
                             name: if n.name.is_empty() { n.id.clone() } else { n.name.clone() },
                             pkg_name: pkg.clone(),
@@ -724,8 +762,11 @@ pub async fn fetch_catalog_for_media(
                 });
             }
         }
-        let legacy: Vec<LegacyExtension> = serde_json::from_slice(&payload)
+        let legacy: Vec<LegacyExtension> = serde_json::from_slice(payload)
             .map_err(|e| format!("JSON de catálogo inválido: {e}"))?;
+        if legacy.is_empty() {
+            return Err("Catálogo legado vazio (nenhuma extensão listada); cache anterior preservado.".into());
+        }
         let base = parsed
             .as_str()
             .rsplit_once('/')
@@ -889,7 +930,14 @@ pub async fn fetch_catalog_for_media(
                 {
                     return Err("Referência index_v2 circular ou inválida em repo.json.".into());
                 }
-                return Box::pin(fetch_catalog_for_media(next_url.as_str(), media_type, timeout_sec)).await;
+                return Box::pin(fetch_catalog_for_media_inner(
+                    next_url.as_str(),
+                    media_type,
+                    timeout_sec,
+                    depth + 1,
+                    visited,
+                ))
+                .await;
             }
         }
         return Err("Objeto JSON inesperado; informe URL de index.min.json ou index.pb.".into());
@@ -917,20 +965,20 @@ pub async fn fetch_catalog_for_media(
     };
 
     let (name, badge_label, signing_key, mut extensions, ext_list_url, is_aniyomi_schema) = if hint_anime {
-        if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload.as_slice()) {
+        if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload) {
             (n, b, sk, exts, lu, true)
-        } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload.as_slice()) {
+        } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload) {
             (n, b, sk, exts, lu, false)
         } else {
-            let err_a = AniyomiPbStore::decode(payload.as_slice()).err().map(|e| e.to_string()).unwrap_or_default();
+            let err_a = AniyomiPbStore::decode(payload).err().map(|e| e.to_string()).unwrap_or_default();
             return Err(format!("Protobuf index.pb inválido (Aniyomi/Mihon): {err_a}"));
         }
-    } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload.as_slice()) {
+    } else if let Some((n, b, sk, exts, lu)) = try_mihon(payload) {
         (n, b, sk, exts, lu, false)
-    } else if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload.as_slice()) {
+    } else if let Some((n, b, sk, exts, lu)) = try_aniyomi(payload) {
         (n, b, sk, exts, lu, true)
     } else {
-        let err_m = PbStore::decode(payload.as_slice()).err().map(|e| e.to_string()).unwrap_or_default();
+        let err_m = PbStore::decode(payload).err().map(|e| e.to_string()).unwrap_or_default();
         return Err(format!("Protobuf index.pb inválido: {err_m}"));
     };
 
@@ -1274,13 +1322,25 @@ fn validate_zip_file_sync(path: &Path, require_apk_entries: bool) -> Result<(), 
 
 #[cfg(windows)]
 fn atomic_replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if !dst.exists() {
+        return std::fs::rename(src, dst);
+    }
+    let backup = dst.with_extension(
+        dst.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!("{e}.bak_replace"))
+            .unwrap_or_else(|| "bak_replace".to_string()),
+    );
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(dst, &backup)?;
     match std::fs::rename(src, dst) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            if dst.exists() {
-                let _ = std::fs::remove_file(dst);
-            }
-            std::fs::rename(src, dst)
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::rename(&backup, dst);
+            Err(err)
         }
     }
 }
@@ -1934,7 +1994,13 @@ mod tests {
         assert!(validate_repo_url("").is_err());
         assert!(validate_repo_url("http://insecure.example.com/index.pb").is_err());
         assert!(validate_repo_url("https://example.com/with space/index.pb").is_err());
+        assert!(validate_repo_url("https://user:pass@example.com/index.pb").is_err());
         assert!(validate_repo_url("javascript:alert(1)").is_err());
+
+        assert_eq!(first_non_ws(b"\xEF\xBB\xBF  [{\""), Some(b'['));
+        assert_eq!(parse_novel_version_code("1.2"), 1_002_000);
+        assert_eq!(parse_novel_version_code("1.2.0"), 1_002_000);
+        assert_eq!(parse_novel_version_code("v1.2.3-beta"), 1_002_003);
 
         let with_creds = Url::parse("https://user:secretpass@example.com/repo/index.pb?token=topsecret").unwrap();
         let sanitized = sanitize_url_for_error(&with_creds);

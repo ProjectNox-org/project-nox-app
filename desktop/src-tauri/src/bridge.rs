@@ -85,6 +85,7 @@ enum RpcOutcome {
 
 struct PendingRpc {
     method: String,
+    tag: Option<String>,
     tx: oneshot::Sender<RpcOutcome>,
 }
 
@@ -95,15 +96,32 @@ fn cancel_pending_matching(
     method_filter: Option<&str>,
     reason: &str,
 ) -> Vec<u64> {
+    cancel_pending_matching_with_tag(pending, method_filter, None, reason)
+}
+
+fn cancel_pending_matching_with_tag(
+    pending: &PendingRpcMap,
+    method_filter: Option<&str>,
+    tag_filter: Option<&str>,
+    reason: &str,
+) -> Vec<u64> {
     let filter = method_filter.map(str::trim).filter(|s| !s.is_empty());
+    let tag = tag_filter.map(str::trim).filter(|s| !s.is_empty());
     let mut cancelled_ids = Vec::new();
     let mut waiters = Vec::new();
     if let Ok(mut map) = pending.lock() {
         let keys: Vec<u64> = map
             .iter()
-            .filter(|(_, entry)| match filter {
-                Some(m) => entry.method == m,
-                None => !is_control_method(&entry.method),
+            .filter(|(_, entry)| {
+                let method_ok = match filter {
+                    Some(m) => entry.method == m,
+                    None => !is_control_method(&entry.method),
+                };
+                let tag_ok = match tag {
+                    Some(t) => entry.tag.as_deref() == Some(t),
+                    None => true,
+                };
+                method_ok && tag_ok
             })
             .map(|(id, _)| *id)
             .collect();
@@ -401,8 +419,8 @@ impl BridgeManager {
         let max_warm_workers = std::env::var("NOX_BRIDGE_MAX_WORKERS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
-            .filter(|v| *v >= 1 && *v <= 16)
-            .unwrap_or(4);
+            .filter(|v| *v >= 1 && *v <= 64)
+            .unwrap_or(6);
         Self {
             resources: std::sync::RwLock::new(resources),
             resource_hint: std::sync::RwLock::new(None),
@@ -548,16 +566,25 @@ impl BridgeManager {
             }
         }
 
-        // Prune dead workers and evict least-recently-used worker when pool is full
+        // Prune dead workers and evict least-recently-used IDLE worker when pool is full.
+        // Never kill a worker that has in-flight RPCs or an active load_lock; allow temporary burst instead.
         let mut dead_keys = Vec::new();
         let mut lru_candidate: Option<(String, std::time::Instant)> = None;
         for (k, w) in map.iter() {
             if !w.is_alive_fast() {
                 dead_keys.push(k.clone());
             } else {
-                let ts = w.last_used();
-                if lru_candidate.as_ref().map(|(_, cur)| ts < *cur).unwrap_or(true) {
-                    lru_candidate = Some((k.clone(), ts));
+                let is_idle = w
+                    .pending
+                    .lock()
+                    .map(|p| p.is_empty())
+                    .unwrap_or(false)
+                    && w.load_lock.try_lock().is_ok();
+                if is_idle {
+                    let ts = w.last_used();
+                    if lru_candidate.as_ref().map(|(_, cur)| ts < *cur).unwrap_or(true) {
+                        lru_candidate = Some((k.clone(), ts));
+                    }
                 }
             }
         }
@@ -641,7 +668,7 @@ impl BridgeManager {
             let mut args = vec![
                 "-Dfile.encoding=UTF-8".into(),
                 "-Xmx256m".into(),
-                "-Xss32m".into(),
+                "-Xss8m".into(),
                 format!("-Duser.home={}", origin_data.display()),
             ];
             if let Some((url, token)) = wv_pair {
@@ -763,6 +790,32 @@ impl BridgeManager {
         custom_timeout_sec: Option<u64>,
     ) -> Result<Value, String> {
         let handle = self.get_or_spawn(origin_hash).await?;
+        self.send_rpc_on_handle(origin_hash, handle, method, params, custom_timeout_sec, None)
+            .await
+    }
+
+    async fn send_rpc_on_handle(
+        &self,
+        origin_hash: &str,
+        handle: Arc<WorkerHandle>,
+        method: &str,
+        params: Value,
+        custom_timeout_sec: Option<u64>,
+        tag_override: Option<&str>,
+    ) -> Result<Value, String> {
+        let req_tag = tag_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                params
+                    .get("tag")
+                    .or_else(|| params.get("cancelTag"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
         let id = handle.next_id.fetch_add(1, Ordering::Relaxed);
         let line = serde_json::to_string(&json!({
             "id": id,
@@ -781,6 +834,7 @@ impl BridgeManager {
                 id,
                 PendingRpc {
                     method: method.to_string(),
+                    tag: req_tag,
                     tx,
                 },
             );
@@ -925,6 +979,7 @@ impl BridgeManager {
                                 ping_id,
                                 PendingRpc {
                                     method: "ping".to_string(),
+                                    tag: None,
                                     tx: ptx,
                                 },
                             );
@@ -1016,21 +1071,31 @@ impl BridgeManager {
     ) -> Result<Value, String> {
         let origin_hash = Self::origin_hash(trust_origin);
         let handle = self.get_or_spawn(&origin_hash).await?;
-        let already_loaded = handle.loaded_jars.lock().await.contains(jar_file_name);
+        let jar_path_host = self.ext_jars_dir(&origin_hash).join(jar_file_name);
+        let jar_key = match std::fs::metadata(&jar_path_host) {
+            Ok(meta) => {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!("{jar_file_name}:{}:{mtime}", meta.len())
+            }
+            Err(_) => jar_file_name.to_string(),
+        };
+        let already_loaded = handle.loaded_jars.lock().await.contains(&jar_key);
         if !already_loaded {
             let _load_guard = handle.load_lock.lock().await;
-            let still_missing = !handle.loaded_jars.lock().await.contains(jar_file_name);
+            let still_missing = !handle.loaded_jars.lock().await.contains(&jar_key);
             if still_missing {
                 #[cfg(target_os = "linux")]
                 let container_jar = format!("/ext/{jar_file_name}");
                 #[cfg(not(target_os = "linux"))]
-                let container_jar = self
-                    .ext_jars_dir(&origin_hash)
-                    .join(jar_file_name)
-                    .to_string_lossy()
-                    .to_string();
-                self.send_rpc_with_timeout(
+                let container_jar = jar_path_host.to_string_lossy().to_string();
+                self.send_rpc_on_handle(
                     &origin_hash,
+                    handle.clone(),
                     "load_extension",
                     json!({
                         "jarPath": container_jar,
@@ -1038,16 +1103,16 @@ impl BridgeManager {
                         "extensionClass": ext_class
                     }),
                     custom_timeout_sec,
+                    None,
                 )
                 .await?;
-                handle
-                    .loaded_jars
-                    .lock()
-                    .await
-                    .insert(jar_file_name.to_string());
+                let mut loaded = handle.loaded_jars.lock().await;
+                let prefix = format!("{jar_file_name}:");
+                loaded.retain(|k| k != jar_file_name && !k.starts_with(&prefix));
+                loaded.insert(jar_key);
             }
         }
-        self.send_rpc_with_timeout(&origin_hash, method, params, custom_timeout_sec)
+        self.send_rpc_on_handle(&origin_hash, handle, method, params, custom_timeout_sec, None)
             .await
     }
 
@@ -1107,15 +1172,24 @@ impl BridgeManager {
     /// Drops pending RPC waiters matching `method_filter` (or all non-control requests if `None`)
     /// and sends a best-effort `cancel_request` notification to each affected JVM worker.
     pub async fn cancel_active_requests(&self, method_filter: Option<&str>) -> usize {
+        self.cancel_active_requests_tagged(method_filter, None).await
+    }
+
+    pub async fn cancel_active_requests_tagged(
+        &self,
+        method_filter: Option<&str>,
+        tag_filter: Option<&str>,
+    ) -> usize {
         let workers: Vec<Arc<WorkerHandle>> = {
             let map = self.workers.lock().await;
             map.values().cloned().collect()
         };
         let mut total = 0usize;
         for w in workers {
-            let ids = cancel_pending_matching(
+            let ids = cancel_pending_matching_with_tag(
                 &w.pending,
                 method_filter,
+                tag_filter,
                 "Requisição cancelada pelo usuário.",
             );
             if ids.is_empty() {
@@ -1132,6 +1206,7 @@ impl BridgeManager {
                     "params": {
                         "id": req_id,
                         "method": method_filter.unwrap_or(""),
+                        "tag": tag_filter.unwrap_or(""),
                     }
                 });
                 if let Ok(line) = serde_json::to_string(&notif) {
@@ -1190,8 +1265,8 @@ mod tests {
         let (tx2, mut rx2) = oneshot::channel();
         {
             let mut map = pending.lock().unwrap();
-            map.insert(1, PendingRpc { method: "a".into(), tx: tx1 });
-            map.insert(2, PendingRpc { method: "b".into(), tx: tx2 });
+            map.insert(1, PendingRpc { method: "a".into(), tag: None, tx: tx1 });
+            map.insert(2, PendingRpc { method: "b".into(), tag: None, tx: tx2 });
         }
 
         // Stray non-JSON log line must not break pending waiters
@@ -1240,9 +1315,9 @@ mod tests {
         let (tx3, rx3) = oneshot::channel();
         {
             let mut map = pending.lock().unwrap();
-            map.insert(1, PendingRpc { method: "a".into(), tx: tx1 });
-            map.insert(2, PendingRpc { method: "b".into(), tx: tx2 });
-            map.insert(3, PendingRpc { method: "c".into(), tx: tx3 });
+            map.insert(1, PendingRpc { method: "a".into(), tag: None, tx: tx1 });
+            map.insert(2, PendingRpc { method: "b".into(), tag: None, tx: tx2 });
+            map.insert(3, PendingRpc { method: "c".into(), tag: None, tx: tx3 });
         }
 
         let reader = spawn_stdout_reader(
@@ -1288,11 +1363,13 @@ mod tests {
         let (tx_page, mut rx_page) = oneshot::channel();
         {
             let mut map = pending.lock().unwrap();
-            map.insert(1, PendingRpc { method: "anime_videos".into(), tx: tx_vid });
-            map.insert(2, PendingRpc { method: "ping".into(), tx: tx_ping });
-            map.insert(3, PendingRpc { method: "page_list".into(), tx: tx_page });
+            map.insert(1, PendingRpc { method: "anime_videos".into(), tag: Some("ep1".into()), tx: tx_vid });
+            map.insert(2, PendingRpc { method: "ping".into(), tag: None, tx: tx_ping });
+            map.insert(3, PendingRpc { method: "page_list".into(), tag: Some("pg".into()), tx: tx_page });
         }
-        let ids = cancel_pending_matching(&pending, Some("anime_videos"), "cancelled");
+        let wrong_tag = cancel_pending_matching_with_tag(&pending, Some("anime_videos"), Some("ep2"), "cancelled");
+        assert!(wrong_tag.is_empty());
+        let ids = cancel_pending_matching_with_tag(&pending, Some("anime_videos"), Some("ep1"), "cancelled");
         assert_eq!(ids, vec![1]);
         assert!(matches!(rx_vid.try_recv().unwrap(), RpcOutcome::Cancelled(m) if m == "cancelled"));
         assert!(rx_ping.try_recv().is_err());
@@ -1319,6 +1396,7 @@ mod tests {
             7,
             PendingRpc {
                 method: "get_manga_details".into(),
+                tag: None,
                 tx: tx1,
             },
         );
