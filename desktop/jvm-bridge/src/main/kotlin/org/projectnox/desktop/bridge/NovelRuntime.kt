@@ -139,6 +139,7 @@ object NovelRuntime {
             .cookieJar(eu.kanade.tachiyomi.network.DesktopCookieJar)
             .addInterceptor(eu.kanade.tachiyomi.network.UserAgentInterceptor { DEFAULT_UA })
             .addInterceptor(eu.kanade.tachiyomi.network.CloudflareInterceptor())
+            .fastFallback(false)
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(15, TimeUnit.SECONDS)

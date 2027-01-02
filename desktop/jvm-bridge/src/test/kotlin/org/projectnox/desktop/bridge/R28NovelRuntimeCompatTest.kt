@@ -997,4 +997,15 @@ class R28NovelRuntimeCompatTest {
         val captured = meta["name"]?.jsonPrimitive?.content.orEmpty()
         assertTrue(captured.contains("window.chapters"), "Expected script #data payload in ontext, got: $captured")
     }
+
+    @Test
+    fun `R281 NovelRuntime http client uses NoxDns DesktopCookieJar and fastFallback false for R27_1 parity`() {
+        val field = NovelRuntime::class.java.getDeclaredField("http\$delegate")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val client = (field.get(NovelRuntime) as Lazy<okhttp3.OkHttpClient>).value
+        assertEquals(eu.kanade.tachiyomi.network.NoxDns, client.dns)
+        assertEquals(eu.kanade.tachiyomi.network.DesktopCookieJar, client.cookieJar)
+        assertEquals(false, client.fastFallback)
+    }
 }

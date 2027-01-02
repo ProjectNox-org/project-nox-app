@@ -3994,7 +3994,18 @@
         }
       }
       const safeIdx = Math.max(0, Math.min(Math.max(0, novelTotalChapters - 1), chapterIndex));
-      const ch: any = await invoke('read_ebook_chapter', { path: cleanPath, chapterIndex: safeIdx });
+      let ch: any = await invoke('read_ebook_chapter', { path: cleanPath, chapterIndex: safeIdx });
+      const totalProbe = Number(ch?.chapterCount ?? novelTotalChapters) || 1;
+      if (safeIdx === 0 && resumePos === 0 && !(ch?.text || '').trim() && totalProbe > 1) {
+        const maxProbe = Math.min(totalProbe - 1, 5);
+        for (let probeIdx = 1; probeIdx <= maxProbe; probeIdx++) {
+          const probe: any = await invoke('read_ebook_chapter', { path: cleanPath, chapterIndex: probeIdx }).catch(() => null);
+          if ((probe?.text || '').trim().length >= 30) {
+            ch = probe;
+            break;
+          }
+        }
+      }
       novelChapterIndex = Number(ch?.index ?? safeIdx);
       novelTotalChapters = Number(ch?.chapterCount ?? novelTotalChapters) || 1;
       novelChapterTitle = ch?.title || novelToc[novelChapterIndex]?.title || contextOverride?.parentChapterName || `Capítulo ${novelChapterIndex + 1}`;
