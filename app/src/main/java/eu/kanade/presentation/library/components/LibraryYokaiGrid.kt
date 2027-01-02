@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.manga.components.MangaCover
@@ -38,7 +39,14 @@ private val YokaiBadgePadding = 3.dp
 private val YokaiTitlePadding = 4.dp
 
 /**
- * Denser, cover-first library layout: 4-6 adaptive columns by screen width, 2:3 covers, small
+ * Responsive column count for Yōkai cover-first grid across phones and wide tablets.
+ */
+internal fun calculateYokaiGridColumns(screenWidthDp: Int): Int {
+    return (screenWidthDp / 115).coerceIn(3, 8)
+}
+
+/**
+ * Denser, cover-first library layout: adaptive columns by screen width, 2:3 covers, small
  * corner radius and a compact title overlay on top of the cover.
  */
 @Composable
@@ -53,7 +61,7 @@ internal fun LibraryYokaiGrid(
     onGlobalSearchClicked: () -> Unit,
 ) {
     val screenWidth = LocalConfiguration.current.screenWidthDp
-    val columns = (screenWidth / 115).coerceIn(4, 6)
+    val columns = calculateYokaiGridColumns(screenWidth)
 
     FastScrollLazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -76,6 +84,10 @@ internal fun LibraryYokaiGrid(
                 coverData = libraryItem.coverData,
                 downloadCount = libraryItem.badges.downloadCount,
                 unreadCount = libraryItem.badges.unreadCount,
+                isLocal = libraryItem.badges.isLocal,
+                sourceLanguage = libraryItem.badges.sourceLanguage,
+                sourceId = manga.source,
+                showSourceIcon = libraryItem.badges.showSourceIcon,
                 onLongClick = { onLongClick(libraryItem.libraryManga) },
                 onClick = { onClick(libraryItem.libraryManga) },
                 onClickContinueReading = if (onClickContinueReading != null && libraryItem.unreadCount > 0) {
@@ -94,6 +106,10 @@ private fun YokaiGridItem(
     coverData: tachiyomi.domain.manga.model.MangaCover,
     downloadCount: Int,
     unreadCount: Long,
+    isLocal: Boolean,
+    sourceLanguage: String,
+    sourceId: Long,
+    showSourceIcon: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -139,19 +155,35 @@ private fun YokaiGridItem(
             }
         }
 
+        if (isLocal || sourceLanguage.isNotEmpty() || showSourceIcon) {
+            BadgeGroup(
+                modifier = Modifier
+                    .padding(YokaiBadgePadding)
+                    .align(Alignment.TopEnd),
+                shape = YokaiBadgeShape,
+            ) {
+                LanguageBadge(
+                    isLocal = isLocal,
+                    sourceLanguage = sourceLanguage,
+                    sourceId = sourceId,
+                    showSourceIcon = showSourceIcon,
+                )
+            }
+        }
+
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f))
-                .padding(horizontal = YokaiTitlePadding, vertical = 2.dp),
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.78f))
+                .padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
+                color = androidx.compose.ui.graphics.Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

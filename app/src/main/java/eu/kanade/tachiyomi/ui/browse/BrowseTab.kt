@@ -64,9 +64,11 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.browse
+import tachiyomi.i18n.browse_all_label
 import tachiyomi.i18n.browse_media_anime
 import tachiyomi.i18n.browse_media_manga
 import tachiyomi.i18n.browse_media_novel
+import tachiyomi.i18n.browse_media_streaming
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -319,10 +321,10 @@ data object BrowseTab : Tab {
 
         TabbedScreen(
             title = when (selectedMedia) {
-                "All" -> "Todos"
+                "All" -> stringResource(MR.strings.browse_all_label)
                 "Anime" -> stringResource(MR.strings.browse_media_anime)
                 "Novel" -> stringResource(MR.strings.browse_media_novel)
-                "Streaming" -> "Streaming"
+                "Streaming" -> stringResource(MR.strings.browse_media_streaming)
                 else -> stringResource(MR.strings.browse_media_manga)
             },
             tabs = tabs,

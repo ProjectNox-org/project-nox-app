@@ -174,4 +174,16 @@
         <item quantity="many">%d настроек</item>
         <item quantity="other">%d настройки</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d по языку</item>
+        <item quantity="other">%d по языку</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d отключён</item>
+        <item quantity="other">%d отключено</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d установленный источник скрыт фильтрами (%2$s).</item>
+        <item quantity="other">%1$d установленных источников скрыто фильтрами (%2$s).</item>
+    </plurals>
 </resources>

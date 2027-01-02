@@ -486,6 +486,8 @@ private fun handleCommand(method: String, params: JsonObject): JsonElement = whe
     "cs3_extract_links" -> cs3ExtractLinks(params)
     "probe_read_file" -> probeReadFile(params)
     "novel_popular" -> NovelRuntime.popular(params)
+    "novel_latest" -> NovelRuntime.latest(params)
+    "novel_filters" -> NovelRuntime.filters(params)
     "novel_search" -> NovelRuntime.search(params)
     "novel_details" -> NovelRuntime.details(params)
     "novel_chapter_content" -> NovelRuntime.chapterContent(params)

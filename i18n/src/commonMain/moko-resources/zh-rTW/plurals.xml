@@ -87,4 +87,16 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d 項偏好設定</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d 個因語言隱藏</item>
+        <item quantity="other">%d 個因語言隱藏</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d 個已停用</item>
+        <item quantity="other">%d 個已停用</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d 個已安裝來源被篩選隱藏（%2$s）。</item>
+        <item quantity="other">%1$d 個已安裝來源被篩選隱藏（%2$s）。</item>
+    </plurals>
 </resources>

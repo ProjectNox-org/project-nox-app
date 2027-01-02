@@ -27,6 +27,8 @@ pub struct RepoSource {
     pub name: String,
     pub lang: String,
     pub base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_latest: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,9 +292,20 @@ struct LegacySource {
 
 pub fn validate_repo_url(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL inválida: campo vazio.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace()) {
+        return Err("URL inválida: contém espaços não codificados (use %20).".to_string());
+    }
     let parsed = Url::parse(trimmed).map_err(|e| format!("URL inválida: {e}"))?;
     match parsed.scheme() {
-        "https" => Ok(parsed),
+        "https" => {
+            if parsed.host_str().is_none_or(|h| h.trim().is_empty()) {
+                return Err("URL inválida: host ausente.".to_string());
+            }
+            Ok(parsed)
+        }
         other => Err(format!(
             "Esquema de URL não suportado ({other}): somente URLs HTTPS são permitidas."
         )),
@@ -489,6 +502,7 @@ fn pb_store_to_extensions(
                             name: s.name,
                             lang: canonicalize_lang(&s.language),
                             base_url: s.home_url,
+                            supports_latest: None,
                         })
                         .collect();
                     RepoExtension {
@@ -595,6 +609,7 @@ fn aniyomi_pb_to_extensions(
                             name: s.name,
                             lang: canonicalize_lang(&s.language),
                             base_url: s.home_url,
+                            supports_latest: None,
                         })
                         .collect();
                     RepoExtension {
@@ -691,6 +706,7 @@ pub async fn fetch_catalog_for_media(
                                 name: if n.name.is_empty() { n.id } else { n.name },
                                 lang,
                                 base_url: n.site,
+                                supports_latest: Some(true),
                             }],
                         }
                     })
@@ -811,6 +827,7 @@ pub async fn fetch_catalog_for_media(
                             name: s.name,
                             lang: canonicalize_lang(&s.lang),
                             base_url: s.base_url,
+                            supports_latest: None,
                         }
                     })
                     .collect();
@@ -1898,5 +1915,31 @@ mod tests {
         assert_eq!(deduped[0].version_code, 3);
         assert_eq!(deduped[1].pkg_name, "com.b");
         assert_eq!(deduped[1].apk_url, "https://example.com/b2.apk");
+    }
+
+    #[test]
+    fn validate_repo_url_preserves_percent_encoding_and_rejects_invalid() {
+        let encoded = "https://example.com/repo%20name/index.min.json?v=1&lang=pt%2DBR";
+        let ok = validate_repo_url(encoded).unwrap();
+        assert!(ok.as_str().contains("repo%20name"), "percent-encoding must not be double-encoded or dropped: {ok}");
+        assert!(!ok.as_str().contains("%2520"), "must never double-encode %20: {ok}");
+
+        let uni = "https://example.com/catálogo/extensões/index.pb?tag=日本語";
+        let ok_uni = validate_repo_url(uni).unwrap();
+        assert_eq!(ok_uni.scheme(), "https");
+
+        let long_path = format!("https://example.com/{}/index.min.json", "a".repeat(512));
+        assert!(validate_repo_url(&long_path).is_ok());
+
+        assert!(validate_repo_url("").is_err());
+        assert!(validate_repo_url("http://insecure.example.com/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/with space/index.pb").is_err());
+        assert!(validate_repo_url("javascript:alert(1)").is_err());
+
+        let with_creds = Url::parse("https://user:secretpass@example.com/repo/index.pb?token=topsecret").unwrap();
+        let sanitized = sanitize_url_for_error(&with_creds);
+        assert!(!sanitized.contains("secretpass"), "password leaked: {sanitized}");
+        assert!(!sanitized.contains("topsecret"), "token leaked: {sanitized}");
+        assert_eq!(sanitized, "https://example.com/repo/index.pb");
     }
 }

@@ -242,8 +242,14 @@ input {
 
 .ext-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr));
   gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .ext-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ext-card {

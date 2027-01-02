@@ -42,18 +42,35 @@ import eu.kanade.tachiyomi.ui.browse.extension.ExtensionFilterState
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionFilterType
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_retry
+import tachiyomi.i18n.action_webview_refresh
+import tachiyomi.i18n.browse_media_anime
+import tachiyomi.i18n.browse_media_manga
+import tachiyomi.i18n.browse_media_novel
+import tachiyomi.i18n.browse_media_streaming
+import tachiyomi.i18n.ext_filter_add_repo
+import tachiyomi.i18n.ext_filter_empty_desc
+import tachiyomi.i18n.ext_filter_empty_title
+import tachiyomi.i18n.ext_filter_error_title
+import tachiyomi.i18n.ext_filter_manage_repos
+import tachiyomi.i18n.ext_filter_no_langs_desc
+import tachiyomi.i18n.ext_filter_no_langs_title
+import tachiyomi.i18n.ext_filter_no_repos_desc
+import tachiyomi.i18n.ext_filter_no_repos_title
 import tachiyomi.i18n.label_extensions
 import tachiyomi.i18n.label_novels
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 
+@Composable
 private fun categoryDisplayName(type: ExtensionFilterType): String = when (type) {
-    ExtensionFilterType.MANGA -> "Mangás"
-    ExtensionFilterType.ANIME -> "Animes"
-    ExtensionFilterType.NOVEL -> "Light Novels"
-    ExtensionFilterType.STREAMING -> "Streaming"
+    ExtensionFilterType.MANGA -> stringResource(MR.strings.browse_media_manga)
+    ExtensionFilterType.ANIME -> stringResource(MR.strings.browse_media_anime)
+    ExtensionFilterType.NOVEL -> stringResource(MR.strings.browse_media_novel)
+    ExtensionFilterType.STREAMING -> stringResource(MR.strings.browse_media_streaming)
 }
 
 @Composable
@@ -66,6 +83,7 @@ fun ExtensionFilterScreen(
     titleRes: dev.icerock.moko.resources.StringResource = MR.strings.label_extensions,
 ) {
     Scaffold(
+        containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
                 title = stringResource(titleRes),
@@ -82,11 +100,11 @@ fun ExtensionFilterScreen(
                 val cat = categoryDisplayName(state.type)
                 ExtensionFilterEmptyState(
                     icon = Icons.Outlined.Extension,
-                    title = "Nenhum repositório de $cat adicionado",
-                    description = "Adicione um repositório de extensões de $cat para listar idiomas e fontes disponíveis para filtro.",
-                    primaryLabel = "Adicionar repositório",
+                    title = stringResource(MR.strings.ext_filter_no_repos_title, cat),
+                    description = stringResource(MR.strings.ext_filter_no_repos_desc, cat),
+                    primaryLabel = stringResource(MR.strings.ext_filter_add_repo),
                     onPrimary = onAddRepository,
-                    secondaryLabel = "Atualizar",
+                    secondaryLabel = stringResource(MR.strings.action_webview_refresh),
                     onSecondary = onRefresh,
                     modifier = Modifier.padding(contentPadding),
                 )
@@ -95,11 +113,11 @@ fun ExtensionFilterScreen(
                 val cat = categoryDisplayName(state.type)
                 ExtensionFilterEmptyState(
                     icon = Icons.Outlined.CloudOff,
-                    title = "Nenhum idioma disponível em $cat",
-                    description = "Seus repositórios foram encontrados, mas ainda não há idiomas carregados. Tente atualizar ou gerenciar seus repositórios.",
-                    primaryLabel = "Atualizar",
+                    title = stringResource(MR.strings.ext_filter_empty_title, cat),
+                    description = stringResource(MR.strings.ext_filter_empty_desc),
+                    primaryLabel = stringResource(MR.strings.action_webview_refresh),
                     onPrimary = onRefresh,
-                    secondaryLabel = "Gerenciar repositórios",
+                    secondaryLabel = stringResource(MR.strings.ext_filter_manage_repos),
                     onSecondary = onAddRepository,
                     modifier = Modifier.padding(contentPadding),
                 )
@@ -107,11 +125,11 @@ fun ExtensionFilterScreen(
             is ExtensionFilterState.Error -> {
                 ExtensionFilterEmptyState(
                     icon = Icons.Outlined.ErrorOutline,
-                    title = "Não foi possível carregar os idiomas",
+                    title = stringResource(MR.strings.ext_filter_error_title),
                     description = state.message,
-                    primaryLabel = "Tentar novamente",
+                    primaryLabel = stringResource(MR.strings.action_retry),
                     onPrimary = onRefresh,
-                    secondaryLabel = "Gerenciar repositórios",
+                    secondaryLabel = stringResource(MR.strings.ext_filter_manage_repos),
                     onSecondary = onAddRepository,
                     modifier = Modifier.padding(contentPadding),
                 )
@@ -120,11 +138,11 @@ fun ExtensionFilterScreen(
                 if (state.isEmpty) {
                     ExtensionFilterEmptyState(
                         icon = Icons.Outlined.CloudOff,
-                        title = "Nenhum idioma disponível",
-                        description = "Adicione um repositório ou atualize o catálogo para filtrar por idioma.",
-                        primaryLabel = "Adicionar repositório",
+                        title = stringResource(MR.strings.ext_filter_no_langs_title),
+                        description = stringResource(MR.strings.ext_filter_no_langs_desc),
+                        primaryLabel = stringResource(MR.strings.ext_filter_add_repo),
                         onPrimary = onAddRepository,
-                        secondaryLabel = "Atualizar",
+                        secondaryLabel = stringResource(MR.strings.action_webview_refresh),
                         onSecondary = onRefresh,
                         modifier = Modifier.padding(contentPadding),
                     )

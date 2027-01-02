@@ -43,11 +43,29 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_cancel
+import tachiyomi.i18n.action_clear
 import tachiyomi.i18n.action_filter
+import tachiyomi.i18n.browse_all_label
+import tachiyomi.i18n.browse_media_manga
 import tachiyomi.i18n.ext_confirm_remove
 import tachiyomi.i18n.ext_install_all_menu
+import tachiyomi.i18n.ext_multiselect_count
+import tachiyomi.i18n.ext_multiselect_enter
+import tachiyomi.i18n.ext_multiselect_exit
+import tachiyomi.i18n.ext_multiselect_install_count
+import tachiyomi.i18n.ext_multiselect_uninstall_count
+import tachiyomi.i18n.ext_multiselect_update_count
 import tachiyomi.i18n.ext_remove
+import tachiyomi.i18n.ext_sig_conflict_body
+import tachiyomi.i18n.ext_sig_conflict_dev
+import tachiyomi.i18n.ext_sig_conflict_diff
+import tachiyomi.i18n.ext_sig_conflict_title
+import tachiyomi.i18n.ext_understood
 import tachiyomi.i18n.ext_uninstall_all_menu
+import tachiyomi.i18n.ext_uninstall_obsolete
+import tachiyomi.i18n.ext_uninstall_obsolete_count
+import tachiyomi.i18n.ext_uninstall_obsolete_title
+import tachiyomi.i18n.ext_uninstall_selected_title
 import tachiyomi.i18n.extensionStores
 import tachiyomi.i18n.label_extensions
 import tachiyomi.i18n.remove_private_extension_message
@@ -97,12 +115,12 @@ fun extensionsTab(
                 onClick = { showUninstallAllConfirm = true },
             ),
             AppBar.OverflowAction(
-                title = if (obsoleteCount > 0) "Desinstalar obsoletas ($obsoleteCount)" else "Desinstalar obsoletas",
+                title = if (obsoleteCount > 0) stringResource(MR.strings.ext_uninstall_obsolete_count, obsoleteCount) else stringResource(MR.strings.ext_uninstall_obsolete),
                 enabled = obsoleteCount > 0 && batchProgress == null,
                 onClick = { showUninstallObsoleteConfirm = true },
             ),
             AppBar.OverflowAction(
-                title = if (selectionMode) "Sair da seleção múltipla" else "Selecionar várias",
+                title = if (selectionMode) stringResource(MR.strings.ext_multiselect_exit) else stringResource(MR.strings.ext_multiselect_enter),
                 onClick = { extensionsViewModel.toggleSelectionMode() },
             ),
         ),
@@ -156,24 +174,24 @@ fun extensionsTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text("${selectedPkgNames.size} sel.", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                            TextButton(onClick = extensionsViewModel::selectAllVisible) { Text("Todas") }
+                            Text(stringResource(MR.strings.ext_multiselect_count, selectedPkgNames.size), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            TextButton(onClick = extensionsViewModel::selectAllVisible) { Text(stringResource(MR.strings.browse_all_label)) }
                             if (selAvail > 0) {
                                 Button(onClick = { extensionsViewModel.installSelectedExtensions(batchInstallConcurrencyLimit(context)) }) {
-                                    Text("Instalar ($selAvail)")
+                                    Text(stringResource(MR.strings.ext_multiselect_install_count, selAvail))
                                 }
                             }
                             if (selUpd > 0) {
                                 Button(onClick = { extensionsViewModel.updateSelectedExtensions(batchInstallConcurrencyLimit(context)) }) {
-                                    Text("Atualizar ($selUpd)")
+                                    Text(stringResource(MR.strings.ext_multiselect_update_count, selUpd))
                                 }
                             }
                             if (selRem > 0) {
                                 TextButton(onClick = { showUninstallSelectedConfirm = true }) {
-                                    Text("Desinstalar ($selRem)", color = MaterialTheme.colorScheme.error)
+                                    Text(stringResource(MR.strings.ext_multiselect_uninstall_count, selRem), color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                            TextButton(onClick = extensionsViewModel::clearSelection) { Text("Limpar") }
+                            TextButton(onClick = extensionsViewModel::clearSelection) { Text(stringResource(MR.strings.action_clear)) }
                         }
                     }
                 }
@@ -233,9 +251,10 @@ fun extensionsTab(
                     onDismiss = { showBatchSheet = false },
                 )
             }
+            val mangaLabel = stringResource(MR.strings.browse_media_manga)
             if (showUninstallAllConfirm) {
                 BatchUninstallConfirmDialog(
-                    categoryLabel = "Mangá",
+                    categoryLabel = mangaLabel,
                     count = installedCount,
                     onConfirm = extensionsViewModel::uninstallAllCategoryExtensions,
                     onDismiss = { showUninstallAllConfirm = false },
@@ -243,9 +262,9 @@ fun extensionsTab(
             }
             if (showUninstallObsoleteConfirm) {
                 BatchUninstallConfirmDialog(
-                    categoryLabel = "Mangá (obsoletas)",
+                    categoryLabel = mangaLabel,
                     count = obsoleteCount,
-                    titleOverride = "Desinstalar extensões obsoletas?",
+                    titleOverride = stringResource(MR.strings.ext_uninstall_obsolete_title),
                     onConfirm = extensionsViewModel::uninstallObsoleteExtensions,
                     onDismiss = { showUninstallObsoleteConfirm = false },
                 )
@@ -253,9 +272,9 @@ fun extensionsTab(
             if (showUninstallSelectedConfirm) {
                 val selCount = selectedPkgNames.size
                 BatchUninstallConfirmDialog(
-                    categoryLabel = "Mangá",
+                    categoryLabel = mangaLabel,
                     count = selCount,
-                    titleOverride = "Desinstalar extensões selecionadas?",
+                    titleOverride = stringResource(MR.strings.ext_uninstall_selected_title),
                     onConfirm = extensionsViewModel::uninstallSelectedExtensions,
                     onDismiss = { showUninstallSelectedConfirm = false },
                 )
@@ -284,23 +303,26 @@ fun extensionsTab(
 
             state.signatureConflict?.let { conflict ->
                 val installedKind = if (conflict.installedIsDebuggable) {
-                    "uma versão de desenvolvimento (Debug)"
+                    stringResource(MR.strings.ext_sig_conflict_dev)
                 } else {
-                    "uma versão com assinatura digital diferente"
+                    stringResource(MR.strings.ext_sig_conflict_diff)
                 }
                 AlertDialog(
                     onDismissRequest = extensionsViewModel::dismissSignatureConflict,
-                    title = { Text(text = "Conflito de assinatura") },
+                    title = { Text(text = stringResource(MR.strings.ext_sig_conflict_title)) },
                     text = {
                         Text(
-                            text = "Já existe $installedKind instalada para \"${conflict.extensionName}\". " +
-                                "Para instalar a versão oficial de ${conflict.targetRepoName}, remova manualmente a versão instalada primeiro. " +
-                                "O Project Nox não substitui nem desinstala extensões automaticamente.",
+                            text = stringResource(
+                                MR.strings.ext_sig_conflict_body,
+                                installedKind,
+                                conflict.extensionName,
+                                conflict.targetRepoName,
+                            ),
                         )
                     },
                     confirmButton = {
                         TextButton(onClick = extensionsViewModel::dismissSignatureConflict) {
-                            Text(text = "Entendi")
+                            Text(text = stringResource(MR.strings.ext_understood))
                         }
                     },
                 )

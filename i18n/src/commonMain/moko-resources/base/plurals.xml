@@ -138,4 +138,16 @@
         <item quantity="one">%d preference</item>
         <item quantity="other">%d preferences</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d by language</item>
+        <item quantity="other">%d by language</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d disabled</item>
+        <item quantity="other">%d disabled</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d installed source is hidden by filters (%2$s).</item>
+        <item quantity="other">%1$d installed sources are hidden by filters (%2$s).</item>
+    </plurals>
 </resources>

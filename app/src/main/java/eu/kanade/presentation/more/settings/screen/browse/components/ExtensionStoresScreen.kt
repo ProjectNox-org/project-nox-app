@@ -10,9 +10,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import eu.kanade.presentation.category.components.CategoryFloatingActionButton
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoreScreenState
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import mihon.domain.extension.model.ExtensionStore
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_webview_refresh
@@ -38,6 +40,7 @@ fun ExtensionStoresScreen(
 ) {
     val lazyListState = rememberLazyListState()
     Scaffold(
+        containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
                 navigateUp = navigateUp,

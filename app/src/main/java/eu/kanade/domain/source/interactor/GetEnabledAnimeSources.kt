@@ -95,7 +95,7 @@ class GetEnabledAnimeSources(
                 id = src.id,
                 lang = src.lang,
                 name = src.name,
-                supportsLatest = false,
+                supportsLatest = (src as? eu.kanade.tachiyomi.animesource.AnimeCatalogueSource)?.supportsLatest ?: false,
                 isStub = false,
                 isNovel = false,
                 isAnime = isAnime,

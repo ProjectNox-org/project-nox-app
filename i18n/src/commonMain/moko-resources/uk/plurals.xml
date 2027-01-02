@@ -174,4 +174,16 @@
         <item quantity="many">%d налаштувань</item>
         <item quantity="other">%d налаштування</item>
     </plurals>
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d за мовою</item>
+        <item quantity="other">%d за мовою</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d вимкнено</item>
+        <item quantity="other">%d вимкнено</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d встановлене джерело приховано фільтрами (%2$s).</item>
+        <item quantity="other">%1$d встановлених джерел приховано фільтрами (%2$s).</item>
+    </plurals>
 </resources>

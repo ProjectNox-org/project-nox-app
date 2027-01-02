@@ -69,6 +69,9 @@ import tachiyomi.i18n.action_open_in_web_view
 import tachiyomi.i18n.action_retry
 import tachiyomi.i18n.action_settings
 import tachiyomi.i18n.empty_screen
+import tachiyomi.i18n.ext_badge_manual
+import tachiyomi.i18n.extensionStoresScreen_emptyLabel
+import tachiyomi.i18n.ext_badge_sig_mismatch
 import tachiyomi.i18n.ext_downloading
 import tachiyomi.i18n.ext_install
 import tachiyomi.i18n.ext_installer_private
@@ -140,7 +143,7 @@ fun ExtensionScreen(
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
             state.isEmpty && state.availableRepos.isEmpty() && searchQuery.isNullOrBlank() -> {
                 EmptyScreen(
-                    stringRes = MR.strings.empty_screen,
+                    stringRes = MR.strings.extensionStoresScreen_emptyLabel,
                     modifier = Modifier.padding(contentPadding),
                     actions = listOf(
                         EmptyScreenAction(
@@ -580,8 +583,8 @@ private fun ExtensionItemContent(
                 val originBadgeText = when {
                     extension is Extension.Installed && extension.isDebuggable -> "DEV"
                     extension is Extension.Untrusted && extension.isDebuggable -> "DEV"
-                    extension is Extension.Installed && extension.hasSignatureMismatch -> "ASSINATURA DIFERENTE"
-                    extension is Extension.Installed && extension.isShared && extension.resolvedStoreIndexUrl == null -> "MANUAL"
+                    extension is Extension.Installed && extension.hasSignatureMismatch -> stringResource(MR.strings.ext_badge_sig_mismatch)
+                    extension is Extension.Installed && extension.isShared && extension.resolvedStoreIndexUrl == null -> stringResource(MR.strings.ext_badge_manual)
                     else -> null
                 }
                 if (originBadgeText != null) {

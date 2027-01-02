@@ -47,7 +47,34 @@ import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchViewModel
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SourceFilter
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.action_retry
+import tachiyomi.i18n.gs_all_failed_banner
+import tachiyomi.i18n.gs_filtered_empty_desc
+import tachiyomi.i18n.gs_filtered_empty_failed_title
+import tachiyomi.i18n.gs_no_enabled_desc
+import tachiyomi.i18n.gs_no_enabled_title
+import tachiyomi.i18n.gs_no_installed_desc
+import tachiyomi.i18n.gs_no_installed_title
+import tachiyomi.i18n.gs_no_pinned_desc
+import tachiyomi.i18n.gs_no_pinned_title
+import tachiyomi.i18n.gs_no_results_desc
+import tachiyomi.i18n.gs_no_results_query_desc
+import tachiyomi.i18n.gs_no_results_title
+import tachiyomi.i18n.gs_offline_banner
+import tachiyomi.i18n.gs_offline_desc
+import tachiyomi.i18n.gs_offline_title
+import tachiyomi.i18n.gs_open_extensions
+import tachiyomi.i18n.gs_open_filters
+import tachiyomi.i18n.gs_partial_failed_banner
+import tachiyomi.i18n.gs_retry_failed
+import tachiyomi.i18n.gs_search_all_sources
+import tachiyomi.i18n.gs_searching_banner
+import tachiyomi.i18n.gs_show_all
+import androidx.compose.ui.graphics.Color
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 fun GlobalSearchScreen(
@@ -69,6 +96,7 @@ fun GlobalSearchScreen(
     onRetrySearch: (() -> Unit)? = null,
 ) {
     Scaffold(
+        containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             GlobalSearchToolbar(
                 searchQuery = state.searchQuery,
@@ -117,9 +145,9 @@ fun GlobalSearchScreen(
                 GlobalSearchStateCard(
                     contentPadding = paddingValues,
                     icon = Icons.Outlined.CloudOff,
-                    title = "Sem conexão com a internet.",
-                    message = "Verifique sua conexão e tente novamente.",
-                    primaryLabel = if (onRetrySearch != null) "Tentar novamente" else null,
+                    title = stringResource(MR.strings.gs_offline_title),
+                    message = stringResource(MR.strings.gs_offline_desc),
+                    primaryLabel = if (onRetrySearch != null) stringResource(MR.strings.action_retry) else null,
                     onPrimary = onRetrySearch,
                 )
             }
@@ -127,9 +155,9 @@ fun GlobalSearchScreen(
                 GlobalSearchStateCard(
                     contentPadding = paddingValues,
                     icon = Icons.Outlined.Extension,
-                    title = "Nenhuma fonte instalada nesta categoria.",
-                    message = "Instale extensões para pesquisar nesta categoria.",
-                    primaryLabel = if (onOpenExtensions != null) "Abrir Extensões" else null,
+                    title = stringResource(MR.strings.gs_no_installed_title),
+                    message = stringResource(MR.strings.gs_no_installed_desc),
+                    primaryLabel = if (onOpenExtensions != null) stringResource(MR.strings.gs_open_extensions) else null,
                     onPrimary = onOpenExtensions,
                 )
             }
@@ -137,9 +165,9 @@ fun GlobalSearchScreen(
                 GlobalSearchStateCard(
                     contentPadding = paddingValues,
                     icon = Icons.Outlined.FilterList,
-                    title = "Nenhuma fonte habilitada com os filtros atuais.",
-                    message = "Ajuste os idiomas ou ative fontes nos filtros da categoria.",
-                    primaryLabel = if (onOpenFilters != null) "Abrir filtros" else null,
+                    title = stringResource(MR.strings.gs_no_enabled_title),
+                    message = stringResource(MR.strings.gs_no_enabled_desc),
+                    primaryLabel = if (onOpenFilters != null) stringResource(MR.strings.gs_open_filters) else null,
                     onPrimary = onOpenFilters,
                 )
             }
@@ -147,29 +175,29 @@ fun GlobalSearchScreen(
                 GlobalSearchStateCard(
                     contentPadding = paddingValues,
                     icon = Icons.Outlined.PushPin,
-                    title = "Nenhuma fonte fixada nesta categoria.",
-                    message = "Fixe fontes ou altere o filtro para pesquisar em todas as fontes habilitadas.",
-                    primaryLabel = if (onSwitchToAllSources != null) "Pesquisar em Todas" else null,
+                    title = stringResource(MR.strings.gs_no_pinned_title),
+                    message = stringResource(MR.strings.gs_no_pinned_desc),
+                    primaryLabel = if (onSwitchToAllSources != null) stringResource(MR.strings.gs_search_all_sources) else null,
                     onPrimary = onSwitchToAllSources,
-                    secondaryLabel = if (onOpenFilters != null) "Abrir filtros" else null,
+                    secondaryLabel = if (onOpenFilters != null) stringResource(MR.strings.gs_open_filters) else null,
                     onSecondary = onOpenFilters,
                 )
             }
             showNoResults -> {
+                val q = state.searchQuery?.trim().orEmpty()
                 GlobalSearchStateCard(
                     contentPadding = paddingValues,
                     icon = Icons.Outlined.SearchOff,
-                    title = "Nenhum resultado encontrado.",
-                    message = buildString {
-                        append("Pesquisado em ${state.total} fonte(s)")
-                        val q = state.searchQuery?.trim().orEmpty()
-                        if (q.isNotEmpty()) append(" para \"$q\"")
-                        append(".")
+                    title = stringResource(MR.strings.gs_no_results_title),
+                    message = if (q.isNotEmpty()) {
+                        stringResource(MR.strings.gs_no_results_query_desc, state.total, q)
+                    } else {
+                        stringResource(MR.strings.gs_no_results_desc, state.total)
                     },
                     primaryLabel = if (state.sourceFilter == SourceFilter.PinnedOnly && onSwitchToAllSources != null) {
-                        "Pesquisar em Todas"
+                        stringResource(MR.strings.gs_search_all_sources)
                     } else if (onRetrySearch != null) {
-                        "Tentar novamente"
+                        stringResource(MR.strings.action_retry)
                     } else {
                         null
                     },
@@ -178,7 +206,7 @@ fun GlobalSearchScreen(
                     } else {
                         onRetrySearch
                     },
-                    secondaryLabel = if (onOpenFilters != null) "Abrir filtros" else null,
+                    secondaryLabel = if (onOpenFilters != null) stringResource(MR.strings.gs_open_filters) else null,
                     onSecondary = onOpenFilters,
                 )
             }
@@ -187,16 +215,16 @@ fun GlobalSearchScreen(
                     contentPadding = paddingValues,
                     icon = Icons.Outlined.SearchOff,
                     title = if (state.failedCount > 0) {
-                        "Nenhum resultado nas fontes que responderam."
+                        stringResource(MR.strings.gs_filtered_empty_failed_title)
                     } else {
-                        "Nenhum resultado encontrado."
+                        stringResource(MR.strings.gs_no_results_title)
                     },
                     message = if (state.failedCount > 0) {
-                        "${state.failedCount} de ${state.total} fonte(s) falharam. Desative \"Há resultados\" para ver os detalhes."
+                        stringResource(MR.strings.gs_partial_failed_banner, state.failedCount, state.total)
                     } else {
-                        "Nenhuma obra retornada com o filtro \"Há resultados\" ativo."
+                        stringResource(MR.strings.gs_filtered_empty_desc)
                     },
-                    primaryLabel = if (state.failedCount > 0 && onRetryAllFailed != null) "Repetir falhas" else "Mostrar todas",
+                    primaryLabel = if (state.failedCount > 0 && onRetryAllFailed != null) stringResource(MR.strings.gs_retry_failed) else stringResource(MR.strings.gs_show_all),
                     onPrimary = if (state.failedCount > 0 && onRetryAllFailed != null) onRetryAllFailed else onToggleResults,
                 )
             }
@@ -308,8 +336,8 @@ internal fun GlobalSearchContent(
             item(key = "gs_banner_offline") {
                 GlobalSearchInlineBanner(
                     icon = Icons.Outlined.CloudOff,
-                    text = "Sem conexão com a internet. Exibindo resultados já carregados.",
-                    actionLabel = if (onRetrySearch != null) "Tentar novamente" else null,
+                    text = stringResource(MR.strings.gs_offline_banner),
+                    actionLabel = if (onRetrySearch != null) stringResource(MR.strings.action_retry) else null,
                     onAction = onRetrySearch,
                     isError = true,
                 )
@@ -331,7 +359,7 @@ internal fun GlobalSearchContent(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Text(
-                            text = "Pesquisando fontes ($progress/$total)...",
+                            text = stringResource(MR.strings.gs_searching_banner, progress, total),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -343,8 +371,8 @@ internal fun GlobalSearchContent(
             item(key = "gs_banner_all_failed") {
                 GlobalSearchInlineBanner(
                     icon = Icons.Outlined.ErrorOutline,
-                    text = "Todas as $total fonte(s) falharam ao responder. Verifique sua conexão ou tente novamente.",
-                    actionLabel = if (onRetryAllFailed != null) "Tentar novamente" else null,
+                    text = stringResource(MR.strings.gs_all_failed_banner, total),
+                    actionLabel = if (onRetryAllFailed != null) stringResource(MR.strings.action_retry) else null,
                     onAction = onRetryAllFailed,
                     isError = true,
                 )
@@ -353,8 +381,8 @@ internal fun GlobalSearchContent(
             item(key = "gs_banner_partial_failed") {
                 GlobalSearchInlineBanner(
                     icon = Icons.Outlined.ErrorOutline,
-                    text = "$failedCount de $total fonte(s) falharam — exibindo resultados disponíveis.",
-                    actionLabel = if (onRetryAllFailed != null) "Repetir falhas" else null,
+                    text = stringResource(MR.strings.gs_partial_failed_banner, failedCount, total),
+                    actionLabel = if (onRetryAllFailed != null) stringResource(MR.strings.gs_retry_failed) else null,
                     onAction = onRetryAllFailed,
                     isError = false,
                 )
