@@ -37,6 +37,8 @@ val discordApplicationId = (
         ?: System.getenv("NOX_DISCORD_APPLICATION_ID")
         ?: ""
     ).trim()
+val discordSocialSdkAar = file("libs/discord_partner_sdk.aar")
+val hasDiscordSocialSdkAar = discordSocialSdkAar.isFile
 
 android {
     namespace = "eu.kanade.tachiyomi"
@@ -52,7 +54,9 @@ android {
         buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLatestCommitTime = false)}\"")
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+        val safeManifestDiscordAppId = discordApplicationId.takeIf { Regex("^\\d{17,22}$").matches(it) } ?: "unconfigured"
         buildConfigField("String", "DISCORD_APPLICATION_ID", "\"${discordApplicationId.replace("\"", "")}\"")
+        manifestPlaceholders["discordAppId"] = safeManifestDiscordAppId
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -190,6 +194,7 @@ android {
         viewBinding = true
         buildConfig = true
         aidl = true
+        prefab = hasDiscordSocialSdkAar
     }
     lint {
         abortOnError = false
@@ -239,6 +244,10 @@ if (!releaseSigningConfigured) {
 }
 
 dependencies {
+    if (hasDiscordSocialSdkAar) {
+        // Optional official Discord Social SDK AAR downloaded manually from the Discord Developer Portal.
+        implementation(files(discordSocialSdkAar))
+    }
     implementation(libs.compose.constraintlayout)
     implementation(libs.mpv.lib)
     implementation(libs.arthenica.smartexceptions)

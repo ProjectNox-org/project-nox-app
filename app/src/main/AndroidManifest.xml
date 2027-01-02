@@ -145,6 +145,19 @@
                 <data android:host="oauth" />
             </intent-filter>
 
+            <!-- Official Discord Social SDK mobile deep-link callback (active when DISCORD_APPLICATION_ID is configured) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="discord-${discordAppId}"
+                    android:host="authorize"
+                    android:path="/callback" />
+            </intent-filter>
+
             <!-- Authorized OpenRouter OAuth 2.0 PKCE callback -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

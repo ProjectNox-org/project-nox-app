@@ -165,8 +165,96 @@ object SettingsDiscordScreen : SearchableSettings {
         val activeAccount = remember(accountsJson) { DiscordAccountStore.getActiveAccount(preferences) }
         val customMessagePref = preferences.discordCustomMessage()
         val customMessage by customMessagePref.prefCollectAsState()
+        val appIdPref = preferences.applicationId()
+        val configuredAppId by appIdPref.prefCollectAsState()
+        val officialAppId = remember(configuredAppId) {
+            eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.resolveApplicationId(configuredAppId)
+        }
+        val sdkDiag = remember(context, officialAppId) {
+            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkBridge.diagnose(context, officialAppId)
+        }
+        var oauthPending by remember {
+            mutableStateOf(eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.pendingSession != null)
+        }
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    oauthPending = eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.pendingSession != null
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
         val snapshot by manager.state.collectAsState()
         val liveRpc by DiscordRpcService.liveStatus.collectAsState()
+
+        var showAppIdDialog by rememberSaveable { mutableStateOf(false) }
+        var tempAppId by rememberSaveable(configuredAppId) { mutableStateOf(configuredAppId) }
+        if (showAppIdDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showAppIdDialog = false
+                    tempAppId = configuredAppId
+                },
+                title = { Text("Application ID oficial do Discord") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = tempAppId,
+                            onValueChange = { tempAppId = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("17 a 22 dígitos (Developer Portal)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "Necessário para OAuth2 PKCE oficial (nox-discord://oauth/callback) e Discord Social SDK (discord_partner_sdk.aar).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = {
+                                appIdPref.delete()
+                                tempAppId = ""
+                                showAppIdDialog = false
+                            },
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text(stringResource(MR.strings.action_reset))
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            val clean = tempAppId.trim()
+                            if (clean.isEmpty() || eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.isValidApplicationId(clean)) {
+                                appIdPref.set(clean)
+                                showAppIdDialog = false
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Informe um Application ID numérico válido (17–22 dígitos).",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    ) {
+                        Text(stringResource(MR.strings.action_ok))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showAppIdDialog = false
+                            tempAppId = configuredAppId
+                        },
+                    ) {
+                        Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
 
         var showCustomMessageDialog by rememberSaveable { mutableStateOf(false) }
         var tempMessage by rememberSaveable(customMessage) { mutableStateOf(customMessage) }
@@ -225,6 +313,36 @@ object SettingsDiscordScreen : SearchableSettings {
 
         val accountItems = buildList<Preference.PreferenceItem<out Any, out Any>> {
             if (activeAccount == null) {
+                if (officialAppId.isNotBlank()) {
+                    add(
+                        Preference.PreferenceItem.TextPreference(
+                            title = "Autorizar via OAuth2 PKCE (oficial)",
+                            subtitle = if (oauthPending) {
+                                "Aguardando autorização no navegador (nox-discord://oauth/callback)..."
+                            } else {
+                                "Fluxo oficial sem senha ou token pessoal (App ID $officialAppId)"
+                            },
+                            onClick = {
+                                runCatching {
+                                    eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.launchOAuthFlow(context, officialAppId)
+                                    oauthPending = true
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Autorize o Project Nox no navegador oficial do Discord.",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }.onFailure { err ->
+                                    oauthPending = eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.pendingSession != null
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        err.message ?: "Falha ao abrir autorização OAuth2.",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        ),
+                    )
+                }
                 add(
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(ATMR.strings.pref_discord_connect_btn),
@@ -291,22 +409,13 @@ object SettingsDiscordScreen : SearchableSettings {
                             eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.DISCONNECTED -> "Desconectado"
                         }
                         "${stringResource(MR.strings.discord_card_connected_subtitle, activeAccount.username)} · $gwLabel"
+                    } else if (oauthPending) {
+                        "Aguardando autorização OAuth2 no navegador..."
                     } else {
-                        val sdkStatus = eu.kanade.tachiyomi.data.discord.DiscordSocialSdkBridge.inspectStatus(
-                            context,
-                            eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.resolveApplicationId(preferences.applicationId().get()),
-                        )
-                        val sdkHint = when (sdkStatus) {
-                            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkStatus.READY_WITH_OFFICIAL_APP_ID ->
-                                "Social SDK oficial pronto"
-                            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkStatus.READY_AWAITING_APP_ID ->
-                                "Aguardando app oficial do Discord"
-                            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkStatus.NOT_LINKED ->
-                                "Social SDK oficial não vinculado nesta build"
-                        }
-                        "${stringResource(MR.strings.discord_card_disconnected_subtitle)} · $sdkHint"
+                        "${stringResource(MR.strings.discord_card_disconnected_subtitle)} · ${sdkDiag.summaryPtBr}"
                     },
                     badgeText = when {
+                        oauthPending && activeAccount == null -> "AGUARDANDO"
                         enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.READY ->
                             if (liveRpc.lastPublishedAtMs > 0L) "PUBLICADA" else stringResource(MR.strings.discord_badge_active)
                         enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.AUTH_REJECTED ->
@@ -322,9 +431,12 @@ object SettingsDiscordScreen : SearchableSettings {
                         enabled -> stringResource(MR.strings.discord_badge_preview)
                         else -> stringResource(MR.strings.discord_badge_disabled)
                     },
-                    badgeActive = enabled &&
-                        liveRpc.gatewayStatus != eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.AUTH_REJECTED &&
-                        liveRpc.gatewayStatus != eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.ERROR,
+                    badgeActive = (oauthPending && activeAccount == null) ||
+                        (
+                            enabled &&
+                                liveRpc.gatewayStatus != eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.AUTH_REJECTED &&
+                                liveRpc.gatewayStatus != eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.ERROR
+                            ),
                     primaryActionLabel = if (activeAccount == null) {
                         stringResource(MR.strings.discord_action_connect)
                     } else {
@@ -481,6 +593,15 @@ object SettingsDiscordScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(ATMR.strings.pref_discord_advanced_group),
                 preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.TextPreference(
+                        title = "Application ID oficial (OAuth2 / Social SDK)",
+                        subtitle = if (officialAppId.isNotBlank()) {
+                            "Configurado: $officialAppId · ${sdkDiag.summaryPtBr}"
+                        } else {
+                            "Não configurado · ${sdkDiag.summaryPtBr}"
+                        },
+                        onClick = { showAppIdDialog = true },
+                    ),
                     Preference.PreferenceItem.ListPreference(
                         preference = preferences.coverBackdropStyle(),
                         title = stringResource(ATMR.strings.pref_discord_cover_backdrop_title),

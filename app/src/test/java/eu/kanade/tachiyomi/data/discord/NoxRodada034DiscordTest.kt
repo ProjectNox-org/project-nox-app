@@ -33,6 +33,37 @@ import java.util.concurrent.atomic.AtomicBoolean
 class NoxRodada034DiscordTest {
 
     @Test
+    fun `social sdk bridge diagnoses missing aar native lib app id and installed discord honestly`() {
+        val none = DiscordSocialSdkBridge.diagnose(
+            installedDiscordPackage = null,
+            applicationId = "",
+            detectedClasses = emptyList(),
+            isNativeJniLinked = false,
+        )
+        assertEquals(DiscordSocialSdkStatus.NOT_LINKED, none.status)
+        assertFalse(none.isAarLinked)
+        assertFalse(none.isNativeJniLinked)
+        assertFalse(none.hasOfficialAppId)
+        assertTrue(none.missingComponents.contains("discord_partner_sdk.aar"))
+        assertTrue(none.missingComponents.contains("libdiscord_partner_sdk.so"))
+        assertTrue(none.missingComponents.contains("DISCORD_APPLICATION_ID"))
+        assertTrue(none.missingComponents.contains("app Discord oficial"))
+
+        val readyWithApp = DiscordSocialSdkBridge.diagnose(
+            installedDiscordPackage = "com.discord",
+            applicationId = "123456789012345678",
+            detectedClasses = listOf("com.discord.socialsdk.DiscordSocialSdkInit"),
+            isNativeJniLinked = true,
+        )
+        assertEquals(DiscordSocialSdkStatus.READY_WITH_OFFICIAL_APP_ID, readyWithApp.status)
+        assertTrue(readyWithApp.missingComponents.isEmpty())
+        assertTrue(readyWithApp.summaryPtBr.contains("com.discord"))
+
+        assertTrue(DiscordSocialSdkBridge.SOCIAL_SDK_CLASS_CANDIDATES.contains("com.discord.socialsdk.DiscordSocialSdkInit"))
+        assertTrue(DiscordSocialSdkBridge.SOCIAL_SDK_CLASS_CANDIDATES.contains("com.discord.socialsdk.AuthenticationActivity"))
+    }
+
+    @Test
     fun `discord account store encrypts tokens, switches accounts and disconnects cleanly`() {
         val store = Discord034PrefStore()
         val prefs = DiscordPreferences(store)
