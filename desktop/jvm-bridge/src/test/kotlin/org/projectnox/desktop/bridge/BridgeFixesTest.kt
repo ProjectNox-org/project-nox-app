@@ -226,9 +226,23 @@ class BridgeFixesTest {
 
     @Test
     fun webSettingsUsesAndroid16Chrome145UserAgent() {
+        assertTrue(
+            android.webkit.WebSettings.DEFAULT_DESKTOP_UA.contains("Android 16"),
+            "Expected Android 16 in DEFAULT_DESKTOP_UA"
+        )
+        assertTrue(
+            android.webkit.WebSettings.DEFAULT_DESKTOP_UA.contains("Chrome/145.0.0.0"),
+            "Expected Chrome/145.0.0.0 in DEFAULT_DESKTOP_UA"
+        )
         val ua = android.webkit.WebSettings().userAgentString
-        assertTrue(ua.contains("Android 16"), "Expected Android 16 in UA, got: $ua")
-        assertTrue(ua.contains("Chrome/145.0.0.0"), "Expected Chrome/145.0.0.0 in UA, got: $ua")
+        val isLinux = System.getProperty("os.name", "").lowercase().contains("linux")
+        if (isLinux) {
+            assertTrue(ua.contains("AppleWebKit/605.1.15"), "Expected WebKitGTK default UA on Linux, got: $ua")
+            assertTrue(!ua.contains("Chrome/"), "Linux default WebSettings UA must not spoof Chrome, got: $ua")
+        } else {
+            assertTrue(ua.contains("Android 16"), "Expected Android 16 in UA, got: $ua")
+            assertTrue(ua.contains("Chrome/145.0.0.0"), "Expected Chrome/145.0.0.0 in UA, got: $ua")
+        }
     }
 
     @Test
