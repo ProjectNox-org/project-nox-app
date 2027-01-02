@@ -3,9 +3,11 @@ package mihon.feature.upcoming.components.calendar
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,7 +36,7 @@ fun CalendarDay(
     onDayClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val today = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
+    val today = remember(date) { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
 
     Box(
         modifier = modifier
@@ -53,28 +55,34 @@ fun CalendarDay(
             )
             .clip(shape = CircleShape)
             .clickable(onClick = onDayClick)
-            .circleLayout(),
+            .circleLayout()
+            .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = date.day.toString(),
-            textAlign = TextAlign.Center,
-            fontSize = 16.sp,
-            color = if (date < today) {
-                MaterialTheme.colorScheme.onBackground.copy(alpha = DISABLED_ALPHA)
-            } else {
-                MaterialTheme.colorScheme.onBackground
-            },
-            fontWeight = FontWeight.SemiBold,
-        )
-        Row(Modifier.offset(y = 12.dp)) {
-            val size = events.coerceAtMost(MAX_EVENTS)
-            for (index in 0 until size) {
-                CalendarIndicator(
-                    index = index,
-                    size = 56.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = date.day.toString(),
+                textAlign = TextAlign.Center,
+                fontSize = 16.sp,
+                color = if (date < today) {
+                    MaterialTheme.colorScheme.onBackground.copy(alpha = DISABLED_ALPHA)
+                } else {
+                    MaterialTheme.colorScheme.onBackground
+                },
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                val size = events.coerceAtMost(MAX_EVENTS)
+                for (index in 0 until size) {
+                    CalendarIndicator(
+                        index = index,
+                        size = 56.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

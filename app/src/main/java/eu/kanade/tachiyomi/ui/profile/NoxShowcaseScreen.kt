@@ -190,13 +190,13 @@ class NoxShowcaseScreen : Screen() {
         var selectedCategory by remember { mutableStateOf<AchievementCategory?>(null) }
         var detailAchievement by remember { mutableStateOf<AchievementDef?>(null) }
         var showMenu by remember { mutableStateOf(false) }
-        var showEditDialog by remember { mutableStateOf(false) }
-        var showPrivacyDialog by remember { mutableStateOf(false) }
+        var showEditDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        var showPrivacyDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
-        var draftName by remember { mutableStateOf(profile.displayName) }
-        var draftBio by remember { mutableStateOf(profile.bio) }
-        var draftAvatarPath by remember { mutableStateOf(profile.avatarPath) }
-        var draftBannerPath by remember { mutableStateOf(profile.bannerPath) }
+        var draftName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(profile.displayName) }
+        var draftBio by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(profile.bio) }
+        var draftAvatarPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(profile.avatarPath) }
+        var draftBannerPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(profile.bannerPath) }
         val invalidImageMsg = stringResource(MR.strings.showcase_invalid_image)
 
         val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -340,7 +340,7 @@ class NoxShowcaseScreen : Screen() {
             val filteredAchievements = remember(selectedCategory, state.unlockedAt) {
                 when (selectedCategory) {
                     null -> NoxGamificationManager.ACHIEVEMENTS.filter {
-                        it.category != AchievementCategory.SECRET || state.unlockedAt.containsKey(it.id)
+                        (it.category != AchievementCategory.SECRET && !it.isSecret) || state.unlockedAt.containsKey(it.id)
                     }
                     AchievementCategory.SECRET -> NoxGamificationManager.ACHIEVEMENTS.filter {
                         it.category == AchievementCategory.SECRET || it.isSecret
@@ -383,6 +383,19 @@ class NoxShowcaseScreen : Screen() {
                                 .clickable { openEditDialog() },
                         ) {
                             key(profile.bannerPath, bannerStamp) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0xFF2E1065),
+                                                    Color(0xFF4C1D95),
+                                                    Color(0xFF1E1038),
+                                                ),
+                                            ),
+                                        ),
+                                )
                                 if (bannerFile != null) {
                                     val bannerReq = remember(bannerFile, bannerStamp, context) {
                                         val cacheKey = "showcase_banner_${bannerFile.name}_$bannerStamp"
@@ -398,20 +411,6 @@ class NoxShowcaseScreen : Screen() {
                                         contentDescription = stringResource(MR.strings.showcase_pick_banner),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.horizontalGradient(
-                                                    listOf(
-                                                        Color(0xFF2E1065),
-                                                        Color(0xFF4C1D95),
-                                                        Color(0xFF1E1038),
-                                                    ),
-                                                ),
-                                            ),
                                     )
                                 }
                             }
@@ -495,7 +494,7 @@ class NoxShowcaseScreen : Screen() {
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
                                             } else {
-                                                val initial = profile.displayName.ifBlank { "N" }.take(1).uppercase()
+                                                val initial = firstGraphemeInitial(profile.displayName)
                                                 Text(
                                                     text = initial,
                                                     style = MaterialTheme.typography.headlineLarge,
@@ -580,6 +579,9 @@ class NoxShowcaseScreen : Screen() {
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
+                                val isMaxLevel = state.level >= 200 || state.xpToNextLevel <= 0
+                                val safeTargetXp = state.xpToNextLevel.coerceAtLeast(1)
+                                val safeCurrentXp = if (isMaxLevel) safeTargetXp else state.currentLevelXp.coerceIn(0, safeTargetXp)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -595,20 +597,24 @@ class NoxShowcaseScreen : Screen() {
                                         color = MaterialTheme.colorScheme.tertiary,
                                     )
                                     Text(
-                                        text = stringResource(
-                                            MR.strings.gamification_xp_progress,
-                                            state.currentLevelXp,
-                                            state.xpToNextLevel,
-                                        ),
+                                        text = if (isMaxLevel) {
+                                            "MAX"
+                                        } else {
+                                            stringResource(
+                                                MR.strings.gamification_xp_progress,
+                                                safeCurrentXp,
+                                                safeTargetXp,
+                                            )
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                val progress = (
-                                    state.currentLevelXp.toFloat() / state.xpToNextLevel.coerceAtLeast(
-                                        1,
-                                    )
-                                    ).coerceIn(0f, 1f)
+                                val progress = if (isMaxLevel) {
+                                    1f
+                                } else {
+                                    (safeCurrentXp.toFloat() / safeTargetXp.toFloat()).coerceIn(0f, 1f)
+                                }
                                 val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                                 LinearProgressIndicator(
                                     progress = { progress },
@@ -953,6 +959,7 @@ class NoxShowcaseScreen : Screen() {
         }
 
         if (showEditDialog) {
+            var showResetConfirm by remember { mutableStateOf(false) }
             val dismissEditDialog: () -> Unit = {
                 val pendingAvatar = draftAvatarPath
                 val pendingBanner = draftBannerPath
@@ -972,14 +979,14 @@ class NoxShowcaseScreen : Screen() {
                     ) {
                         OutlinedTextField(
                             value = draftName,
-                            onValueChange = { draftName = it.take(40) },
+                            onValueChange = { draftName = takeCodePoints(it, 40) },
                             label = { Text(stringResource(MR.strings.showcase_display_name)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = draftBio,
-                            onValueChange = { draftBio = it.take(120) },
+                            onValueChange = { draftBio = takeCodePoints(it, 120) },
                             label = { Text(stringResource(MR.strings.showcase_bio)) },
                             maxLines = 3,
                             modifier = Modifier.fillMaxWidth(),
@@ -1016,7 +1023,7 @@ class NoxShowcaseScreen : Screen() {
                                         )
                                     } else {
                                         Text(
-                                            text = draftName.ifBlank { "N" }.take(1).uppercase(),
+                                            text = firstGraphemeInitial(draftName),
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary,
@@ -1114,16 +1121,7 @@ class NoxShowcaseScreen : Screen() {
                         }
 
                         TextButton(
-                            onClick = {
-                                val pendingAvatar = draftAvatarPath
-                                val pendingBanner = draftBannerPath
-                                showEditDialog = false
-                                scope.launch {
-                                    if (pendingAvatar != profile.avatarPath) manager.discardDraftFile(pendingAvatar)
-                                    if (pendingBanner != profile.bannerPath) manager.discardDraftFile(pendingBanner)
-                                    manager.resetProfile()
-                                }
-                            },
+                            onClick = { showResetConfirm = true },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(stringResource(MR.strings.showcase_reset_profile))
@@ -1157,6 +1155,35 @@ class NoxShowcaseScreen : Screen() {
                     }
                 },
             )
+            if (showResetConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showResetConfirm = false },
+                    title = { Text(stringResource(MR.strings.showcase_reset_profile)) },
+                    text = { Text(stringResource(MR.strings.showcase_default_bio)) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val pendingAvatar = draftAvatarPath
+                                val pendingBanner = draftBannerPath
+                                showResetConfirm = false
+                                showEditDialog = false
+                                scope.launch {
+                                    if (pendingAvatar != profile.avatarPath) manager.discardDraftFile(pendingAvatar)
+                                    if (pendingBanner != profile.bannerPath) manager.discardDraftFile(pendingBanner)
+                                    manager.resetProfile()
+                                }
+                            },
+                        ) {
+                            Text(stringResource(MR.strings.action_ok))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showResetConfirm = false }) {
+                            Text(stringResource(MR.strings.action_cancel))
+                        }
+                    },
+                )
+            }
         }
 
         val selectedDetail = detailAchievement
@@ -1309,4 +1336,18 @@ private fun PrivacyToggleRow(
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+private fun firstGraphemeInitial(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "N"
+    val end = trimmed.offsetByCodePoints(0, 1)
+    return trimmed.substring(0, end).uppercase()
+}
+
+private fun takeCodePoints(raw: String, maxCodePoints: Int): String {
+    if (maxCodePoints <= 0) return ""
+    val count = raw.codePointCount(0, raw.length)
+    if (count <= maxCodePoints) return raw
+    return raw.substring(0, raw.offsetByCodePoints(0, maxCodePoints))
 }

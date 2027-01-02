@@ -80,6 +80,14 @@
   import WorkDetail from './components/WorkDetail.svelte';
   import ProfileShowcaseView from './components/ProfileShowcaseView.svelte';
   import FeedView from './components/FeedView.svelte';
+  import MigrationView, { type MigrateTargetOption } from './components/MigrationView.svelte';
+  import HistoryView from './components/HistoryView.svelte';
+  import UpdatesView from './components/UpdatesView.svelte';
+  import StatsView from './components/StatsView.svelte';
+  import DownloadsQueueView from './components/DownloadsQueueView.svelte';
+  import CategoriesView from './components/CategoriesView.svelte';
+  import SupportPanel from './components/SupportPanel.svelte';
+  import AppUpdateDialog from './components/AppUpdateDialog.svelte';
   import AddonsStoreView from './components/AddonsStoreView.svelte';
   import StreamingView from './components/StreamingView.svelte';
   import GlobalDownloadBar from './components/GlobalDownloadBar.svelte';
@@ -333,6 +341,31 @@
   let navHistory: NavSnapshot[] = [];
   let navForward: NavSnapshot[] = [];
   let showShowcaseModal = $state(false);
+  let updateDialogOpen = $state(false);
+  let updateDialogChecking = $state(false);
+  let updateDialogHasUpdate = $state(false);
+  let updateDialogLatest = $state('');
+  let updateDialogChangelog = $state('');
+  let updateDialogReleaseUrl = $state('https://github.com/ProjectNox-org/project-nox-app/releases');
+  let updateDialogError = $state('');
+
+  async function runOfficialUpdateCheck() {
+    updateDialogOpen = true;
+    updateDialogChecking = true;
+    updateDialogError = '';
+    try {
+      const res = await invoke<any>('check_official_updates', { channel: 'stable' });
+      const latest = String(res?.latestVersion || res?.tagName || '');
+      updateDialogLatest = latest;
+      updateDialogHasUpdate = Boolean(res?.updateAvailable || res?.hasUpdate);
+      updateDialogChangelog = String(res?.notes || res?.changelog || res?.status || '');
+      if (res?.releaseUrl) updateDialogReleaseUrl = String(res.releaseUrl);
+    } catch (e) {
+      updateDialogError = typeof e === 'string' ? e : 'Failed to check updates.';
+    } finally {
+      updateDialogChecking = false;
+    }
+  }
   let showWorkDetail = $state(false);
   let accentPrimaryHex = $state('');
   let accentSecondaryHex = $state('');
@@ -6076,6 +6109,10 @@
         })
         .catch(() => {});
       await openChapter({ url: h.chapterUrl, name: h.chapterName }, 0, h.positionSec || 0);
+    } else if (targetMedia === 'streaming') {
+      pushNavHistory();
+      workOriginTab = 'history';
+      await openWorkDetails(selectedWork, false, true);
     } else if (targetMedia === 'novel') {
       await openChapter({ url: h.chapterUrl, name: h.chapterName }, 0, h.positionSec || 0);
     } else {
@@ -6324,6 +6361,7 @@
     if (moreSection === 'translation') return t.translation;
     if (moreSection === 'backup') return t.backup;
     if (moreSection === 'settings') return t.settings;
+    if (moreSection === 'support') return t.support;
     if (moreSection === 'about') return t.about;
     return t.more;
   });
@@ -6403,6 +6441,7 @@
     {/if}
     <GlobalDownloadBar
       hidden={Boolean(activeChapter || novelReaderOpen || playerModalOpen || playerOpenUrl)}
+      {t}
       onOpenQueue={() => openMoreSection('downloads')}
     />
     {#if globalTrActiveCount > 0 && !(activeTab === 'more' && moreSection === 'translation') && !activeChapter && !novelReaderOpen && !playerModalOpen && !playerOpenUrl}
@@ -6921,125 +6960,51 @@
 
       <!-- === UPDATES (or Recents in Yōkai) === -->
       {:else if activeTab === 'updates'}
-        {#if updatesErrorsRaw.trim()}
-          <div class="surface-card" style="max-width:var(--page-reading-max-w);margin:0 auto 12px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;border-color:rgba(248,113,113,0.4)">
-            <div style="font-size:12.5px;color:#fca5a5;word-break:break-word"><strong>Erros da última atualização:</strong> {updatesErrorsRaw}</div>
-            <button type="button" class="btn btn-ghost btn-sm" onclick={() => { updatesErrorsRaw = ''; saveSetting('updates.errorsRaw', ''); }}>Limpar</button>
-          </div>
-        {/if}
-        {#if layout === 'Yōkai' && historyItems.length > 0}
-          {@const visibleUpdatesHistory = historyItems.filter((h) => isMediaVisible(h.contentType, visFlags) && (updatesMediaFilter === 'all' || normalizeContentType(h.contentType) === updatesMediaFilter))}
-          <div class="chapter-list">
-            {#each visibleUpdatesHistory as h}
-              <div class="chapter-row">
-                <div>
-                  <strong>{h.mangaTitle}</strong>
-                  <div style="font-size:12px;color:var(--text-dim)">{h.chapterName}</div>
-                </div>
-                <span style="font-size:12px;color:var(--text-dim)">{formatNoxDate(h.readAt, { ...datePrefs, locale })}</span>
-              </div>
-            {/each}
-          </div>
-        {:else}
-          <div class="empty-state">
-            <div class="empty-icon-ring"><Icon name="updates" size={34} /></div>
-            <h3>{t.noUpdatesTitle}</h3>
-            <p>Quando seus favoritos receberem novos capítulos ou episódios, eles aparecerão aqui.</p>
-            <button type="button" class="btn btn-primary" disabled={libRefreshing} onclick={() => refreshLibrary(false)} style="margin-top:8px">
-              <Icon name="refresh" size={16} /> <span>{libRefreshing ? 'Verificando...' : 'Verificar atualizações agora'}</span>
-            </button>
-          </div>
-        {/if}
+        <UpdatesView
+          {t}
+          {locale}
+          {datePrefs}
+          mediaFilter={updatesMediaFilter}
+          errorsRaw={updatesErrorsRaw}
+          refreshing={libRefreshing}
+          groupByTitle={true}
+          isMediaVisible={(ct) => isMediaVisible(ct, visFlags)}
+          {normalizeContentType}
+          {coverDisplaySrc}
+          onRefreshLibrary={() => refreshLibrary(false)}
+          onClearErrors={() => { updatesErrorsRaw = ''; saveSetting('updates.errorsRaw', ''); }}
+          onOpenUpdate={(u) => {
+            pushNavHistory();
+            workOriginTab = 'updates';
+            mediaTab = normalizeContentType(u.contentType) as MediaTab;
+            activeSourceId = String(u.sourceId);
+            activeSourceName = u.sourceName || resolveSourceName(u.sourceId, u.contentType);
+            openWorkDetails({ url: u.workUrl, title: u.workTitle, thumbnailUrl: u.coverUrl || '', coverUrl: u.coverUrl || '' }, false, true);
+          }}
+          onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
+        />
 
       <!-- === HISTORY (respects global visibility flags + Todos aggregation!) === -->
       {:else if activeTab === 'history'}
-        {@const isolatedHistory = historyItems.filter((h) => isMediaVisible(h.contentType, visFlags) && (historyAllMedia || normalizeContentType(h.contentType) === mediaTab) && (!historySearch.trim() || h.mangaTitle.toLowerCase().includes(historySearch.trim().toLowerCase()) || h.chapterName.toLowerCase().includes(historySearch.trim().toLowerCase())))}
-        <div class="toolbar-row" style="max-width:100%;margin:0 auto 14px">
-          <div class="search-box" style="flex:1;min-width:220px">
-            <Icon name="search" size={18} />
-            <input type="text" placeholder="Pesquisar no histórico..." bind:value={historySearch} />
-          </div>
-        </div>
-        {#if isolatedHistory.length === 0}
-          <div class="empty-state">
-            <div class="empty-icon-ring"><Icon name="history" size={34} /></div>
-            <h3>{t.noHistoryTitle}</h3>
-            <p>{mediaTab === 'anime' ? 'Seus episódios assistidos aparecerão aqui.' : mediaTab === 'novel' ? 'Suas leituras de light novel aparecerão aqui.' : mediaTab === 'streaming' ? 'Seus filmes e séries assistidos aparecerão aqui.' : 'Seus capítulos lidos de mangá aparecerão aqui.'}</p>
-          </div>
-        {:else}
-          {@const nowMs = Date.now()}
-          {@const dayMs = 86400000}
-          {@const groupedHistory = [
-            { label: 'Hoje', items: isolatedHistory.filter((h) => nowMs - new Date(h.readAt).getTime() < dayMs) },
-            { label: 'Ontem', items: isolatedHistory.filter((h) => { const d = nowMs - new Date(h.readAt).getTime(); return d >= dayMs && d < 2 * dayMs; }) },
-            { label: 'Esta semana', items: isolatedHistory.filter((h) => { const d = nowMs - new Date(h.readAt).getTime(); return d >= 2 * dayMs && d < 7 * dayMs; }) },
-            { label: 'Anterior', items: isolatedHistory.filter((h) => nowMs - new Date(h.readAt).getTime() >= 7 * dayMs) },
-          ].filter((g) => g.items.length > 0)}
-          <div class="chapter-list" style="width:100%;margin:0 auto">
-            {#each groupedHistory as group}
-              <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent);padding:12px 4px 4px">{group.label}</div>
-              {#each group.items as h (`${h.contentType}:${h.sourcePkg}:${h.mangaUrl}`)}
-                <div
-                  class="chapter-row history-clickable"
-                  role="button"
-                  tabindex="0"
-                  title="Clique para continuar {mediaTab === 'anime' ? 'assistindo' : 'lendo'}"
-                  onclick={() => resumeHistoryEntry(h, false)}
-                  onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resumeHistoryEntry(h, false); } }}
-                  oncontextmenu={(e) => { e.preventDefault(); historyCtxItem = h; }}
-                  style="gap:12px;align-items:center;cursor:pointer"
-                >
-                  <button
-                    type="button"
-                    aria-label="Abrir detalhes de {h.mangaTitle}"
-                    title="Abrir detalhes da obra"
-                    onclick={(e) => { e.stopPropagation(); resumeHistoryEntry(h, true); }}
-                    style="all:unset;cursor:pointer;width:46px;height:64px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center"
-                  >
-                    {#if h.coverUrl && coverDisplaySrc(h.coverUrl, true)}
-                      <img src={coverDisplaySrc(h.coverUrl, true)} alt={h.mangaTitle} style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy" decoding="async" onerror={() => handleCoverError(h.coverUrl, h.sourcePkg, h.sourceId, true)} />
-                    {:else}
-                      <Icon name={h.contentType === 'anime' ? 'anime' : h.contentType === 'novel' ? 'novel' : 'manga'} size={18} />
-                    {/if}
-                  </button>
-                  <div style="flex:1;min-width:0">
-                    <strong style="font-size:14.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{h.mangaTitle}</strong>
-                    <div style="font-size:12.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                      {h.chapterName}{h.contentType === 'manga' && h.pageIndex > 0 ? ` · pág. ${h.pageIndex + 1}` : ''}{h.contentType === 'anime' && (h.positionSec || 0) > 5 ? ` · ${Math.floor((h.positionSec || 0) / 60)}:${String(Math.floor((h.positionSec || 0) % 60)).padStart(2, '0')}` : ''}{h.contentType === 'novel' && (h.positionSec || 0) > 0.01 ? ` · ${Math.round((h.positionSec || 0) * 100)}%` : ''}
-                    </div>
-                  </div>
-                  <span style="font-size:12px;color:var(--text-dim);white-space:nowrap">{new Date(h.readAt).toLocaleTimeString(locale === 'pt-BR' ? 'pt-BR' : locale, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
-                  <button type="button" class="icon-btn" title="Detalhes da obra" aria-label="Detalhes da obra" onclick={(e) => { e.stopPropagation(); resumeHistoryEntry(h, true); }}>
-                    <Icon name="info" size={16} />
-                  </button>
-                  <button type="button" class="icon-btn" title="Remover do histórico" aria-label="Remover do histórico" onclick={(e) => { e.stopPropagation(); deleteHistoryRow(h); }}>
-                    <Icon name="close" size={16} />
-                  </button>
-                </div>
-              {/each}
-            {/each}
-          </div>
-        {/if}
-
-        {#if historyCtxItem}
-          <div class="modal-backdrop" role="dialog" aria-modal="true" onclick={() => (historyCtxItem = null)}>
-            <div class="modal-card" style="max-width:340px" onclick={(e) => e.stopPropagation()}>
-              <div class="modal-head">
-                <h3 style="margin:0;font-size:1rem">{historyCtxItem.mangaTitle}</h3>
-                <button type="button" class="icon-btn" onclick={() => (historyCtxItem = null)}><Icon name="close" size={16} /></button>
-              </div>
-              <button type="button" class="btn btn-primary" onclick={() => { const it = historyCtxItem!; historyCtxItem = null; resumeHistoryEntry(it, false); }}>
-                Continuar {historyCtxItem.contentType === 'anime' ? 'assistindo' : 'lendo'}
-              </button>
-              <button type="button" class="btn btn-tonal" onclick={() => { const it = historyCtxItem!; historyCtxItem = null; resumeHistoryEntry(it, true); }}>
-                Abrir detalhes da obra
-              </button>
-              <button type="button" class="btn btn-danger" onclick={() => deleteHistoryRow(historyCtxItem!)}>
-                Remover do histórico
-              </button>
-            </div>
-          </div>
-        {/if}
+        <HistoryView
+          {t}
+          items={historyItems}
+          {locale}
+          {datePrefs}
+          {mediaTab}
+          {historyAllMedia}
+          isMediaVisible={(ct) => isMediaVisible(ct, visFlags)}
+          {normalizeContentType}
+          {coverDisplaySrc}
+          onCoverError={handleCoverError}
+          onResume={(h, detailsOnly) => void resumeHistoryEntry(h, detailsOnly)}
+          onDeleteOne={(h) => deleteHistoryRow(h)}
+          onClearAll={async () => {
+            await invoke('clear_history', { contentType: historyAllMedia ? null : mediaTab }).catch(() => {});
+            historyItems = await invoke<HistoryEntry[]>('list_reading_history', { contentType: null }).catch(() => []);
+            notify(t.r25HistClearAll || 'History cleared.', 'ok');
+          }}
+        />
 
       <!-- === BROWSE === -->
       {:else if activeTab === 'browse'}
@@ -7902,72 +7867,62 @@
           {/if}
 
         {:else if browseTab === 'migrate'}
-          {@const migrateWorks = libraryItems.filter((it) => it.contentType === mediaTab)}
-          {#if migrateWorks.length === 0}
-            <div class="empty-state">
-              <div class="empty-icon-ring"><Icon name="swap" size={32} /></div>
-              <h3>{t.migrate}</h3>
-              <p>Adicione obras de {mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'light novel' : mediaTab === 'streaming' ? 'streaming' : 'mangá'} à sua biblioteca para migrá-las entre fontes mantendo histórico e progresso.</p>
-            </div>
-          {:else if !migrateSourceWork}
-            <div style="display:flex;flex-direction:column;gap:12px">
-              <div class="setting-sub">Selecione uma obra de {mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'light novel' : mediaTab === 'streaming' ? 'streaming' : 'mangá'} da sua biblioteca para buscar em outras fontes instaladas e migrar preservando histórico, progresso e categorias.</div>
-              <div class="chapter-list">
-                {#each migrateWorks as item (item.stableId)}
-                  <button type="button" class="chapter-row history-clickable" onclick={() => startMigrateForWork(item)}>
-                    <div style="width:42px;height:58px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center">
-                      {#if coverDisplaySrc(item.coverUrl, true)}
-                        <img src={coverDisplaySrc(item.coverUrl, true)} alt={item.title} style="width:100%;height:100%;object-fit:cover" />
-                      {:else}
-                        {item.title.slice(0, 1).toUpperCase()}
-                      {/if}
-                    </div>
-                    <div style="flex:1;min-width:0;text-align:start">
-                      <strong>{item.title}</strong>
-                      <div style="font-size:12px;color:var(--text-dim)">{resolveSourceName(item.sourceId, item.contentType)} · {item.contentType === 'anime' ? 'Anime' : item.contentType === 'novel' ? 'Light Novel' : item.contentType === 'streaming' ? 'Streaming' : 'Mangá'} · {(item.category || 'Default') === 'Default' ? 'Padrão' : item.category}</div>
-                    </div>
-                    <span class="btn btn-tonal btn-sm">Migrar</span>
-                  </button>
-                {/each}
-              </div>
-            </div>
-          {:else}
-            <div style="display:flex;flex-direction:column;gap:12px">
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <button type="button" class="btn btn-ghost btn-sm" onclick={() => { migrateSourceWork = null; migrateResults = []; }}>
-                  <Icon name="back" size={16} /> Trocar obra
-                </button>
-                <div style="font-weight:700">Migrando: {migrateSourceWork.title}</div>
-                <span class="setting-sub">({resolveSourceName(migrateSourceWork.sourceId, migrateSourceWork.contentType)})</span>
-              </div>
-              <div class="toolbar-row">
-                <div class="search-box">
-                  <Icon name="search" size={18} />
-                  <input type="text" placeholder="Termo de busca nas fontes destino..." bind:value={migrateQuery} onkeydown={(e) => e.key === 'Enter' && runMigrateSearch()} />
-                </div>
-                <button type="button" class="btn btn-primary" disabled={migrateLoading} onclick={runMigrateSearch}>
-                  {migrateLoading ? 'Buscando...' : 'Buscar nas fontes'}
-                </button>
-              </div>
-              {#if migrateLoading}
-                <StatusState mode="loading" title="Buscando alternativas..." message="Consultando fontes instaladas compatíveis." />
-              {:else if migrateResults.length === 0}
-                <StatusState mode="empty" icon="search" title="Nenhum resultado encontrado" message="Instale outra extensão compatível ou ajuste o termo de busca." onRetry={runMigrateSearch} />
-              {:else}
-                <div class="chapter-list">
-                  {#each migrateResults as mr (`${mr.sourceId}:${mr.item.url}`)}
-                    <button type="button" class="chapter-row history-clickable" onclick={() => (migrateTarget = mr)}>
-                      <div style="flex:1;min-width:0;text-align:start">
-                        <strong>{mr.item.title}</strong>
-                        <div style="font-size:12px;color:var(--text-dim)">{mr.sourceName}</div>
-                      </div>
-                      <span class="btn btn-primary btn-sm">Selecionar</span>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/if}
+          <MigrationView
+            {t}
+            {mediaTab}
+            works={libraryItems}
+            availableSources={mediaTab === 'streaming'
+              ? externalRepos.filter((r) => r.enabled).map((r) => ({ id: String(r.id), name: r.name, pkgName: r.id }))
+              : installed.filter((ex) => (ex.mediaType || 'manga') === mediaTab && ex.sources[0]).map((ex) => ({ id: String(ex.sources[0].id), name: ex.sources[0].name || ex.name, pkgName: ex.pkgName, lang: ex.sources[0].lang }))}
+            {coverDisplaySrc}
+            {resolveSourceName}
+            onSearchSources={async (q, selectedSrcIds, originWork) => {
+              migrateSourceWork = originWork;
+              migrateQuery = q;
+              await runMigrateSearch();
+              return (migrateResults || [])
+                .filter((r) => selectedSrcIds.length === 0 || selectedSrcIds.includes(String(r.sourceId)))
+                .map((r) => ({
+                  sourceId: String(r.sourceId),
+                  sourceName: r.sourceName,
+                  pkgName: r.extPkg,
+                  item: r.item,
+                })) as MigrateTargetOption[];
+            }}
+            onExecuteMigration={async (originWork, target, opts) => {
+              const mt = originWork.contentType || 'manga';
+              const newItem: LibraryItem = {
+                stableId: `${mt}:${target.sourceId}:${target.item.url}`,
+                contentType: mt,
+                sourceId: String(target.sourceId),
+                sourceIdStr: String(target.sourceId),
+                url: target.item.url,
+                title: target.item.title || originWork.title,
+                author: originWork.author || null,
+                coverUrl: target.item.thumbnailUrl || target.item.coverUrl || originWork.coverUrl || null,
+                category: opts.keepCategories ? (originWork.category || 'Default') : 'Default',
+                favorite: true,
+                chaptersRead: opts.keepChapters ? originWork.chaptersRead : 0,
+                chaptersTotal: opts.keepChapters ? originWork.chaptersTotal : 0,
+                updatedAt: new Date().toISOString(),
+              };
+              await invoke('migrate_library_work', {
+                oldStableId: originWork.stableId,
+                oldSourcePkg: resolveExtPkgForItem(originWork),
+                oldUrl: originWork.url,
+                newItem,
+                newSourcePkg: target.pkgName,
+                migrateProgress: opts.keepChapters,
+                migrateHistory: opts.keepChapters,
+                migrateCategory: opts.keepCategories,
+                migrateTrackers: opts.keepNotes,
+                keepOldCopy: opts.copyOnly,
+              });
+              libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null });
+              historyItems = await invoke<HistoryEntry[]>('list_reading_history', { contentType: null }).catch(() => historyItems);
+            }}
+            onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
+          />
 
         {:else if browseTab === 'addons' && mediaTab === 'streaming'}
           <AddonsStoreView
@@ -8042,7 +7997,7 @@
                   onclick={() => (showShowcaseModal = true)}
                 >
                   <Icon name="user" size={14} />
-                  <span>{t.setCatProfile || 'Perfil'} · Nível {profileLevel}</span>
+                  <span>{t.setCatProfile || 'Profile'} · {(t.moreProfileLevel || 'Level {n}').replace('{n}', String(profileLevel))}</span>
                 </button>
               </div>
             {/if}
@@ -8050,19 +8005,19 @@
             <div class="more-grid">
               <div class="more-col">
                 <!-- Group 1: Quick Modes (exact Android order) -->
-                <div class="more-group-title">{t.moreQuickModes || 'Modos rápidos'}</div>
+                <div class="more-group-title">{t.moreQuickModes || 'Quick modes'}</div>
                 <div class="more-group-card">
                   <div class="pref-row">
                     <span class="pref-icon"><Icon name="download" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Somente disponíveis offline</span>
-                      <span class="pref-sub">Filtra todos os itens em sua biblioteca</span>
+                      <span class="pref-title">{t.moreOfflineOnly || 'Downloaded only'}</span>
+                      <span class="pref-sub">{t.moreOfflineOnlySub || 'Filters all entries in your library'}</span>
                     </span>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={downloadedOnly}
-                      aria-label="Somente disponíveis offline"
+                      aria-label={t.moreOfflineOnly || 'Downloaded only'}
                       class="nox-switch"
                       class:on={downloadedOnly}
                       onclick={() => { downloadedOnly = !downloadedOnly; saveSetting('ui.downloadedOnly', downloadedOnly); }}
@@ -8071,14 +8026,14 @@
                   <div class="pref-row">
                     <span class="pref-icon"><Icon name="incognito" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Modo anônimo</span>
-                      <span class="pref-sub">Pausa o histórico de leitura e presença externa</span>
+                      <span class="pref-title">{t.moreIncognito || 'Incognito mode'}</span>
+                      <span class="pref-sub">{t.moreIncognitoSub || 'Pauses reading history and external presence'}</span>
                     </span>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={incognitoMode}
-                      aria-label="Modo anônimo"
+                      aria-label={t.moreIncognito || 'Incognito mode'}
                       class="nox-switch"
                       class:on={incognitoMode}
                       onclick={() => {
@@ -8091,23 +8046,23 @@
                 </div>
 
                 <!-- Group 3: Settings & Info (exact Android order) -->
-                <div class="more-group-title">{t.moreSettingsInfo || 'Configurações e informações'}</div>
+                <div class="more-group-title">{t.moreSettingsInfo || 'Settings & info'}</div>
                 <div class="more-group-card">
                   <button type="button" class="pref-row" onclick={() => openMoreSection('settings')}>
                     <span class="pref-icon"><Icon name="settings" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.settings}</span>
-                      <span class="pref-sub">Aparência, navegação, leitor, player e integrações</span>
+                      <span class="pref-sub">{t.moreSettingsSub || 'Appearance, navigation, reader, player, and integrations'}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row highlight" onclick={openSupportLivePix}>
+                  <button type="button" class="pref-row highlight" onclick={() => openMoreSection('support')}>
                     <span class="pref-icon"><Icon name="support" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.support}</span>
                       <span class="pref-sub">{t.supportSubtitle}</span>
                     </span>
-                    <Icon name="external" size={18} />
+                    <Icon name="forward" size={18} />
                   </button>
                   <button type="button" class="pref-row" onclick={() => openMoreSection('about')}>
                     <span class="pref-icon"><Icon name="info" size={22} /></span>
@@ -8122,7 +8077,7 @@
 
               <div class="more-col">
                 <!-- Group 2: Management (EXACT Android order: Hist? -> Downloads -> Traduções -> Categorias -> Estatísticas -> Dados -> Nox Sync) -->
-                <div class="more-group-title">{t.moreManagement || 'Gerenciamento'}</div>
+                <div class="more-group-title">{t.moreManagement || 'Management'}</div>
                 <div class="more-group-card">
                   {#if moveHistoryToMore}
                     <button type="button" class="pref-row" onclick={() => { pushNavHistory(); activeTab = 'history'; }}>
@@ -8135,15 +8090,15 @@
                     <span class="pref-icon"><Icon name="download" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.downloads}</span>
-                      <span class="pref-sub">{downloadStore.all.length > 0 ? `${downloadStore.all.length} item(ns) na fila` : 'Nenhum download na fila'}</span>
+                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (t.moreQueueCount || '{n} item(s) in queue').replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
                   <button type="button" class="pref-row" onclick={() => openMoreSection('translation')}>
                     <span class="pref-icon"><Icon name="translate" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Fila de traduções</span>
-                      <span class="pref-sub">{globalTrActiveCount > 0 ? `${globalTrActiveCount} em andamento` : 'Traduções, OCR e histórico'}</span>
+                      <span class="pref-title">{t.r25TranslationQueue || 'Translation queue'}</span>
+                      <span class="pref-sub" dir="auto">{globalTrActiveCount > 0 ? `${globalTrActiveCount}` : (t.translation || 'OCR')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
@@ -8160,8 +8115,8 @@
                   <button type="button" class="pref-row" onclick={() => { openMoreSection('settings'); settingsCategory = 'data'; }}>
                     <span class="pref-icon"><Icon name="storage" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Dados e armazenamento</span>
-                      <span class="pref-sub">Pasta local, backup e restauração</span>
+                      <span class="pref-title">{t.moreDataStorage || 'Data and storage'}</span>
+                      <span class="pref-sub">{t.moreDataStorageSub || 'Local folder, backup, and restore'}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
@@ -8169,7 +8124,7 @@
                     <span class="pref-icon"><Icon name="sync" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.syncTitle}</span>
-                      <span class="pref-sub">{syncInfo?.trustedPeers?.length ? `${syncInfo.trustedPeers.length} aparelho(s) pareado(s)` : 'Sync local na rede (Nox Sync)'}</span>
+                      <span class="pref-sub">{syncInfo?.trustedPeers?.length ? `${syncInfo.trustedPeers.length}` : (t.moreSyncSub || 'Local network sync (Nox Sync)')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
@@ -8187,169 +8142,45 @@
             />
 
           {:else if moreSection === 'downloads'}
-            {@const queueRows = downloadStore.all}
-            {#if queueRows.length === 0}
-              <div class="empty-state">
-                <div class="empty-icon-ring"><Icon name="download" size={32} /></div>
-                <h3>Nenhum download na fila.</h3>
-                <p>Capítulos, episódios, light novels e streams em download aparecerão aqui com progresso em tempo real.</p>
-              </div>
-            {:else}
-              {@const activeCnt = queueRows.filter((d) => d.status === 'downloading' || d.status === 'preparing' || d.status === 'queued').length}
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-                <span class="count-pill">{activeCnt} ativo(s)/na fila • {queueRows.length} total</span>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.pauseAll()}>Pausar todos</button>
-                  <button type="button" class="btn btn-primary btn-sm" onclick={() => void downloadStore.resumeAll()}>Retomar todos</button>
-                  <button id="dl-clear-done" type="button" class="btn btn-ghost btn-sm" onclick={() => void downloadStore.clearDone()}>Limpar concluídos</button>
-                </div>
-              </div>
-              <div class="chapter-list">
-                {#each queueRows as d (d.id)}
-                  <div class="chapter-row" data-dl-status={d.status} style="gap:10px;align-items:center">
-                    <div style="flex:1;min-width:0">
-                      <strong>{d.workTitle} — {d.itemName}</strong>
-                      <div style="font-size:12px;color:{d.status === 'error' ? 'var(--danger, #f87171)' : 'var(--text-dim)'};word-break:break-word">
-                        {d.error || `${d.mediaType.toUpperCase()} • ${d.sourceName}${d.totalUnits ? ` • ${d.unitsDone}/${d.totalUnits}` : ''}`}
-                      </div>
-                    </div>
-                    <span class="count-pill">
-                      {#if d.status === 'done'}Concluído
-                      {:else if d.status === 'error'}Erro
-                      {:else if d.status === 'paused'}Pausado
-                      {:else if d.status === 'canceled'}Cancelado
-                      {:else if d.status === 'queued'}Na fila
-                      {:else if d.status === 'preparing'}Preparando
-                      {:else if typeof d.progressPct === 'number'}{Math.round(d.progressPct)}%
-                      {:else}Baixando...{/if}
-                    </span>
-                    <div style="display:flex;gap:6px;flex-shrink:0">
-                      {#if d.status === 'downloading' || d.status === 'preparing'}
-                        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.pause(d.id)}>Pausar</button>
-                      {/if}
-                      {#if d.status === 'paused'}
-                        <button type="button" class="btn btn-primary btn-sm" onclick={() => void downloadStore.resume(d.id)}>Retomar</button>
-                      {/if}
-                      {#if d.status === 'error' || d.status === 'canceled'}
-                        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.retry(d.id)}>Tentar novamente</button>
-                      {/if}
-                      {#if d.status === 'queued' || d.status === 'preparing' || d.status === 'downloading' || d.status === 'paused'}
-                        <button type="button" class="btn btn-danger btn-sm" onclick={() => void downloadStore.cancel(d.id)}>Cancelar</button>
-                      {:else}
-                        <button type="button" class="btn btn-ghost btn-sm" onclick={() => void downloadStore.removeTask(d.id)}>Remover</button>
-                      {/if}
-                    </div>
-                  </div>
-                {/each}
-              </div>
-            {/if}
+            <DownloadsQueueView {t} onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')} />
 
           {:else if moreSection === 'categories'}
-            <div class="surface-card" style="display:flex;flex-direction:column;gap:12px;padding:18px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-                <h3 style="margin:0">{t.categories} ({libCategories.length})</h3>
-                <div style="display:flex;gap:8px">
-                  <input class="nox-input" style="height:36px;min-width:190px" placeholder="Nova categoria..." bind:value={newCatName} onkeydown={(e) => {
-                    if (e.key === 'Enter' && newCatName.trim()) {
-                      const clean = newCatName.trim();
-                      if (clean.toLowerCase() === 'default' || clean.toLowerCase() === 'padrão' || libCategories.includes(clean)) return;
-                      const next = [...libCategories, clean];
-                      libCategories = next;
-                      libCategoriesCustomized = true;
-                      saveSetting('library.categoriesCustomized', true);
-                      saveSetting('library.categories', next);
-                      newCatName = '';
-                    }
-                  }} />
-                  <button type="button" class="btn btn-primary btn-sm" onclick={() => {
-                    const clean = newCatName.trim();
-                    if (!clean || clean.toLowerCase() === 'default' || clean.toLowerCase() === 'padrão' || libCategories.includes(clean)) return;
-                    const next = [...libCategories, clean];
-                    libCategories = next;
-                    libCategoriesCustomized = true;
-                    saveSetting('library.categoriesCustomized', true);
-                    saveSetting('library.categories', next);
-                    newCatName = '';
-                    notify(`Categoria "${clean}" criada.`);
-                  }}>Adicionar</button>
-                </div>
-              </div>
-              <div class="chapter-list">
-                {#each libCategories as cat, idx (cat)}
-                  {@const catCount = libraryItems.filter((it) => (it.category || 'Default') === cat).length}
-                  <div class="chapter-row" style="gap:10px;align-items:center">
-                    {#if editingCatOld === cat}
-                      <input class="nox-input" style="flex:1;height:34px" bind:value={editingCatNew} />
-                      <button type="button" class="btn btn-primary btn-sm" onclick={() => {
-                        const clean = editingCatNew.trim();
-                        if (clean && !libCategories.includes(clean) && clean.toLowerCase() !== 'default' && clean.toLowerCase() !== 'padrão') {
-                          const next = libCategories.map((c) => (c === cat ? clean : c));
-                          libCategories = next;
-                          libCategoriesCustomized = true;
-                          saveSetting('library.categoriesCustomized', true);
-                          saveSetting('library.categories', next);
-                        }
-                        editingCatOld = '';
-                      }}>Salvar</button>
-                    {:else}
-                      <span style="flex:1;font-weight:600">{cat}</span>
-                      <span class="count-pill">{catCount}</span>
-                      <button type="button" class="icon-btn" title="Mover acima" disabled={idx === 0} onclick={() => {
-                        const next = [...libCategories];
-                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                        libCategories = next;
-                        libCategoriesCustomized = true;
-                        saveSetting('library.categoriesCustomized', true);
-                        saveSetting('library.categories', next);
-                      }}>↑</button>
-                      <button type="button" class="icon-btn" title="Mover abaixo" disabled={idx === libCategories.length - 1} onclick={() => {
-                        const next = [...libCategories];
-                        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-                        libCategories = next;
-                        libCategoriesCustomized = true;
-                        saveSetting('library.categoriesCustomized', true);
-                        saveSetting('library.categories', next);
-                      }}>↓</button>
-                      {#if cat !== 'Default'}
-                        <button type="button" class="btn btn-ghost btn-sm" onclick={() => { editingCatOld = cat; editingCatNew = cat; }}>Renomear</button>
-                        <button type="button" class="icon-btn" title="Remover" onclick={() => {
-                          const next = libCategories.filter((c) => c !== cat);
-                          libCategories = next;
-                          libCategoriesCustomized = true;
-                          saveSetting('library.categoriesCustomized', true);
-                          saveSetting('library.categories', next);
-                        }}><Icon name="close" size={16} /></button>
-                      {:else}
-                        <span style="min-width:128px;text-align:center;font-size:11.5px;color:var(--text-dim);font-weight:600">Padrão</span>
-                      {/if}
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </div>
+            <CategoriesView
+              {t}
+              categories={libCategories}
+              {libraryItems}
+              onUpdateCategories={(next) => {
+                libCategories = next;
+                libCategoriesCustomized = true;
+                saveSetting('library.categoriesCustomized', true);
+                saveSetting('library.categories', next);
+              }}
+              onRefreshLibrary={async () => {
+                libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null }).catch(() => libraryItems);
+              }}
+              onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
+            />
 
           {:else if moreSection === 'stats'}
-            <div style="display:flex;flex-direction:column;gap:14px">
-              <div class="ext-grid">
-                {#if !hideMangas}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Mangás na biblioteca</div><div style="font-size:28px;font-weight:800;color:var(--accent)">{statsData?.db?.library?.manga ?? libraryItems.filter((x) => x.contentType === 'manga').length}</div></div>
-                {/if}
-                {#if !hideAnimes}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Animes na biblioteca</div><div style="font-size:28px;font-weight:800;color:var(--primary)">{statsData?.db?.library?.anime ?? libraryItems.filter((x) => x.contentType === 'anime').length}</div></div>
-                {/if}
-                {#if !hideNovels}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Light Novels</div><div style="font-size:28px;font-weight:800">{statsData?.db?.library?.novel ?? libraryItems.filter((x) => x.contentType === 'novel').length}</div></div>
-                {/if}
-                {#if !hideStreaming}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Streaming</div><div style="font-size:28px;font-weight:800;color:var(--secondary)">{statsData?.db?.library?.streaming ?? libraryItems.filter((x) => x.contentType === 'streaming').length}</div></div>
-                {/if}
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Capítulos/Ep. concluídos</div><div style="font-size:28px;font-weight:800;color:var(--ok)">{statsData?.db?.chaptersCompleted ?? 0}</div><div style="font-size:11px;color:var(--text-dim)">de {statsData?.db?.chaptersProgressTotal ?? 0} registrados</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo assistido (Anime/Streaming)</div><div style="font-size:28px;font-weight:800">{Math.floor((statsData?.db?.animeWatchSeconds ?? 0) / 3600)}h {Math.floor(((statsData?.db?.animeWatchSeconds ?? 0) % 3600) / 60)}m</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Extensões instaladas</div><div style="font-size:28px;font-weight:800">{statsData?.db?.extensions?.total ?? installed.length}</div><div style="font-size:11px;color:var(--text-dim)">{statsData?.db?.reposCount ?? savedRepos.length} repositório(s) • {statsData?.db?.trackedWorks ?? 0} obras rastreadas</div></div>
-                <div class="surface-card" style="padding:16px" data-testid="stats-streak-card"><div style="font-size:12px;color:var(--text-dim)">Sequência de leitura</div><div style="font-size:28px;font-weight:800;color:var(--accent)">{advancedStats.streakDays} dia(s)</div><div style="font-size:11px;color:var(--text-dim)">Em progresso: {advancedStats.inProgressCount} • Concluídas: {advancedStats.completedCount}</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo estimado total</div><div style="font-size:28px;font-weight:800">{advancedStats.estimatedHours}h</div><div style="font-size:11px;color:var(--text-dim)">Paradas +30d: {advancedStats.abandonedCount} • Ritmo: {readingTelemetry.mangaSecPerPage.toFixed(1)}s/pág</div></div>
-              </div>
-            </div>
+            <StatsView
+              {t}
+              {locale}
+              {hideMangas}
+              {hideAnimes}
+              {hideNovels}
+              {hideStreaming}
+              {statsData}
+              {advancedStats}
+              libraryCounts={{
+                manga: libraryItems.filter((x) => x.contentType === 'manga').length,
+                anime: libraryItems.filter((x) => x.contentType === 'anime').length,
+                novel: libraryItems.filter((x) => x.contentType === 'novel').length,
+                streaming: libraryItems.filter((x) => x.contentType === 'streaming').length,
+              }}
+              extensionsCount={installed.length}
+              reposCount={savedRepos.length}
+              mangaSecPerPage={readingTelemetry.mangaSecPerPage}
+            />
 
           {:else if moreSection === 'local'}
             <StoragePanel
@@ -8447,7 +8278,7 @@
             />
 
           {:else if moreSection === 'translation'}
-            <TranslationQueueView onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')} />
+            <TranslationQueueView {t} onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')} />
 
           {:else if moreSection === 'backup'}
             <div class="surface-card" style="display:flex;flex-direction:column;gap:12px;padding:18px">
@@ -8648,16 +8479,16 @@
               onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
             />
 
+          {:else if moreSection === 'support'}
+            <SupportPanel {t} onOpenLivePix={openSupportLivePix} onBack={() => (moreSection = 'root')} />
+
           {:else if moreSection === 'about'}
             <AboutPanel
               {t}
               {appInfo}
               supportLabel={t.support}
-              onOpenSupport={openSupportLivePix}
-              onCheckUpdates={async () => {
-                const res = await invoke<any>('check_official_updates', { channel: 'stable' });
-                notify(res?.status || 'Verificação concluída.', 'ok');
-              }}
+              onOpenSupport={() => openMoreSection('support')}
+              onCheckUpdates={runOfficialUpdateCheck}
               onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
             />
           {/if}
@@ -8940,6 +8771,7 @@
       <div class="modal-card" style="width:min(1160px,96%);max-height:92%;padding:0;overflow:hidden;border-radius:22px;background:var(--surface-container);border:1px solid var(--outline-variant);display:flex;flex-direction:column">
         <div style="overflow-y:auto;margin:10px 6px 10px 0;padding:10px 16px 10px 22px;flex:1;min-height:0">
           <ProfileShowcaseView
+            {t}
             {locale}
             {hideMangas}
             {hideAnimes}
@@ -8955,6 +8787,23 @@
       </div>
     </div>
   {/if}
+
+  <AppUpdateDialog
+    open={updateDialogOpen}
+    {t}
+    currentVersion={appInfo?.version || '0.4.1'}
+    latestVersion={updateDialogLatest}
+    changelog={updateDialogChangelog}
+    releaseUrl={updateDialogReleaseUrl}
+    hasUpdate={updateDialogHasUpdate}
+    checking={updateDialogChecking}
+    error={updateDialogError}
+    onClose={() => (updateDialogOpen = false)}
+    onCheckAgain={runOfficialUpdateCheck}
+    onOpenRelease={async (url) => {
+      await invoke('open_external_url', { url }).catch(() => window.open(url, '_blank', 'noopener,noreferrer'));
+    }}
+  />
 
   {#if libCtxItem}
     <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={() => (libCtxItem = null)} onkeydown={(e) => { if (e.key === 'Escape') libCtxItem = null; }}>
@@ -9618,7 +9467,7 @@
           <span class="pref-icon"><Icon name="download" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.downloads}</span></span>
         </button>
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('translation'); }}>
-          <span class="pref-icon"><Icon name="translate" size={20} /></span><span class="pref-copy"><span class="pref-title">Fila de traduções</span></span>
+          <span class="pref-icon"><Icon name="translate" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.r25TranslationQueue || 'Fila de traduções'}</span></span>
         </button>
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('categories'); }}>
           <span class="pref-icon"><Icon name="label" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.categories}</span></span>
@@ -9636,7 +9485,7 @@
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('settings'); }}>
           <span class="pref-icon"><Icon name="settings" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.settings}</span></span>
         </button>
-        <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openSupportLivePix(); }}>
+        <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('support'); }}>
           <span class="pref-icon"><Icon name="support" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.support}</span></span>
         </button>
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('about'); }}>

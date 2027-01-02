@@ -79,6 +79,18 @@ for (const lc of ['ar', 'de', 'es', 'ja', 'ko', 'zh-CN', 'zh-TW']) {
 }
 const arBlock = uiI18nSrc.match(/ar:\s*\{([\s\S]*?)\n  \},/)[1];
 assert(arBlock.includes('صفحة التفاصيل و Nox Ambient'), 'Arabic apDetailAndAmbient missing space after و');
+
+// R25 guard: internal screen keys across all 7 priority locales
+const r25Keys = ['mainNav', 'moreQuickModes', 'moreManagement', 'moreSettingsInfo', 'r25NewBadge', 'r25HistClearAll', 'r25MigDestSources', 'r25ProfReset', 'r25SupportLivePix'];
+for (const lc of ['es', 'ar', 'ja', 'ko', 'zh-CN']) {
+  const m = lc === 'ar'
+    ? uiI18nSrc.match(/ar:\s*\{([\s\S]*?)\n  \},/)
+    : uiI18nSrc.match(new RegExp(`^\\s*'?${lc.replace('-', '\\-')}'?:\\s*\\{([^\\n]+)\\}`, 'm'));
+  assert(m, `Missing locale block ${lc} for R25 keys`);
+  for (const key of r25Keys) {
+    assert(new RegExp(`\\b${key}\\s*:`).test(m[1]), `Locale ${lc} missing ${key} in src/lib/i18n.ts`);
+  }
+}
 const sapSrc = fs.readFileSync(path.resolve('src/components/settings/SettingsAppearance.svelte'), 'utf8');
 for (const bad of ['>Desempenho e otimização<', '>Posição da barra de navegação<', '>Ocultar light novels<', '>Mover Histórico para Mais<', '>Perfil de exibição<', '>Mídia padrão da Biblioteca<']) {
   assert(!sapSrc.includes(bad), `Hardcoded PT string leaked in SettingsAppearance.svelte: ${bad}`);

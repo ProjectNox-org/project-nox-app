@@ -1763,19 +1763,19 @@ input[type="radio"]:disabled {
   font-weight: 700;
 }
 
-/* Toast banner — placed cleanly in the top header strip so it never covers Settings toggles or subtitles */
+/* Toast banner — anchored cleanly above the bottom bar so it never obscures top media pills */
 .toast {
   position: fixed;
-  top: 12px;
-  right: 88px;
+  top: auto;
+  bottom: calc(var(--bottom-bar-clearance, 76px) + 12px);
+  right: 20px;
   left: auto;
-  bottom: auto;
   transform: none;
   z-index: 140;
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: min(440px, calc(100vw - 120px));
+  max-width: min(440px, calc(100vw - 40px));
   padding: 10px 14px;
   border-radius: var(--radius-md);
   background: var(--surface-glass-strong);
@@ -1786,7 +1786,8 @@ input[type="radio"]:disabled {
 }
 .app.nav-hidden .toast,
 .app.nav-hidden[dir="rtl"] .toast {
-  top: 14px;
+  top: auto;
+  bottom: 20px;
   left: 50%;
   right: auto;
   transform: translateX(-50%);
@@ -1794,14 +1795,16 @@ input[type="radio"]:disabled {
 .app[dir="rtl"] .toast,
 [dir="rtl"] .toast {
   right: auto;
-  left: 88px;
+  left: 20px;
 }
 .app.navpos-top .toast {
-  top: 96px;
+  top: auto;
+  bottom: 20px;
 }
 .app.navpos-bottom_floating .toast,
 .app.navpos-bottom .toast {
-  bottom: auto;
+  top: auto;
+  bottom: calc(var(--bottom-bar-clearance, 76px) + 12px);
 }
 .toast.ok {
   border-color: rgba(52, 211, 153, 0.45);

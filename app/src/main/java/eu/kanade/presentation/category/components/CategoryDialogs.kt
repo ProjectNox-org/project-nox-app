@@ -1,7 +1,9 @@
 package eu.kanade.presentation.category.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +53,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.i18n.label_anime
 import tachiyomi.i18n.media_type_manga
 import tachiyomi.i18n.media_type_novel
+import tachiyomi.i18n.media_type_streaming
 
 @Composable
 fun CategoryCreateDialog(
@@ -61,21 +65,24 @@ fun CategoryCreateDialog(
     val defaultMedia = remember(mediaVisibility) {
         tachiyomi.domain.category.model.Category.MediaType.valueOf(mediaVisibility.visibleFilterKeys.first())
     }
-    var name by remember { mutableStateOf("") }
-    var selectedMedia by remember(defaultMedia) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var selectedMedia by rememberSaveable(defaultMedia) {
         mutableStateOf(defaultMedia)
     }
 
     val focusRequester = remember { FocusRequester() }
-    val nameAlreadyExists = remember(name) { categories.contains(name) }
+    val trimmedName = name.trim()
+    val nameAlreadyExists = remember(trimmedName, categories) {
+        trimmedName.isNotEmpty() && categories.any { it.trim().equals(trimmedName, ignoreCase = true) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             TextButton(
-                enabled = name.isNotEmpty() && !nameAlreadyExists,
+                enabled = trimmedName.isNotEmpty() && !nameAlreadyExists,
                 onClick = {
-                    onCreate(name, selectedMedia.flag)
+                    onCreate(trimmedName, selectedMedia.flag)
                     onDismissRequest()
                 },
             ) {
@@ -101,22 +108,23 @@ fun CategoryCreateDialog(
                         Text(text = stringResource(MR.strings.name))
                     },
                     supportingText = {
-                        val msgRes = if (name.isNotEmpty() && nameAlreadyExists) {
+                        val msgRes = if (trimmedName.isNotEmpty() && nameAlreadyExists) {
                             MR.strings.error_category_exists
                         } else {
                             MR.strings.information_required_plain
                         }
                         Text(text = stringResource(msgRes))
                     },
-                    isError = name.isNotEmpty() && nameAlreadyExists,
+                    isError = trimmedName.isNotEmpty() && nameAlreadyExists,
                     singleLine = true,
                 )
 
                 Spacer(modifier = Modifier.padding(top = 16.dp))
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (mediaVisibility.showMangas) {
                         androidx.compose.material3.FilterChip(
@@ -143,7 +151,7 @@ fun CategoryCreateDialog(
                         androidx.compose.material3.FilterChip(
                             selected = selectedMedia == tachiyomi.domain.category.model.Category.MediaType.STREAMING,
                             onClick = { selectedMedia = tachiyomi.domain.category.model.Category.MediaType.STREAMING },
-                            label = { Text("Streaming") },
+                            label = { Text(stringResource(MR.strings.media_type_streaming)) },
                         )
                     }
                 }
@@ -163,19 +171,24 @@ fun CategoryRenameDialog(
     categories: List<String>,
     category: String,
 ) {
-    var name by remember { mutableStateOf(category) }
-    var valueHasChanged by remember { mutableStateOf(false) }
+    var name by rememberSaveable(category) { mutableStateOf(category) }
 
     val focusRequester = remember { FocusRequester() }
-    val nameAlreadyExists = remember(name) { categories.contains(name) }
+    val trimmedName = name.trim()
+    val valueHasChanged = trimmedName != category.trim()
+    val nameAlreadyExists = remember(trimmedName, categories, category) {
+        trimmedName.isNotEmpty() &&
+            !trimmedName.equals(category.trim(), ignoreCase = true) &&
+            categories.any { it.trim().equals(trimmedName, ignoreCase = true) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             TextButton(
-                enabled = valueHasChanged && !nameAlreadyExists,
+                enabled = valueHasChanged && trimmedName.isNotEmpty() && !nameAlreadyExists,
                 onClick = {
-                    onRename(name)
+                    onRename(trimmedName)
                     onDismissRequest()
                 },
             ) {
@@ -194,10 +207,7 @@ fun CategoryRenameDialog(
             OutlinedTextField(
                 modifier = Modifier.focusRequester(focusRequester),
                 value = name,
-                onValueChange = {
-                    valueHasChanged = name != it
-                    name = it
-                },
+                onValueChange = { name = it },
                 label = { Text(text = stringResource(MR.strings.name)) },
                 supportingText = {
                     val msgRes = if (valueHasChanged && nameAlreadyExists) {
@@ -266,6 +276,11 @@ fun ChangeCategoryDialog(
                     },
                 ) {
                     Text(text = stringResource(MR.strings.action_edit_categories))
+                }
+            },
+            dismissButton = {
+                tachiyomi.presentation.core.components.material.TextButton(onClick = onDismissRequest) {
+                    Text(text = stringResource(MR.strings.action_cancel))
                 }
             },
             title = {

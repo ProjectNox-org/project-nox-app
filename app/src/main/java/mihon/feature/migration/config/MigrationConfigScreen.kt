@@ -2,6 +2,7 @@ package mihon.feature.migration.config
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,6 +46,8 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
+import eu.kanade.presentation.theme.background.NoxAppBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.migration.search.MigrateSearchScreen
@@ -59,6 +63,7 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.source.model.Source
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.label_migration
 import tachiyomi.i18n.migrationConfigScreen_availableHeader
 import tachiyomi.i18n.migrationConfigScreen_continueButtonText
 import tachiyomi.i18n.migrationConfigScreen_selectAllLabel
@@ -66,12 +71,16 @@ import tachiyomi.i18n.migrationConfigScreen_selectEnabledLabel
 import tachiyomi.i18n.migrationConfigScreen_selectNoneLabel
 import tachiyomi.i18n.migrationConfigScreen_selectPinnedLabel
 import tachiyomi.i18n.migrationConfigScreen_selectedHeader
+import tachiyomi.i18n.no_results_found
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.Pill
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
+import tachiyomi.presentation.core.util.plus
 import tachiyomi.presentation.core.util.shouldExpandFAB
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -107,23 +116,34 @@ class MigrationConfigScreen(private val mangaIds: Collection<Long>) : Screen() {
             navigator.replace(screen)
         }
 
-        if (state.isLoading) {
-            LoadingScreen()
-            return
-        }
+        val uiPreferences = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
+        val backgroundStyle by uiPreferences.appBackgroundStyle.collectPrefAsState()
+        val isBackgroundActive = backgroundStyle != eu.kanade.domain.ui.model.AppBackgroundStyle.NONE
 
-        val (selectedSources, availableSources) = state.sources.partition { it.isSelected }
-        val showLanguage by remember(state) {
-            derivedStateOf {
-                state.sources.distinctBy { it.source.lang }.size > 1
-            }
-        }
+        CompositionLocalProvider(LocalNoxBackgroundActive provides isBackgroundActive) {
+            NoxAppBackground(
+                modifier = Modifier.fillMaxSize(),
+                animationsOverride = if (navigator.lastItem != this) false else null,
+            ) {
+                if (state.isLoading) {
+                    LoadingScreen()
+                    return@NoxAppBackground
+                }
 
-        val lazyListState = rememberLazyListState()
-        Scaffold(
-            topBar = {
-                AppBar(
-                    title = null,
+                val (selectedSources, availableSources) = state.sources.partition { it.isSelected }
+                val showLanguage by remember(state) {
+                    derivedStateOf {
+                        state.sources.distinctBy { it.source.lang }.size > 1
+                    }
+                }
+
+                val lazyListState = rememberLazyListState()
+                Scaffold(
+                    containerColor = if (isBackgroundActive) Color.Transparent else MaterialTheme.colorScheme.background,
+                    topBar = {
+                        AppBar(
+                            backgroundColor = if (isBackgroundActive) Color.Transparent else null,
+                    title = stringResource(MR.strings.label_migration),
                     navigateUp = navigator::pop,
                     scrollBehavior = it,
                     actions = {
@@ -153,18 +173,28 @@ class MigrationConfigScreen(private val mangaIds: Collection<Long>) : Screen() {
                 )
             },
             floatingActionButton = {
-                SmallExtendedFloatingActionButton(
-                    text = { Text(text = stringResource(MR.strings.migrationConfigScreen_continueButtonText)) },
-                    icon = { Icon(imageVector = Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null) },
-                    onClick = {
-                        viewModel.saveSources()
-                        continueMigration(openSheet = true, extraSearchQuery = null)
-                    },
-                    expanded = lazyListState.shouldExpandFAB(),
-                )
+                if (selectedSources.isNotEmpty()) {
+                    SmallExtendedFloatingActionButton(
+                        text = { Text(text = stringResource(MR.strings.migrationConfigScreen_continueButtonText)) },
+                        icon = { Icon(imageVector = Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null) },
+                        onClick = {
+                            viewModel.saveSources()
+                            continueMigration(openSheet = true, extraSearchQuery = null)
+                        },
+                        expanded = lazyListState.shouldExpandFAB(),
+                    )
+                }
             },
         ) { contentPadding ->
-            val reorderableState = rememberReorderableLazyListState(lazyListState, contentPadding) { from, to ->
+            if (state.sources.isEmpty()) {
+                EmptyScreen(
+                    stringRes = MR.strings.no_results_found,
+                    modifier = Modifier.padding(contentPadding),
+                )
+                return@Scaffold
+            }
+            val listContentPadding = contentPadding + PaddingValues(bottom = 88.dp)
+            val reorderableState = rememberReorderableLazyListState(lazyListState, listContentPadding) { from, to ->
                 val fromIndex = selectedSources.indexOfFirst { it.id == from.key }
                 val toIndex = selectedSources.indexOfFirst { it.id == to.key }
                 if (fromIndex == -1 || toIndex == -1) return@rememberReorderableLazyListState
@@ -174,7 +204,7 @@ class MigrationConfigScreen(private val mangaIds: Collection<Long>) : Screen() {
             FastScrollLazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = lazyListState,
-                contentPadding = contentPadding,
+                contentPadding = listContentPadding,
             ) {
                 listOf(selectedSources, availableSources).fastForEachIndexed { listIndex, sources ->
                     val selectedSourceList = listIndex == 0
@@ -198,7 +228,7 @@ class MigrationConfigScreen(private val mangaIds: Collection<Long>) : Screen() {
                     }
                     itemsIndexed(
                         items = sources,
-                        key = { _, item -> item.id },
+                        key = { _, item -> if (selectedSourceList) item.id else "available-${item.id}" },
                     ) { index, item ->
                         SourceItemContainer(
                             firstItem = index == 0,
@@ -224,6 +254,8 @@ class MigrationConfigScreen(private val mangaIds: Collection<Long>) : Screen() {
                     continueMigration(openSheet = false, extraSearchQuery = extraSearchQuery)
                 },
             )
+        }
+            }
         }
     }
 

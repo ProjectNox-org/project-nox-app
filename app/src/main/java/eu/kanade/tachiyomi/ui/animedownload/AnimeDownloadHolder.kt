@@ -48,6 +48,7 @@ class AnimeDownloadHolder(private val view: View, val adapter: AnimeDownloadAdap
         // Update the progress bar and the number of downloaded pages
         val video = download.video
         if (video == null) {
+            binding.downloadProgress.isIndeterminate = false
             binding.downloadProgress.progress = 0
             binding.downloadProgress.max = 1
             binding.downloadProgressText.text = ""

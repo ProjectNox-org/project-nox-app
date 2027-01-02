@@ -3,6 +3,8 @@ package eu.kanade.presentation.category
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,10 +21,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.category.components.CategoryFloatingActionButton
 import eu.kanade.presentation.category.components.CategoryListItem
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.MediaFilterChips
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.tachiyomi.ui.category.CategoryScreenState
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -48,12 +54,15 @@ fun CategoryScreen(
     navigateUp: () -> Unit,
 ) {
     val lazyListState = rememberLazyListState()
+    val bgActive = LocalNoxBackgroundActive.current
     Scaffold(
+        containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
                 title = stringResource(MR.strings.action_edit_categories),
                 navigateUp = navigateUp,
                 scrollBehavior = scrollBehavior,
+                backgroundColor = if (bgActive) Color.Transparent else null,
             )
         },
         floatingActionButton = {
@@ -108,7 +117,10 @@ private fun CategoryContent(
     }
 
     val categoriesState = remember(mediaFilter) { visibleCategories.toMutableStateList() }
-    val reorderableState = rememberReorderableLazyListState(lazyListState, paddingValues) { from, to ->
+    val listContentPadding = PaddingValues(bottom = paddingValues.calculateBottomPadding() + 88.dp) +
+        topSmallPaddingValues +
+        PaddingValues(horizontal = MaterialTheme.padding.medium)
+    val reorderableState = rememberReorderableLazyListState(lazyListState, listContentPadding) { from, to ->
         val visibleBefore = categoriesState.toList()
         val item = categoriesState.removeAt(from.index)
         categoriesState.add(to.index, item)
@@ -129,10 +141,15 @@ private fun CategoryContent(
         }
     }
 
+    val layoutDirection = LocalLayoutDirection.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = paddingValues.calculateTopPadding()),
+            .padding(
+                top = paddingValues.calculateTopPadding(),
+                start = paddingValues.calculateStartPadding(layoutDirection),
+                end = paddingValues.calculateEndPadding(layoutDirection),
+            ),
     ) {
         MediaFilterChips(
             selectedMedia = mediaFilter?.name ?: "ALL",
@@ -141,12 +158,19 @@ private fun CategoryContent(
             },
             visibility = mediaVisibility,
         )
+        if (categoriesState.isEmpty()) {
+            EmptyScreen(
+                stringRes = MR.strings.information_empty_category,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(bottom = paddingValues.calculateBottomPadding() + 88.dp),
+            )
+            return@Column
+        }
         LazyColumn(
             modifier = Modifier.weight(1f),
             state = lazyListState,
-            contentPadding = PaddingValues(bottom = paddingValues.calculateBottomPadding()) +
-                topSmallPaddingValues +
-                PaddingValues(horizontal = MaterialTheme.padding.medium),
+            contentPadding = listContentPadding,
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
         ) {
             items(

@@ -63,8 +63,8 @@ class StatsViewModel(
             )
 
             val chaptersStatData = StatsData.Chapters(
-                totalChapterCount = distinctLibraryManga.sumOf { it.totalChapters }.toInt(),
-                readChapterCount = distinctLibraryManga.sumOf { it.readCount }.toInt(),
+                totalChapterCount = distinctLibraryManga.sumOf { it.totalChapters }.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                readChapterCount = distinctLibraryManga.sumOf { it.readCount }.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                 downloadCount = downloadManager.getDownloadCount(),
             )
 
@@ -125,14 +125,16 @@ class StatsViewModel(
     private fun getTrackMeanScore(scoredMangaTrackMap: Map<Long, List<Track>>): Double {
         return scoredMangaTrackMap
             .map { (_, tracks) ->
-                tracks.map(::get10PointScore).average()
+                tracks.map(::get10PointScore).fastFilter { it.isFinite() }.average()
             }
-            .fastFilter { !it.isNaN() }
+            .fastFilter { it.isFinite() }
             .average()
+            .takeIf { it.isFinite() }
+            ?: Double.NaN
     }
 
     private fun get10PointScore(track: Track): Double {
-        val service = trackerManager.get(track.trackerId)!!
+        val service = trackerManager.get(track.trackerId) ?: return Double.NaN
         return service.get10PointScore(track)
     }
 }

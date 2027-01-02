@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.LogoHeader
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.util.LocalBackPress
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.BuildConfig
@@ -54,6 +56,7 @@ import tachiyomi.i18n.app_name
 import tachiyomi.i18n.check_for_updates
 import tachiyomi.i18n.licenses
 import tachiyomi.i18n.pref_category_about
+import tachiyomi.i18n.pref_debug_info
 import tachiyomi.i18n.privacy_policy
 import tachiyomi.i18n.report_issue
 import tachiyomi.i18n.suggest_improvement
@@ -78,13 +81,17 @@ object AboutScreen : Screen() {
         val handleBack = LocalBackPress.current
         val navigator = LocalNavigator.currentOrThrow
         var isCheckingUpdates by remember { mutableStateOf(false) }
+        val bgActive = LocalNoxBackgroundActive.current
+        val debugInfoTitle = stringResource(MR.strings.pref_debug_info)
 
         Scaffold(
+            containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = { scrollBehavior ->
                 AppBar(
                     title = stringResource(MR.strings.pref_category_about),
                     navigateUp = if (handleBack != null) handleBack::invoke else null,
                     scrollBehavior = scrollBehavior,
+                    backgroundColor = if (bgActive) Color.Transparent else null,
                 )
             },
         ) { contentPadding ->
@@ -118,7 +125,7 @@ object AboutScreen : Screen() {
                         subtitle = getVersionName(withBuildDate = true),
                         onPreferenceClick = {
                             val deviceInfo = CrashLogUtil(context).getDebugInfo()
-                            context.copyToClipboard("Debug information", deviceInfo)
+                            context.copyToClipboard(debugInfoTitle, deviceInfo)
                         },
                     )
                 }
@@ -166,7 +173,7 @@ object AboutScreen : Screen() {
                     item {
                         TextPreferenceWidget(
                             title = stringResource(MR.strings.whats_new),
-                            onPreferenceClick = { uriHandler.openUri(RELEASE_URL) },
+                            onPreferenceClick = { runCatching { uriHandler.openUri(RELEASE_URL) } },
                         )
                     }
                 }
@@ -182,9 +189,11 @@ object AboutScreen : Screen() {
                     TextPreferenceWidget(
                         title = stringResource(MR.strings.report_issue),
                         onPreferenceClick = {
-                            uriHandler.openUri(
-                                "https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml",
-                            )
+                            runCatching {
+                                uriHandler.openUri(
+                                    "https://github.com/ProjectNox-org/project-nox-app/issues/new?template=01_bug_report.yml",
+                                )
+                            }
                         },
                     )
                 }
@@ -193,9 +202,11 @@ object AboutScreen : Screen() {
                     TextPreferenceWidget(
                         title = stringResource(MR.strings.suggest_improvement),
                         onPreferenceClick = {
-                            uriHandler.openUri(
-                                "https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml",
-                            )
+                            runCatching {
+                                uriHandler.openUri(
+                                    "https://github.com/ProjectNox-org/project-nox-app/issues/new?template=02_improvement.yml",
+                                )
+                            }
                         },
                     )
                 }
@@ -204,7 +215,9 @@ object AboutScreen : Screen() {
                     TextPreferenceWidget(
                         title = stringResource(MR.strings.privacy_policy),
                         onPreferenceClick = {
-                            uriHandler.openUri("https://github.com/ProjectNox-org/project-nox-app/blob/main/PRIVACY.md")
+                            runCatching {
+                                uriHandler.openUri("https://github.com/ProjectNox-org/project-nox-app/blob/main/PRIVACY.md")
+                            }
                         },
                     )
                 }

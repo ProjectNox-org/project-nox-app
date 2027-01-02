@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.GetApp
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Settings
@@ -61,6 +62,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Translate
 import tachiyomi.i18n.action_manage_duplicates
+import tachiyomi.i18n.history
 import tachiyomi.i18n.label_showcase
 import tachiyomi.i18n.label_support_us
 import tachiyomi.i18n.label_translation_queue
@@ -77,6 +79,7 @@ fun YokaiOverflowDialog(
     onIncognitoModeChange: (Boolean) -> Unit,
     onClickShowcase: (() -> Unit)? = null,
     onClickDuplicates: (() -> Unit)? = null,
+    onClickHistory: (() -> Unit)? = null,
     onClickDownloadQueue: () -> Unit,
     onClickTranslationQueue: (() -> Unit)? = null,
     onClickCategories: () -> Unit,
@@ -176,6 +179,16 @@ fun YokaiOverflowDialog(
                         onClick = {
                             onDismissRequest()
                             onClickDuplicates()
+                        },
+                    )
+                }
+                if (onClickHistory != null) {
+                    OverflowActionRow(
+                        icon = Icons.Outlined.History,
+                        title = stringResource(MR.strings.history),
+                        onClick = {
+                            onDismissRequest()
+                            onClickHistory()
                         },
                     )
                 }

@@ -475,8 +475,8 @@ export function getRarityLabel(rar: string, locale: LocaleCode | string): string
 }
 
 export function getAchievementText(id: string, locale: LocaleCode | string, fallbackTitle = '', fallbackDesc = ''): { title: string; description: string } {
-  const table = ACH_TEXTS[locale] || ACH_TEXTS['pt-BR'] || ACH_TEXTS['en'];
-  const pair = table?.[id] || ACH_TEXTS['en']?.[id];
+  const table = ACH_TEXTS[locale] || ACH_TEXTS['en'] || ACH_TEXTS['pt-BR'];
+  const pair = table?.[id] || ACH_TEXTS['en']?.[id] || ACH_TEXTS['pt-BR']?.[id];
   return { title: pair?.[0] || fallbackTitle || id, description: pair?.[1] || fallbackDesc };
 }
 

@@ -57,6 +57,7 @@ class HistoryViewModel(
     private val updateManga: UpdateManga = Injekt.get(),
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
     private val sourceManager: SourceManager = Injekt.get(),
+    private val entryMediaTypeRepository: tachiyomi.domain.manga.repository.EntryMediaTypeRepository = Injekt.get(),
     private val mangaMergeManager: eu.kanade.domain.manga.MangaMergeManager = Injekt.get(),
     private val mergedChapterProvider: eu.kanade.domain.manga.MergedChapterProvider = Injekt.get(),
 ) : StateViewModel<HistoryViewModel.State>(State()) {
@@ -76,25 +77,34 @@ class HistoryViewModel(
                             _events.send(Event.InternalError)
                         }
                         .map { items ->
-                            val badgesByChapterId = buildMap {
+                            val chaptersCache = HashMap<Long, Map<Long, Chapter>>()
+                            val mangaCache = HashMap<Long, Manga?>()
+                            val storedTypes = runCatching { entryMediaTypeRepository.all() }.getOrDefault(emptyMap())
+                            val badgesByChapterId = buildMap<Long, HistoryUiModel.ProgressBadge>(items.size) {
                                 for (entry in items) {
-                                    val ch = runCatching {
-                                        getChaptersByMangaId.await(entry.mangaId).firstOrNull { it.id == entry.chapterId }
-                                    }.getOrNull() ?: continue
-                                    val manga = runCatching { getManga.await(entry.mangaId) }.getOrNull()
+                                    val chMap = chaptersCache.getOrPut(entry.mangaId) {
+                                        runCatching {
+                                            getChaptersByMangaId.await(entry.mangaId).associateBy { it.id }
+                                        }.getOrDefault(emptyMap())
+                                    }
+                                    val ch = chMap[entry.chapterId] ?: continue
+                                    val manga = mangaCache.getOrPut(entry.mangaId) {
+                                        runCatching { getManga.await(entry.mangaId) }.getOrNull()
+                                    }
                                     val srcId = manga?.source ?: entry.coverData.sourceId
-                                    val fastBucket = runCatching { sourceManager.getFastSourceBucket(srcId) }.getOrNull()
-                                    val src = runCatching { sourceManager.get(srcId) }.getOrNull()
-                                    val isVideoEntry = fastBucket == "Anime" ||
-                                        src is eu.kanade.tachiyomi.animesource.AnimeSource ||
-                                        src?.javaClass?.name?.contains("anime", ignoreCase = true) == true ||
+                                    val mediaKey = eu.kanade.domain.ui.MediaVisibility.resolveContentTypeFilterKey(
+                                        sourceId = srcId,
+                                        storedContentType = storedTypes[entry.mangaId],
+                                        sourceManager = sourceManager,
+                                    )
+                                    val isVideoEntry = mediaKey == "ANIME" || mediaKey == "STREAMING" ||
                                         (ch.lastPageRead >= 1000L && (
                                             ch.name.startsWith("Ep", ignoreCase = true) ||
                                                 ch.name.contains("Episódio", ignoreCase = true) ||
                                                 ch.name.contains("Episode", ignoreCase = true)
                                             ))
                                     val badge = when {
-                                        ch.read -> "Concluído"
+                                        ch.read -> HistoryUiModel.ProgressBadge.Completed
                                         ch.lastPageRead > 0L && isVideoEntry -> {
                                             val totalSec = (ch.lastPageRead / 1000L).coerceAtLeast(1L)
                                             val hrs = totalSec / 3600L
@@ -105,15 +115,15 @@ class HistoryViewModel(
                                             } else {
                                                 "%02d:%02d".format(mins, secs)
                                             }
-                                            "Em andamento • $formatted"
+                                            HistoryUiModel.ProgressBadge.Watching(formatted)
                                         }
-                                        ch.lastPageRead > 0L -> "Em andamento • pág. ${ch.lastPageRead + 1}"
-                                        else -> "Não concluído"
+                                        ch.lastPageRead > 0L -> HistoryUiModel.ProgressBadge.Reading(ch.lastPageRead + 1L)
+                                        else -> HistoryUiModel.ProgressBadge.NotStarted
                                     }
                                     put(entry.chapterId, badge)
                                 }
                             }
-                            items.toHistoryUiModels(badgesByChapterId)
+                            items.toHistoryUiModels(badgesByChapterId, storedTypes)
                         }
                         .flowOn(Dispatchers.IO)
                 }
@@ -122,9 +132,20 @@ class HistoryViewModel(
     }
 
     private fun List<HistoryWithRelations>.toHistoryUiModels(
-        progressBadges: Map<Long, String> = emptyMap(),
+        progressBadges: Map<Long, HistoryUiModel.ProgressBadge> = emptyMap(),
+        storedTypes: Map<Long, tachiyomi.domain.merge.model.ContentType> = emptyMap(),
     ): List<HistoryUiModel> {
-        return map { HistoryUiModel.Item(it, progressBadge = progressBadges[it.chapterId]) }
+        return map {
+            HistoryUiModel.Item(
+                item = it,
+                progressBadge = progressBadges[it.chapterId],
+                mediaKey = eu.kanade.domain.ui.MediaVisibility.resolveContentTypeFilterKey(
+                    sourceId = it.coverData.sourceId,
+                    storedContentType = storedTypes[it.mangaId],
+                    sourceManager = sourceManager,
+                ),
+            )
+        }
             .insertSeparators { before, after ->
                 val beforeDate = before?.item?.readAt?.time?.toLocalDate()
                 val afterDate = after?.item?.readAt?.time?.toLocalDate()
@@ -242,20 +263,25 @@ class HistoryViewModel(
      * @return List of categories, not including the default category
      */
     suspend fun getCategories(manga: Manga? = null): List<Category> {
+        val storedTypes = if (manga != null) {
+            runCatching { entryMediaTypeRepository.all() }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
         return getCategories.await()
             .filterNot { it.isSystemCategory }
             .filter { category ->
                 if (manga == null) return@filter true
-                val source = sourceManager.get(manga.source)
+                val mediaKey = eu.kanade.domain.ui.MediaVisibility.resolveContentTypeFilterKey(
+                    sourceId = manga.source,
+                    storedContentType = storedTypes[manga.id],
+                    sourceManager = sourceManager,
+                )
                 val type = category.mediaType
-                when {
-                    source is eu.kanade.tachiyomi.animesource.AnimeSource ->
-                        type ==
-                            tachiyomi.domain.category.model.Category.MediaType.ANIME
-                    source is eu.kanade.tachiyomi.novelsource.NovelSource ||
-                        source is eu.kanade.tachiyomi.source.INovelSource ->
-                        type ==
-                            tachiyomi.domain.category.model.Category.MediaType.NOVEL
+                when (mediaKey) {
+                    "ANIME" -> type == tachiyomi.domain.category.model.Category.MediaType.ANIME
+                    "STREAMING" -> type == tachiyomi.domain.category.model.Category.MediaType.STREAMING
+                    "NOVEL" -> type == tachiyomi.domain.category.model.Category.MediaType.NOVEL
                     else -> type == tachiyomi.domain.category.model.Category.MediaType.MANGA
                 }
             }
