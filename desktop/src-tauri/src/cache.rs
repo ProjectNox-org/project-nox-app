@@ -1,5 +1,5 @@
 //! Global shared disk + bounded RAM LRU cache with singleflight deduplication,
-//! concurrency cap, atomic writes, 640px Lanczos3 Q92/PNG thumbnail generation (`thumbs_v2`),
+//! concurrency cap, atomic writes, 960px Lanczos3 Q95/PNG thumbnail generation (`thumbs_v3`, skipping re-encode <= 1280px),
 //! 16-category SWR telemetry, and selective per-category cleanup.
 //! Serves covers, thumbnails, extension icons, and reader pages via binary `noxcover://`,
 //! `noxthumb://`, and `noxpage://` protocols so multi-megabyte Base64 never bloats SQLite or JS.
@@ -1327,7 +1327,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let cache = GlobalCacheManager::new(tmp.path());
         let mut buf = Cursor::new(Vec::new());
-        let img = RgbImage::from_fn(1200, 1800, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 120]));
+        let img = RgbImage::from_fn(1600, 2400, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 120]));
         img.write_to(&mut buf, ImageFormat::Png).unwrap();
         let raw = buf.into_inner();
         let key = GlobalCacheManager::hash_key("src", "big_cover");
@@ -1336,15 +1336,16 @@ mod tests {
         assert_eq!(thumb.mime, "image/jpeg");
         let decoded = image::load_from_memory(&thumb.bytes).unwrap();
         assert_eq!(decoded.width(), THUMB_MAX_WIDTH, "expected {}px thumb, got {}", THUMB_MAX_WIDTH, decoded.width());
-        assert_eq!(decoded.height(), 1080);
+        assert_eq!(decoded.height(), 1440);
         // Never downgrade a high-res cover with a lower-res one
         let mut low_buf = Cursor::new(Vec::new());
         RgbImage::from_fn(400, 600, |x, y| Rgb([(x % 255) as u8, (y % 255) as u8, 40]))
             .write_to(&mut low_buf, ImageFormat::Png)
             .unwrap();
         assert!(!cache.put_cover_if_higher_res(&key, "image/png", &low_buf.into_inner()).unwrap());
-        assert_eq!(cache.cover_dimensions(&key), Some((1200, 1800)));
-        assert!(tmp.path().join("cache").join("thumbs_v2").join(format!("{key}.bin")).is_file());
+        assert_eq!(cache.cover_dimensions(&key), Some((1600, 2400)));
+        assert!(tmp.path().join("cache").join("thumbs_v3").join(format!("{key}.bin")).is_file());
+        assert!(!tmp.path().join("cache").join("thumbs_v2").exists());
         assert!(!tmp.path().join("cache").join("thumbs").exists());
         cache.record_category_event("work_details", true, false, 1024);
         cache.record_category_event("video_links", false, true, 512);
@@ -1362,10 +1363,10 @@ mod tests {
         use image::{Rgba, RgbaImage};
 
         // 1. Alpha PNG stays PNG with transparency preserved and <= THUMB_MAX_WIDTH width.
-        let alpha_src = RgbaImage::from_fn(1200, 1200, |x, y| {
+        let alpha_src = RgbaImage::from_fn(1600, 1600, |x, y| {
             if x < 160 && y < 160 {
                 Rgba([0, 0, 0, 0])
-            } else if x < 600 {
+            } else if x < 800 {
                 Rgba([210, 65, 90, 128])
             } else {
                 Rgba([45, 130, 195, 255])
@@ -1383,7 +1384,7 @@ mod tests {
         assert!(alpha_rgba.get_pixel(10, 10)[3] < 10, "transparent corner must stay transparent");
         assert!(alpha_rgba.get_pixel(700, 700)[3] > 245, "opaque area must stay opaque");
 
-        // 2. Opaque sRGB image uses Lanczos3 JPEG Q94 with negligible RGB & saturation drift.
+        // 2. Opaque sRGB image uses Lanczos3 JPEG Q95 with negligible RGB & saturation drift.
         let palette = [
             [218u8, 178, 152],
             [32, 54, 102],
@@ -1394,11 +1395,11 @@ mod tests {
             [28, 28, 34],
             [205, 155, 62],
         ];
-        let rgb_src = RgbImage::from_fn(1200, 1600, |x, y| {
-            let col = (x / 300).min(3);
-            let row = (y / 800).min(1);
+        let rgb_src = RgbImage::from_fn(1600, 2000, |x, y| {
+            let col = (x / 400).min(3);
+            let row = (y / 1000).min(1);
             let base = palette[(row * 4 + col) as usize];
-            let grad = ((x % 300) as f32 / 300.0 * 16.0 - 8.0) as i16;
+            let grad = ((x % 400) as f32 / 400.0 * 16.0 - 8.0) as i16;
             Rgb([
                 (base[0] as i16 + grad).clamp(0, 255) as u8,
                 (base[1] as i16 + grad).clamp(0, 255) as u8,
@@ -1412,10 +1413,10 @@ mod tests {
         assert_eq!(&jpg_bytes[0..3], &[0xFF, 0xD8, 0xFF]);
         let jpg_decoded = image::load_from_memory(&jpg_bytes).unwrap().to_rgb8();
         assert_eq!(jpg_decoded.width(), THUMB_MAX_WIDTH);
-        assert!(jpg_decoded.height() <= 1600);
+        assert!(jpg_decoded.height() <= 2000);
 
         let reference = image::DynamicImage::ImageRgb8(rgb_src)
-            .resize(THUMB_MAX_WIDTH, (THUMB_MAX_WIDTH * 2).max(1), FilterType::Lanczos3)
+            .resize(THUMB_MAX_WIDTH, 4096, FilterType::Lanczos3)
             .to_rgb8();
         assert_eq!(jpg_decoded.dimensions(), reference.dimensions());
 
@@ -1457,7 +1458,7 @@ mod tests {
     fn get_or_make_thumb_sync_generates_and_caches_lazily() {
         let tmp = tempfile::TempDir::new().unwrap();
         let mgr = GlobalCacheManager::new(tmp.path());
-        let img = image::RgbImage::from_fn(1200, 1800, |x, y| {
+        let img = image::RgbImage::from_fn(1600, 2400, |x, y| {
             image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
         });
         let mut buf = Vec::new();
