@@ -36,15 +36,21 @@ class ExtensionStoreRepositoryImpl(
         )
     }
 
+    private val lastGoodExtensionsByStore = java.util.concurrent.ConcurrentHashMap<String, List<Extension.Available>>()
+
     override suspend fun refreshAll() {
         try {
-            database.extension_storeQueries.getAll().awaitAsList().forEach { store ->
+            val activeStores = database.extension_storeQueries.getAll().awaitAsList()
+            val activeUrls = activeStores.map { it.index_url }.toSet()
+            lastGoodExtensionsByStore.keys.retainAll(activeUrls)
+            activeStores.forEach { store ->
                 service.fetch(store.index_url)
                     .mapCatching {
                         database.transaction {
                             upsert(it)
                             if (store.index_url != it.indexUrl) {
                                 database.extension_storeQueries.delete(store.index_url)
+                                lastGoodExtensionsByStore.remove(store.index_url)
                             }
                         }
                     }
@@ -75,22 +81,40 @@ class ExtensionStoreRepositoryImpl(
     override suspend fun fetchExtensions(): List<Extension.Available> {
         return try {
             supervisorScope {
-                database.extension_storeQueries.getAll(::extensionStoreMapper).awaitAsList().map { store ->
+                val stores = database.extension_storeQueries.getAll(::extensionStoreMapper).awaitAsList()
+                val activeUrls = stores.map { it.indexUrl }.toSet()
+                lastGoodExtensionsByStore.keys.retainAll(activeUrls)
+                stores.map { store ->
                     async {
-                        service.getExtensions(store).onFailure {
-                            this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, it) {
-                                "Failed to fetch extensions for store '${store.name} (${store.indexUrl})'"
-                            }
-                        }
+                        val res = service.getExtensions(store)
+                        res.fold(
+                            onSuccess = { list ->
+                                if (list.isNotEmpty()) {
+                                    lastGoodExtensionsByStore[store.indexUrl] = list
+                                    list
+                                } else {
+                                    // Preserve cached catalog for this store if upstream returned empty unexpectedly
+                                    lastGoodExtensionsByStore[store.indexUrl].orEmpty()
+                                }
+                            },
+                            onFailure = { err ->
+                                this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, err) {
+                                    "Failed to fetch extensions for store '${store.name} (${store.indexUrl})'"
+                                }
+                                // Keep last-known good catalog on transient network/offline errors
+                                lastGoodExtensionsByStore[store.indexUrl].orEmpty()
+                            },
+                        )
                     }
                 }
                     .awaitAll()
-                    .flatMap { it.getOrDefault(emptyList()) }
-                    .distinctBy { it.pkgName to it.versionCode }
+                    .flatten()
+                    .distinctBy { Triple(it.pkgName, it.store.indexUrl, it.versionCode) }
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
-            emptyList()
+            lastGoodExtensionsByStore.values.flatten()
+                .distinctBy { Triple(it.pkgName, it.store.indexUrl, it.versionCode) }
         }
     }
 
@@ -109,6 +133,7 @@ class ExtensionStoreRepositoryImpl(
     }
 
     override suspend fun remove(indexUrl: String) {
+        lastGoodExtensionsByStore.remove(indexUrl)
         database.extension_storeQueries.delete(indexUrl)
     }
 

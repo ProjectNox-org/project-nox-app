@@ -261,8 +261,7 @@ class LocalSource(
                     setMangaDetailsFromComicInfoFile(comicInfoFile.openInputStream(), manga)
                 }
 
-                // Old custom JSON format
-                // TODO: remove support for this entirely after a while
+                // Old custom JSON format (never delete user's original details.json)
                 legacyJsonDetailsFile != null -> {
                     json.decodeFromStream<MangaDetails>(legacyJsonDetailsFile.openInputStream()).run {
                         title?.let { manga.title = it }
@@ -272,28 +271,15 @@ class LocalSource(
                         genre?.let { manga.genre = it.joinToString() }
                         status?.let { manga.status = it }
                     }
-                    // Replace with ComicInfo.xml file
-                    val comicInfo = manga.getComicInfo()
-                    mangaDir
-                        .createFile(COMIC_INFO_FILE)
-                        ?.openOutputStream()
-                        ?.use {
-                            val comicInfoString = xml.encodeToString(ComicInfo.serializer(), comicInfo)
-                            it.write(comicInfoString.toByteArray())
-                            legacyJsonDetailsFile.delete()
-                        }
                 }
 
-                // Copy ComicInfo.xml from chapter archive to top level if found
+                // Copy ComicInfo.xml from chapter archive to top level if found (never mutate read-only user folder)
                 noXmlFile == null -> {
                     val chapterArchives = mangaDirFiles.filter(Archive::isSupported)
 
                     val copiedFile = copyComicInfoFileFromChapters(chapterArchives, mangaDir)
                     if (copiedFile != null) {
                         setMangaDetailsFromComicInfoFile(copiedFile.openInputStream(), manga)
-                    } else {
-                        // Avoid re-scanning
-                        mangaDir.createFile(".noxml")
                     }
                 }
             }
@@ -392,6 +378,26 @@ class LocalSource(
                     file.isDirectory
                 }
             }
+
+        // Support loose images directly inside a manga work folder as a single directory chapter.
+        if (supportedFiles.isEmpty() && rootEntry != null && rootEntry.isDirectory) {
+            val hasLooseImages = rawEntries.any { (_, f) ->
+                f.isFile &&
+                    !f.name.orEmpty().startsWith('.') &&
+                    !f.nameWithoutExtension.orEmpty().equals("cover", ignoreCase = true) &&
+                    f.extension.orEmpty().lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "bmp")
+            }
+            if (hasLooseImages) {
+                return@withIOContext listOf(
+                    SChapter.create().apply {
+                        url = manga.url
+                        name = manga.title.ifBlank { rootEntry.name.orEmpty() }
+                        date_upload = rootEntry.lastModified()
+                        chapter_number = 1f
+                    },
+                )
+            }
+        }
 
         var isReflowableEpubSeries = false
         val chapters = supportedFiles.flatMap { (relPath, chapterFile) ->

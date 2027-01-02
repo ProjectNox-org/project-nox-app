@@ -32,16 +32,7 @@ class GetExtensionLanguages(
     // Attribution: Language-to-flag mapping adapted from Komikku (GetExtensionLanguages).
     companion object {
         fun normalizeLanguageCode(lang: String): String {
-            val trimmed = lang.trim()
-            if (trimmed.isEmpty()) return trimmed
-            val lower = trimmed.lowercase()
-            return when (lower) {
-                "zh-tw", "zh_tw", "zh-hant" -> "zh-TW"
-                "zh-cn", "zh_cn", "zh-hans" -> "zh-CN"
-                "pt-br", "pt_br" -> "pt-BR"
-                "es-419", "es_419" -> "es-419"
-                else -> lower
-            }
+            return LocaleHelper.canonicalizeLanguageCode(lang)
         }
         fun getLanguageIconID(lang: String): Int? {
             val direct = mapLanguageCodeToFlagDrawable(lang)

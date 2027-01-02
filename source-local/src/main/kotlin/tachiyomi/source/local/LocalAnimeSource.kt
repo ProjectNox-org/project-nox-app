@@ -68,8 +68,12 @@ class LocalAnimeSource(
         }
 
         var animeDirs = fileSystem.getFilesInBaseDirectory()
-            // Filter out files that are hidden and is not a folder
-            .filter { it.isDirectory && !it.name.orEmpty().startsWith('.') }
+            // Filter out files that are hidden, not a folder, or manga-only folders inside `local/`
+            .filter {
+                it.isDirectory &&
+                    !it.name.orEmpty().startsWith('.') &&
+                    (fileSystem.isInsideLocalAnimeDirectory(it) || fileSystem.containsVideoRecursive(it, SUPPORTED_VIDEO_EXTENSIONS))
+            }
             .distinctBy { it.name }
             .filter {
                 if (lastModifiedLimit == 0L && query.isBlank()) {
@@ -85,9 +89,9 @@ class LocalAnimeSource(
             when (filter) {
                 is AnimeOrderBy.Popular -> {
                     animeDirs = if (filter.state!!.ascending) {
-                        animeDirs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.orEmpty() })
+                        animeDirs.sortedWith { a, b -> a.name.orEmpty().compareToCaseInsensitiveNaturalOrder(b.name.orEmpty()) }
                     } else {
-                        animeDirs.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name.orEmpty() })
+                        animeDirs.sortedWith { a, b -> b.name.orEmpty().compareToCaseInsensitiveNaturalOrder(a.name.orEmpty()) }
                     }
                 }
                 is AnimeOrderBy.Latest -> {
@@ -103,18 +107,31 @@ class LocalAnimeSource(
             }
         }
 
-        val animes = animeDirs.map { animeDir ->
-            SAnime.create().apply {
-                title = animeDir.name.orEmpty()
-                url = animeDir.name.orEmpty()
+        val safePage = page.coerceAtLeast(1)
+        val fromIdx = (safePage - 1) * PAGE_SIZE
+        val pageSlice = if (fromIdx < animeDirs.size) {
+            animeDirs.subList(fromIdx, minOf(fromIdx + PAGE_SIZE, animeDirs.size))
+        } else {
+            emptyList()
+        }
+        val hasNextPage = fromIdx + PAGE_SIZE < animeDirs.size
 
-                coverManager.find(url)?.let {
-                    thumbnail_url = it.uri.toString()
+        val animes = supervisorScope {
+            pageSlice.map { animeDir ->
+                async {
+                    SAnime.create().apply {
+                        title = animeDir.name.orEmpty()
+                        url = animeDir.name.orEmpty()
+
+                        coverManager.find(url)?.let {
+                            thumbnail_url = it.uri.toString()
+                        }
+                    }
                 }
-            }
+            }.awaitAll()
         }
 
-        AnimesPage(animes, false)
+        AnimesPage(animes, hasNextPage)
     }
 
     override suspend fun getAnimeDetails(anime: SAnime): SAnime = withIOContext {
@@ -148,16 +165,17 @@ class LocalAnimeSource(
     }
 
     override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> = withIOContext {
-        val episodes = fileSystem.getFilesInAnimeDirectory(anime.url)
-            .filterNot { it.name.orEmpty().startsWith('.') }
-            .filter { file ->
-                val ext = file.extension?.lowercase().orEmpty()
-                ext in SUPPORTED_VIDEO_EXTENSIONS
-            }
-            .map { file ->
+        val entries = fileSystem.getVideoEntriesInAnimeDirectory(anime.url, SUPPORTED_VIDEO_EXTENSIONS, maxDepth = 3)
+        val episodes = entries
+            .map { (relPath, file) ->
+                val displayName = if ('/' in relPath) {
+                    relPath.substringBeforeLast('/').replace('/', ' ') + " — " + file.nameWithoutExtension.orEmpty()
+                } else {
+                    file.nameWithoutExtension.orEmpty()
+                }
                 SEpisode.create().apply {
-                    url = "${anime.url}/${file.name}"
-                    name = file.nameWithoutExtension.orEmpty()
+                    url = "${anime.url}/$relPath"
+                    name = displayName
                     date_upload = file.lastModified()
                     episode_number = ChapterRecognition
                         .parseChapterNumber(anime.title, this.name, this.episode_number.toDouble())
@@ -172,14 +190,33 @@ class LocalAnimeSource(
     }
 
     override suspend fun getVideoList(episode: SEpisode): List<Video> {
-        val (animeDirName, episodeName) = episode.url.split('/', limit = 2)
-        val file = fileSystem.getAnimeDirectory(animeDirName)?.findFile(episodeName)
+        val (animeDirName, relEpisodePath) = episode.url.split('/', limit = 2)
+        val file = fileSystem.resolveAnimeFile(animeDirName, relEpisodePath)
             ?: throw Exception("Video file not found: ${episode.url}")
+
+        val videoStem = file.nameWithoutExtension.orEmpty()
+        val parentDir = file.parentFile
+        val subtitleTracks = parentDir?.listFiles().orEmpty()
+            .filter { sub ->
+                val ext = sub.extension?.lowercase().orEmpty()
+                val subName = sub.nameWithoutExtension.orEmpty()
+                sub.isFile &&
+                    ext in SUPPORTED_SUBTITLE_EXTENSIONS &&
+                    (subName.equals(videoStem, ignoreCase = true) || subName.startsWith("$videoStem.", ignoreCase = true))
+            }
+            .map { sub ->
+                val rawSuffix = sub.nameWithoutExtension.orEmpty().removePrefix(videoStem).trimStart('.', '_', '-', ' ')
+                eu.kanade.tachiyomi.animesource.model.Track(
+                    url = sub.uri.toString(),
+                    lang = rawSuffix.ifBlank { sub.extension.orEmpty().uppercase() },
+                )
+            }
 
         return listOf(
             Video(
                 videoUrl = file.uri.toString(),
                 videoTitle = episode.name,
+                subtitleTracks = subtitleTracks,
                 initialized = true,
             ).apply { status = Video.State.Ready },
         )
@@ -202,8 +239,11 @@ class LocalAnimeSource(
     companion object {
         const val ID = 9876543211L
         const val HELP_URL = "https://mihon.app/docs/guides/local-source/"
+        private const val PAGE_SIZE = 30
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
+
+        val SUPPORTED_SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub")
 
         val SUPPORTED_VIDEO_EXTENSIONS = setOf(
             "mp4",

@@ -83,6 +83,8 @@ class AndroidSourceManager(
 
     override val sources: Flow<List<Source>> = sourcesMapFlow.map { it.values.toList() }
 
+    private val _isSourcesMapped = MutableStateFlow(false)
+
     init {
         scope.launch {
             loadFastMetaCache()
@@ -112,8 +114,10 @@ class AndroidSourceManager(
         }
 
         scope.launch {
-            extensionManager.isInitialized.collectLatest { initialized ->
-                if (initialized) {
+            combine(extensionManager.isInitialized, _isSourcesMapped) { extInit, mapped ->
+                extInit && mapped
+            }.collectLatest { ready ->
+                if (ready) {
                     _isInitialized.value = true
                 }
             }
@@ -207,6 +211,7 @@ class AndroidSourceManager(
                 legacyAnimeAliasMap.clear()
                 legacyAnimeAliasMap.putAll(nextLegacyAliases)
                 sourcesMapFlow.value = mutableMap
+                _isSourcesMapped.value = true
                 if (extensionManager.isInitialized.value) {
                     _isInitialized.value = true
                 }

@@ -96,6 +96,7 @@ class StorageManager(
         parent.createDirectory(AUTOMATIC_BACKUPS_PATH)
         parent.createDirectory(LOCAL_SOURCE_PATH)
         parent.createDirectory(LOCAL_ANIMESOURCE_PATH)
+        parent.createDirectory("localnovel")
         // TachiyomiAT
         parent.createDirectory(TRANSLATION_PATH)
         parent.createDirectory(DOWNLOADS_PATH).also {
