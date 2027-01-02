@@ -1,8 +1,10 @@
 package eu.kanade.tachiyomi.ui.browse.external
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -32,11 +37,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +58,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +67,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -173,7 +185,7 @@ class StreamingDetailScreen(
     val existingMangaId: Long = -1L,
 ) : Screen() {
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
@@ -240,7 +252,20 @@ class StreamingDetailScreen(
         var readFilter by remember { mutableStateOf("all") } // all | unread | read
         val watchedIds = remember { mutableStateMapOf<String, Boolean>() }
         val selectedEpIds = remember { mutableStateMapOf<String, Boolean>() }
+        val collapsedSeasons = remember { mutableStateMapOf<String, Boolean>() }
         var selectMode by remember { mutableStateOf(false) }
+        var episodeMenuKey by remember { mutableStateOf<String?>(null) }
+        var progressRefreshTick by remember { mutableIntStateOf(0) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    progressRefreshTick++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
 
         var showCoverDialog by remember { mutableStateOf(false) }
         var showIntervalDialog by remember { mutableStateOf(false) }
@@ -641,6 +666,45 @@ class StreamingDetailScreen(
             }.let { list -> if (sortAsc) list else list.reversed() }
         }
 
+        fun formatEpLabel(ep: StreamingEpisodeEntry): String = buildString {
+            if (ep.season != null && ep.episode != null) {
+                append(if (ep.season == 0) "Especial ${ep.episode}" else "T${ep.season}E${ep.episode}")
+                if (ep.title.isNotBlank() && !ep.title.startsWith("S${ep.season}E${ep.episode}")) {
+                    append(" — ${ep.title}")
+                }
+            } else {
+                append(ep.title)
+            }
+        }
+
+        fun formatProgressClock(sec: Double): String {
+            val total = sec.toInt().coerceAtLeast(0)
+            val h = total / 3600
+            val m = (total % 3600) / 60
+            val s = total % 60
+            return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        }
+
+        fun markPreviousEpisodesWatched(targetEp: StreamingEpisodeEntry) {
+            val idx = episodes.indexOfFirst { it.id == targetEp.id && it.dubStatus == targetEp.dubStatus }
+            if (idx > 0) {
+                for (i in 0 until idx) {
+                    watchedIds[episodes[i].id] = true
+                }
+                persistWatched()
+            }
+        }
+
+        val savedProgressMap = remember(canonicalUrl, episodes, progressRefreshTick) {
+            episodes.associate { ep ->
+                val lbl = formatEpLabel(ep)
+                val byLabel = ExternalStreamPlayerActivity.loadSavedProgress(context, "$canonicalUrl:$lbl")
+                val chosen = if (byLabel.first >= 5.0) byLabel else ExternalStreamPlayerActivity.loadSavedProgress(context, "$canonicalUrl:${ep.title}")
+                ep.id to chosen
+            }
+        }
+        val hasAnyProgress = savedProgressMap.values.any { it.first >= 5.0 }
+
         val displayManga = remember(localManga, detailTitle, detailPoster, detailDesc, detailGenres, detailStatus, numericSourceId, canonicalUrl) {
             (localManga ?: Manga.create()).copy(
                 source = numericSourceId,
@@ -729,9 +793,11 @@ class StreamingDetailScreen(
                                     if (detailIsMovie) {
                                         resolveStreamsFor(detailMovieDataUrl, detailTitle, null, null)
                                     } else {
-                                        val nextEp = episodes.firstOrNull { watchedIds[it.id] != true } ?: episodes.firstOrNull()
+                                        val nextEp = episodes.firstOrNull { (savedProgressMap[it.id]?.first ?: 0.0) >= 5.0 && watchedIds[it.id] != true }
+                                            ?: episodes.firstOrNull { watchedIds[it.id] != true }
+                                            ?: episodes.firstOrNull()
                                         if (nextEp != null) {
-                                            resolveStreamsFor(nextEp.id, nextEp.title, nextEp.season, nextEp.episode)
+                                            resolveStreamsFor(nextEp.id, formatEpLabel(nextEp), nextEp.season, nextEp.episode)
                                         }
                                     }
                                 },
@@ -740,7 +806,7 @@ class StreamingDetailScreen(
                                     Text(
                                         when {
                                             detailIsMovie -> "Assistir"
-                                            watchedIds.any { it.value } -> "Continuar"
+                                            watchedIds.any { it.value } || hasAnyProgress -> "Continuar"
                                             else -> "Assistir"
                                         },
                                     )
@@ -960,97 +1026,251 @@ class StreamingDetailScreen(
                                             Icon(Icons.Outlined.SwapVert, contentDescription = "Ordenar")
                                         }
                                     }
-                                    if (selectMode && selectedEpIds.any { it.value }) {
-                                        Row(
+                                    if (selectMode) {
+                                        val activeSelected = visibleEpisodes.filter { selectedEpIds[it.id] == true }
+                                        Column(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            OutlinedButton(onClick = {
-                                                selectedEpIds.filterValues { it }.keys.forEach { watchedIds[it] = true }
-                                                persistWatched()
-                                                selectedEpIds.clear()
-                                                selectMode = false
-                                            }) { Text("Assistido") }
-                                            OutlinedButton(onClick = {
-                                                selectedEpIds.filterValues { it }.keys.forEach { watchedIds.remove(it) }
-                                                persistWatched()
-                                                selectedEpIds.clear()
-                                                selectMode = false
-                                            }) { Text("Não assistido") }
+                                            Text(
+                                                "${activeSelected.size} ${if (activeSelected.size == 1) "selecionado" else "selecionados"}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                item("sel_all") {
+                                                    OutlinedButton(onClick = {
+                                                        visibleEpisodes.forEach { selectedEpIds[it.id] = true }
+                                                    }) { Text("Todos") }
+                                                }
+                                                item("sel_inv") {
+                                                    OutlinedButton(onClick = {
+                                                        visibleEpisodes.forEach { ep ->
+                                                            selectedEpIds[ep.id] = !(selectedEpIds[ep.id] == true)
+                                                        }
+                                                    }) { Text("Inverter") }
+                                                }
+                                                if (activeSelected.isNotEmpty()) {
+                                                    item("sel_watched") {
+                                                        OutlinedButton(onClick = {
+                                                            activeSelected.forEach { watchedIds[it.id] = true }
+                                                            persistWatched()
+                                                            selectedEpIds.clear()
+                                                            selectMode = false
+                                                        }) { Text("Assistido") }
+                                                    }
+                                                    item("sel_unwatched") {
+                                                        OutlinedButton(onClick = {
+                                                            activeSelected.forEach { watchedIds.remove(it.id) }
+                                                            persistWatched()
+                                                            selectedEpIds.clear()
+                                                            selectMode = false
+                                                        }) { Text("Não assistido") }
+                                                    }
+                                                }
+                                                if (activeSelected.size == 1) {
+                                                    item("sel_prev") {
+                                                        OutlinedButton(onClick = {
+                                                            markPreviousEpisodesWatched(activeSelected.first())
+                                                            selectedEpIds.clear()
+                                                            selectMode = false
+                                                        }) { Text("Anteriores") }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                            itemsIndexed(visibleEpisodes, key = { idx, ep -> "st_ep_${idx}_${ep.id}_${ep.dubStatus}" }) { _, ep ->
+                            val useSeasonGroups = selectedSeasonFilter == "all" && seasonKeys.size > 1
+                            val renderEpisodeRow: @Composable (StreamingEpisodeEntry, String) -> Unit = { ep, rowKey ->
                                 val isWatched = watchedIds[ep.id] == true
-                                val epLabel = buildString {
-                                    if (ep.season != null && ep.episode != null) {
-                                        append(if (ep.season == 0) "Especial ${ep.episode}" else "T${ep.season}E${ep.episode}")
-                                        if (ep.title.isNotBlank() && !ep.title.startsWith("S${ep.season}E${ep.episode}")) {
-                                            append(" — ${ep.title}")
-                                        }
-                                    } else {
-                                        append(ep.title)
-                                    }
-                                }
+                                val epLabel = formatEpLabel(ep)
+                                val progPair = savedProgressMap[ep.id] ?: (0.0 to 0.0)
+                                val progPos = progPair.first
+                                val progDur = progPair.second
+                                val progFraction = if (progPos >= 5.0 && progDur > 10.0) (progPos / progDur).toFloat().coerceIn(0f, 1f) else 0f
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = if (selectedEpIds[ep.id] == true) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                    border = if (selectedEpIds[ep.id] == true) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                    } else if (progPos >= 5.0 && !isWatched) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                    } else {
+                                        null
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp, vertical = 3.dp)
-                                        .clickable {
-                                            if (selectMode) {
-                                                selectedEpIds[ep.id] = !(selectedEpIds[ep.id] == true)
-                                            } else {
-                                                resolveStreamsFor(ep.id, epLabel, ep.season, ep.episode)
-                                            }
-                                        },
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (selectMode) {
+                                                    selectedEpIds[ep.id] = !(selectedEpIds[ep.id] == true)
+                                                } else {
+                                                    resolveStreamsFor(ep.id, epLabel, ep.season, ep.episode)
+                                                }
+                                            },
+                                            onLongClick = { episodeMenuKey = rowKey },
+                                        ),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        if (selectMode) {
-                                            Checkbox(
-                                                checked = selectedEpIds[ep.id] == true,
-                                                onCheckedChange = { selectedEpIds[ep.id] = it },
-                                            )
-                                        }
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                epLabel,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (isWatched) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            val meta = listOfNotNull(
-                                                ep.released.takeIf(String::isNotBlank)?.take(10),
-                                                ep.dubStatus.takeIf(String::isNotBlank)?.let {
-                                                    if (it.contains("Dub", true)) "Dublado" else if (it.contains("Sub", true)) "Legendado" else it
-                                                },
-                                                if (isWatched) "Assistido" else null,
-                                            ).joinToString(" · ")
-                                            if (meta.isNotBlank()) {
-                                                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = if (progFraction > 0f) 6.dp else 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (selectMode) {
+                                                Checkbox(
+                                                    checked = selectedEpIds[ep.id] == true,
+                                                    onCheckedChange = { selectedEpIds[ep.id] = it },
+                                                )
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    epLabel,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (isWatched) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val meta = listOfNotNull(
+                                                    ep.released.takeIf(String::isNotBlank)?.take(10),
+                                                    ep.dubStatus.takeIf(String::isNotBlank)?.let {
+                                                        if (it.contains("Dub", true)) "Dublado" else if (it.contains("Sub", true)) "Legendado" else it
+                                                    },
+                                                    when {
+                                                        progPos >= 5.0 && progDur > 10.0 && !isWatched ->
+                                                            "${formatProgressClock(progPos)} / ${formatProgressClock(progDur)}"
+                                                        progPos >= 5.0 && !isWatched ->
+                                                            "Retomar em ${formatProgressClock(progPos)}"
+                                                        else -> null
+                                                    },
+                                                    if (isWatched) "Assistido" else null,
+                                                ).joinToString(" · ")
+                                                if (meta.isNotBlank()) {
+                                                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            IconButton(onClick = {
+                                                if (isWatched) watchedIds.remove(ep.id) else watchedIds[ep.id] = true
+                                                persistWatched()
+                                            }) {
+                                                Icon(
+                                                    if (isWatched) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                    contentDescription = if (isWatched) "Marcar não assistido" else "Marcar assistido",
+                                                    tint = if (isWatched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Box {
+                                                IconButton(onClick = { episodeMenuKey = rowKey }) {
+                                                    Icon(Icons.Outlined.MoreVert, contentDescription = "Ações do episódio")
+                                                }
+                                                DropdownMenu(
+                                                    expanded = episodeMenuKey == rowKey,
+                                                    onDismissRequest = { episodeMenuKey = null },
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text(if (progPos >= 5.0 && !isWatched) "Continuar / Escolher servidor" else "Assistir / Escolher servidor") },
+                                                        onClick = {
+                                                            episodeMenuKey = null
+                                                            resolveStreamsFor(ep.id, epLabel, ep.season, ep.episode)
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text(if (isWatched) "Marcar como não assistido" else "Marcar como assistido") },
+                                                        onClick = {
+                                                            episodeMenuKey = null
+                                                            if (isWatched) watchedIds.remove(ep.id) else watchedIds[ep.id] = true
+                                                            persistWatched()
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Marcar anteriores como assistidos") },
+                                                        onClick = {
+                                                            episodeMenuKey = null
+                                                            markPreviousEpisodesWatched(ep)
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Copiar título") },
+                                                        onClick = {
+                                                            episodeMenuKey = null
+                                                            context.copyToClipboard(detailTitle, epLabel)
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
-                                        IconButton(onClick = {
-                                            if (isWatched) watchedIds.remove(ep.id) else watchedIds[ep.id] = true
-                                            persistWatched()
-                                        }) {
-                                            Icon(
-                                                if (isWatched) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                                contentDescription = if (isWatched) "Marcar não assistido" else "Marcar assistido",
-                                                tint = if (isWatched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        if (progFraction > 0f && !isWatched) {
+                                            LinearProgressIndicator(
+                                                progress = { progFraction },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(3.dp)
+                                                    .padding(horizontal = 12.dp),
                                             )
+                                            Spacer(Modifier.height(6.dp))
                                         }
-                                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Assistir", tint = MaterialTheme.colorScheme.primary)
                                     }
+                                }
+                            }
+                            if (useSeasonGroups) {
+                                seasonKeys.forEach { sn ->
+                                    val sk = sn?.toString() ?: "none"
+                                    val groupEps = visibleEpisodes.filter { (it.season?.toString() ?: "none") == sk }
+                                    if (groupEps.isNotEmpty()) {
+                                        val isCollapsed = collapsedSeasons[sk] == true
+                                        val watchedCount = groupEps.count { watchedIds[it.id] == true }
+                                        val grpLabel = when (sn) {
+                                            null -> "Sem temporada"
+                                            0 -> "Especiais"
+                                            else -> "Temporada $sn"
+                                        }
+                                        item(key = "st_s_hdr_$sk") {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                                    .clickable { collapsedSeasons[sk] = !isCollapsed },
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Icon(
+                                                        if (isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                                                        contentDescription = if (isCollapsed) "Expandir temporada" else "Recolher temporada",
+                                                    )
+                                                    Text(
+                                                        grpLabel,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Text(
+                                                        "$watchedCount/${groupEps.size}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (!isCollapsed) {
+                                            itemsIndexed(groupEps, key = { idx, ep -> "st_ep_${sk}_${idx}_${ep.id}_${ep.dubStatus}" }) { idx, ep ->
+                                                renderEpisodeRow(ep, "st_ep_${sk}_${idx}_${ep.id}_${ep.dubStatus}")
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(visibleEpisodes, key = { idx, ep -> "st_ep_${idx}_${ep.id}_${ep.dubStatus}" }) { idx, ep ->
+                                    renderEpisodeRow(ep, "st_ep_${idx}_${ep.id}_${ep.dubStatus}")
                                 }
                             }
                         }

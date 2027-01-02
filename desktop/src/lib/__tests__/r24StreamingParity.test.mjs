@@ -97,3 +97,19 @@ test('R24 Android reuses Animes components, routes streaming schemes to Streamin
   assert.ok(ast.includes('streamingLoadGen'), 'AddonsStoreTab must guard streaming async loads with generation counter');
   assert.ok(!ast.includes('streaming-details-native-back') || !ast.slice(ast.indexOf('streaming-details-native-back'), ast.indexOf('streaming-details-native-back') + 300).includes('BackHandler('), 'no duplicate BackHandler inside LazyColumn item');
 });
+
+test('R24.1 season collapse, explicit null preservation, Android multi-select/progress/menu, and Nuvio repo-scoped filenames', () => {
+  const wd = read('desktop/src/components/WorkDetail.svelte');
+  const wdc = read('desktop/src/lib/workDetailChapters.ts');
+  const sd = read('app/src/main/java/eu/kanade/tachiyomi/ui/browse/external/StreamingDetailScreen.kt');
+  const ep = read('app/src/main/java/eu/kanade/tachiyomi/ui/browse/external/ExternalStreamPlayerActivity.kt');
+  const ast = read('app/src/main/java/eu/kanade/tachiyomi/ui/browse/external/AddonsStoreTab.kt');
+
+  assert.ok(wdc.includes("hasOwnProperty.call(raw, 'season') && raw.season === null"), 'extractSeasonNumber must preserve explicit null');
+  assert.ok(wd.includes('wd-season-group-toggle') && wd.includes('collapsedSeasons'), 'Desktop WorkDetail must provide collapsible season headers');
+  assert.ok(wd.includes('`Especial ${ch.episode}`'), 'Desktop WorkDetail must format Season 0 as Especial N');
+  assert.ok(sd.includes('collapsedSeasons') && sd.includes('Text("Todos")') && sd.includes('Text("Inverter")') && sd.includes('Text("Anteriores")'), 'Android StreamingDetailScreen must provide season collapse + full multi-select');
+  assert.ok(sd.includes('LinearProgressIndicator') && sd.includes('DropdownMenu(') && sd.includes('combinedClickable('), 'Android StreamingDetailScreen must render episode progress bar and contextual menu');
+  assert.ok(ep.includes('loadSavedProgress(') && ep.includes('DUR_SUFFIX'), 'ExternalStreamPlayerActivity must persist duration alongside resume position');
+  assert.ok(ast.includes('nuvioScriptFileName(') && ast.includes('next.none { it.localPath == path }'), 'Android Nuvio install/uninstall must prevent filename collisions for repeated IDs');
+});

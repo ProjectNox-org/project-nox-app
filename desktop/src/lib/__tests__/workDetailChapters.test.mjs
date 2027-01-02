@@ -66,6 +66,8 @@ test('episode formatting and Season 0 (Specials) preservation', () => {
   assert.equal(formatEpisodeNumber(0.001, 'OVA 1'), 'OVA 1');
   assert.equal(formatEpisodeNumber(12.5, 'Recap 12.5'), '12.5');
   assert.equal(extractSeasonNumber({ season: 0, name: 'Special 1' }), 0);
+  assert.equal(extractSeasonNumber({ season: null, name: 'OVA Sem Numeração' }), null);
+  assert.equal(extractSeasonNumber({ season: undefined, name: 'Temporada 0 - Especial 1 — OVA Prólogo' }), 0);
   assert.equal(extractSeasonNumber({ name: 'Temporada 0 - Especial 1 — OVA Prólogo' }), 0);
   assert.equal(seasonLabel(0), 'Especiais');
   assert.equal(seasonLabel(null), 'Sem temporada');

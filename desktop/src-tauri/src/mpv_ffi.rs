@@ -125,6 +125,21 @@ fn find_bundled_cacert() -> Option<PathBuf> {
 const DEFAULT_HTTP_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+const BASE_DEMUXER_LAVF_O: &str = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2";
+const REMOTE_HLS_DEMUXER_LAVF_O: &str = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2,protocol_whitelist=%30%http,https,tls,tcp,crypto,data,allowed_extensions=ALL,allowed_segment_extensions=ALL,extension_picky=0,http_persistent=0";
+
+/// Returns FFmpeg `demuxer-lavf-o` scoped so disguised CDN HLS segments (`.js`, `.jpg`,
+/// `.woff2`, `.webp`) work for remote HTTP(S) streams without weakening local-file checks
+/// or adding the `file` protocol to remote playlists.
+pub(crate) fn build_demuxer_lavf_o(source: &str) -> &'static str {
+    let low = source.trim().to_ascii_lowercase();
+    if low.starts_with("http://") || low.starts_with("https://") {
+        REMOTE_HLS_DEMUXER_LAVF_O
+    } else {
+        BASE_DEMUXER_LAVF_O
+    }
+}
+
 /// `libmpv` aborts `mpv_create()` returning NULL if `LC_NUMERIC` is not `"C"`.
 /// Called once at application startup AND right before `mpv_create()`.
 #[cfg(unix)]
@@ -2726,6 +2741,7 @@ impl EmbeddedMpvController {
                 } else {
                     set_str("start", "0");
                 }
+                set_str("demuxer-lavf-o", build_demuxer_lavf_o(source));
                 let c_cmd = CString::new("loadfile").unwrap();
                 let c_src = CString::new(source).map_err(|_| "URL/caminho inválido")?;
                 let mut argv = [c_cmd.as_ptr(), c_src.as_ptr(), std::ptr::null()];
@@ -3346,5 +3362,28 @@ mod tests {
             std::mem::size_of::<MpvRenderParam>(),
             2 * std::mem::size_of::<usize>()
         );
+    }
+
+    #[test]
+    fn build_demuxer_lavf_o_scopes_disguised_hls_options_to_http_only() {
+        let wl = "http,https,tls,tcp,crypto,data";
+        assert_eq!(wl.len(), 30, "mpv %30% length prefix must match whitelist byte length");
+        let http = build_demuxer_lavf_o("http://example.com/master.m3u8");
+        let https = build_demuxer_lavf_o("  HTTPS://cdn.example.com/index.txt ");
+        for opts in [http, https] {
+            assert!(opts.contains("protocol_whitelist=%30%http,https,tls,tcp,crypto,data"));
+            assert!(opts.contains("allowed_extensions=ALL"));
+            assert!(opts.contains("allowed_segment_extensions=ALL"));
+            assert!(opts.contains("extension_picky=0"));
+            assert!(opts.contains("http_persistent=0"));
+            assert!(!opts.contains("file,"));
+            assert!(opts.contains("reconnect=1"));
+        }
+        for local in ["/home/user/video.mp4", "file:///tmp/master.m3u8", ""] {
+            assert_eq!(
+                build_demuxer_lavf_o(local),
+                "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2"
+            );
+        }
     }
 }

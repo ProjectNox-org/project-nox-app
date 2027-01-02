@@ -241,6 +241,7 @@
   let batchReadBusy = $state(false);
   let editMetaBusy = $state(false);
   let expandedSummaryKeys = $state<Record<string, boolean>>({});
+  let collapsedSeasons = $state<Record<string, boolean>>({});
 
   // Persisted per-work states
   let workNotes = $state('');
@@ -433,6 +434,7 @@
       confirmDeleteDlOpen = false;
       confirmDeleteTrOpen = false;
       expandedSummaryKeys = {};
+      collapsedSeasons = {};
       selectMode = false;
       selectedUrls = {};
       lastSelectAnchorKey = null;
@@ -750,6 +752,47 @@
   });
 
   const filteredOrderedKeys = $derived(filteredChapters.map((c) => c.uniqueKey));
+  const useSeasonGroups = $derived(
+    isEpisodeMedia && perWorkPrefs.filterSeason === 'all' && availableSeasons.length > 1
+  );
+  type VirtualListEntry =
+    | { kind: 'header'; key: string; seasonKey: string; label: string; total: number; watched: number; collapsed: boolean }
+    | { kind: 'chapter'; key: string; ch: NormalizedChapter; chIdx: number };
+  function toggleSeasonCollapsed(seasonKey: string) {
+    collapsedSeasons = { ...collapsedSeasons, [seasonKey]: !collapsedSeasons[seasonKey] };
+  }
+  const virtualDisplayItems = $derived.by<VirtualListEntry[]>(() => {
+    if (!useSeasonGroups) {
+      return filteredChapters.map((ch, chIdx) => ({ kind: 'chapter', key: ch.uniqueKey, ch, chIdx }));
+    }
+    const groups = new Map<string, { label: string; order: number; entries: Array<{ ch: NormalizedChapter; chIdx: number }>; watched: number }>();
+    filteredChapters.forEach((ch, chIdx) => {
+      const sk = ch.season === null ? 'none' : String(ch.season);
+      let g = groups.get(sk);
+      if (!g) {
+        g = {
+          label: seasonLabel(ch.season),
+          order: ch.season === null ? 9999 : ch.season === 0 ? 9998 : ch.season,
+          entries: [],
+          watched: 0,
+        };
+        groups.set(sk, g);
+      }
+      g.entries.push({ ch, chIdx });
+      if (isChapterRead(ch)) g.watched++;
+    });
+    const out: VirtualListEntry[] = [];
+    for (const [sk, g] of Array.from(groups.entries()).sort((a, b) => a[1].order - b[1].order)) {
+      const collapsed = Boolean(collapsedSeasons[sk]);
+      out.push({ kind: 'header', key: `hdr:${sk}`, seasonKey: sk, label: g.label, total: g.entries.length, watched: g.watched, collapsed });
+      if (!collapsed) {
+        for (const e of g.entries) {
+          out.push({ kind: 'chapter', key: e.ch.uniqueKey, ch: e.ch, chIdx: e.chIdx });
+        }
+      }
+    }
+    return out;
+  });
   const readCountDisplay = $derived(normalizedChapters.reduce((acc, c) => acc + (isChapterRead(c) ? 1 : 0), 0));
   const progressPct = $derived(normalizedChapters.length > 0 ? Math.min(100, Math.round((readCountDisplay / normalizedChapters.length) * 100)) : 0);
   const missingTotal = $derived(hideMissingChapters ? 0 : computeMissingChaptersCount(normalizedChapters));
@@ -1905,28 +1948,52 @@
           />
         {:else}
           <VirtualChapterList
-            items={filteredChapters}
-            itemKey={(c) => c.uniqueKey}
-            estimatedRowHeight={isEpisodeMedia ? 70 : 60}
+            items={virtualDisplayItems}
+            itemKey={(entry) => entry.key}
+            estimatedRowHeight={isEpisodeMedia ? 68 : 60}
             ariaLabel={isEpisodeMedia ? 'Lista de episódios' : 'Lista de capítulos'}
           >
-            {#snippet row(ch: NormalizedChapter, idx: number)}
-              {@const gap = hideMissingChapters ? 0 : computeMissingGapBetween(ch, filteredChapters[idx + 1], perWorkPrefs.sortMode, perWorkPrefs.sortAsc, hasFilterPredicate)}
+            {#snippet row(entry: VirtualListEntry)}
+              {#if entry.kind === 'header'}
+                <button
+                  type="button"
+                  class="wd-season-group-hdr"
+                  data-testid="wd-season-group-toggle"
+                  data-season-key={entry.seasonKey}
+                  aria-expanded={!entry.collapsed}
+                  onclick={() => toggleSeasonCollapsed(entry.seasonKey)}
+                >
+                  <span class="wd-season-group-title">
+                    <Icon name={entry.collapsed ? 'forward' : 'arrowDown'} size={15} />
+                    <span>{entry.label}</span>
+                  </span>
+                  <span class="wd-season-group-count">
+                    {entry.watched}/{entry.total} {entry.total === 1 ? 'assistido' : 'assistidos'}
+                  </span>
+                </button>
+              {:else}
+              {@const ch = entry.ch}
+              {@const idx = entry.chIdx}
+              {@const nextCh = filteredChapters[idx + 1]}
+              {@const sameSeasonNext = !useSeasonGroups || (nextCh && nextCh.season === ch.season)}
+              {@const gap = hideMissingChapters || !sameSeasonNext ? 0 : computeMissingGapBetween(ch, nextCh, perWorkPrefs.sortMode, perWorkPrefs.sortAsc, hasFilterPredicate)}
               {@const read = isChapterRead(ch)}
               {@const bookmarked = isChapterBookmarked(ch)}
               {@const dlState = getDownloadState(ch)}
               {@const downloaded = Boolean(ch.localPath || dlState?.status === 'done')}
               {@const progText = rowProgressLabel(ch)}
               {@const epCode = isEpisodeMedia
-                ? (ch.season !== null && ch.episode !== null
-                    ? `T${ch.season}·E${ch.episode}`
-                    : ch.season === null && ch.episode === null
-                      ? 'Extra'
-                      : ch.episode !== null
-                        ? `E${ch.episode}`
-                        : ch.chapterNumber >= 0
-                          ? `E${formatEpisodeNumber(ch.chapterNumber, ch.name)}`
-                          : '')
+                ? (ch.season === 0 && ch.episode !== null
+                    ? `Especial ${ch.episode}`
+                    : ch.season !== null && ch.episode !== null
+                      ? `T${ch.season}·E${ch.episode}`
+                      : ch.season === null && ch.episode === null
+                        ? ''
+                        : ch.episode !== null
+                          ? `E${ch.episode}`
+                          : ch.chapterNumber >= 0
+                            ? `E${formatEpisodeNumber(ch.chapterNumber, ch.name)}`
+                            : '')
                 : ''}
               {@const showEpCodeBadge = Boolean(epCode) && (duplicateChapterKeys.has(ch.uniqueKey) || (mediaTab === 'streaming' && ch.season !== null))}
               {@const subText = [
@@ -2054,6 +2121,7 @@
                 <div class="missing-sep">
                   — {formatCount(gap, isEpisodeMedia ? 'episódio ausente' : 'capítulo ausente', isEpisodeMedia ? 'episódios ausentes' : 'capítulos ausentes', locale)} —
                 </div>
+              {/if}
               {/if}
             {/snippet}
           </VirtualChapterList>
@@ -2582,6 +2650,13 @@
 
   .wd-movie-card { padding: 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
   .wd-season-strip { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .wd-season-group-hdr { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; margin: 6px 0 2px; border-radius: 11px; border: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.28); background: rgba(var(--primary-rgb, 147, 51, 234), 0.1); color: var(--text); font-size: 0.86rem; font-weight: 700; cursor: pointer; text-align: start; transition: background-color 140ms ease; }
+  .wd-season-group-hdr:hover { background: rgba(var(--primary-rgb, 147, 51, 234), 0.18); }
+  .wd-season-group-hdr:focus-visible { outline: 2px solid var(--accent, #fbbf24); outline-offset: 2px; }
+  .wd-season-group-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .wd-season-group-count { font-size: 0.76rem; font-weight: 600; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  :global(.app.theme-light) .wd-season-group-hdr { background: rgba(var(--primary-rgb, 147, 51, 234), 0.08); border-color: rgba(var(--primary-rgb, 147, 51, 234), 0.24); color: #1c1230; }
+  :global(.app.theme-light) .wd-season-group-count { color: #4b3a66; }
   .wd-ch-head { justify-content: flex-start; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
   .wd-ch-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-inline-start: auto; }
   .wd-ch-search { max-width: 190px; height: 34px; font-size: 0.85rem; }

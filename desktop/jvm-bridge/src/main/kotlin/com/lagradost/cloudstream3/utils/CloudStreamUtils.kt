@@ -33,6 +33,7 @@ open class ExtractorLink(
     open var quality: Int = Qualities.Unknown.value,
     open var type: ExtractorLinkType = ExtractorLinkType.VIDEO,
     open var headers: Map<String, String> = emptyMap(),
+    open var extractorData: String? = null,
 ) {
     val isM3u8: Boolean
         get() = type == ExtractorLinkType.M3U8 || url.contains(".m3u8", ignoreCase = true)

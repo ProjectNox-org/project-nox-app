@@ -36,6 +36,13 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    System.getenv("TMPDIR")?.takeIf { it.isNotBlank() }?.let { tmp ->
+        systemProperty("java.io.tmpdir", tmp)
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
 }

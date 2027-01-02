@@ -174,10 +174,11 @@
   var __cancelledTimers = Object.create(null);
   var __timerTicks = 0;
   var MAX_TIMER_TICKS = 4096;
-  g.setTimeout = function (fn) {
+  g.setTimeout = function (fn, delay) {
     if (typeof fn !== 'function') return 0;
     var id = __nextTimerId++;
     var args = Array.prototype.slice.call(arguments, 2);
+    var ms = Number(delay);
     if (__timerTicks >= MAX_TIMER_TICKS) return id;
     __timerTicks++;
     if (typeof Promise !== 'undefined' && Promise.resolve) {
@@ -185,6 +186,13 @@
         if (__cancelledTimers[id]) {
           delete __cancelledTimers[id];
           return;
+        }
+        if (Number.isFinite(ms) && ms > 0 && typeof g.__noxHostSleepMs === 'function') {
+          try { g.__noxHostSleepMs(Math.min(ms, 1500)); } catch (_) {}
+          if (__cancelledTimers[id]) {
+            delete __cancelledTimers[id];
+            return;
+          }
         }
         try { fn.apply(undefined, args); } catch (_) {}
       });

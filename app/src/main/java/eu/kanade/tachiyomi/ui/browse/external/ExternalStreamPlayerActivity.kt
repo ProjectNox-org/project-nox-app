@@ -193,6 +193,21 @@ object ExternalStreamPlayerPolicy {
             else -> "Project Nox"
         }
     }
+
+    /**
+     * Scopes FFmpeg `demuxer-lavf-o` so disguised CDN HLS segments (`.js`, `.jpg`, `.woff2`,
+     * `.webp`) play for remote HTTP(S) streams without weakening local-file checks or adding
+     * the `file` protocol to remote playlists.
+     */
+    fun buildDemuxerLavfOptions(url: String): String {
+        val base = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5,reconnect_on_network_error=1,reconnect_on_http_error=4xx,5xx"
+        val trimmed = url.trim().lowercase(Locale.ROOT)
+        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            "$base,protocol_whitelist=%30%http,https,tls,tcp,crypto,data,allowed_extensions=ALL,extension_picky=0,http_persistent=0"
+        } else {
+            base
+        }
+    }
 }
 
 /**
@@ -1007,6 +1022,9 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
         errorText = null
         runCatching {
             applyStreamHeaders(headersJson)
+            val lavfOpts = ExternalStreamPlayerPolicy.buildDemuxerLavfOptions(url)
+            runCatching { mpv.setPropertyString("demuxer-lavf-o", lavfOpts) }
+                .onFailure { runCatching { mpv.setOptionString("demuxer-lavf-o", lavfOpts) } }
             mpv.setPropertyString("vo", activeVo)
             mpv.setPropertyString("vid", "auto")
             mpv.setPropertyString("aid", "auto")
@@ -1109,7 +1127,10 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
         if (key.isBlank() || durSec <= 10.0) return
         val next = ExternalStreamPlayerPolicy.computeNextResumePosition(posSec, durSec)
         val prefs = getSharedPreferences(PROGRESS_PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putFloat(key, next.toFloat()).apply()
+        prefs.edit()
+            .putFloat(key, next.toFloat())
+            .putFloat("${key}${DUR_SUFFIX}", if (next > 0.0) durSec.toFloat() else 0f)
+            .apply()
     }
 
     private fun applyStreamHeaders(headersJson: String) {
@@ -1305,7 +1326,16 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
         private val activeCloseLatch = AtomicReference<CountDownLatch?>(null)
         private const val TAG = "ExternalStreamPlayer"
         private const val PROGRESS_PREFS = "nox_external_stream_progress"
+        private const val DUR_SUFFIX = "__dur"
         private const val EXTRA_URL = "extra_url"
+
+        fun loadSavedProgress(context: Context, key: String): Pair<Double, Double> {
+            if (key.isBlank()) return 0.0 to 0.0
+            val prefs = context.applicationContext.getSharedPreferences(PROGRESS_PREFS, Context.MODE_PRIVATE)
+            val pos = prefs.getFloat(key, 0f).toDouble().coerceAtLeast(0.0)
+            val dur = prefs.getFloat("${key}${DUR_SUFFIX}", 0f).toDouble().coerceAtLeast(0.0)
+            return pos to dur
+        }
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_HEADERS_JSON = "extra_headers_json"
         private const val EXTRA_SUBTITLES_JSON = "extra_subtitles_json"
