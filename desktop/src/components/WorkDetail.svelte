@@ -2397,7 +2397,7 @@
 
   .wd-shell.is-single-col { padding-bottom: calc(var(--nox-nav-clearance, 128px) + 16px); }
   .wd-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
-  .wd-layout.is-two-col { grid-template-columns: minmax(386px, 438px) minmax(0, 1fr); gap: 24px; }
+  .wd-layout.is-two-col { grid-template-columns: minmax(418px, 464px) minmax(0, 1fr); gap: 24px; }
   .wd-layout.is-two-col .wd-left-pane {
     position: sticky;
     top: 8px;
@@ -2550,7 +2550,7 @@
   .wd-progress-text { font-size: 0.76rem; font-weight: 700; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   .wd-action-row { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px; padding: 3px; max-width: 100%; box-sizing: border-box; border-radius: 20px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.09); }
-  .wd-action-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 9px 0 4px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 0.75rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease; }
+  .wd-action-btn { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 7px 0 3px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 0.74rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease; }
   .wd-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .wd-act-icon { width: 24px; height: 24px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: rgba(255, 255, 255, 0.08); }
   .wd-action-btn:hover:not(:disabled) { background: rgba(var(--primary-rgb, 147, 51, 234), 0.18); border-color: rgba(var(--primary-rgb, 147, 51, 234), 0.34); }
