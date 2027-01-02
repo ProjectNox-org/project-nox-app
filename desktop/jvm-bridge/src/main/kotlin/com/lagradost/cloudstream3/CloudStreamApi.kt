@@ -62,6 +62,7 @@ data class Score(val value: Double) {
     companion object {
         fun from10(v: Double?): Score? = v?.let { Score(it) }
         fun from10(v: Float?): Score? = v?.let { Score(it.toDouble()) }
+        fun from10(v: Int?): Score? = v?.let { Score(it.toDouble()) }
         fun from10(v: String?): Score? = v?.toDoubleOrNull()?.let { Score(it) }
     }
 }
@@ -226,6 +227,11 @@ interface LoadResponse {
     var duration: Int?
     var actors: List<ActorData>?
     var recommendations: List<SearchResponse>?
+    var rating: Int?
+        get() = score?.let { kotlin.math.round(it.value * 1000.0).toInt() }
+        set(value) {
+            score = value?.let { Score.from10(if (it > 10) it / 1000.0 else it.toDouble()) }
+        }
 
     companion object {
         fun LoadResponse.addActorNames(names: List<String>?) {

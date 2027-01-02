@@ -74,8 +74,16 @@ abstract class BaseSourcePagingSource(
         return try {
             val mangasPage = withIOContext {
                 requestNextPage(page.toInt())
-                    .takeIf { it.mangas.isNotEmpty() }
-                    ?: throw NoResultsException()
+            }
+            if (mangasPage.mangas.isEmpty()) {
+                if (page > 1L) {
+                    return LoadResult.Page(
+                        data = emptyList(),
+                        prevKey = null,
+                        nextKey = null,
+                    )
+                }
+                throw NoResultsException()
             }
             val tFetchMs = (System.nanoTime() - t0) / 1_000_000L
 
@@ -93,7 +101,8 @@ abstract class BaseSourcePagingSource(
             LoadResult.Page(
                 data = manga,
                 prevKey = null,
-                nextKey = if (mangasPage.hasNextPage) page + 1 else null,
+                // Stop pagination when a page yields zero new unique items to prevent infinite loops.
+                nextKey = if (mangasPage.hasNextPage && manga.isNotEmpty()) page + 1 else null,
             )
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) {

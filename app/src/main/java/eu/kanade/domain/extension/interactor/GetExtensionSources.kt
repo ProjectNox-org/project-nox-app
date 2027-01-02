@@ -18,7 +18,14 @@ class GetExtensionSources(
         val category = if (extension.isAnime) SourceFilterCategory.ANIME else SourceFilterCategory.MANGA
 
         return preferences.disabledSourcesFor(category).changes().map { disabledSources ->
-            fun Source.isEnabled() = id.toString() !in disabledSources
+            fun Source.isEnabled(): Boolean {
+                if (id.toString() in disabledSources) return false
+                if (extension.isAnime && id > 0L) {
+                    val aliased = eu.kanade.tachiyomi.animesource.online.AnimeHttpSource.toAnimeSourceId(id)
+                    if (aliased.toString() in disabledSources) return false
+                }
+                return true
+            }
 
             extension.sources
                 .map { source ->

@@ -2540,7 +2540,8 @@
     sourceFilters = s.sourceFilters.length > 0 ? JSON.parse(JSON.stringify(s.sourceFilters)) : [];
     showSourceFilters = s.showSourceFilters;
     if (s.activeSourceId && !s.showWorkDetail) {
-      const snapKey = `${s.mediaTab}::${s.activeExtPkg}::${s.activeSourceId}::${s.sourceMode}::${s.browseQuery}`;
+      const snapFilterSig = hasActiveFilterChanges(sourceFilters, defaultSourceFilters) ? JSON.stringify(sourceFilters) : '';
+      const snapKey = `${s.mediaTab}::${s.activeExtPkg}::${s.activeSourceId}::${s.sourceMode}::${s.browseQuery}::${snapFilterSig}`;
       const catSnap = catalogSnapshots.get(snapKey);
       if (catSnap && catSnap.results.length > 0) {
         searchResults = catSnap.results;
@@ -4644,6 +4645,9 @@
     showWorkDetail = false;
     workChapters = [];
     searchResults = [];
+    searchError = null;
+    loadMoreError = '';
+    loadingMoreSearch = false;
     browseQuery = '';
     sourceMode = initialMode;
     sourceFilters = [];
@@ -4680,7 +4684,7 @@
         })
         .catch(() => {});
     }
-    const snapKey = `${mediaTab}::${pkgName}::${sourceId}::${initialMode}::`;
+    const snapKey = `${mediaTab}::${pkgName}::${sourceId}::${initialMode}::::`;
     const cachedSnap = catalogSnapshots.get(snapKey);
     if (cachedSnap && cachedSnap.results.length > 0) {
       searchResults = cachedSnap.results;
@@ -4864,7 +4868,7 @@
     sourceMode = mode;
     const gen = ++searchGen;
     void invoke('cancel_bridge_request', { method: null, tag: 'browse' }).catch(() => {});
-    if (browseQuery.trim()) {
+    if (browseQuery.trim() && !incognitoMode) {
       const scope = `${mediaTab}:${activeSourceId}`;
       const nextMap = recordSearchHistoryEntry(sourceSearchHistoryMap, scope, browseQuery);
       persistSearchHistoryMap(nextMap);
@@ -4872,12 +4876,14 @@
     }
     busy = true;
     searchLoading = true;
+    loadingMoreSearch = false;
     searchError = null;
     visibleSearchCount = 60;
     try {
       const extObj = installed.find((e) => e.pkgName === activeExtPkg);
       const isNovel = mediaTab === 'novel' || extObj?.extClass === 'novel-js';
       const activeFilters = hasActiveFilterChanges(sourceFilters, defaultSourceFilters) ? sourceFilters : null;
+      const filterSig = activeFilters ? JSON.stringify(activeFilters) : '';
       let nextResults: any[] = [];
       let nextHasMore = false;
       let nextRt = '';
@@ -4921,7 +4927,7 @@
       if (opts?.forceRefresh || scrollEl) {
         if (opts?.forceRefresh && scrollEl) scrollEl.scrollTop = 0;
       }
-      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${mode}::${browseQuery}`, {
+      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${mode}::${browseQuery}::${filterSig}`, {
         results: deduped,
         page: 1,
         hasNextPage: searchHasNextPage,
@@ -5016,7 +5022,8 @@
       searchResults = merged;
       searchPage = nextPage;
       searchHasNextPage = more;
-      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${sourceMode}::${browseQuery}`, {
+      const loadMoreFilterSig = activeFilters ? JSON.stringify(activeFilters) : '';
+      catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${sourceMode}::${browseQuery}::${loadMoreFilterSig}`, {
         results: searchResults,
         page: searchPage,
         hasNextPage: searchHasNextPage,
@@ -5139,7 +5146,8 @@
       notify('Esta categoria está oculta nas configurações de Aparência.', 'err');
       return;
     }
-    if (ss.sourceId && ss.sourceId !== activeSourceId) {
+    const switchedSource = ss.sourceId && ss.sourceId !== activeSourceId;
+    if (switchedSource) {
       const extMatch = installed.find((ex) =>
         (ss.pkgName && ex.pkgName === ss.pkgName) ||
         ((ex.mediaType || 'manga') === targetMedia && ex.sources.some((s) => String(s.id) === exactSourceId(ss)))
@@ -5154,15 +5162,27 @@
           activeSourceName = src.name || ss.sourceName || extMatch.name;
           selectedWork = null;
           showWorkDetail = false;
+          sourceFilters = [];
+          defaultSourceFilters = [];
+          const isNovel = targetMedia === 'novel' || extMatch.extClass === 'novel-js';
+          try {
+            const fRes: any = isNovel
+              ? await invoke('novel_filters', { pluginUrl: extMatch.repoUrl || '', jsPath: extMatch.jarPath || '', pkgName: extMatch.pkgName, site: extMatch.sources?.[0]?.baseUrl || '' })
+              : await invoke('get_source_filters', { pkgName: extMatch.pkgName, sourceId: String(src.id), mediaType: targetMedia });
+            if (typeof fRes?.supportsLatest === 'boolean') sourceSupportsLatest = fRes.supportsLatest;
+            if (Array.isArray(fRes?.filters)) defaultSourceFilters = cloneFilters(fRes.filters);
+          } catch {}
         }
       }
     }
     browseQuery = ss.query || '';
     if (Array.isArray(ss.filters) && ss.filters.length > 0) {
-      sourceFilters = JSON.parse(JSON.stringify(ss.filters));
+      sourceFilters = cloneFilters(ss.filters);
+    } else {
+      sourceFilters = cloneFilters(defaultSourceFilters);
     }
     if (activeSourceId && activeExtPkg) {
-      await runSourceSearch(browseQuery.trim() || (ss.filters?.length ?? 0) > 0 ? 'search' : 'popular');
+      await runSourceSearch(browseQuery.trim() || (ss.filters?.length ?? 0) > 0 ? 'search' : 'popular', { forceRefresh: true });
     } else {
       notify(`Pesquisa "${ss.name || ss.query}" selecionada.`);
     }
@@ -7473,6 +7493,7 @@
             open={showSourceFilters && sourceFilters.length > 0}
             filters={sourceFilters}
             defaultFilters={defaultSourceFilters}
+            sourceKey={`${mediaTab}:${activeExtPkg}:${activeSourceId}`}
             onApply={(next) => {
               sourceFilters = next;
               showSourceFilters = false;
@@ -8501,14 +8522,14 @@
                         <strong>{item.title}</strong>
                         <div style="font-size:12px;color:var(--text-dim)">{item.kind} • {item.format.toUpperCase()}</div>
                       </div>
-                      {#if item.format === 'mp4' || item.format === 'mkv' || item.format === 'webm'}
+                      {#if ['mp4', 'mkv', 'webm', 'avi', 'mov', 'm4v', 'ts'].includes((item.format || '').toLowerCase())}
                         <button class="btn btn-accent btn-sm" onclick={() => {
                           playerModalOpen = true;
                           playerResolving = false;
                           playerEpisodeName = '';
                           playerEpisodeUrl = '';
                           playerHeaders = {};
-                          playerSubtitlePaths = [];
+                          playerSubtitlePaths = Array.isArray((item as any).subtitlePaths) ? (item as any).subtitlePaths : [];
                           playerVideoOptions = [];
                           playerOpenUrl = item.path;
                           playerOpenTitle = item.title;

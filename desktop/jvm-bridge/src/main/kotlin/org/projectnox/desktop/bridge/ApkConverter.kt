@@ -86,9 +86,36 @@ object ApkConverter {
         require(apkFile.length() in 1..MAX_APK_BYTES) { "APK size out of bounds: ${apkFile.length()}" }
 
         val apkSha = sha256(apkFile)
+        val selfBridgeSha = runCatching {
+            val loc = ApkConverter::class.java.protectionDomain?.codeSource?.location
+            if (loc != null) {
+                val f = File(loc.toURI())
+                if (f.isFile) sha256(f) else ""
+            } else ""
+        }.getOrDefault("")
         // Always place scratch dir inside ACL-granted output directory (NEVER system TEMP in AppContainer).
         val baseOutDir = outJar.parentFile ?: File(".")
         baseOutDir.mkdirs()
+        // Sweep orphaned converter temp dirs left by killed/crashed runs older than 10 minutes.
+        runCatching {
+            val cutoff = System.currentTimeMillis() - 10L * 60L * 1000L
+            baseOutDir.listFiles { f -> f.isDirectory && f.name.startsWith("_nox_d2j_") && f.lastModified() < cutoff }
+                ?.forEach { it.deleteRecursively() }
+        }
+        // Conversion cache hit: skip expensive dex2jar + ASM passes when exact APK + converter + bridge match.
+        if (outJar.isFile && outJar.length() > 0 && outMeta.isFile) {
+            val cached = runCatching {
+                gson.fromJson(outMeta.readText(Charsets.UTF_8), ConvertedExtensionMeta::class.java)
+            }.getOrNull()
+            if (cached != null &&
+                cached.apkSha256 == apkSha &&
+                cached.converterVersion >= 2 &&
+                (selfBridgeSha.isEmpty() || cached.bridgeSha256 == selfBridgeSha) &&
+                cached.jarSha256 == sha256(outJar)
+            ) {
+                return cached
+            }
+        }
         val tmpDir = File(baseOutDir, "_nox_d2j_${System.nanoTime()}").apply { mkdirs() }
         try {
             var manifestMeta = AxmlMetadata()
@@ -105,8 +132,14 @@ object ApkConverter {
                     count++
                     require(count <= MAX_ENTRIES) { "APK exceeds max entry count" }
                     val name = entry.name
-                    // ZIP Slip guard
-                    require(!name.startsWith("/") && !name.contains("..")) {
+                    // ZIP Slip guard (blocks Unix absolute, parent traversal, Windows backslashes and drive prefixes)
+                    require(
+                        !name.contains('\u0000') &&
+                            !name.startsWith("/") &&
+                            !name.contains("..") &&
+                            !name.contains("\\") &&
+                            !Regex("^[A-Za-z]:").containsMatchIn(name),
+                    ) {
                         "Unsafe ZIP entry path: $name"
                     }
                     if (entry.isDirectory) continue
@@ -158,8 +191,9 @@ object ApkConverter {
             require(manifestMeta.packageName.isNotBlank()) { "APK manifest missing package name" }
             require(manifestMeta.extensionClass.isNotBlank()) { "APK manifest missing tachiyomi.extension.class / tachiyomi.animeextension.class" }
 
-            // Extract best raster launcher icon if present in APK (handles adaptive icons & R8 obfuscated res names)
-            val extractedIconPath = extractBestIcon(iconCandidates, outJar.parentFile)
+            // Extract best raster launcher icon if present in APK (per-JAR unique name avoids concurrent races)
+            val iconStem = outJar.nameWithoutExtension.ifBlank { "ext" }
+            val extractedIconPath = extractBestIcon(iconCandidates, outJar.parentFile, iconStem)
 
             // Parse ALL DEX files first into DexFileNode so multidex R8-inlined constructors
             // can be normalized deterministically BEFORE dex2jar's NewTransformer runs.
@@ -239,7 +273,8 @@ object ApkConverter {
             workClasses = insertMissingCheckcastsForStrictVerification(workClasses)
             workClasses = recomputeFramesWithDexHierarchy(workClasses)
             val finalClasses = workClasses
-            ZipOutputStream(FileOutputStream(outJar)).use { zos ->
+            val stagedJar = File(tmpDir, "${outJar.name}.staged")
+            ZipOutputStream(FileOutputStream(stagedJar)).use { zos ->
                 for ((name, bytes) in finalClasses) {
                     zos.putNextEntry(ZipEntry(name))
                     zos.write(bytes)
@@ -258,16 +293,10 @@ object ApkConverter {
                     }
                 }
             }
+            moveAtomicReplace(stagedJar, outJar)
 
             val jarSha = sha256(outJar)
             val signingCertSha = extractSigningCertSha256(apkFile)
-            val selfBridgeSha = runCatching {
-                val loc = ApkConverter::class.java.protectionDomain?.codeSource?.location
-                if (loc != null) {
-                    val f = File(loc.toURI())
-                    if (f.isFile) sha256(f) else ""
-                } else ""
-            }.getOrDefault("")
             val meta = ConvertedExtensionMeta(
                 packageName = manifestMeta.packageName,
                 versionCode = manifestMeta.versionCode,
@@ -289,10 +318,30 @@ object ApkConverter {
                 isDebuggable = manifestMeta.isDebuggable,
             )
             outMeta.parentFile?.mkdirs()
-            outMeta.writeText(gson.toJson(meta), Charsets.UTF_8)
+            val stagedMeta = File(tmpDir, "${outMeta.name}.staged")
+            stagedMeta.writeText(gson.toJson(meta), Charsets.UTF_8)
+            moveAtomicReplace(stagedMeta, outMeta)
             return meta
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    private fun moveAtomicReplace(src: File, dst: File) {
+        dst.parentFile?.mkdirs()
+        try {
+            java.nio.file.Files.move(
+                src.toPath(),
+                dst.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(
+                src.toPath(),
+                dst.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
         }
     }
 
@@ -673,7 +722,11 @@ object ApkConverter {
         return words
     }
 
-    private fun extractBestIcon(candidates: List<Pair<String, ByteArray>>, outDir: File?): String? {
+    private fun extractBestIcon(
+        candidates: List<Pair<String, ByteArray>>,
+        outDir: File?,
+        iconStem: String = "ext",
+    ): String? {
         if (candidates.isEmpty() || outDir == null) return null
         fun score(pair: Pair<String, ByteArray>): Long {
             val (name, bytes) = pair
@@ -703,8 +756,11 @@ object ApkConverter {
         val best = candidates.filter { score(it) > -5_000_000L }.maxByOrNull { score(it) } ?: return null
         val ext = if (best.first.lowercase().endsWith(".webp")) "webp" else "png"
         outDir.mkdirs()
-        val outFile = File(outDir, "icon.$ext")
-        outFile.writeBytes(best.second)
+        val safeStem = iconStem.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val outFile = File(outDir, "$safeStem.icon.$ext")
+        val tmpIcon = File(outDir, "$safeStem.icon.${System.nanoTime()}.tmp")
+        tmpIcon.writeBytes(best.second)
+        moveAtomicReplace(tmpIcon, outFile)
         return outFile.absolutePath
     }
 

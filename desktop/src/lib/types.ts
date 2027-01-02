@@ -36,6 +36,9 @@ export interface SourcePrefItem {
   type: 'switch' | 'checkbox' | 'edit_text' | 'list' | 'multi_select' | 'action';
   title: string;
   summary: string;
+  group?: string;
+  enabled?: boolean;
+  visible?: boolean;
   value?: any;
   hasValue?: boolean;
   defaultValue?: any;

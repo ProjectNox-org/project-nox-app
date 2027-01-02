@@ -93,7 +93,7 @@ class ExternalEcosystemManager(
             ExternalRepoFormat.NUVIO_JS -> {
                 val manifest = nuvioParser.fetchRepository(safeUrl)
                 val record = RegisteredExternalRepo(
-                    id = "nuvio:${manifest.repoUrl.lowercase().hashCode()}",
+                    id = "nuvio:${deterministicRepoIdHash(manifest.repoUrl)}",
                     url = manifest.repoUrl,
                     name = manifest.name,
                     format = ExternalRepoFormat.NUVIO_JS,
@@ -105,7 +105,7 @@ class ExternalEcosystemManager(
             ExternalRepoFormat.CLOUDSTREAM -> {
                 val manifest = cloudStreamParser.fetchRepository(safeUrl)
                 val record = RegisteredExternalRepo(
-                    id = "cloudstream:${manifest.repoUrl.lowercase().hashCode()}",
+                    id = "cloudstream:${deterministicRepoIdHash(manifest.repoUrl)}",
                     url = manifest.repoUrl,
                     name = manifest.name,
                     format = ExternalRepoFormat.CLOUDSTREAM,
@@ -133,16 +133,36 @@ class ExternalEcosystemManager(
         }
     }
 
+    private fun deterministicRepoIdHash(url: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(url.trim().lowercase().toByteArray(StandardCharsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
     private fun fetchTextBounded(url: String): String {
         val req = Request.Builder().url(url).get().build()
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} fetching $url")
-            val bytes = resp.body.bytes()
-            require(bytes.size <= ExternalUrlGuard.MAX_MANIFEST_BYTES) { "Manifest exceeds size limit" }
-            require(!ExternalUrlGuard.isHtmlOrXmlPayload(bytes)) {
+            val maxBytes = ExternalUrlGuard.MAX_MANIFEST_BYTES
+            val out = java.io.ByteArrayOutputStream()
+            resp.body.byteStream().use { input ->
+                val buf = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= maxBytes) { "Manifest exceeds size limit" }
+                    out.write(buf, 0, n)
+                }
+            }
+            val bytes = out.toByteArray()
+            val offset = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) 3 else 0
+            val cleanBytes = if (offset > 0) bytes.copyOfRange(offset, bytes.size) else bytes
+            require(!ExternalUrlGuard.isHtmlOrXmlPayload(cleanBytes)) {
                 "Received HTML/XML instead of a valid repository manifest"
             }
-            return bytes.toString(StandardCharsets.UTF_8)
+            return cleanBytes.toString(StandardCharsets.UTF_8)
         }
     }
 }

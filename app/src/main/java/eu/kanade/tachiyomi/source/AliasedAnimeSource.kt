@@ -16,6 +16,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import rx.Observable
+import uy.kohesive.injekt.api.get
 import java.security.MessageDigest
 
 /**
@@ -49,7 +50,45 @@ private fun novelCollisionId(source: Source): Long {
 private class AliasedNovelSource(
     private val delegate: Source,
     override val id: Long,
-) : Source by delegate, INovelSource {
+) : Source by delegate, eu.kanade.tachiyomi.source.CatalogueSource, INovelSource {
+    private val catalogueDelegate: eu.kanade.tachiyomi.source.CatalogueSource?
+        get() = delegate as? eu.kanade.tachiyomi.source.CatalogueSource
+
+    override val lang: String get() = delegate.lang
+    override val supportsLatest: Boolean get() = catalogueDelegate?.supportsLatest ?: false
+
+    override fun getFilterList(): eu.kanade.tachiyomi.source.model.FilterList =
+        catalogueDelegate?.getFilterList() ?: eu.kanade.tachiyomi.source.model.FilterList()
+
+    override suspend fun getPopularManga(page: Int): eu.kanade.tachiyomi.source.model.MangasPage =
+        catalogueDelegate?.getPopularManga(page)
+            ?: eu.kanade.tachiyomi.source.model.MangasPage(emptyList(), false)
+
+    override suspend fun getLatestUpdates(page: Int): eu.kanade.tachiyomi.source.model.MangasPage =
+        catalogueDelegate?.getLatestUpdates(page)
+            ?: eu.kanade.tachiyomi.source.model.MangasPage(emptyList(), false)
+
+    override suspend fun getSearchManga(
+        page: Int,
+        query: String,
+        filters: eu.kanade.tachiyomi.source.model.FilterList,
+    ): eu.kanade.tachiyomi.source.model.MangasPage =
+        catalogueDelegate?.getSearchManga(page, query, filters)
+            ?: eu.kanade.tachiyomi.source.model.MangasPage(emptyList(), false)
+
+    override fun fetchPopularManga(page: Int): Observable<eu.kanade.tachiyomi.source.model.MangasPage> =
+        catalogueDelegate?.fetchPopularManga(page) ?: Observable.empty()
+
+    override fun fetchLatestUpdates(page: Int): Observable<eu.kanade.tachiyomi.source.model.MangasPage> =
+        catalogueDelegate?.fetchLatestUpdates(page) ?: Observable.empty()
+
+    override fun fetchSearchManga(
+        page: Int,
+        query: String,
+        filters: eu.kanade.tachiyomi.source.model.FilterList,
+    ): Observable<eu.kanade.tachiyomi.source.model.MangasPage> =
+        catalogueDelegate?.fetchSearchManga(page, query, filters) ?: Observable.empty()
+
     override fun toString(): String = delegate.toString()
 }
 
@@ -72,19 +111,12 @@ internal fun resolveRegisteredSources(
     val aliasedNovelIds = HashSet<Long>()
 
     // 1. Register non-anime extension sources (Manga) first so existing Manga IDs stay untouched.
-    // R15 §11: Deduplicate identical (id) or (canonical name + lang + baseUrl) entries to prevent duplicate cards (e.g. KuroMangas).
-    val seenMangaSignatures = HashSet<String>()
+    // Never drop distinct `source.id` entries (e.g. versionId bumps) to avoid stranding library works.
+    val seenMangaIds = HashSet<Long>()
     extensionsSources
         .filterNot { it is AnimeSource }
         .forEach { source ->
-            val httpBase = (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl
-                ?.trim()?.lowercase()?.trimEnd('/').orEmpty()
-            val sig = if (httpBase.isNotEmpty()) {
-                "${source.name.trim().lowercase()}|${source.lang.trim().lowercase()}|$httpBase"
-            } else {
-                ""
-            }
-            if (sig.isNotEmpty() && !seenMangaSignatures.add(sig)) {
+            if (!seenMangaIds.add(source.id)) {
                 return@forEach
             }
             result[source.id] = source
@@ -271,7 +303,12 @@ private class AliasedConfigurableAnimeHttpSource(
 ) : AliasedAnimeHttpSource(delegate, aliasedId), ConfigurableAnimeSource {
     private val configurable: ConfigurableAnimeSource = delegate as ConfigurableAnimeSource
 
-    override fun getSourcePreferences(): SharedPreferences = configurable.getSourcePreferences()
+    override fun getSourcePreferences(): SharedPreferences {
+        // Isolate colliding Anime source preferences under the aliased negative ID so they
+        // never overwrite the homonymous Manga source's `source_<rawId>.xml`.
+        return uy.kohesive.injekt.Injekt.get<android.app.Application>()
+            .getSharedPreferences("source_$id", android.content.Context.MODE_PRIVATE)
+    }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) = configurable.setupPreferenceScreen(screen)
 }

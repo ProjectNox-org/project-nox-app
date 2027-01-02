@@ -117,7 +117,8 @@ export function formatSelectedLangsBadge(enabledLangs: string[]): string {
 export function defaultEnabledExtLangs(appLocale: string): string[] {
   const c = canonicalizeLang(appLocale);
   if (c === 'pt-BR') return ['pt-BR'];
-  if (c === 'pt' || c === 'pt-PT') return ['pt-PT'];
+  if (c === 'pt-PT') return ['pt-PT'];
+  if (c === 'pt') return ['pt'];
   if (c === 'es') return ['es'];
   if (c === 'zh-CN') return ['zh-CN'];
   if (c === 'zh-TW') return ['zh-TW'];

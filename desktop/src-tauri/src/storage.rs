@@ -211,7 +211,8 @@ pub fn recommended_default_base_dir() -> PathBuf {
         .join("Project Nox")
 }
 
-/// Preserves Unicode letters, accents, and spaces while stripping OS-forbidden path characters.
+/// Preserves Unicode letters, accents, and spaces while stripping OS-forbidden path characters
+/// and escaping Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`).
 pub fn sanitize_segment(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -225,9 +226,39 @@ pub fn sanitize_segment(raw: &str) -> String {
     let no_traversal = trimmed.replace("..", "_");
     let final_s = no_traversal.trim_end_matches(['.', ' ']).to_string();
     if final_s.is_empty() {
-        "Sem Nome".into()
+        return "Sem Nome".into();
+    }
+    let truncated: String = final_s.chars().take(120).collect();
+    let stem = truncated.split('.').next().unwrap_or(&truncated).to_ascii_uppercase();
+    let is_win_reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_win_reserved {
+        format!("_{truncated}")
     } else {
-        final_s.chars().take(120).collect()
+        truncated
     }
 }
 
@@ -316,6 +347,11 @@ pub fn preview_directory_migration(data_root: &Path, new_dir_raw: &str) -> Resul
     let to = PathBuf::from(new_dir_raw.trim());
     if to.as_os_str().is_empty() {
         return Err("Pasta de destino vazia.".into());
+    }
+    if let (Ok(cf), Ok(ct)) = (std::fs::canonicalize(&from), std::fs::canonicalize(&to)) {
+        if cf != ct && (ct.starts_with(&cf) || cf.starts_with(&ct)) {
+            return Err("A pasta de destino não pode ficar dentro da pasta atual nem conter a pasta atual.".into());
+        }
     }
     let (avail, _) = disk_space_for(&to);
     let mut files_count = 0usize;
@@ -487,6 +523,7 @@ pub fn ensure_android_layout(base_dir: &Path) -> Result<(), String> {
         "local",
         "localanime",
         "localnovel",
+        "localstreaming",
         "autobackup",
         "translations",
         "exports",
@@ -502,14 +539,13 @@ pub fn ensure_android_layout(base_dir: &Path) -> Result<(), String> {
 }
 
 /// Real write-probe matching Android `StorageManager.canCreateEntry`.
+/// Does NOT silently create directories under an unmounted parent path.
 pub fn probe_storage_dir(path: &Path) -> StorageState {
     if path.as_os_str().is_empty() {
         return StorageState::NotAvailable;
     }
     if !path.exists() {
-        if std::fs::create_dir_all(path).is_err() {
-            return StorageState::NotAvailable;
-        }
+        return StorageState::NotAvailable;
     }
     if !path.is_dir() {
         return StorageState::NotAvailable;
@@ -724,6 +760,11 @@ pub fn change_directory(
     } else {
         PathBuf::from(&cfg.base_dir)
     };
+    if let (Ok(cf), Ok(ct)) = (std::fs::canonicalize(&old_dir), std::fs::canonicalize(&new_dir)) {
+        if cf != ct && (ct.starts_with(&cf) || cf.starts_with(&ct)) {
+            return Err("A pasta de destino não pode ficar dentro da pasta atual nem conter a pasta atual.".into());
+        }
+    }
 
     if target_kind == "base" {
         ensure_android_layout(&new_dir)?;
@@ -1084,7 +1125,10 @@ pub fn index_existing_downloads(cfg: &StorageConfig) -> Vec<IndexedDownloadDto> 
             }
         }
     }
-    out.sort_by(|a, b| a.work_title.cmp(&b.work_title).then(a.chapter_name.cmp(&b.chapter_name)));
+    out.sort_by(|a, b| {
+        nox_core_domain::natural_cmp(&a.work_title, &b.work_title)
+            .then_with(|| nox_core_domain::natural_cmp(&a.chapter_name, &b.chapter_name))
+    });
     out
 }
 
@@ -1093,20 +1137,21 @@ pub fn read_offline_chapter_pages(path_raw: &str) -> Result<Vec<OfflinePageDto>,
     if !p.exists() {
         return Err(format!("Capítulo offline não encontrado: {}", p.display()));
     }
-    if p.is_file() && p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("cbz")).unwrap_or(false) {
+    let ext_low = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if p.is_file() && matches!(ext_low.as_str(), "cbz" | "zip") {
         let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
-        let mut zip = ZipArchive::new(f).map_err(|e| format!("CBZ inválido: {e}"))?;
+        let mut zip = ZipArchive::new(f).map_err(|e| format!("Arquivo CBZ/ZIP inválido: {e}"))?;
         let mut names = Vec::new();
         for i in 0..zip.len() {
             if let Ok(e) = zip.by_index(i) {
                 let n = e.name().to_string();
                 let ext = Path::new(&n).extension().and_then(|x| x.to_str()).unwrap_or("");
-                if !e.is_dir() && is_media_ext(ext) && !n.contains("..") {
+                if !e.is_dir() && is_media_ext(ext) && !n.contains("..") && !n.starts_with('/') && !n.contains('\\') {
                     names.push(n);
                 }
             }
         }
-        names.sort();
+        names.sort_by(|a, b| nox_core_domain::natural_cmp(a, b));
         let mut pages = Vec::with_capacity(names.len());
         for (idx, n) in names.into_iter().enumerate() {
             let mut e = zip.by_name(&n).map_err(|e| e.to_string())?;
@@ -1131,7 +1176,12 @@ pub fn read_offline_chapter_pages(path_raw: &str) -> Result<Vec<OfflinePageDto>,
                 files.push(fp);
             }
         }
-        files.sort();
+        files.sort_by(|a, b| {
+            nox_core_domain::natural_cmp(
+                &a.file_name().unwrap_or_default().to_string_lossy(),
+                &b.file_name().unwrap_or_default().to_string_lossy(),
+            )
+        });
         let mut pages = Vec::with_capacity(files.len());
         for (idx, fp) in files.into_iter().enumerate() {
             let buf = std::fs::read(&fp).map_err(|e| e.to_string())?;

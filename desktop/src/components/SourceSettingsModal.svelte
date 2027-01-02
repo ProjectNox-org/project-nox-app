@@ -325,6 +325,30 @@
     }
   }
 
+  async function handleResetPrefs() {
+    if (!targetPkg || saving) return;
+    saving = true;
+    saveState = 'saving';
+    for (const k of Object.keys(editTimers)) {
+      clearTimeout(editTimers[k]);
+      delete editTimers[k];
+    }
+    editDirty = {};
+    try {
+      await invoke('reset_source_preferences', { pkgName: targetPkg, sourceId: targetSrc });
+      await loadPrefs();
+      if (mounted) {
+        saveState = 'saved';
+        onNotify('Preferências da fonte redefinidas para o padrão.', 'ok');
+      }
+    } catch (e) {
+      if (mounted) saveState = 'error';
+      onNotify(toFriendlyError(e).message, 'err');
+    } finally {
+      if (mounted) saving = false;
+    }
+  }
+
   async function handleSafeClose() {
     await flushAllPending();
     onClose();
@@ -546,80 +570,94 @@
         <StatusState mode="empty" icon="settings" title="Sem preferências adicionais" message="Esta fonte não expõe opções extras de configuração além da sessão WebView." />
       {:else}
         <div class="prefs-list">
-          {#each prefs as p (p.key)}
-            <div class="pref-card">
-              <div class="pref-meta">
-                <span class="pref-label">{p.title}</span>
-                {#if p.summary}
-                  <span class="pref-desc">{p.summary}</span>
-                {/if}
-              </div>
-
-              {#if p.type === 'switch' || p.type === 'checkbox'}
-                <label class="nox-switch">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(p.value)}
-                    disabled={saving}
-                    onchange={(e) => savePref(p, (e.currentTarget as HTMLInputElement).checked)}
-                  />
-                  <span class="slider"></span>
-                </label>
-              {:else if p.type === 'edit_text'}
-                <div class="pref-inline-input">
-                  <input
-                    type={p.isPassword && !showPasswords[p.key] ? 'password' : 'text'}
-                    class="nox-input"
-                    style="width:100%"
-                    placeholder={p.isPassword && p.hasValue ? 'Senha salva (deixe vazio para manter)' : p.title}
-                    bind:value={editDrafts[p.key]}
-                    oninput={() => scheduleTextAutoSave(p, false)}
-                    onblur={() => scheduleTextAutoSave(p, true)}
-                    onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scheduleTextAutoSave(p, true); } }}
-                    autocomplete={p.isPassword ? 'current-password' : 'off'}
-                  />
-                  {#if p.isPassword}
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      aria-label={showPasswords[p.key] ? 'Ocultar senha' : 'Mostrar senha'}
-                      onclick={() => (showPasswords = { ...showPasswords, [p.key]: !showPasswords[p.key] })}
-                    >
-                      <Icon name={showPasswords[p.key] ? 'eyeOff' : 'eye'} size={16} />
-                    </button>
+          {#each prefs as p, pIdx (p.key)}
+            {@const prevGroup = pIdx > 0 ? (prefs[pIdx - 1] as any)?.group || '' : ''}
+            {@const curGroup = (p as any)?.group || ''}
+            {@const isVisible = (p as any)?.visible !== false}
+            {@const isEnabled = (p as any)?.enabled !== false}
+            {#if isVisible}
+              {#if curGroup && curGroup !== prevGroup}
+                <div class="pref-group-header" style="font-size:0.78rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:var(--accent);padding:6px 4px 0">{curGroup}</div>
+              {/if}
+              <div class="pref-card" style:opacity={isEnabled ? 1 : 0.55}>
+                <div class="pref-meta">
+                  <span class="pref-label">{p.title}</span>
+                  {#if p.summary}
+                    <span class="pref-desc">{p.summary}</span>
                   {/if}
                 </div>
-              {:else if p.type === 'multi_select'}
-                <div style="display:flex;flex-wrap:wrap;gap:6px;width:100%">
-                  {#each p.entryValues ?? [] as val, i}
-                    {@const arr = Array.isArray(p.value) ? p.value : []}
-                    {@const checked = arr.includes(val)}
-                    <button
-                      type="button"
-                      class="btn btn-sm {checked ? 'btn-primary' : 'btn-ghost'}"
-                      onclick={() => {
-                        const next = checked ? arr.filter((x: string) => x !== val) : [...arr, val];
-                        savePref(p, next);
-                      }}
-                    >{(p.entries ?? [])[i] ?? val}</button>
-                  {/each}
-                </div>
-              {:else if p.type === 'list'}
-                <NoxSelect
-                  ariaLabel={p.title}
-                  disabled={saving}
-                  value={p.value ?? p.defaultValue ?? ''}
-                  options={(p.entryValues ?? []).map((val: string, i: number) => ({ value: val, label: (p.entries ?? [])[i] ?? val }))}
-                  onchange={(v) => savePref(p, String(v))}
-                />
-              {/if}
-            </div>
+
+                {#if p.type === 'switch' || p.type === 'checkbox'}
+                  <label class="nox-switch">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(p.value)}
+                      disabled={saving || !isEnabled}
+                      onchange={(e) => savePref(p, (e.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span class="slider"></span>
+                  </label>
+                {:else if p.type === 'edit_text'}
+                  <div class="pref-inline-input">
+                    <input
+                      type={p.isPassword && !showPasswords[p.key] ? 'password' : 'text'}
+                      class="nox-input"
+                      style="width:100%"
+                      disabled={saving || !isEnabled}
+                      placeholder={p.isPassword && p.hasValue ? 'Senha salva (deixe vazio para manter)' : p.title}
+                      bind:value={editDrafts[p.key]}
+                      oninput={() => scheduleTextAutoSave(p, false)}
+                      onblur={() => scheduleTextAutoSave(p, true)}
+                      onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scheduleTextAutoSave(p, true); } }}
+                      autocomplete={p.isPassword ? 'current-password' : 'off'}
+                    />
+                    {#if p.isPassword}
+                      <button
+                        type="button"
+                        class="icon-btn"
+                        aria-label={showPasswords[p.key] ? 'Ocultar senha' : 'Mostrar senha'}
+                        onclick={() => (showPasswords = { ...showPasswords, [p.key]: !showPasswords[p.key] })}
+                      >
+                        <Icon name={showPasswords[p.key] ? 'eyeOff' : 'eye'} size={16} />
+                      </button>
+                    {/if}
+                  </div>
+                {:else if p.type === 'multi_select'}
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;width:100%">
+                    {#each p.entryValues ?? [] as val, i}
+                      {@const arr = Array.isArray(p.value) ? p.value : []}
+                      {@const checked = arr.includes(val)}
+                      <button
+                        type="button"
+                        disabled={saving || !isEnabled}
+                        class="btn btn-sm {checked ? 'btn-primary' : 'btn-ghost'}"
+                        onclick={() => {
+                          const next = checked ? arr.filter((x: string) => x !== val) : [...arr, val];
+                          savePref(p, next);
+                        }}
+                      >{(p.entries ?? [])[i] ?? val}</button>
+                    {/each}
+                  </div>
+                {:else if p.type === 'list'}
+                  <NoxSelect
+                    ariaLabel={p.title}
+                    disabled={saving || !isEnabled}
+                    value={p.value ?? p.defaultValue ?? ''}
+                    options={(p.entryValues ?? []).map((val: string, i: number) => ({ value: val, label: (p.entries ?? [])[i] ?? val }))}
+                    onchange={(v) => savePref(p, String(v))}
+                  />
+                {/if}
+              </div>
+            {/if}
           {/each}
         </div>
       {/if}
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;border-top:1px solid var(--outline-variant)">
       <span style="font-size:0.78rem;color:var(--text-dim);margin-inline-end:auto;align-self:center">Alterações são salvas automaticamente ao digitar, sair do campo (Tab/clique) ou fechar.</span>
+      {#if configurable && prefs.length > 0}
+        <button type="button" class="btn btn-ghost btn-sm" disabled={saving} onclick={() => void handleResetPrefs()}>Redefinir</button>
+      {/if}
       <button type="button" class="btn btn-primary btn-sm" onclick={handleSafeClose}>Concluir</button>
     </div>
   </div>

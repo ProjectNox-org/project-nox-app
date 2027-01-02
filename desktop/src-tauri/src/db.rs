@@ -249,7 +249,9 @@ pub fn is_extension_update_available(inst_vc: i64, inst_vn: &str, avail_vc: i64,
     let av = avail_vn.trim();
     if !iv.is_empty() && !av.is_empty() {
         if iv == av {
-            return false;
+            // For non-Aniyomi codes, a higher versionCode with identical versionName can still be a hotfix.
+            let is_aniyomi_pair = avail_vc >= 100_000 && inst_vc < 100_000 && (avail_vc % 100_000) == inst_vc;
+            return !is_aniyomi_pair && avail_vc > inst_vc;
         }
         // Compare semantic dot components with zero-padding (e.g. "1.2" vs "1.2.1", "1.0.9" vs "1.0.10")
         if let (Some(ip), Some(ap)) = (parse_semver_parts(iv), parse_semver_parts(av)) {
@@ -261,7 +263,15 @@ pub fn is_extension_update_available(inst_vc: i64, inst_vn: &str, avail_vc: i64,
                     return a_val > i_val;
                 }
             }
-            return false;
+            // Same numeric core: prerelease (e.g. "1.4.2-beta") sorts below release ("1.4.2").
+            let i_pre = iv.split_once('-').map(|(_, r)| r.split('+').next().unwrap_or(r));
+            let a_pre = av.split_once('-').map(|(_, r)| r.split('+').next().unwrap_or(r));
+            return match (i_pre, a_pre) {
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some(ipr), Some(apr)) => apr > ipr,
+                (None, None) => false,
+            };
         }
     }
     if avail_vc <= inst_vc {
@@ -606,12 +616,8 @@ impl AppDb {
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN bridge_sha256 TEXT NOT NULL DEFAULT ''", []);
             let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN converter_version INTEGER NOT NULL DEFAULT 0", []);
-            let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN signature_sha256 TEXT NOT NULL DEFAULT ''", []);
-            let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_debuggable INTEGER NOT NULL DEFAULT 0", []);
-            let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN install_origin TEXT NOT NULL DEFAULT 'repo'", []);
             let _ = conn.execute("ALTER TABLE reading_history ADD COLUMN position_sec REAL NOT NULL DEFAULT 0", []);
             let _ = conn.execute("ALTER TABLE reading_history ADD COLUMN duration_sec REAL NOT NULL DEFAULT 0", []);
-            // Create index on migrated column only after ALTER TABLE succeeds on legacy DBs
             let _ = conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ext_media_pkg ON installed_extensions(media_type, pkg_name)",
                 [],
@@ -695,6 +701,10 @@ impl AppDb {
             );
             let _ = conn.execute_batch(&format!("PRAGMA user_version = {DB_SCHEMA_VERSION};"));
         }
+        // Always ensure Adendo 11 columns exist even on DBs already at DB_SCHEMA_VERSION (runs once on open, not per upsert).
+        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN signature_sha256 TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_debuggable INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN install_origin TEXT NOT NULL DEFAULT 'repo'", []);
         // R22: idempotent migration for repo enable/disable toggle without bumping DB_SCHEMA_VERSION
         let _ = conn.execute(
             "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
@@ -1918,10 +1928,6 @@ impl AppDb {
             serde_json::to_string(&ext.sources).map_err(|e| format!("JSON error: {e}"))?;
         let media = infer_extension_media_type(&ext.pkg_name, &ext.repo_url, &ext.ext_class, &ext.media_type);
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
-        // Ensure Adendo 11 columns exist even on DBs already at current user_version
-        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN signature_sha256 TEXT NOT NULL DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN is_debuggable INTEGER NOT NULL DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE installed_extensions ADD COLUMN install_origin TEXT NOT NULL DEFAULT 'repo'", []);
         conn.execute(
             "INSERT INTO installed_extensions (
                 pkg_name, name, version_name, version_code, apk_sha256,
@@ -2028,10 +2034,46 @@ impl AppDb {
     }
 
     pub fn get_extension(&self, pkg_name: &str) -> Result<InstalledExtension, String> {
-        self.list_extensions()?
-            .into_iter()
-            .find(|e| e.pkg_name == pkg_name)
-            .ok_or_else(|| format!("Extensão não instalada: {pkg_name}"))
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.query_row(
+            "SELECT pkg_name, name, version_name, version_code, apk_sha256,
+                    trust_origin, jar_path, ext_class, repo_url, sources_json, installed_at,
+                    icon_url, icon_path, media_type, is_nsfw, bridge_sha256, converter_version,
+                    signature_sha256, is_debuggable, install_origin
+             FROM installed_extensions WHERE pkg_name = ?1 LIMIT 1",
+            params![pkg_name],
+            |row| {
+                let sj: String = row.get(9)?;
+                let sources: Vec<RepoSource> = serde_json::from_str(&sj).unwrap_or_default();
+                let pkg_name: String = row.get(0)?;
+                let repo_url: String = row.get(8)?;
+                let ext_class: String = row.get(7)?;
+                let raw_media: String = row.get(13).unwrap_or_else(|_| "manga".into());
+                Ok(InstalledExtension {
+                    media_type: infer_extension_media_type(&pkg_name, &repo_url, &ext_class, &raw_media),
+                    pkg_name,
+                    name: row.get(1)?,
+                    version_name: row.get(2)?,
+                    version_code: row.get(3)?,
+                    apk_sha256: row.get(4)?,
+                    trust_origin: row.get(5)?,
+                    jar_path: row.get(6)?,
+                    ext_class,
+                    repo_url,
+                    sources,
+                    installed_at: row.get(10)?,
+                    icon_url: row.get(11).unwrap_or_default(),
+                    icon_path: row.get(12).unwrap_or_default(),
+                    is_nsfw: row.get::<_, i64>(14).unwrap_or(0) != 0,
+                    bridge_sha256: row.get(15).unwrap_or_default(),
+                    converter_version: row.get(16).unwrap_or(0),
+                    signature_sha256: row.get(17).unwrap_or_default(),
+                    is_debuggable: row.get::<_, i64>(18).unwrap_or(0) != 0,
+                    install_origin: row.get::<_, String>(19).unwrap_or_else(|_| "repo".into()),
+                })
+            },
+        )
+        .map_err(|_| format!("Extensão não instalada: {pkg_name}"))
     }
 
     pub fn remove_extension(&self, pkg_name: &str) -> Result<(), String> {
@@ -2507,7 +2549,7 @@ impl AppDb {
             let tv_json = serde_json::to_string(&it.tv_types).unwrap_or_else(|_| "[]".into());
             let au_json = serde_json::to_string(&it.authors).unwrap_or_else(|_| "[]".into());
             tx.execute(
-                "INSERT INTO external_repo_catalog_cache (id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id, updated_at)
+                "INSERT OR REPLACE INTO external_repo_catalog_cache (id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id, updated_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 params![
                     it.id, repo_id, it.format, it.internal_name, it.name, it.version, it.url,
@@ -2530,14 +2572,20 @@ impl AppDb {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         let mut out = Vec::new();
         let sql = if repo_id.is_some() {
-            "SELECT id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id FROM external_repo_catalog_cache WHERE repo_id=?1 ORDER BY name ASC"
+            "SELECT c.id, c.repo_id, c.format, c.internal_name, c.name, c.version, c.url, c.icon_url, c.description, c.language, c.tv_types_json, c.authors_json, c.file_hash, c.file_size, c.status, c.is_nsfw, c.source_id
+             FROM external_repo_catalog_cache c WHERE c.repo_id=?1 ORDER BY c.name ASC"
         } else {
-            "SELECT id, repo_id, format, internal_name, name, version, url, icon_url, description, language, tv_types_json, authors_json, file_hash, file_size, status, is_nsfw, source_id FROM external_repo_catalog_cache ORDER BY name ASC"
+            "SELECT c.id, c.repo_id, c.format, c.internal_name, c.name, c.version, c.url, c.icon_url, c.description, c.language, c.tv_types_json, c.authors_json, c.file_hash, c.file_size, c.status, c.is_nsfw, c.source_id
+             FROM external_repo_catalog_cache c
+             LEFT JOIN external_repos r ON r.id = c.repo_id
+             WHERE COALESCE(r.enabled, 1) != 0
+             ORDER BY c.name ASC"
         };
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
         let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<ExternalRepoPluginDto> {
             let tv_s: String = r.get(10)?;
             let au_s: String = r.get(11)?;
+            let sid: i64 = r.get(16)?;
             Ok(ExternalRepoPluginDto {
                 id: r.get(0)?,
                 repo_id: r.get(1)?,
@@ -2555,7 +2603,8 @@ impl AppDb {
                 file_size: r.get::<_, i64>(13)?.max(0) as u64,
                 status: r.get(14)?,
                 is_nsfw: r.get::<_, i64>(15)? != 0,
-                source_id: r.get(16)?,
+                source_id: sid,
+                source_id_str: sid.to_string(),
             })
         };
         let rows = if let Some(rid) = repo_id {
@@ -2601,6 +2650,7 @@ impl AppDb {
                 let prov_s: String = r.get(9)?;
                 let types_s: String = r.get(20).unwrap_or_else(|_| "[]".into());
                 let pages_s: String = r.get(21).unwrap_or_else(|_| "[]".into());
+                let sid: i64 = r.get(15)?;
                 Ok(InstalledExternalPluginDto {
                     id: r.get(0)?,
                     repo_id: r.get(1)?,
@@ -2617,7 +2667,8 @@ impl AppDb {
                     icon_url: r.get(12)?,
                     description: r.get(13)?,
                     enabled: r.get::<_, i64>(14)? != 0,
-                    source_id: r.get(15)?,
+                    source_id: sid,
+                    source_id_str: sid.to_string(),
                     installed_at: r.get(16)?,
                     has_main_page: r.get::<_, i64>(17).unwrap_or(1) != 0,
                     supports_search: r.get::<_, i64>(18).unwrap_or(1) != 0,
@@ -2772,7 +2823,9 @@ impl AppDb {
                    'storage.onboardingDone',
                    'app.installationId',
                    'app.donationCampaignShown',
-                   'ui.categoryCustomizationPopupShown'
+                   'ui.categoryCustomizationPopupShown',
+                   'extensions.reinstall_queue',
+                   'extensions.reinstall_external_queue'
                  )
                  AND key NOT LIKE 'migration.%'",
                 [],
@@ -3200,6 +3253,29 @@ impl AppDb {
             .iter()
             .map(sanitize_ext_for_backup)
             .collect();
+        let installed_external_plugins: Vec<serde_json::Value> = self
+            .list_installed_external_plugins()?
+            .into_iter()
+            .map(|p| {
+                serde_json::json!({
+                    "id": p.id,
+                    "repoId": p.repo_id,
+                    "format": p.format,
+                    "internalName": p.internal_name,
+                    "name": p.name,
+                    "version": p.version,
+                    "sourceUrl": nox_core_domain::sanitize_repo_url(&p.source_url).unwrap_or_default(),
+                    "pluginClass": p.plugin_class,
+                    "providerNames": p.provider_names,
+                    "language": p.language,
+                    "iconUrl": p.icon_url,
+                    "description": p.description,
+                    "enabled": p.enabled,
+                    "sourceId": p.source_id,
+                    "sourceIdStr": p.source_id.to_string(),
+                })
+            })
+            .collect();
         let tracker_accounts = self.list_tracker_accounts()?;
         let roots = data_root.map(LocalPathTokenRoots::from_data_root);
         let mut settings = self.get_all_settings()?;
@@ -3220,6 +3296,7 @@ impl AppDb {
             "repos": repos,
             "externalRepos": external_repos,
             "installedExtensions": installed_extensions,
+            "installedExternalPlugins": installed_external_plugins,
             "trackerAccounts": tracker_accounts,
             "settings": settings,
         }))
@@ -3683,6 +3760,67 @@ impl AppDb {
                 }
             }
         }
+        let mut restored_external_plugins_queued = 0usize;
+        if let Some(arr) = payload.get("installedExternalPlugins").and_then(|v| v.as_array()) {
+            let local_real_ext: HashSet<String> = self
+                .list_installed_external_plugins()?
+                .into_iter()
+                .filter(|p| {
+                    p.format.eq_ignore_ascii_case("stremio")
+                        || (!p.local_path.trim().is_empty() && Path::new(&p.local_path).is_file())
+                })
+                .map(|p| p.id)
+                .collect();
+            let mut ext_queue: Vec<serde_json::Value> = self
+                .get_setting("extensions.reinstall_external_queue")?
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let mut seen_ids: HashSet<String> = ext_queue
+                .iter()
+                .filter_map(|e| e.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .collect();
+            let mut ext_queue_changed = false;
+            for v in arr {
+                let Some(id) = v.get("id").and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty()) else {
+                    continue;
+                };
+                if local_real_ext.contains(id) {
+                    continue;
+                }
+                let mut entry = v.clone();
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert("localPath".into(), serde_json::json!(""));
+                    obj.insert("status".into(), serde_json::json!("synced_pending"));
+                    if let Some(su) = obj.get("sourceUrl").and_then(|x| x.as_str()).map(|s| s.to_string()) {
+                        obj.insert(
+                            "sourceUrl".into(),
+                            serde_json::json!(nox_core_domain::sanitize_repo_url(&su).unwrap_or_default()),
+                        );
+                    }
+                    if !obj.contains_key("sourceIdStr") {
+                        if let Some(sid) = obj.get("sourceId").and_then(|x| x.as_i64()) {
+                            obj.insert("sourceIdStr".into(), serde_json::json!(sid.to_string()));
+                        }
+                    }
+                }
+                if seen_ids.insert(id.to_string()) {
+                    ext_queue.push(entry);
+                    restored_external_plugins_queued += 1;
+                    ext_queue_changed = true;
+                } else if let Some(slot) = ext_queue.iter_mut().find(|e| e.get("id").and_then(|x| x.as_str()) == Some(id)) {
+                    if *slot != entry {
+                        *slot = entry;
+                        restored_external_plugins_queued += 1;
+                        ext_queue_changed = true;
+                    }
+                }
+            }
+            if ext_queue_changed {
+                if let Ok(js) = serde_json::to_string(&ext_queue) {
+                    let _ = self.set_setting("extensions.reinstall_external_queue", &js);
+                }
+            }
+        }
         let mut restored_tracker_accounts = 0usize;
         if let Some(arr) = payload.get("trackerAccounts").and_then(|v| v.as_array()) {
             let existing_conn: HashMap<String, bool> = self
@@ -3728,6 +3866,7 @@ impl AppDb {
             "restoredRepos": restored_repos,
             "restoredExternalRepos": restored_ext_repos,
             "restoredExtensionsQueued": restored_extensions_queued,
+            "restoredExternalPluginsQueued": restored_external_plugins_queued,
             "restoredTrackerAccounts": restored_tracker_accounts,
             "restoredSettings": restored_settings,
             "skippedForeignPaths": skipped_foreign_paths,
@@ -3941,6 +4080,8 @@ pub struct ExternalRepoPluginDto {
     pub status: i64,
     pub is_nsfw: bool,
     pub source_id: i64,
+    #[serde(default)]
+    pub source_id_str: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3989,6 +4130,8 @@ pub struct InstalledExternalPluginDto {
     pub description: String,
     pub enabled: bool,
     pub source_id: i64,
+    #[serde(default)]
+    pub source_id_str: String,
     pub installed_at: String,
     #[serde(default = "default_true_bool")]
     pub has_main_page: bool,
@@ -5291,6 +5434,7 @@ mod tests {
             description: "demo".into(),
             enabled: true,
             source_id: 99,
+            source_id_str: "99".into(),
             installed_at: "2026-12-28T00:00:00Z".into(),
             has_main_page: false,
             supports_search: true,
@@ -5742,6 +5886,182 @@ mod tests {
         let preview_same = fresh.preview_backup_import(&payload).unwrap();
         assert_eq!(preview_same["history"]["new"].as_u64(), Some(0));
         assert_eq!(preview_same["history"]["unchanged"].as_u64(), Some(2));
+    }
+
+    #[test]
+    fn r26_extension_update_semver_prerelease_hotfix_and_aniyomi() {
+        assert!(is_extension_update_available(10, "1.4.2-beta", 10, "1.4.2"));
+        assert!(!is_extension_update_available(10, "1.4.2", 10, "1.4.2-beta"));
+        assert!(is_extension_update_available(10, "1.4.2-alpha", 10, "1.4.2-beta"));
+        assert!(is_extension_update_available(10, "1.4.2", 11, "1.4.2"));
+        assert!(!is_extension_update_available(10, "1.4.2", 10, "1.4.2"));
+        // Aniyomi offset pair (100_000 + inst_vc) must NOT trigger spurious update for identical version_name.
+        assert!(!is_extension_update_available(123, "1.4.2", 100_123, "1.4.2"));
+    }
+
+    #[test]
+    fn r26_get_extension_indexed_and_v6_schema_missing_adendo11_cols() {
+        let tmp = TempDir::new().unwrap();
+        let db_path = tmp.path().join("r26_v6_legacy.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE installed_extensions (
+                    pkg_name TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    version_name TEXT NOT NULL,
+                    version_code INTEGER NOT NULL,
+                    apk_sha256 TEXT NOT NULL,
+                    trust_origin TEXT NOT NULL,
+                    jar_path TEXT NOT NULL,
+                    ext_class TEXT NOT NULL,
+                    repo_url TEXT NOT NULL,
+                    sources_json TEXT NOT NULL,
+                    installed_at TEXT NOT NULL,
+                    icon_url TEXT NOT NULL DEFAULT '',
+                    icon_path TEXT NOT NULL DEFAULT '',
+                    media_type TEXT NOT NULL DEFAULT 'manga',
+                    is_nsfw INTEGER NOT NULL DEFAULT 0,
+                    bridge_sha256 TEXT NOT NULL DEFAULT '',
+                    converter_version INTEGER NOT NULL DEFAULT 0
+                );
+                PRAGMA user_version = {DB_SCHEMA_VERSION};"
+            ))
+            .unwrap();
+        }
+        let db = AppDb::open(&db_path).unwrap();
+        let ext = InstalledExtension {
+            pkg_name: "eu.kanade.tachiyomi.extension.ptbr.r26lab".into(),
+            name: "R26 Lab".into(),
+            version_name: "1.4.0".into(),
+            version_code: 4,
+            apk_sha256: "abc".into(),
+            trust_origin: "https://example.invalid/repo".into(),
+            jar_path: "/tmp/r26.jar".into(),
+            ext_class: "eu.kanade.R26Lab".into(),
+            repo_url: "https://example.invalid/index.min.json".into(),
+            icon_url: String::new(),
+            icon_path: String::new(),
+            media_type: "manga".into(),
+            is_nsfw: false,
+            bridge_sha256: "b1".into(),
+            converter_version: 2,
+            signature_sha256: "SIG123".into(),
+            is_debuggable: false,
+            install_origin: "repo".into(),
+            sources: vec![RepoSource {
+                id: "9007199254740993".into(),
+                name: "R26 Src".into(),
+                lang: "pt-BR".into(),
+                base_url: "https://src.example.invalid".into(),
+                supports_latest: None,
+            }],
+            installed_at: "2027-01-01T00:00:00Z".into(),
+        };
+        db.upsert_extension(&ext).unwrap();
+        let got = db.get_extension(&ext.pkg_name).unwrap();
+        assert_eq!(got.signature_sha256, "SIG123");
+        assert_eq!(got.install_origin, "repo");
+        assert_eq!(got.sources[0].id, "9007199254740993");
+        assert!(db.get_extension("does.not.exist").is_err());
+    }
+
+    #[test]
+    fn r26_external_source_id_str_backup_restore_and_reset_preservation() {
+        let tmp = TempDir::new().unwrap();
+        let src_db = AppDb::open(&tmp.path().join("src.db")).unwrap();
+        let big_pos: i64 = 9_007_199_254_740_993;
+        let big_neg: i64 = i64::MIN + 1_234_567;
+        src_db
+            .upsert_external_repo(&ExternalRepoDto {
+                id: "repo-r26".into(),
+                name: "R26 Ext Repo".into(),
+                format: "cloudstream".into(),
+                url: "https://example.invalid/repo%20pt-BR/plugins.json".into(),
+                enabled: true,
+                item_count: 1,
+                added_at: "2027-01-01T00:00:00Z".into(),
+            })
+            .unwrap();
+        src_db
+            .replace_external_repo_cache(
+                "repo-r26",
+                &[ExternalRepoPluginDto {
+                    id: "p-big".into(),
+                    repo_id: "repo-r26".into(),
+                    format: "cloudstream".into(),
+                    internal_name: "BigId".into(),
+                    name: "Big ID Plugin".into(),
+                    version: "1".into(),
+                    url: "https://example.invalid/p.cs3".into(),
+                    icon_url: String::new(),
+                    description: String::new(),
+                    language: "pt-BR".into(),
+                    tv_types: vec!["Anime".into()],
+                    authors: vec![],
+                    file_hash: String::new(),
+                    file_size: 1,
+                    status: 1,
+                    is_nsfw: false,
+                    source_id: big_pos,
+                    source_id_str: String::new(),
+                }],
+            )
+            .unwrap();
+        let cached = src_db.list_external_repo_cache(None).unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].source_id, big_pos);
+        assert_eq!(cached[0].source_id_str, big_pos.to_string());
+
+        // Installed external plugin with negative 64-bit source_id > JS safe integer range
+        let fake_plugin_file = tmp.path().join("kept.cs3");
+        std::fs::write(&fake_plugin_file, b"cs3").unwrap();
+        src_db
+            .upsert_installed_external_plugin(&InstalledExternalPluginDto {
+                id: "ext-neg".into(),
+                repo_id: "repo-r26".into(),
+                format: "cloudstream".into(),
+                internal_name: "Neg".into(),
+                name: "Neg Plugin".into(),
+                version: "2".into(),
+                source_url: "https://example.invalid/neg%20one.cs3".into(),
+                local_path: fake_plugin_file.to_string_lossy().into(),
+                plugin_class: "com.r26.Neg".into(),
+                provider_names: vec!["Neg".into()],
+                sha256: "abc".into(),
+                language: "pt-BR".into(),
+                icon_url: String::new(),
+                description: String::new(),
+                enabled: true,
+                source_id: big_neg,
+                source_id_str: String::new(),
+                installed_at: "2027-01-01T00:00:00Z".into(),
+                has_main_page: true,
+                supports_search: true,
+                is_resolver_only: false,
+                supported_types: vec![],
+                main_pages: vec![],
+            })
+            .unwrap();
+        let list = src_db.list_installed_external_plugins().unwrap();
+        assert_eq!(list[0].source_id_str, big_neg.to_string());
+
+        // Export -> import into fresh DB queues external plugin without fabricating localPath
+        let payload = src_db.export_backup_payload().unwrap();
+        assert_eq!(payload["installedExternalPlugins"][0]["sourceIdStr"].as_str(), Some(big_neg.to_string().as_str()));
+
+        let dst_path = tmp.path().join("dst.db");
+        let dst_db = AppDb::open(&dst_path).unwrap();
+        let res = dst_db.import_backup_payload(&payload, &dst_path).unwrap();
+        assert_eq!(res["restoredExternalPluginsQueued"].as_u64(), Some(1));
+        assert!(dst_db.list_installed_external_plugins().unwrap().is_empty());
+
+        dst_db.set_setting("extensions.reinstall_queue", r#"[{"pkgName":"a.b"}]"#).unwrap();
+        dst_db.set_setting("ui.theme", "amoled").unwrap();
+        dst_db.reset_app_settings_to_defaults().unwrap();
+        assert!(dst_db.get_setting("ui.theme").unwrap().is_none());
+        assert!(dst_db.get_setting("extensions.reinstall_queue").unwrap().is_some());
+        assert!(dst_db.get_setting("extensions.reinstall_external_queue").unwrap().is_some());
     }
 
     #[test]

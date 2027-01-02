@@ -1,4 +1,6 @@
+pub mod natural_sort;
 pub mod paths;
+pub use natural_sort::natural_cmp;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
