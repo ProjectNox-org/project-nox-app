@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NoAdultContent
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
@@ -57,7 +58,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,12 +94,16 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Size
+import eu.kanade.domain.nox.NoxDeviceAuthState
 import eu.kanade.domain.nox.NoxDirectLoginResult
 import eu.kanade.domain.nox.NoxHistoryItemDto
 import eu.kanade.domain.nox.NoxRankingResponseDto
 import eu.kanade.domain.nox.NoxRecoverResult
+import eu.kanade.domain.nox.NoxSiteAccountManager
 import eu.kanade.domain.nox.NoxVaultSession
 import eu.kanade.domain.nox.ProjectNoxConstants
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import eu.kanade.presentation.theme.LocalNoxSecondaryAccent
 import eu.kanade.presentation.theme.NoxSecondaryAccent
 import eu.kanade.tachiyomi.R
@@ -991,6 +998,8 @@ fun NoxDeviceAuthDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val noxManager = remember { Injekt.get<NoxSiteAccountManager>() }
+    val deviceState by noxManager.deviceAuthState.collectAsState()
     var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var totpCode by remember { mutableStateOf("") }
@@ -1000,6 +1009,42 @@ fun NoxDeviceAuthDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var showWebRecoverLink by remember { mutableStateOf(false) }
+    var lastOpenedUserCode by remember { mutableStateOf<String?>(null) }
+    var deviceAuthStartedHere by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (deviceAuthStartedHere) {
+                noxManager.cancelDeviceAuth()
+            }
+        }
+    }
+
+    LaunchedEffect(deviceState) {
+        if (!deviceAuthStartedHere) return@LaunchedEffect
+        when (val st = deviceState) {
+            is NoxDeviceAuthState.WaitingForApproval -> {
+                if (lastOpenedUserCode != st.userCode) {
+                    lastOpenedUserCode = st.userCode
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, st.verificationUrl.toUri()))
+                    }
+                }
+            }
+            is NoxDeviceAuthState.Authorized -> {
+                deviceAuthStartedHere = false
+                noxManager.consumeDeviceAuthState()
+                context.toast(context.getString(MR.strings.nox_auth_welcome.resourceId, st.displayName))
+                onLoginSuccess(st.displayName)
+            }
+            is NoxDeviceAuthState.Error -> {
+                deviceAuthStartedHere = false
+                errorMessage = st.message
+                noxManager.consumeDeviceAuthState()
+            }
+            else -> Unit
+        }
+    }
 
     val enterIdError = stringResource(MR.strings.nox_auth_enter_identifier)
     val enterPassError = stringResource(MR.strings.nox_auth_enter_password)
@@ -1028,7 +1073,8 @@ fun NoxDeviceAuthDialog(
         errorMessage = null
         infoMessage = null
         scope.launch {
-            val result = onDirectLogin(cleanId, password, totpCode.trim().takeIf { it.isNotEmpty() })
+            val cleanedTotp = totpCode.filter { it.isLetterOrDigit() }.uppercase().takeIf { it.isNotEmpty() }
+            val result = onDirectLogin(cleanId, password, cleanedTotp)
             isLoading = false
             when (result) {
                 is NoxDirectLoginResult.Success -> {
@@ -1078,74 +1124,92 @@ fun NoxDeviceAuthDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = identifier,
-                    onValueChange = {
-                        identifier = it
-                        errorMessage = null
-                    },
-                    label = { Text(stringResource(MR.strings.nox_auth_identifier_label)) },
-                    singleLine = true,
-                    enabled = !isLoading,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Next,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (!requiresTwoFactor) {
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = {
+                            identifier = it
+                            errorMessage = null
+                        },
+                        label = { Text(stringResource(MR.strings.nox_auth_identifier_label)) },
+                        singleLine = true,
+                        enabled = !isLoading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        password = it
-                        errorMessage = null
-                    },
-                    label = { Text(stringResource(MR.strings.password)) },
-                    singleLine = true,
-                    enabled = !isLoading,
-                    visualTransformation = if (passwordVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector = if (passwordVisible) {
-                                    Icons.Outlined.VisibilityOff
-                                } else {
-                                    Icons.Outlined.Visibility
-                                },
-                                contentDescription = stringResource(
-                                    if (passwordVisible) MR.strings.nox_auth_hide_password else MR.strings.nox_auth_show_password,
-                                ),
-                            )
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = if (requiresTwoFactor) ImeAction.Next else ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (!requiresTwoFactor) submitLogin() },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (requiresTwoFactor) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            errorMessage = null
+                        },
+                        label = { Text(stringResource(MR.strings.password)) },
+                        singleLine = true,
+                        enabled = !isLoading,
+                        visualTransformation = if (passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) {
+                                        Icons.Outlined.VisibilityOff
+                                    } else {
+                                        Icons.Outlined.Visibility
+                                    },
+                                    contentDescription = stringResource(
+                                        if (passwordVisible) MR.strings.nox_auth_hide_password else MR.strings.nox_auth_show_password,
+                                    ),
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { submitLogin() },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = identifier.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     OutlinedTextField(
                         value = totpCode,
-                        onValueChange = {
-                            totpCode = it
+                        onValueChange = { raw ->
+                            totpCode = raw.filter { it.isLetterOrDigit() || it == '-' || it == ' ' }.take(12)
                             errorMessage = null
                         },
                         label = { Text(stringResource(MR.strings.nox_auth_2fa_label)) },
                         singleLine = true,
                         enabled = !isLoading,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done,
+                        ),
                         keyboardActions = KeyboardActions(onDone = { submitLogin() }),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    TextButton(
+                        enabled = !isLoading,
+                        onClick = {
+                            requiresTwoFactor = false
+                            totpCode = ""
+                            errorMessage = null
+                        },
+                    ) {
+                        Text("Voltar", fontSize = 12.sp)
+                    }
                 }
 
                 if (!errorMessage.isNullOrBlank()) {
@@ -1161,6 +1225,80 @@ fun NoxDeviceAuthDialog(
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+
+                if (!requiresTwoFactor) {
+                    val waiting = deviceState as? NoxDeviceAuthState.WaitingForApproval
+                    val isDeviceInit = deviceAuthStartedHere && deviceState is NoxDeviceAuthState.Initializing
+                    if (waiting != null && deviceAuthStartedHere) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Aguardando aprovação no navegador",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "Código: ${waiting.userCode}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, waiting.verificationUrl.toUri()),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Reabrir navegador", fontSize = 12.sp)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            deviceAuthStartedHere = false
+                                            lastOpenedUserCode = null
+                                            noxManager.cancelDeviceAuth()
+                                        },
+                                    ) {
+                                        Text(stringResource(MR.strings.action_cancel), fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                infoMessage = null
+                                lastOpenedUserCode = null
+                                deviceAuthStartedHere = true
+                                noxManager.startDeviceAuth()
+                            },
+                            enabled = !isLoading && !isDeviceInit,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (isDeviceInit) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("Entrar pelo navegador (PKCE)")
+                        }
+                    }
                 }
 
                 Row(

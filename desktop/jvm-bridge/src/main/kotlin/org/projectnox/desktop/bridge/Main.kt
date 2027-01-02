@@ -608,6 +608,7 @@ private fun handleCommand(method: String, params: JsonObject): JsonElement = whe
     "clear_cookies" -> clearCookiesRpc(params)
     "set_nox_host_auth" -> setNoxHostAuthRpc(params)
     "clear_nox_host_auth" -> clearNoxHostAuthRpc(params)
+    "get_nox_host_auth" -> getNoxHostAuthRpc()
     "cs3_load" -> cs3Load(params, Application(File(bridgeDataDir, "cs3-data").apply { mkdirs() }))
     "cs3_provider_info" -> cs3ProviderInfo(params)
     "cs3_home" -> cs3Home(params)
@@ -2620,6 +2621,11 @@ private fun setNoxHostAuthRpc(params: JsonObject): JsonObject {
         .remove("__APP_STATE_nox_enc_session_v1")
         .remove("__PRIVATE_nox_enc_session_v1")
 
+    if (!active || access.isEmpty() || identityChanged) {
+        // Protocol v2 isolation: logout or account switch must reset +18 so it never leaks across users.
+        ed.putBoolean("pref_show_adult_18", false)
+    }
+
     if (active && access.isNotEmpty()) {
         ed.putBoolean("pref_nox_host_session_active", true)
             .putString("pref_nox_host_user_id", userId)
@@ -2676,6 +2682,12 @@ private fun clearNoxHostAuthRpc(params: JsonObject): JsonObject {
         put("accessToken", "")
     }
     return setNoxHostAuthRpc(merged)
+}
+
+private fun getNoxHostAuthRpc(): JsonObject = buildJsonObject {
+    put("accessToken", eu.kanade.tachiyomi.network.ProjectNoxHostAuth.accessToken)
+    put("refreshToken", eu.kanade.tachiyomi.network.ProjectNoxHostAuth.refreshToken)
+    put("expiresAtEpochMs", eu.kanade.tachiyomi.network.ProjectNoxHostAuth.expiresAtEpochMs)
 }
 
 private fun getCookiesRpc(params: JsonObject): JsonObject {

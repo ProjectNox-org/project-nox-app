@@ -133,6 +133,7 @@ fn is_sync_internal_key(key: &str) -> bool {
         || key == "tr.localModelsPath"
         || key == "ui.customBgPath"
         || key == "appearance.customBackground"
+        || key.starts_with("schicksal.")
 }
 
 fn pref_matches_selection(key: &str, sel: &SyncCategorySelection) -> bool {

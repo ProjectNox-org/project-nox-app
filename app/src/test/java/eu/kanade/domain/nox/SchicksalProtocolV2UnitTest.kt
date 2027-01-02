@@ -1,8 +1,5 @@
 package eu.kanade.domain.nox
 
-import android.content.SharedPreferences
-import io.mockk.every
-import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -56,8 +53,6 @@ class SchicksalProtocolV2UnitTest {
     @Test
     fun binaryAdultFilterLogicNeverSupportsThirdModeAndHandlesLegacyMigration() {
         val legacyAdultOnModes = setOf("only_adult", "adult", "somente adulto", "apenas +18", "all", "todos")
-        val prefs = mockk<SharedPreferences>(relaxed = true)
-        every { prefs.getBoolean("pref_show_adult_18", false) } returns false
 
         // Eligible adult with legacy mode "only_adult" migrates to binary ON (true)
         assertTrue("only_adult".lowercase() in legacyAdultOnModes)
@@ -69,6 +64,14 @@ class SchicksalProtocolV2UnitTest {
         val eligibleMinor = false
         val migratedMinor = if (!eligibleMinor) false else true
         assertFalse(migratedMinor)
+    }
+
+    @Test
+    fun totpSanitizationStripsSeparatorsAndUppercases() {
+        fun clean(raw: String) = raw.filter { it.isLetterOrDigit() }.uppercase()
+        assertEquals("123456", clean("123 456"))
+        assertEquals("123456", clean("123-456"))
+        assertEquals("ABCD1234", clean(" abcd-1234 "))
     }
 
     @Test
