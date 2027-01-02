@@ -804,6 +804,9 @@
           score: det.score || null,
           tags: Array.isArray(det.tags) ? det.tags : [],
           showStatus: det.showStatus || '',
+          isMovie: Boolean(det.isMovie),
+          isLive: Boolean(det.isLive),
+          dataUrl: det.dataUrl || '',
           videos: (det.episodes || []).map((ep: any) => ({
             id: ep.data,
             title: ep.name || (ep.episode != null ? `Episódio ${ep.episode}` : 'Episódio'),
