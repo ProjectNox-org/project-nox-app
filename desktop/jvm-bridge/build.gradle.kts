@@ -19,6 +19,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp-jvm:5.4.0")
     implementation("com.squareup.okhttp3:okhttp-brotli:5.4.0")
     implementation("com.squareup.okhttp3:okhttp-zstd:5.4.0")
+    implementation("com.github.luben:zstd-jni:1.6.0-3")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("org.jspecify:jspecify:1.0.0")
     implementation("io.reactivex:rxjava:1.3.8")

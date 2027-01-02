@@ -30,6 +30,8 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.buffer
 import rx.Observable
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -299,6 +301,70 @@ class R27BridgeRegressionTest {
             assertEquals(404, ex.code)
         } finally {
             loadedSources.remove(srcId)
+        }
+    }
+
+    @Test
+    fun `zstdKmpNativeAvailabilityDetectsWin32X86Fallback`() {
+        assertFalse(com.squareup.zstd.okio.OkioZstd.isZstdKmpNativeAvailable("Windows 10", "x86"))
+        assertFalse(com.squareup.zstd.okio.OkioZstd.isZstdKmpNativeAvailable("Linux", "i386"))
+        assertTrue(com.squareup.zstd.okio.OkioZstd.isZstdKmpNativeAvailable("Windows 10", "amd64"))
+        assertTrue(com.squareup.zstd.okio.OkioZstd.isZstdKmpNativeAvailable("Linux", "amd64"))
+    }
+
+    @Test
+    fun `okioZstdJniFallbackRoundTripAndCrossInterop`() {
+        val sample = ("Project Nox R27 — Ação, Mangás & Animes PT-BR! " + "0123456789abcdef ".repeat(800)).toByteArray(Charsets.UTF_8)
+        try {
+            // 1. JNI -> JNI round-trip (multi-chunk)
+            com.squareup.zstd.okio.OkioZstd.forceJniFallbackForTest = true
+            val jniBuf = Buffer()
+            com.squareup.zstd.okio.OkioZstd.zstdCompress(jniBuf).buffer().use { it.write(sample) }
+            val jniCompressed = jniBuf.readByteArray()
+            assertTrue(jniCompressed.isNotEmpty())
+            val jniOut = com.squareup.zstd.okio.OkioZstd.zstdDecompress(Buffer().write(jniCompressed)).buffer().use { it.readByteArray() }
+            assertEquals(sample.decodeToString(), jniOut.decodeToString())
+
+            // 2. Empty stream produces valid empty zstd frame
+            val emptyBuf = Buffer()
+            com.squareup.zstd.okio.OkioZstd.zstdCompress(emptyBuf).buffer().use { /* empty */ }
+            val emptyCompressed = emptyBuf.readByteArray()
+            assertTrue(emptyCompressed.isNotEmpty())
+            val emptyOut = com.squareup.zstd.okio.OkioZstd.zstdDecompress(Buffer().write(emptyCompressed)).buffer().use { it.readByteArray() }
+            assertEquals(0, emptyOut.size)
+
+            // 3. Cross-interop: compress with zstd-kmp (64-bit host) -> decompress with zstd-jni
+            com.squareup.zstd.okio.OkioZstd.forceJniFallbackForTest = false
+            val kmpBuf = Buffer()
+            com.squareup.zstd.okio.OkioZstd.zstdCompress(kmpBuf).buffer().use { it.write(sample) }
+            val kmpCompressed = kmpBuf.readByteArray()
+
+            com.squareup.zstd.okio.OkioZstd.forceJniFallbackForTest = true
+            val crossOut1 = com.squareup.zstd.okio.OkioZstd.zstdDecompress(Buffer().write(kmpCompressed)).buffer().use { it.readByteArray() }
+            assertEquals(sample.decodeToString(), crossOut1.decodeToString())
+
+            // 4. Cross-interop: compress with zstd-jni -> decompress with zstd-kmp
+            com.squareup.zstd.okio.OkioZstd.forceJniFallbackForTest = false
+            val crossOut2 = com.squareup.zstd.okio.OkioZstd.zstdDecompress(Buffer().write(jniCompressed)).buffer().use { it.readByteArray() }
+            assertEquals(sample.decodeToString(), crossOut2.decodeToString())
+
+            // 5. OkHttp CompressionInterceptor(Zstd) HTTP Content-Encoding: zstd in JNI fallback mode
+            com.squareup.zstd.okio.OkioZstd.forceJniFallbackForTest = true
+            val req = Request.Builder().url("https://example.invalid/zstd-test").build()
+            val resp = Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .header("Content-Encoding", "zstd")
+                .body(jniCompressed.toResponseBody("text/plain; charset=utf-8".toMediaType()))
+                .build()
+            val interceptor = okhttp3.CompressionInterceptor(okhttp3.zstd.Zstd)
+            val decompressMethod = interceptor.javaClass.getMethod("decompress\$okhttp", Response::class.java)
+            val decoded = decompressMethod.invoke(interceptor, resp) as Response
+            assertEquals(sample.decodeToString(), decoded.body.string())
+        } finally {
+            com.squareup.zstd.okio.OkioZstd.forceJniFallbackForTest = false
         }
     }
 }
