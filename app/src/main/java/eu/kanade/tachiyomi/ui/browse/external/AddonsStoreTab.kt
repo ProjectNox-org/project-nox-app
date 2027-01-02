@@ -233,7 +233,7 @@ object ExternalAddonsStore {
         val chosen = formatHint.lowercase()
 
         val entry = when {
-            chosen == "stremio" || normalized.endsWith("/manifest.json", ignoreCase = true) || rawUrl.trim().startsWith("stremio://", ignoreCase = true) -> {
+            chosen == "stremio" || rawUrl.trim().startsWith("stremio://", ignoreCase = true) -> {
                 val canon = stremioClient.canonicalizeManifestUrl(rawUrl)
                 require(existing.none { it.format == "Stremio" && stremioClient.canonicalizeManifestUrl(it.url) == canon }) {
                     "Este addon Stremio já está instalado (URL duplicada)."
@@ -277,12 +277,17 @@ object ExternalAddonsStore {
                 )
             }
             else -> {
+                val canon = stremioClient.canonicalizeManifestUrl(rawUrl)
+                require(
+                    existing.none {
+                        it.url.equals(normalized, ignoreCase = true) ||
+                            (it.format == "Stremio" && stremioClient.canonicalizeManifestUrl(it.url) == canon)
+                    },
+                ) {
+                    "Este addon ou repositório já está instalado (URL duplicada)."
+                }
                 runCatching {
-                    val canon = stremioClient.canonicalizeManifestUrl(rawUrl)
                     val manifest = stremioClient.fetchManifest(canon)
-                    require(existing.none { it.format == "Stremio" && stremioClient.canonicalizeManifestUrl(it.url) == canon }) {
-                        "Este addon Stremio já está instalado (URL duplicada)."
-                    }
                     ExternalAddonEntry(
                         id = "stremio:${manifest.id.lowercase()}",
                         name = manifest.name,

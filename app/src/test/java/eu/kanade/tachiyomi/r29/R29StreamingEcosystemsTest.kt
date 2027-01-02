@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.r29
 
+import eu.kanade.tachiyomi.extension.external.ExternalRepoFormat
+import eu.kanade.tachiyomi.extension.external.ExternalRepoFormatDetector
 import eu.kanade.tachiyomi.extension.external.NuvioRepoParser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -96,5 +98,23 @@ class R29StreamingEcosystemsTest {
         val out = unpacker.unpack()
         assertEquals("var url=\"https://example.test/video.m3u8\";", out)
         assertFalse(com.lagradost.cloudstream3.utils.JsUnpacker("plain text").detect())
+    }
+
+    @Test
+    fun `format detector classifies nuvio manifest_json repos as NUVIO_JS and fenixflix as STREMIO`() {
+        val nuvioBody = """{"name":"Lab Nuvio JS Repo","scrapers":[{"id":"peachify","filename":"peachify.js"}]}"""
+        assertEquals(
+            ExternalRepoFormat.NUVIO_JS,
+            ExternalRepoFormatDetector.detect("http://127.0.0.1:49281/nuvio/manifest.json", nuvioBody),
+        )
+        assertEquals(
+            ExternalRepoFormat.NUVIO_JS,
+            ExternalRepoFormatDetector.detect("https://raw.githubusercontent.com/user/All-in-One-Nuvio/main/manifest.json", nuvioBody),
+        )
+        val stremioBody = """{"id":"com.fenixflix","name":"FenixFlix","version":"1.3.3","types":["movie","series"],"resources":["catalog","meta","stream"],"catalogs":[]}"""
+        assertEquals(
+            ExternalRepoFormat.STREMIO,
+            ExternalRepoFormatDetector.detect("https://fenixflix.fenixhub.online/manifest.json", stremioBody),
+        )
     }
 }

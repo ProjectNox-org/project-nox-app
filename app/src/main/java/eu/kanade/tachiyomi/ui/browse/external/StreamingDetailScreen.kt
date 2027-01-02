@@ -646,7 +646,7 @@ class StreamingDetailScreen(
                 source = numericSourceId,
                 url = canonicalUrl,
                 title = detailTitle.ifBlank { initialTitle },
-                author = providerName,
+                author = null,
                 description = detailDesc,
                 genre = detailGenres.takeIf { it.isNotEmpty() },
                 thumbnailUrl = detailPoster.ifBlank { initialPoster },
@@ -723,7 +723,7 @@ class StreamingDetailScreen(
                         )
                     },
                     floatingActionButton = {
-                        if (!loading) {
+                        if (!loading && errorMsg == null && !detailIsMovie && episodes.isNotEmpty()) {
                             ExtendedFloatingActionButton(
                                 onClick = {
                                     if (detailIsMovie) {
@@ -789,6 +789,7 @@ class StreamingDetailScreen(
                                 showDisabledWebView = detailWebUrl.isBlank(),
                                 webViewDisabledReason = webViewDisabledReason,
                                 intervalLabelOverride = if (detailIsMovie) "N/A" else null,
+                                addToLibraryLabelOverride = "Adicionar",
                                 onTrackingClicked = {
                                     scope.launch {
                                         val rec = withIOContext { ensureLocalMangaRecord() }

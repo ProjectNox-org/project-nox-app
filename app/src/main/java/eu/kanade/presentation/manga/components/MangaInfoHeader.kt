@@ -442,6 +442,7 @@ fun MangaActionRow(
     showDisabledWebView: Boolean = false,
     webViewDisabledReason: String? = null,
     intervalLabelOverride: String? = null,
+    addToLibraryLabelOverride: String? = null,
 ) {
     val defaultActionButtonColor = MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
 
@@ -482,7 +483,7 @@ fun MangaActionRow(
             title = if (favorite) {
                 stringResource(MR.strings.in_library)
             } else {
-                stringResource(MR.strings.add_to_library)
+                addToLibraryLabelOverride ?: stringResource(MR.strings.add_to_library)
             },
             icon = if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
             color = if (favorite) MaterialTheme.colorScheme.primary else defaultActionButtonColor,

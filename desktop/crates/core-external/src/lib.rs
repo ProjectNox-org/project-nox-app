@@ -201,19 +201,27 @@ pub fn detect_repo_format(url: &str, body: &str) -> Result<Option<ExternalRepoFo
     if trimmed.starts_with('[') && lb.contains(".cs3") && lb.contains("\"internalname\"") {
         return Ok(Some(ExternalRepoFormat::Cloudstream));
     }
+    // Check Nuvio JS before Stremio because real Nuvio JS repos also end in `/manifest.json`.
+    let has_stremio_resources = lb.contains("\"resources\"");
+    let has_nuvio_container =
+        lb.contains("\"providers\"") || lb.contains("\"scrapers\"") || lb.contains("\"plugins\"");
+    let has_nuvio_script_hint =
+        lb.contains(".js") || lb.contains("\"scripturl\"") || lb.contains("\"filename\"");
     if trimmed.starts_with('{')
-        && lb.contains("\"resources\"")
+        && has_nuvio_container
+        && (has_nuvio_script_hint || lb.contains("\"scrapers\""))
+        && !has_stremio_resources
+    {
+        return Ok(Some(ExternalRepoFormat::NuvioJs));
+    }
+    if trimmed.starts_with('{')
+        && has_stremio_resources
         && lb.contains("\"types\"")
         && lb.contains("\"id\"")
+        && !lb.contains("\"scrapers\"")
         && (lu.ends_with("/manifest.json") || lb.contains("\"catalogs\"") || lb.contains("\"idprefixes\""))
     {
         return Ok(Some(ExternalRepoFormat::Stremio));
-    }
-    if trimmed.starts_with('{')
-        && (lb.contains("\"providers\"") || lb.contains("\"scrapers\"") || lb.contains("\"plugins\""))
-        && (lb.contains(".js") || lb.contains("\"scripturl\""))
-    {
-        return Ok(Some(ExternalRepoFormat::NuvioJs));
     }
     if lu.ends_with("index.min.json") || lu.ends_with("index.pb") {
         return Ok(Some(ExternalRepoFormat::Aniyomi));
@@ -2169,6 +2177,13 @@ mod tests {
                 r#"{"id":"a","name":"A","version":"1.0.0","types":["series"],"resources":["stream"],"catalogs":[]}"#
             ).unwrap(),
             Some(ExternalRepoFormat::Stremio)
+        );
+        assert_eq!(
+            detect_repo_format(
+                "http://127.0.0.1:49281/nuvio/manifest.json",
+                r#"{"name":"Lab Nuvio","scrapers":[{"id":"peachify","filename":"peachify.js"}]}"#
+            ).unwrap(),
+            Some(ExternalRepoFormat::NuvioJs)
         );
         assert_eq!(
             detect_repo_format("https://x.test/repo.json", r#"{"name":"CS","pluginLists":["https://x/p.json"]}"#).unwrap(),
