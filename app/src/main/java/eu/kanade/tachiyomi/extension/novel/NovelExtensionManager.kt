@@ -25,12 +25,14 @@ import mihon.data.extension.service.NovelCatalogParser
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.model.displayRepoName
 import mihon.domain.extension.repository.ExtensionStoreRepository
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.buffer
 import okio.sink
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CancellationException
 
 class NovelExtensionManager(
@@ -266,14 +268,7 @@ class NovelExtensionManager(
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun isAllowedScriptUrl(raw: String): Boolean {
-        val uri = runCatching { java.net.URI.create(raw.trim()) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.lowercase().orEmpty()
-        if (host.isBlank()) return false
-        val loopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
-        return scheme == "https" || (scheme == "http" && loopback)
-    }
+    private fun isAllowedScriptUrl(raw: String): Boolean = isAllowedNovelScriptUrl(raw)
 
     private fun readUtf8Capped(response: okhttp3.Response, maxBytes: Long): String {
         val declared = response.body.contentLength()
@@ -309,20 +304,33 @@ class NovelExtensionManager(
                 if (!plugin.isLocalDev && checkLocalDevConflict(plugin) != null) {
                     throw IllegalStateException("Conflito com versão local/dev instalada para ${plugin.name}")
                 }
-                val pluginToInstall = stateMutex.withLock {
-                    availablePluginsMap[availableNovelPluginKey(plugin.id, plugin.repoUrl)] ?: plugin
+                val (pluginToInstall, existingInstalled) = stateMutex.withLock {
+                    val resolved = availablePluginsMap[availableNovelPluginKey(plugin.id, plugin.repoUrl)] ?: plugin
+                    val existing = _installedExtensions.value.firstOrNull { it.plugin.id == resolved.id }
+                    resolved to existing
                 }
-                val targetFile = resolveSafePluginFile(pluginToInstall.id, "js")
-                val metaFile = resolveSafePluginFile(pluginToInstall.id, "json")
-                require(isAllowedScriptUrl(pluginToInstall.url)) {
-                    "URL inválida para ${pluginToInstall.name} (somente HTTPS)"
+                val mergedPlugin = existingInstalled?.plugin?.takeIf { !it.isLocalDev }?.let { prev ->
+                    pluginToInstall.copy(
+                        // Preserve lang so NovelSourceWrapper.id (MD5 of "novel:$id:$lang") stays stable on updates.
+                        lang = prev.lang.ifBlank { pluginToInstall.lang },
+                        site = pluginToInstall.site.ifBlank { prev.site },
+                        iconUrl = pluginToInstall.iconUrl?.takeIf { it.isNotBlank() } ?: prev.iconUrl,
+                        customJsUrl = pluginToInstall.customJsUrl?.takeIf { it.isNotBlank() } ?: prev.customJsUrl,
+                        customCssUrl = pluginToInstall.customCssUrl?.takeIf { it.isNotBlank() } ?: prev.customCssUrl,
+                    )
+                } ?: pluginToInstall
+                val targetFile = resolveSafePluginFile(mergedPlugin.id, "js")
+                val metaFile = resolveSafePluginFile(mergedPlugin.id, "json")
+                require(isAllowedScriptUrl(mergedPlugin.url)) {
+                    "URL inválida para ${mergedPlugin.name} (somente HTTPS)"
                 }
-                val code = network.client.newCall(GET(pluginToInstall.url)).awaitSuccess().use { response ->
+                val normalizedUrl = mergedPlugin.url.trim().toHttpUrlOrNull()?.toString() ?: mergedPlugin.url.trim()
+                val code = network.client.newCall(GET(normalizedUrl)).awaitSuccess().use { response ->
                     readUtf8Capped(response, 8L * 1024L * 1024L)
                 }
                 validateNovelPluginScript(code)
                 val sha = eu.kanade.tachiyomi.util.lang.Hash.sha256(code.toByteArray(Charsets.UTF_8))
-                val stamped = pluginToInstall.copy(isLocalDev = false, contentSha256 = sha)
+                val stamped = mergedPlugin.copy(isLocalDev = false, contentSha256 = sha)
                 val metaJson = json.encodeToString(stamped)
                 eu.kanade.tachiyomi.util.storage.installNovelFiles(targetFile, metaFile, code, metaJson)
                 if (!deferReload) {
@@ -412,6 +420,19 @@ class NovelExtensionManager(
                 }
             }
         }
+}
+
+internal fun isAllowedNovelScriptUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    // Use OkHttp's HttpUrl parser instead of java.net.URI.create so valid plugin filenames
+    // containing brackets (e.g. [lightnovelwp]) or Unicode/Cyrillic paths are accepted.
+    val parsed = trimmed.toHttpUrlOrNull() ?: return false
+    val scheme = parsed.scheme.lowercase(Locale.ROOT)
+    val host = parsed.host.lowercase(Locale.ROOT)
+    if (host.isBlank()) return false
+    val loopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+    return scheme == "https" || (scheme == "http" && loopback)
 }
 
 internal fun validateNovelPluginScript(code: String) {

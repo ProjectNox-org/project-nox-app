@@ -48,6 +48,7 @@ class ExtensionStoreService(
                 add("$trimmed/anime_index.min.json")
                 add("$trimmed/index.pb")
                 add("$trimmed/plugins.min.json")
+                add("$trimmed/plugins.json")
                 add("$trimmed/repo.json")
             }
         }
@@ -114,24 +115,63 @@ class ExtensionStoreService(
         var updatedIndexUrl: String = normKey
         try {
             val response = network.client.newCall(GET(updatedIndexUrl)).awaitSuccess()
-            val store = response.body.source().decompressIfGzipped().use { source ->
-                val networkStore = when (peekFirstNonWhitespaceByte(source)) {
+            val store = response.body.source().decompressIfGzipped().use { rawSource ->
+                val source = skipUtf8Bom(rawSource)
+                val firstRaw = source.peek().let { p ->
+                    if (p.request(1)) p.readByte() else 0
+                }
+                var textSource: BufferedSource = source
+                val preDecodedProto: BaseNetworkExtensionStore? = if (firstRaw == 0x0A.toByte()) {
+                    // Tag byte 0x0A (protobuf field 1) collides with '\n', so a name of length
+                    // 60 ('<'), 91 ('['), or 123 ('{') would be misread as text if we only peek.
+                    val rawBytes = readBytesCapped(source, MAX_PROTO_STORE_BYTES)
+                    val novelAttempt = novelCatalogParser.tryParseNovelProtobufStore(rawBytes)
+                    if (novelAttempt != null) {
+                        novelAttempt.getOrThrow()
+                    } else {
+                        val nonNovel = tryDecodeNonNovelProtoStore(rawBytes, updatedIndexUrl)
+                        if (nonNovel != null) {
+                            nonNovel
+                        } else {
+                            textSource = okio.Buffer().write(rawBytes)
+                            null
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                val networkStore = preDecodedProto ?: when (peekFirstNonWhitespaceByte(textSource)) {
                     // "<..." HTML/XML response (e.g. captive portal / 404 HTML page)
                     0x3C.toByte() -> throw IllegalArgumentException(
                         "Received HTML/XML instead of a valid extension store or novel catalog",
                     )
                     // "[..."
                     0x5B.toByte() -> run {
-                        val peekedSource = source.peek()
+                        val peekedSource = textSource.peek()
                         peekedSource.request(2048)
                         val sample = peekedSource.buffer.readUtf8(minOf(peekedSource.buffer.size, 2048L))
-                        if (updatedIndexUrl.contains("plugins", ignoreCase = true) || sample.contains("\"site\"") || sample.contains(".js\"")) {
-                            novelCatalogParser.parse(source.peek())
+                        val isNoxNovelRepo = updatedIndexUrl.contains("novel-extensoes", ignoreCase = true) ||
+                            updatedIndexUrl.contains("novel-fonte-extensoes", ignoreCase = true)
+                        if (updatedIndexUrl.contains("plugins", ignoreCase = true) ||
+                            isNoxNovelRepo ||
+                            sample.contains("\"site\"") ||
+                            sample.contains(".js\"")
+                        ) {
+                            val parsed = novelCatalogParser.parse(textSource.peek())
+                            val meta = parsed.storeMetadata
+                            val defaultName = if (isNoxNovelRepo) "Project Nox Novels" else "LNReader Plugins"
+                            val defaultWebsite = meta?.website?.takeIf { it.isNotBlank() }
+                                ?: if (updatedIndexUrl.contains("lnreader", ignoreCase = true)) {
+                                    "https://github.com/lnreader/lnreader-plugins"
+                                } else {
+                                    updatedIndexUrl.substringBeforeLast("/")
+                                }
                             return@run NetworkExtensionStore(
-                                name = "LNReader Plugins",
-                                badgeLabel = "Novel",
+                                name = meta?.name?.takeIf { it.isNotBlank() } ?: defaultName,
+                                badgeLabel = meta?.shortName?.takeIf { it.isNotBlank() } ?: "Novel",
                                 signingKey = "NOVEL_REPO",
-                                contact = NetworkExtensionStore.Contact(website = "https://github.com/lnreader/lnreader-plugins", discord = null),
+                                contact = NetworkExtensionStore.Contact(website = defaultWebsite, discord = null),
                                 extensionList = null,
                                 extensionListUrl = updatedIndexUrl,
                             )
@@ -174,11 +214,11 @@ class ExtensionStoreService(
                     }
                     // "{..."
                     0x7B.toByte() -> try {
-                        json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(source.peek())
+                        json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(textSource.peek())
                     } catch (_: IllegalArgumentException) {
-                        json.decodeFromBufferedSource<NetworkExtensionStore>(source)
+                        json.decodeFromBufferedSource<NetworkExtensionStore>(textSource)
                     }
-                    else -> decodeProtoStore(readBytesCapped(source, MAX_PROTO_STORE_BYTES), updatedIndexUrl)
+                    else -> decodeProtoStore(readBytesCapped(textSource, MAX_PROTO_STORE_BYTES), updatedIndexUrl)
                 }
 
                 if (networkStore is NetworkLegacyExtensionRepo && networkStore.indexV2 != null) {
@@ -217,6 +257,7 @@ class ExtensionStoreService(
             path.endsWith("/.dist/plugins.min.json", ignoreCase = true) -> path.removeSuffix("/.dist/plugins.min.json")
             path.endsWith("/.dist/plugins.json", ignoreCase = true) -> path.removeSuffix("/.dist/plugins.json")
             path.endsWith("/plugins.min.json", ignoreCase = true) -> path.removeSuffix("/plugins.min.json")
+            path.endsWith("/plugins.json", ignoreCase = true) -> path.removeSuffix("/plugins.json")
             else -> return null
         }
         val companionUrl = parsed.newBuilder()
@@ -260,21 +301,30 @@ class ExtensionStoreService(
                 }
                 val response = network.client.newCall(GET(listUrl)).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
-                    val raw = readBytesCapped(source, MAX_PROTO_STORE_BYTES)
+                    val raw = stripUtf8Bom(readBytesCapped(source, MAX_PROTO_STORE_BYTES))
                     val buf = okio.Buffer().write(raw)
-                    when (peekFirstNonWhitespaceByte(buf)) {
-                        0x3C.toByte() -> throw IllegalArgumentException("Received HTML/XML instead of extension list")
-                        // "[..."
-                        0x5B.toByte() -> {
-                            val storeBaseUrl = listUrl.substringBeforeLast("/")
-                            json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(buf)
-                                .map { it.toAvailableExtension(store, storeBaseUrl) }
+                    val preDecoded = if (raw.isNotEmpty() && raw[0] == 0x0A.toByte()) {
+                        tryDecodeProtoExtensionList(raw, hintUrl)
+                    } else {
+                        null
+                    }
+                    if (preDecoded != null) {
+                        preDecoded.toAvailableExtensions(store)
+                    } else {
+                        when (peekFirstNonWhitespaceByte(buf)) {
+                            0x3C.toByte() -> throw IllegalArgumentException("Received HTML/XML instead of extension list")
+                            // "[..."
+                            0x5B.toByte() -> {
+                                val storeBaseUrl = listUrl.substringBeforeLast("/")
+                                json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(buf)
+                                    .map { it.toAvailableExtension(store, storeBaseUrl) }
+                            }
+                            // "{..."
+                            0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(buf)
+                                .toAvailableExtensions(store)
+                            else -> decodeProtoExtensionList(raw, hintUrl)
+                                .toAvailableExtensions(store)
                         }
-                        // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(buf)
-                            .toAvailableExtensions(store)
-                        else -> decodeProtoExtensionList(raw, hintUrl)
-                            .toAvailableExtensions(store)
                     }
                 }
             } else if (!store.isLegacy) {
@@ -283,9 +333,14 @@ class ExtensionStoreService(
                 }
                 val response = network.client.newCall(GET(store.indexUrl)).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
-                    val raw = readBytesCapped(source, MAX_PROTO_STORE_BYTES)
+                    val raw = stripUtf8Bom(readBytesCapped(source, MAX_PROTO_STORE_BYTES))
                     val buf = okio.Buffer().write(raw)
-                    val decoded = when (peekFirstNonWhitespaceByte(buf)) {
+                    val preDecoded = if (raw.isNotEmpty() && raw[0] == 0x0A.toByte()) {
+                        tryDecodeNonNovelProtoStore(raw, hintUrl)
+                    } else {
+                        null
+                    }
+                    val decoded = preDecoded ?: when (peekFirstNonWhitespaceByte(buf)) {
                         0x3C.toByte() -> throw IllegalArgumentException("Received HTML/XML instead of extension catalog")
                         // "{..."
                         0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(buf)
@@ -359,6 +414,78 @@ class ExtensionStoreService(
         }
 
         return mihonResult.getOrThrow()
+    }
+
+    private fun skipUtf8Bom(source: BufferedSource): BufferedSource {
+        val peeked = source.peek()
+        if (peeked.request(3) &&
+            peeked.readByte() == 0xEF.toByte() &&
+            peeked.readByte() == 0xBB.toByte() &&
+            peeked.readByte() == 0xBF.toByte()
+        ) {
+            source.skip(3)
+        }
+        return source
+    }
+
+    private fun stripUtf8Bom(bytes: ByteArray): ByteArray {
+        return if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        ) {
+            bytes.copyOfRange(3, bytes.size)
+        } else {
+            bytes
+        }
+    }
+
+    private fun tryDecodeNonNovelProtoStore(bytes: ByteArray, hintUrl: String = ""): BaseNetworkExtensionStore? {
+        if (hintUrl.contains("anime", ignoreCase = true) || hintUrl.contains("aniyomi", ignoreCase = true)) {
+            val aniyomiFirst = runCatching {
+                protoBuf.decodeFromByteArray<NetworkAniyomiExtensionStore>(bytes).toNetworkExtensionStore()
+            }.getOrNull()
+            if (aniyomiFirst?.extensionList?.extensions?.any { it.sources.isNotEmpty() } == true) {
+                return aniyomiFirst
+            }
+        }
+        val mihonStore = runCatching {
+            protoBuf.decodeFromByteArray<NetworkExtensionStore>(bytes)
+        }.getOrNull()
+        if (mihonStore?.extensionList?.extensions?.any { it.sources.isNotEmpty() } == true) {
+            return mihonStore
+        }
+        val aniyomiStore = runCatching {
+            protoBuf.decodeFromByteArray<NetworkAniyomiExtensionStore>(bytes).toNetworkExtensionStore()
+        }.getOrNull()
+        if (aniyomiStore?.extensionList?.extensions?.any { it.sources.isNotEmpty() } == true) {
+            return aniyomiStore
+        }
+        return null
+    }
+
+    private fun tryDecodeProtoExtensionList(bytes: ByteArray, hintUrl: String = ""): NetworkExtensionStore.ExtensionList? {
+        if (hintUrl.contains("anime", ignoreCase = true) || hintUrl.contains("aniyomi", ignoreCase = true)) {
+            val aniyomiFirst = runCatching {
+                protoBuf.decodeFromByteArray<NetworkAniyomiExtensionStore.ExtensionList>(bytes).toNetworkExtensionList()
+            }.getOrNull()
+            if (aniyomiFirst?.extensions?.any { it.sources.isNotEmpty() } == true) {
+                return aniyomiFirst
+            }
+        }
+        val mihonList = runCatching {
+            protoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(bytes)
+        }.getOrNull()
+        if (mihonList?.extensions?.any { it.sources.isNotEmpty() } == true) {
+            return mihonList
+        }
+        val aniyomiList = runCatching {
+            protoBuf.decodeFromByteArray<NetworkAniyomiExtensionStore.ExtensionList>(bytes).toNetworkExtensionList()
+        }.getOrNull()
+        if (aniyomiList?.extensions?.any { it.sources.isNotEmpty() } == true) {
+            return aniyomiList
+        }
+        return null
     }
 
     private fun decodeProtoExtensionList(bytes: ByteArray, hintUrl: String = ""): NetworkExtensionStore.ExtensionList {

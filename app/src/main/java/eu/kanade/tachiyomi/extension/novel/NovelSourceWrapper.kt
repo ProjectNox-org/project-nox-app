@@ -36,6 +36,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 private const val ASYNC_DEADLINE_MS = 30_000L
@@ -532,32 +533,13 @@ class NovelSourceWrapper(
                         artist = json.optCleanString("artist") ?: artist
                         description = json.optCleanString("summary") ?: description
                         genre = parseGenresField(json["genres"])
-                        status = when (json.optCleanString("status")?.lowercase(Locale.ROOT)) {
-                            "ongoing", "مستمرة", "publishing", "serializing" -> SManga.ONGOING
-                            "completed", "منتهية", "finished" -> SManga.COMPLETED
-                            "on hiatus", "hiatus" -> SManga.ON_HIATUS
-                            "cancelled", "canceled", "dropped" -> SManga.CANCELLED
-                            else -> SManga.UNKNOWN
-                        }
+                        status = parseNovelStatus(json.optCleanString("status"))
                     }
                 }
 
                 if (fetchChapters) {
                     val chapList = (json["chapters"] as? JsonArray) ?: JsonArray(emptyList())
-                    updatedChapters = chapList.mapNotNull { chapterObj ->
-                        val obj = chapterObj as? JsonObject ?: return@mapNotNull null
-                        val chapterPath = obj.optCleanString("path").orEmpty()
-                        if (chapterPath.isBlank()) return@mapNotNull null
-                        SChapter.create().apply {
-                            name = obj.optCleanString("name")?.takeIf { it.isNotBlank() } ?: "Chapter"
-                            url = chapterPath
-                            date_upload = parseReleaseTime(obj["releaseTime"])
-                            val chapNum = (obj["chapterNumber"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
-                            if (chapNum != null) {
-                                chapter_number = chapNum
-                            }
-                        }
-                    }
+                    updatedChapters = parseNovelChapters(chapList)
                 }
             }
         }
@@ -622,25 +604,7 @@ class NovelSourceWrapper(
         }
     }
 
-    private fun parseReleaseTime(elem: JsonElement?): Long {
-        if (elem == null || elem is JsonNull) return 0L
-        val prim = elem as? JsonPrimitive ?: return 0L
-        prim.longOrNull?.let { numeric ->
-            if (numeric <= 0L) return 0L
-            return if (numeric < 10_000_000_000L) numeric * 1000L else numeric
-        }
-        val str = prim.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return 0L
-        runCatching { return Instant.parse(str).toEpochMilli() }
-        runCatching { return LocalDateTime.parse(str).toInstant(ZoneOffset.UTC).toEpochMilli() }
-        runCatching { return LocalDate.parse(str).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
-        for (pattern in RELEASE_DATE_PATTERNS) {
-            runCatching {
-                val parsed = SimpleDateFormat(pattern, Locale.US).parse(str)
-                if (parsed != null) return parsed.time
-            }
-        }
-        return 0L
-    }
+    private fun parseReleaseTime(elem: JsonElement?): Long = parseNovelReleaseTime(elem)
 
     private fun generateId(pluginId: String, lang: String): Long {
         val key = "novel:$pluginId:$lang"
@@ -656,13 +620,92 @@ class NovelSourceWrapper(
 
         /** Bounds how many QuickJS runtimes (thread + native context) may be alive at once. */
         private val runtimeSemaphore = java.util.concurrent.Semaphore(MAX_CONCURRENT_RUNTIMES, true)
+        private val PT_BR_LOCALE = Locale("pt", "BR")
+        private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
         private val RELEASE_DATE_PATTERNS = listOf(
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy/MM/dd HH:mm:ss",
-            "yyyy/MM/dd",
-            "MMM dd, yyyy",
-            "MMMM dd, yyyy",
-            "dd MMM yyyy",
+            "yyyy-MM-dd HH:mm:ss" to Locale.US,
+            "yyyy/MM/dd HH:mm:ss" to Locale.US,
+            "yyyy/MM/dd" to Locale.US,
+            "dd/MM/yyyy HH:mm:ss" to PT_BR_LOCALE,
+            "dd/MM/yyyy HH:mm" to PT_BR_LOCALE,
+            "dd/MM/yyyy" to PT_BR_LOCALE,
+            "dd 'de' MMMM 'de' yyyy" to PT_BR_LOCALE,
+            "d 'de' MMMM 'de' yyyy" to PT_BR_LOCALE,
+            "dd 'de' MMM 'de' yyyy" to PT_BR_LOCALE,
+            "d 'de' MMM 'de' yyyy" to PT_BR_LOCALE,
+            "dd 'de' MMMM, yyyy" to PT_BR_LOCALE,
+            "MMM dd, yyyy" to Locale.US,
+            "MMMM dd, yyyy" to Locale.US,
+            "dd MMM yyyy" to Locale.US,
+            "dd MMM yyyy" to PT_BR_LOCALE,
         )
+
+        internal fun parseNovelStatus(raw: String?): Int {
+            return when (raw?.trim()?.lowercase(Locale.ROOT)) {
+                "ongoing", "مستمرة", "publishing", "serializing",
+                "em andamento", "em lançamento", "em lancamento", "publicando", "ativo", "ativa",
+                -> SManga.ONGOING
+                "completed", "منتهية", "finished",
+                "completo", "completa", "concluído", "concluido", "concluída", "concluida", "finalizado", "finalizada",
+                -> SManga.COMPLETED
+                "on hiatus", "hiatus",
+                "hiato", "em hiato", "pausado", "pausada",
+                -> SManga.ON_HIATUS
+                "cancelled", "canceled", "dropped",
+                "cancelado", "cancelada", "dropado", "dropada", "abandonado", "abandonada",
+                -> SManga.CANCELLED
+                else -> SManga.UNKNOWN
+            }
+        }
+
+        internal fun parseNovelReleaseTime(elem: JsonElement?): Long {
+            if (elem == null || elem is JsonNull) return 0L
+            val prim = elem as? JsonPrimitive ?: return 0L
+            prim.longOrNull?.let { numeric ->
+                if (numeric <= 0L) return 0L
+                return if (numeric < 10_000_000_000L) numeric * 1000L else numeric
+            }
+            val str = prim.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return 0L
+            runCatching { return Instant.parse(str).toEpochMilli() }
+            runCatching { return LocalDateTime.parse(str).toInstant(ZoneOffset.UTC).toEpochMilli() }
+            runCatching { return LocalDate.parse(str).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+            val candidates = listOf(str, str.lowercase(PT_BR_LOCALE)).distinct()
+            for ((pattern, locale) in RELEASE_DATE_PATTERNS) {
+                for (candidate in candidates) {
+                    runCatching {
+                        val sdf = SimpleDateFormat(pattern, locale).apply {
+                            isLenient = false
+                            timeZone = UTC_TIME_ZONE
+                        }
+                        val parsed = sdf.parse(candidate)
+                        if (parsed != null) return parsed.time
+                    }
+                }
+            }
+            return 0L
+        }
+
+        internal fun parseNovelChapters(chapList: JsonArray): List<SChapter> {
+            // Preserve chapters with duplicate titles as long as their URLs are distinct.
+            return chapList.mapNotNull { chapterObj ->
+                val obj = chapterObj as? JsonObject ?: return@mapNotNull null
+                val pathElem = obj["path"] as? JsonPrimitive
+                val chapterPath = pathElem?.contentOrNull?.takeIf { pathElem.isString || it != "null" }.orEmpty().trim()
+                if (chapterPath.isBlank()) return@mapNotNull null
+                val nameElem = obj["name"] as? JsonPrimitive
+                val chapName = nameElem?.contentOrNull?.takeIf { nameElem.isString || it != "null" }?.trim()
+                val numElem = obj["chapterNumber"] as? JsonPrimitive
+                val rawNum = numElem?.contentOrNull?.takeIf { numElem.isString || it != "null" }?.trim()?.replace(',', '.')
+                val chapNum = rawNum?.toFloatOrNull()?.takeIf { it.isFinite() }
+                SChapter.create().apply {
+                    name = chapName?.takeIf { it.isNotBlank() } ?: "Chapter"
+                    url = chapterPath
+                    date_upload = parseNovelReleaseTime(obj["releaseTime"])
+                    if (chapNum != null) {
+                        chapter_number = chapNum
+                    }
+                }
+            }
+        }
     }
 }

@@ -31,7 +31,7 @@ class NovelCatalogParser(
             throw IOException("Catalog response is empty")
         }
 
-        val payload = if (isGzipMagic(boundedRaw)) {
+        val rawPayload = if (isGzipMagic(boundedRaw)) {
             decompressBoundedGzip(boundedRaw, MAX_UNCOMPRESSED_BYTES)
         } else {
             if (boundedRaw.size > MAX_UNCOMPRESSED_BYTES) {
@@ -40,8 +40,28 @@ class NovelCatalogParser(
             boundedRaw
         }
 
+        if (rawPayload.isEmpty()) {
+            throw IOException("Decompressed catalog payload is empty")
+        }
+
+        val payload = stripUtf8Bom(rawPayload)
         if (payload.isEmpty()) {
             throw IOException("Decompressed catalog payload is empty")
+        }
+
+        // Protobuf field 1 (string name) starts with tag byte 0x0A, which equals '\n'.
+        // A length byte of 0x3C (60), 0x5B (91), or 0x7B (123) would otherwise be
+        // misclassified as HTML/JSON when skipping leading whitespace.
+        if (payload[0] == 0x0A.toByte()) {
+            val pbAttempt = tryParseNovelProtobufStore(payload)
+            if (pbAttempt != null) {
+                val catalog = pbAttempt.getOrThrow()
+                return ParsedCatalog(
+                    storeMetadata = catalog,
+                    plugins = catalog.plugins,
+                    isProtobuf = true,
+                )
+            }
         }
 
         val firstNonWhitespace = firstNonWhitespaceByte(payload)
@@ -133,6 +153,9 @@ class NovelCatalogParser(
         if (catalog.name.isBlank() && catalog.shortName.isBlank()) {
             throw IllegalArgumentException("Novel catalog missing catalog name")
         }
+        if (catalog.pluginCount < 0) {
+            throw IllegalArgumentException("Invalid negative plugin_count: ${catalog.pluginCount}")
+        }
         if (catalog.pluginCount > 0 && catalog.plugins.isEmpty()) {
             throw IllegalArgumentException("Novel catalog truncated: expected ${catalog.pluginCount} plugins but found 0")
         }
@@ -182,8 +205,30 @@ class NovelCatalogParser(
         return bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
     }
 
+    private fun stripUtf8Bom(bytes: ByteArray): ByteArray {
+        return if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        ) {
+            bytes.copyOfRange(3, bytes.size)
+        } else {
+            bytes
+        }
+    }
+
     private fun firstNonWhitespaceByte(bytes: ByteArray): Byte? {
-        for (b in bytes) {
+        var idx = if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        ) {
+            3
+        } else {
+            0
+        }
+        while (idx < bytes.size) {
+            val b = bytes[idx++]
             val ch = b.toInt() and 0xFF
             if (ch != 0x20 && ch != 0x09 && ch != 0x0A && ch != 0x0D) {
                 return b
@@ -226,7 +271,8 @@ class NovelCatalogParser(
                 store.badgeLabel.equals("Novel", ignoreCase = true) ||
                 store.name.contains("Novel", ignoreCase = true) ||
                 store.indexUrl.contains("plugins", ignoreCase = true) ||
-                store.indexUrl.contains("novel-extensoes", ignoreCase = true)
+                store.indexUrl.contains("novel-extensoes", ignoreCase = true) ||
+                store.indexUrl.contains("novel-fonte-extensoes", ignoreCase = true)
         }
 
         fun isNewerSemver(available: String, installed: String): Boolean {

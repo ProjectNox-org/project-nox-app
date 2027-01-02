@@ -5,6 +5,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import org.jsoup.parser.Parser
 
 /**
  * Handle-based DOM store backed by Jsoup.
@@ -41,8 +42,17 @@ class NovelJsDomStore {
      * from `<head>`. Returning `<body>` here hides those nodes and causes
      * silent data loss in parseNovel/chapters flows.
      */
-    fun loadDocument(html: String): Int {
-        val doc: Document = Jsoup.parse(html)
+    fun loadDocument(html: String): Int = loadDocument(html, xmlMode = false)
+
+    fun loadDocument(html: String, xmlMode: Boolean): Int {
+        val hasPrefix = html.startsWith(XML_MODE_PREFIX)
+        val useXml = xmlMode || hasPrefix
+        val cleanHtml = if (hasPrefix) html.removePrefix(XML_MODE_PREFIX) else html
+        val doc: Document = if (useXml) {
+            Jsoup.parse(cleanHtml, "", Parser.xmlParser())
+        } else {
+            Jsoup.parse(cleanHtml)
+        }
         // Bound how many whole documents stay pinned in memory.
         while (documents.size >= MAX_DOCUMENTS) {
             val oldest = documents.keys.firstOrNull() ?: break
@@ -72,7 +82,7 @@ class NovelJsDomStore {
         // The root handle points at <body>; its Jsoup parent is <html> which
         // should be invisible to plugins.  Return -1 when the parent's own
         // parent is the Document (i.e. parent is <html>).
-        if (p.parentNode() is Document) return -1
+        if (p.parentNode() is Document && (p as? Element)?.tagName()?.equals("html", ignoreCase = true) == true) return -1
         return assignHandle(p)
     }
 
@@ -305,16 +315,23 @@ class NovelJsDomStore {
 
     fun replaceWith(handle: Int, newHtml: String) {
         val node = nodes[handle] ?: return
+        if (newHtml.isEmpty()) {
+            node.remove()
+            return
+        }
+        if (!newHtml.contains('<') && !newHtml.contains('&')) {
+            node.before(TextNode(newHtml))
+            node.remove()
+            return
+        }
         val parsed = Jsoup.parseBodyFragment(newHtml).body().childNodes()
         if (parsed.isEmpty()) {
             node.remove()
         } else {
-            // Insert new nodes before, then remove original
             val parent = node.parentNode() ?: return
-            val siblings = parent.childNodes()
-            val idx = siblings.indexOf(node)
-            if (idx < 0) return
-            parsed.reversed().forEach { newNode ->
+            if (parent.childNodes().indexOf(node) < 0) return
+            // Insert in forward order since node.before() places each node immediately before node.
+            parsed.forEach { newNode ->
                 node.before(newNode.clone())
             }
             node.remove()
@@ -322,27 +339,43 @@ class NovelJsDomStore {
     }
 
     fun before(handle: Int, html: String) {
-        val el = elementOrNull(handle) ?: return
-        if (html.isBlank()) return
-        el.before(html)
+        val node = nodes[handle] ?: return
+        if (html.isEmpty()) return
+        if (!html.contains('<') && !html.contains('&')) {
+            node.before(TextNode(html))
+        } else {
+            node.before(html)
+        }
     }
 
     fun after(handle: Int, html: String) {
-        val el = elementOrNull(handle) ?: return
-        if (html.isBlank()) return
-        el.after(html)
+        val node = nodes[handle] ?: return
+        if (html.isEmpty()) return
+        if (!html.contains('<') && !html.contains('&')) {
+            node.after(TextNode(html))
+        } else {
+            node.after(html)
+        }
     }
 
     fun append(handle: Int, html: String) {
         val el = elementOrNull(handle) ?: return
-        if (html.isBlank()) return
-        el.append(html)
+        if (html.isEmpty()) return
+        if (!html.contains('<') && !html.contains('&')) {
+            el.appendChild(TextNode(html))
+        } else {
+            el.append(html)
+        }
     }
 
     fun prepend(handle: Int, html: String) {
         val el = elementOrNull(handle) ?: return
-        if (html.isBlank()) return
-        el.prepend(html)
+        if (html.isEmpty()) return
+        if (!html.contains('<') && !html.contains('&')) {
+            el.prependChild(TextNode(html))
+        } else {
+            el.prepend(html)
+        }
     }
 
     fun empty(handle: Int) {
@@ -451,6 +484,7 @@ class NovelJsDomStore {
     }
 
     companion object {
+        const val XML_MODE_PREFIX = "\u0000__NOX_XML__\u0000"
         private const val MAX_HANDLES = 50_000
         private const val MAX_HANDLES_PER_DOCUMENT = 5_000
         private const val MAX_DOCUMENTS = 4

@@ -489,21 +489,65 @@ class NovelJsRuntime(
                     }
                     return new Uint8Array(bytes);
                   };
-                  function TextDecoderPolyfill(label) {
-                    this.encoding = label || "utf-8";
+                  function TextDecoderPolyfill(label, options) {
+                    this.encoding = String(label || "utf-8").trim().toLowerCase();
+                    this.ignoreBOM = !!(options && options.ignoreBOM);
                   }
+                  TextDecoderPolyfill._cp1252 = [
+                    0x20AC,0x0081,0x201A,0x0192,0x201E,0x2026,0x2020,0x2021,
+                    0x02C6,0x2030,0x0160,0x2039,0x0152,0x008D,0x017D,0x008F,
+                    0x0090,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,
+                    0x02DC,0x2122,0x0161,0x203A,0x0153,0x009D,0x017E,0x0178
+                  ];
                   TextDecoderPolyfill.prototype.decode = function(input) {
                     if (input == null) return "";
-                    var bytes = input instanceof Uint8Array ? input : new Uint8Array(input.buffer || input);
+                    var bytes;
+                    if (input instanceof Uint8Array) {
+                      bytes = input;
+                    } else if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(input)) {
+                      bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+                    } else if (typeof ArrayBuffer !== "undefined" && input instanceof ArrayBuffer) {
+                      bytes = new Uint8Array(input);
+                    } else {
+                      bytes = new Uint8Array(input.buffer || input);
+                    }
+                    var enc = this.encoding;
                     var out = "";
                     var i = 0;
+                    if (enc === "iso-8859-1" || enc === "latin1" || enc === "latin-1" || enc === "ascii" || enc === "us-ascii") {
+                      while (i < bytes.length) {
+                        out += String.fromCharCode(bytes[i++] & 0xFF);
+                      }
+                      return out;
+                    }
+                    if (enc === "windows-1252" || enc === "cp1252") {
+                      var tbl = TextDecoderPolyfill._cp1252;
+                      while (i < bytes.length) {
+                        var c = bytes[i++] & 0xFF;
+                        out += String.fromCharCode(c >= 0x80 && c <= 0x9F ? tbl[c - 0x80] : c);
+                      }
+                      return out;
+                    }
+                    if (!this.ignoreBOM && bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+                      i = 3;
+                    }
                     while (i < bytes.length) {
                       var b = bytes[i++];
                       var code;
-                      if (b < 0x80) code = b;
-                      else if ((b & 0xe0) === 0xc0) code = ((b & 31) << 6) | (bytes[i++] & 63);
-                      else if ((b & 0xf0) === 0xe0) code = ((b & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
-                      else code = ((b & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+                      if (b < 0x80) {
+                        code = b;
+                      } else if ((b & 0xe0) === 0xc0) {
+                        if (i >= bytes.length || (bytes[i] & 0xc0) !== 0x80) code = 0xfffd;
+                        else code = ((b & 31) << 6) | (bytes[i++] & 63);
+                      } else if ((b & 0xf0) === 0xe0) {
+                        if (i + 1 >= bytes.length || (bytes[i] & 0xc0) !== 0x80 || (bytes[i + 1] & 0xc0) !== 0x80) code = 0xfffd;
+                        else code = ((b & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+                      } else if ((b & 0xf8) === 0xf0) {
+                        if (i + 2 >= bytes.length || (bytes[i] & 0xc0) !== 0x80 || (bytes[i + 1] & 0xc0) !== 0x80 || (bytes[i + 2] & 0xc0) !== 0x80) code = 0xfffd;
+                        else code = ((b & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+                      } else {
+                        code = 0xfffd;
+                      }
                       if (code > 0xffff) {
                         code -= 0x10000;
                         out += String.fromCharCode(0xd800 + (code >> 10), 0xdc00 + (code & 0x3ff));
@@ -582,27 +626,82 @@ class NovelJsRuntime(
                   };
                   global.Headers = Headers;
 
+                  function __parseUrlFields(self, resolved) {
+                    var str = String(resolved || '');
+                    var qi = str.indexOf('?');
+                    var hi = str.indexOf('#');
+                    var qValid = qi >= 0 && (hi < 0 || qi < hi);
+                    var query = '';
+                    if (qValid) {
+                      self._baseUrl = str.substring(0, qi);
+                      var qEnd = hi >= 0 ? hi : str.length;
+                      query = str.substring(qi + 1, qEnd);
+                      self._fragment = hi >= 0 ? str.substring(hi) : '';
+                    } else if (hi >= 0) {
+                      self._baseUrl = str.substring(0, hi);
+                      self._fragment = str.substring(hi);
+                    } else {
+                      self._baseUrl = str;
+                      self._fragment = '';
+                    }
+                    self.searchParams = new URLSearchParams(query);
+                    self.pathname = __native.getPathname(str);
+                    var m = self._baseUrl.match(/^([a-z][a-z0-9+.-]*:)\/\/([^\/?#]*)(.*)$/i);
+                    if (m) {
+                      self.protocol = m[1].toLowerCase();
+                      var authority = m[2] || '';
+                      var atIdx = authority.lastIndexOf('@');
+                      var userinfo = atIdx >= 0 ? authority.substring(0, atIdx) : '';
+                      var hostPart = atIdx >= 0 ? authority.substring(atIdx + 1) : authority;
+                      if (userinfo) {
+                        var colonU = userinfo.indexOf(':');
+                        self.username = colonU >= 0 ? userinfo.substring(0, colonU) : userinfo;
+                        self.password = colonU >= 0 ? userinfo.substring(colonU + 1) : '';
+                      } else {
+                        self.username = '';
+                        self.password = '';
+                      }
+                      if (hostPart.charAt(0) === '[') {
+                        var closeB = hostPart.indexOf(']');
+                        if (closeB >= 0) {
+                          var ipv6 = hostPart.substring(0, closeB + 1).toLowerCase();
+                          var rest = hostPart.substring(closeB + 1);
+                          self.hostname = ipv6;
+                          self.port = rest.charAt(0) === ':' ? rest.substring(1) : '';
+                          self.host = self.port ? (ipv6 + ':' + self.port) : ipv6;
+                        } else {
+                          self.hostname = hostPart.toLowerCase();
+                          self.port = '';
+                          self.host = self.hostname;
+                        }
+                      } else {
+                        var colonP = hostPart.lastIndexOf(':');
+                        if (colonP >= 0) {
+                          self.hostname = hostPart.substring(0, colonP).toLowerCase();
+                          self.port = hostPart.substring(colonP + 1);
+                          self.host = self.port ? (self.hostname + ':' + self.port) : self.hostname;
+                        } else {
+                          self.hostname = hostPart.toLowerCase();
+                          self.port = '';
+                          self.host = self.hostname;
+                        }
+                      }
+                      self.origin = self.host ? (self.protocol + '//' + self.host) : 'null';
+                      if (!self.pathname) self.pathname = m[3] || '/';
+                    } else {
+                      var sm = self._baseUrl.match(/^([a-z][a-z0-9+.-]*:)/i);
+                      self.protocol = sm ? sm[1].toLowerCase() : '';
+                      self.username = '';
+                      self.password = '';
+                      self.hostname = '';
+                      self.port = '';
+                      self.host = '';
+                      self.origin = 'null';
+                    }
+                  }
                   function URL(input, base) {
                     var resolved = __native.resolveUrl(String(input), base != null ? String(base) : null);
-                    this.pathname = __native.getPathname(resolved);
-                    // Split URL into base + query + fragment so toString() can
-                    // rebuild including mutations to this.searchParams.
-                    var qi = resolved.indexOf('?');
-                    var hi = resolved.indexOf('#');
-                    if (qi >= 0) {
-                      this._baseUrl = resolved.substring(0, qi);
-                      var qEnd = hi >= 0 ? hi : resolved.length;
-                      this._fragment = hi >= 0 ? resolved.substring(hi) : '';
-                      this.searchParams = new URLSearchParams(resolved.substring(qi + 1, qEnd));
-                    } else if (hi >= 0) {
-                      this._baseUrl = resolved.substring(0, hi);
-                      this._fragment = resolved.substring(hi);
-                      this.searchParams = new URLSearchParams('');
-                    } else {
-                      this._baseUrl = resolved;
-                      this._fragment = '';
-                      this.searchParams = new URLSearchParams('');
-                    }
+                    __parseUrlFields(this, resolved);
                   }
                   URL.prototype.toString = function() {
                     var qs = this.searchParams.toString();
@@ -614,9 +713,30 @@ class NovelJsRuntime(
                   URL.prototype.toJSON = function() {
                     return this.toString();
                   };
+                  Object.defineProperty(URL.prototype, 'search', {
+                    get: function() {
+                      var qs = this.searchParams.toString();
+                      return qs ? '?' + qs : '';
+                    },
+                    set: function(v) {
+                      var raw = String(v == null ? '' : v);
+                      this.searchParams = new URLSearchParams(raw.charAt(0) === '?' ? raw.substring(1) : raw);
+                    },
+                    configurable: true,
+                    enumerable: true
+                  });
+                  Object.defineProperty(URL.prototype, 'hash', {
+                    get: function() { return this._fragment || ''; },
+                    set: function(v) {
+                      var s = String(v == null ? '' : v);
+                      this._fragment = s ? (s.charAt(0) === '#' ? s : '#' + s) : '';
+                    },
+                    configurable: true,
+                    enumerable: true
+                  });
                   Object.defineProperty(URL.prototype, 'href', {
                     get: function() { return this.toString(); },
-                    set: function(v) { this._baseUrl = v; },
+                    set: function(v) { __parseUrlFields(this, __native.resolveUrl(String(v), null)); },
                     configurable: true,
                     enumerable: true
                   });
@@ -700,11 +820,41 @@ class NovelJsRuntime(
                   }
                   if (!Array.from) {
                     Array.from = function(iterable, mapFn, thisArg) {
+                      if (iterable == null) {
+                        throw new TypeError("Array.from requires an array-like object or iterable");
+                      }
                       var arr = [];
+                      var idx = 0;
+                      if (typeof Symbol === "function" && Symbol.iterator && typeof iterable[Symbol.iterator] === "function") {
+                        var iterator = iterable[Symbol.iterator]();
+                        var step;
+                        while (!(step = iterator.next()).done) {
+                          arr.push(mapFn ? mapFn.call(thisArg, step.value, idx) : step.value);
+                          idx++;
+                        }
+                        return arr;
+                      }
+                      if (typeof iterable.next === "function") {
+                        var step2;
+                        while (!(step2 = iterable.next()).done) {
+                          arr.push(mapFn ? mapFn.call(thisArg, step2.value, idx) : step2.value);
+                          idx++;
+                        }
+                        return arr;
+                      }
                       if (iterable.length !== undefined) {
-                        for (var i = 0; i < iterable.length; i++) {
+                        var len = Number(iterable.length) || 0;
+                        for (var i = 0; i < len; i++) {
                           arr.push(mapFn ? mapFn.call(thisArg, iterable[i], i) : iterable[i]);
                         }
+                        return arr;
+                      }
+                      if (typeof iterable.forEach === "function") {
+                        iterable.forEach(function(value) {
+                          arr.push(mapFn ? mapFn.call(thisArg, value, idx) : value);
+                          idx++;
+                        });
+                        return arr;
                       }
                       return arr;
                     };
@@ -1674,31 +1824,140 @@ class NovelJsModuleRegistry(
         // Fallback stub when no asset loader is available (e.g. unit tests)
         return """
             __defineModule("dayjs", function(module, exports) {
+              var PT_MONTHS = {
+                janeiro: 0, jan: 0, fevereiro: 1, fev: 1, "março": 2, marco: 2, mar: 2,
+                abril: 3, abr: 3, maio: 4, mai: 4, junho: 5, jun: 5,
+                julho: 6, jul: 6, agosto: 7, ago: 7, setembro: 8, set: 8,
+                outubro: 9, out: 9, novembro: 10, nov: 10, dezembro: 11, dez: 11
+              };
+              var MONTHS_FULL = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+              var MONTHS_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+              function pad2(n) { return (n < 10 ? "0" : "") + n; }
+              function unitKey(unit) {
+                var raw = String(unit || "millisecond").trim();
+                if (raw === "M") return "month";
+                var u = raw.toLowerCase().replace(/s$/, "");
+                if (u === "millisecond" || u === "ms") return "millisecond";
+                if (u === "second" || u === "sec") return "second";
+                if (u === "minute" || u === "min" || u === "m") return "minute";
+                if (u === "hour" || u === "hr" || u === "h") return "hour";
+                if (u === "day" || u === "d") return "day";
+                if (u === "week" || u === "w") return "week";
+                if (u === "month" || u === "mo") return "month";
+                if (u === "year" || u === "yr" || u === "y") return "year";
+                return "millisecond";
+              }
               function unitToMs(unit) {
-                var u = String(unit || "millisecond").toLowerCase().replace(/s$/, "");
-                if (u === "second" || u === "sec" || u === "") return 1000;
-                if (u === "minute" || u === "min" || u === "m" && String(unit) === "m") return 60000;
-                if (u === "hour" || u === "hr" || u === "h") return 3600000;
-                if (u === "day" || u === "d") return 86400000;
-                if (u === "week" || u === "w") return 604800000;
-                if (u === "month" || String(unit) === "M") return 2592000000;
-                if (u === "year" || u === "yr" || u === "y") return 31536000000;
+                var k = unitKey(unit);
+                if (k === "second") return 1000;
+                if (k === "minute") return 60000;
+                if (k === "hour") return 3600000;
+                if (k === "day") return 86400000;
+                if (k === "week") return 604800000;
+                if (k === "month") return 2592000000;
+                if (k === "year") return 31536000000;
                 return 1;
               }
+              function parseDate(input) {
+                if (input == null) return new Date();
+                if (input instanceof Date) return new Date(input.getTime());
+                if (typeof input === "number") return new Date(input);
+                if (typeof input === "object" && typeof input.toDate === "function") return new Date(input.toDate().getTime());
+                var s = String(input).trim();
+                if (!s) return new Date(NaN);
+                var br = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+                if (br) {
+                  return new Date(Number(br[3]), Number(br[2]) - 1, Number(br[1]), Number(br[4] || 0), Number(br[5] || 0), Number(br[6] || 0));
+                }
+                var pt = s.toLowerCase().match(/^(\d{1,2})\s+de\s+([a-zç]+)\s+de\s+(\d{4})$/);
+                if (pt && PT_MONTHS[pt[2]] !== undefined) {
+                  return new Date(Number(pt[3]), PT_MONTHS[pt[2]], Number(pt[1]));
+                }
+                return new Date(s);
+              }
+              function shiftDate(d, amount, unit) {
+                var n = Number(amount) || 0;
+                var k = unitKey(unit);
+                if (k === "month") {
+                  var m = new Date(d.getTime());
+                  m.setMonth(m.getMonth() + n);
+                  return m;
+                }
+                if (k === "year") {
+                  var y = new Date(d.getTime());
+                  y.setFullYear(y.getFullYear() + n);
+                  return y;
+                }
+                return new Date(d.getTime() + (n * unitToMs(k)));
+              }
+              function formatDate(d, fmt) {
+                if (isNaN(d.getTime())) return "Invalid Date";
+                if (!fmt) return d.toISOString();
+                var year = d.getFullYear();
+                var month = d.getMonth() + 1;
+                var day = d.getDate();
+                var hours = d.getHours();
+                var hours12 = hours % 12 || 12;
+                var mins = d.getMinutes();
+                var secs = d.getSeconds();
+                return String(fmt).replace(/YYYY|YY|MMMM|MMM|MM|M|DD|D|HH|H|hh|h|mm|m|ss|s|A|a/g, function(tok) {
+                  switch (tok) {
+                    case "YYYY": return String(year);
+                    case "YY": return String(year).slice(-2);
+                    case "MMMM": return MONTHS_FULL[month - 1];
+                    case "MMM": return MONTHS_SHORT[month - 1];
+                    case "MM": return pad2(month);
+                    case "M": return String(month);
+                    case "DD": return pad2(day);
+                    case "D": return String(day);
+                    case "HH": return pad2(hours);
+                    case "H": return String(hours);
+                    case "hh": return pad2(hours12);
+                    case "h": return String(hours12);
+                    case "mm": return pad2(mins);
+                    case "m": return String(mins);
+                    case "ss": return pad2(secs);
+                    case "s": return String(secs);
+                    case "A": return hours >= 12 ? "PM" : "AM";
+                    case "a": return hours >= 12 ? "pm" : "am";
+                    default: return tok;
+                  }
+                });
+              }
               function dayjs(input) {
-                var d = input != null ? new Date(input) : new Date();
+                var d = parseDate(input);
                 var obj = {
                   format: function(fmt) {
-                    try { return d.toISOString(); } catch(e) { return String(input || ""); }
+                    try { return formatDate(d, fmt); } catch(e) { return String(input || ""); }
                   },
-                  subtract: function(amount, unit) { return dayjs(d.getTime() - ((Number(amount) || 0) * unitToMs(unit))); },
-                  add: function(amount, unit) { return dayjs(d.getTime() + ((Number(amount) || 0) * unitToMs(unit))); },
+                  subtract: function(amount, unit) { return dayjs(shiftDate(d, -(Number(amount) || 0), unit)); },
+                  add: function(amount, unit) { return dayjs(shiftDate(d, Number(amount) || 0, unit)); },
+                  date: function(v) { if (v === undefined) return d.getDate(); var n = new Date(d.getTime()); n.setDate(Number(v)); return dayjs(n); },
+                  month: function(v) { if (v === undefined) return d.getMonth(); var n = new Date(d.getTime()); n.setMonth(Number(v)); return dayjs(n); },
+                  year: function(v) { if (v === undefined) return d.getFullYear(); var n = new Date(d.getTime()); n.setFullYear(Number(v)); return dayjs(n); },
+                  day: function() { return d.getDay(); },
+                  hour: function(v) { if (v === undefined) return d.getHours(); var n = new Date(d.getTime()); n.setHours(Number(v)); return dayjs(n); },
+                  minute: function(v) { if (v === undefined) return d.getMinutes(); var n = new Date(d.getTime()); n.setMinutes(Number(v)); return dayjs(n); },
+                  second: function(v) { if (v === undefined) return d.getSeconds(); var n = new Date(d.getTime()); n.setSeconds(Number(v)); return dayjs(n); },
+                  millisecond: function(v) { if (v === undefined) return d.getMilliseconds(); var n = new Date(d.getTime()); n.setMilliseconds(Number(v)); return dayjs(n); },
                   isValid: function() { return !isNaN(d.getTime()); },
-                  toDate: function() { return d; },
+                  isBefore: function(other) { return d.getTime() < dayjs(other).valueOf(); },
+                  isAfter: function(other) { return d.getTime() > dayjs(other).valueOf(); },
+                  isSame: function(other) { return d.getTime() === dayjs(other).valueOf(); },
+                  diff: function(other, unit) {
+                    var delta = d.getTime() - dayjs(other).valueOf();
+                    return unit ? Math.trunc(delta / unitToMs(unit)) : delta;
+                  },
+                  toISOString: function() { return d.toISOString(); },
+                  toDate: function() { return new Date(d.getTime()); },
+                  unix: function() { return Math.floor(d.getTime() / 1000); },
                   valueOf: function() { return d.getTime(); }
                 };
                 return obj;
               }
+              dayjs.extend = function() { return dayjs; };
+              dayjs.locale = function() { return "en"; };
+              dayjs.unix = function(sec) { return dayjs((Number(sec) || 0) * 1000); };
               dayjs.default = dayjs;
               module.exports = dayjs;
               exports.default = dayjs;
@@ -1844,6 +2103,70 @@ class NovelJsModuleRegistry(
 
     private val cheerioModule = """
         __defineModule("cheerio", function(module, exports) {
+          function makeRawNode(h) {
+            var isText = __native.domIsTextNode(h);
+            var tagName = isText ? '' : __native.domTagName(h);
+            // 'tag' for real elements, 'text' for text nodes,
+            // 'comment' for comment/other nodes (empty tagName, not text)
+            var type = isText ? 'text' : (tagName !== '' ? 'tag' : 'comment');
+            var obj = {
+              handle: h,
+              type: type,
+              tagName: tagName,
+              name: tagName,
+              attribs: isText ? {} : JSON.parse(__native.domAttrs(h))
+            };
+            if (isText) {
+              obj.data = __native.domText(h);
+            } else {
+              Object.defineProperty(obj, "children", {
+                get: function() {
+                  var kidHandles = JSON.parse(__native.domContents(h));
+                  var kids = [];
+                  for (var k = 0; k < kidHandles.length; k++) {
+                    kids.push(makeRawNode(kidHandles[k]));
+                  }
+                  return kids;
+                },
+                enumerable: true,
+                configurable: true
+              });
+              Object.defineProperty(obj, "childNodes", {
+                get: function() { return obj.children; },
+                enumerable: false,
+                configurable: true
+              });
+            }
+            return obj;
+          }
+
+          function contentToHtml(content) {
+            if (typeof content === "string") return content;
+            if (content == null) return "";
+            if (Array.isArray(content)) {
+              var out = "";
+              for (var i = 0; i < content.length; i++) out += contentToHtml(content[i]);
+              return out;
+            }
+            if (typeof content === "object") {
+              if (content._handles && content._handles.length) {
+                var out2 = "";
+                for (var j = 0; j < content._handles.length; j++) {
+                  out2 += __native.domOuterHtml(content._handles[j]);
+                }
+                return out2;
+              }
+              if (typeof content.handle === "number") {
+                return __native.domOuterHtml(content.handle);
+              }
+              if (typeof content.html === "function") {
+                var h = content.html();
+                return h == null ? "" : String(h);
+              }
+            }
+            return String(content);
+          }
+
           function wrapHandles(handles, _prev) {
             if (!handles || !handles.length) handles = [];
             var api = {
@@ -1859,21 +2182,7 @@ class NovelJsModuleRegistry(
               toArray: function() {
                 var arr = [];
                 for (var i = 0; i < handles.length; i++) {
-                  var h = handles[i];
-                  var isText = __native.domIsTextNode(h);
-                  var tagName = isText ? '' : __native.domTagName(h);
-                  // 'tag' for real elements, 'text' for text nodes,
-                  // 'comment' for comment/other nodes (empty tagName, not text)
-                  var type = isText ? 'text' : (tagName !== '' ? 'tag' : 'comment');
-                  var obj = {
-                    handle: h,
-                    type: type,
-                    tagName: tagName,
-                    name: tagName,
-                    attribs: isText ? {} : JSON.parse(__native.domAttrs(h))
-                  };
-                  if (isText) obj.data = __native.domText(h);
-                  arr.push(obj);
+                  arr.push(makeRawNode(handles[i]));
                 }
                 return arr;
               },
@@ -1881,11 +2190,7 @@ class NovelJsModuleRegistry(
                 if (index == null) return api.toArray();
                 if (index < 0) index = handles.length + index;
                 if (!handles[index] && handles[index] !== 0) return undefined;
-                return {
-                  tagName: __native.domTagName(handles[index]),
-                  name: __native.domTagName(handles[index]),
-                  attribs: JSON.parse(__native.domAttrs(handles[index]))
-                };
+                return makeRawNode(handles[index]);
               },
               first: function() { return wrapHandles(handles.length > 0 ? [handles[0]] : []); },
               last: function() { return wrapHandles(handles.length > 0 ? [handles[handles.length - 1]] : []); },
@@ -1910,10 +2215,22 @@ class NovelJsModuleRegistry(
                 return __native.domXml(handles[0]);
               },
               attr: function(name, value) {
+                if (name && typeof name === "object") {
+                  for (var i = 0; i < handles.length; i++) {
+                    for (var k in name) {
+                      if (!Object.prototype.hasOwnProperty.call(name, k)) continue;
+                      var v = name[k];
+                      if (v === null) __native.domRemoveAttr(handles[i], String(k));
+                      else if (v !== undefined) __native.domSetAttr(handles[i], String(k), String(v));
+                    }
+                  }
+                  return api;
+                }
                 if (!handles.length) return value === undefined ? undefined : api;
                 if (value !== undefined) {
                   for (var i = 0; i < handles.length; i++) {
-                    __native.domSetAttr(handles[i], String(name), String(value));
+                    if (value === null) __native.domRemoveAttr(handles[i], String(name));
+                    else __native.domSetAttr(handles[i], String(name), String(value));
                   }
                   return api;
                 }
@@ -2137,35 +2454,37 @@ class NovelJsModuleRegistry(
                 return api;
               },
               replaceWith: function(content) {
-                var newHtml = typeof content === "string" ? content : "";
                 for (var i = 0; i < handles.length; i++) {
-                  __native.domReplaceWith(handles[i], newHtml);
+                  var resolved = typeof content === "function"
+                    ? content.call(wrapHandles([handles[i]]), i, wrapHandles([handles[i]]))
+                    : content;
+                  __native.domReplaceWith(handles[i], contentToHtml(resolved));
                 }
                 return api;
               },
               before: function(content) {
-                var newHtml = typeof content === "string" ? content : "";
+                var newHtml = contentToHtml(content);
                 for (var i = 0; i < handles.length; i++) {
                   __native.domBefore(handles[i], newHtml);
                 }
                 return api;
               },
               after: function(content) {
-                var newHtml = typeof content === "string" ? content : "";
+                var newHtml = contentToHtml(content);
                 for (var i = 0; i < handles.length; i++) {
                   __native.domAfter(handles[i], newHtml);
                 }
                 return api;
               },
               append: function(content) {
-                var newHtml = typeof content === "string" ? content : "";
+                var newHtml = contentToHtml(content);
                 for (var i = 0; i < handles.length; i++) {
                   __native.domAppend(handles[i], newHtml);
                 }
                 return api;
               },
               prepend: function(content) {
-                var newHtml = typeof content === "string" ? content : "";
+                var newHtml = contentToHtml(content);
                 for (var i = 0; i < handles.length; i++) {
                   __native.domPrepend(handles[i], newHtml);
                 }
@@ -2196,12 +2515,18 @@ class NovelJsModuleRegistry(
                 return api;
               },
               clone: function() {
-                // Clone via outerHtml re-parse: returns new handles
+                // Clone via outerHtml re-parse, unwrapping the synthetic html>body wrapper
                 var result = [];
                 for (var i = 0; i < handles.length; i++) {
                   var outer = __native.domOuterHtml(handles[i]);
                   var docH = __native.domLoad(outer);
-                  var kids = JSON.parse(__native.domChildren(docH, null));
+                  var htmlKids = JSON.parse(__native.domChildren(docH, null));
+                  var targetH = docH;
+                  if (htmlKids.length === 1 && __native.domTagName(htmlKids[0]).toLowerCase() === "html") {
+                    var bodies = JSON.parse(__native.domChildren(htmlKids[0], "body"));
+                    if (bodies.length) targetH = bodies[0];
+                  }
+                  var kids = JSON.parse(__native.domContents(targetH));
                   for (var j = 0; j < kids.length; j++) result.push(kids[j]);
                 }
                 return wrapHandles(result);
@@ -2243,11 +2568,7 @@ class NovelJsModuleRegistry(
                 Object.defineProperty(api, String(idx), {
                   get: function() {
                     if (!handles[idx] && handles[idx] !== 0) return undefined;
-                    return {
-                      tagName: __native.domTagName(handles[idx]),
-                      name: __native.domTagName(handles[idx]),
-                      attribs: JSON.parse(__native.domAttrs(handles[idx]))
-                    };
+                    return makeRawNode(handles[idx]);
                   },
                   enumerable: true,
                   configurable: true
@@ -2257,8 +2578,10 @@ class NovelJsModuleRegistry(
             return api;
           }
 
-          function load(html) {
-            var rootHandle = __native.domLoad(String(html || ""));
+          function load(html, opts) {
+            var raw = String(html || "");
+            var isXml = !!(opts && (opts.xmlMode || opts.xml));
+            var rootHandle = __native.domLoad(isXml ? "\u0000__NOX_XML__\u0000" + raw : raw);
             function $(selector) {
               if (typeof selector === "string") {
                 return wrapHandles(JSON.parse(__native.domSelect(rootHandle, selector)));
