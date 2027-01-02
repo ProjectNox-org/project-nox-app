@@ -55,7 +55,82 @@ fn read_windows_install_dir_reg(is_hklm: bool) -> Option<PathBuf> {
     }
 }
 
+pub fn strip_win_verbatim_str(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn strip_win_verbatim(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = path.to_string_lossy();
+        let cleaned = strip_win_verbatim_str(&s);
+        if cleaned != s {
+            return PathBuf::from(cleaned);
+        }
+    }
+    path.to_path_buf()
+}
+
+pub fn normalize_appcontainer_jvm_args(
+    args: &[String],
+    rw_tmp: Option<&Path>,
+    is_32bit: bool,
+) -> Vec<String> {
+    let mut has_tmpdir = false;
+    let mut has_use_perf_data = false;
+    let mut out: Vec<String> = Vec::with_capacity(args.len() + 2);
+    for a in args {
+        if is_32bit && a == "-Xss8m" {
+            out.push("-Xss2m".to_string());
+            continue;
+        }
+        if a == "-XX:-UsePerfData" {
+            has_use_perf_data = true;
+            out.push(a.clone());
+            continue;
+        }
+        if let Some(val) = a.strip_prefix("-Duser.home=") {
+            out.push(format!("-Duser.home={}", strip_win_verbatim_str(val)));
+            continue;
+        }
+        if let Some(val) = a.strip_prefix("-Djava.io.tmpdir=") {
+            has_tmpdir = true;
+            out.push(format!("-Djava.io.tmpdir={}", strip_win_verbatim_str(val)));
+            continue;
+        }
+        if a.starts_with(r"\\?\") {
+            out.push(strip_win_verbatim_str(a));
+        } else {
+            out.push(a.clone());
+        }
+    }
+    let insert_idx = out.iter().position(|a| a == "-jar").unwrap_or(0);
+    let mut extra: Vec<String> = Vec::new();
+    if !has_tmpdir {
+        if let Some(dir) = rw_tmp {
+            let cleaned = strip_win_verbatim_str(&dir.to_string_lossy());
+            if !cleaned.is_empty() {
+                extra.push(format!("-Djava.io.tmpdir={cleaned}"));
+            }
+        }
+    }
+    if !has_use_perf_data {
+        extra.push("-XX:-UsePerfData".to_string());
+    }
+    for (offset, item) in extra.into_iter().enumerate() {
+        out.insert(insert_idx + offset, item);
+    }
+    out
+}
+
 fn push_unique_candidate(candidates: &mut Vec<PathBuf>, p: PathBuf) {
+    let p = strip_win_verbatim(&p);
     if p.as_os_str().is_empty() {
         return;
     }
@@ -156,10 +231,10 @@ pub fn resolve_resources_with_hint(resource_dir_hint: Option<&Path>) -> Result<R
         let bridge_jar = bridge_dir.join("nox-ext-bridge.jar");
         if jre_java.is_file() && bridge_jar.is_file() {
             return Ok(ResourcePaths {
-                jre_java,
-                jre_dir,
-                bridge_jar,
-                bridge_dir,
+                jre_java: strip_win_verbatim(&jre_java),
+                jre_dir: strip_win_verbatim(&jre_dir),
+                bridge_jar: strip_win_verbatim(&bridge_jar),
+                bridge_dir: strip_win_verbatim(&bridge_dir),
             });
         }
     }
@@ -897,5 +972,55 @@ mod resource_tests {
         let res = found.expect("NOX_RESOURCES_DIR should resolve");
         assert_eq!(res.bridge_jar, bridge_dir.join("nox-ext-bridge.jar"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn strip_win_verbatim_str_normalizes_extended_prefixes() {
+        assert_eq!(
+            strip_win_verbatim_str(r"\\?\C:\Users\nox\AppData\Local\Programs\ProjectNox\resources"),
+            r"C:\Users\nox\AppData\Local\Programs\ProjectNox\resources"
+        );
+        assert_eq!(
+            strip_win_verbatim_str(r"\\?\UNC\server\share\nox"),
+            r"\\server\share\nox"
+        );
+        assert_eq!(
+            strip_win_verbatim_str(r"C:\nox\app\resources"),
+            r"C:\nox\app\resources"
+        );
+        assert_eq!(strip_win_verbatim_str("/opt/nox/resources"), "/opt/nox/resources");
+    }
+
+    #[test]
+    fn normalize_appcontainer_jvm_args_injects_flags_strips_verbatim_and_caps_32bit_stack() {
+        let raw = vec![
+            "-Dfile.encoding=UTF-8".to_string(),
+            "-Xmx256m".to_string(),
+            "-Xss8m".to_string(),
+            r"-Duser.home=\\?\C:\nox\sandbox\origin".to_string(),
+            "-jar".to_string(),
+            r"\\?\C:\nox\app\resources\bridge\nox-ext-bridge.jar".to_string(),
+            "--serve".to_string(),
+        ];
+        let tmp = Path::new(r"\\?\C:\nox\sandbox\origin");
+        let n32 = normalize_appcontainer_jvm_args(&raw, Some(tmp), true);
+        let jar_pos = n32.iter().position(|x| x == "-jar").unwrap();
+        assert_eq!(n32[2], "-Xss2m");
+        assert_eq!(n32[3], r"-Duser.home=C:\nox\sandbox\origin");
+        assert_eq!(n32[jar_pos + 1], r"C:\nox\app\resources\bridge\nox-ext-bridge.jar");
+        assert!(n32[..jar_pos].iter().any(|x| x == r"-Djava.io.tmpdir=C:\nox\sandbox\origin"));
+        assert!(n32[..jar_pos].iter().any(|x| x == "-XX:-UsePerfData"));
+
+        let n64 = normalize_appcontainer_jvm_args(&raw, Some(tmp), false);
+        assert!(n64.iter().any(|x| x == "-Xss8m"));
+        assert!(!n64.iter().any(|x| x == "-Xss2m"));
+
+        // Must not duplicate when already provided
+        let already = normalize_appcontainer_jvm_args(&n64, Some(tmp), false);
+        assert_eq!(
+            already.iter().filter(|x| x.starts_with("-Djava.io.tmpdir=")).count(),
+            1
+        );
+        assert_eq!(already.iter().filter(|x| *x == "-XX:-UsePerfData").count(), 1);
     }
 }

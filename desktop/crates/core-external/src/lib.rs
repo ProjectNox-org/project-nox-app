@@ -201,19 +201,27 @@ pub fn detect_repo_format(url: &str, body: &str) -> Result<Option<ExternalRepoFo
     if trimmed.starts_with('[') && lb.contains(".cs3") && lb.contains("\"internalname\"") {
         return Ok(Some(ExternalRepoFormat::Cloudstream));
     }
+    // Check Nuvio JS before Stremio because real Nuvio JS repos also end in `/manifest.json`.
+    let has_stremio_resources = lb.contains("\"resources\"");
+    let has_nuvio_container =
+        lb.contains("\"providers\"") || lb.contains("\"scrapers\"") || lb.contains("\"plugins\"");
+    let has_nuvio_script_hint =
+        lb.contains(".js") || lb.contains("\"scripturl\"") || lb.contains("\"filename\"");
     if trimmed.starts_with('{')
-        && lb.contains("\"resources\"")
+        && has_nuvio_container
+        && (has_nuvio_script_hint || lb.contains("\"scrapers\""))
+        && !has_stremio_resources
+    {
+        return Ok(Some(ExternalRepoFormat::NuvioJs));
+    }
+    if trimmed.starts_with('{')
+        && has_stremio_resources
         && lb.contains("\"types\"")
         && lb.contains("\"id\"")
+        && !lb.contains("\"scrapers\"")
         && (lu.ends_with("/manifest.json") || lb.contains("\"catalogs\"") || lb.contains("\"idprefixes\""))
     {
         return Ok(Some(ExternalRepoFormat::Stremio));
-    }
-    if trimmed.starts_with('{')
-        && (lb.contains("\"providers\"") || lb.contains("\"scrapers\"") || lb.contains("\"plugins\""))
-        && (lb.contains(".js") || lb.contains("\"scripturl\""))
-    {
-        return Ok(Some(ExternalRepoFormat::NuvioJs));
     }
     if lu.ends_with("index.min.json") || lu.ends_with("index.pb") {
         return Ok(Some(ExternalRepoFormat::Aniyomi));
@@ -233,6 +241,8 @@ pub struct StremioCatalog {
     pub extra_required: Vec<String>,
     #[serde(default)]
     pub extra_supported: Vec<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -475,6 +485,7 @@ pub fn parse_stremio_manifest(manifest_url: &str, body: &str) -> Result<StremioM
                     let extras = c.get("extra").and_then(|x| x.as_array());
                     let mut extra_required = Vec::new();
                     let mut extra_supported = Vec::new();
+                    let mut genres = Vec::new();
                     let mut supports_search = false;
                     if let Some(earr) = extras {
                         for e in earr {
@@ -485,6 +496,26 @@ pub fn parse_stremio_manifest(manifest_url: &str, body: &str) -> Result<StremioM
                                 }
                                 if e.get("isRequired").and_then(|x| x.as_bool()) == Some(true) {
                                     extra_required.push(en.to_string());
+                                }
+                                if en.eq_ignore_ascii_case("genre") {
+                                    if let Some(opts) = e.get("options").and_then(|x| x.as_array()) {
+                                        for opt in opts {
+                                            if let Some(os) = opt.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                                if !genres.iter().any(|g| g == os) {
+                                                    genres.push(os.to_string());
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(gs) = c.get("genres").and_then(|x| x.as_array()) {
+                        for g in gs {
+                            if let Some(gs_str) = g.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                if !genres.iter().any(|x| x == gs_str) {
+                                    genres.push(gs_str.to_string());
                                 }
                             }
                         }
@@ -517,6 +548,7 @@ pub fn parse_stremio_manifest(manifest_url: &str, body: &str) -> Result<StremioM
                         supports_search,
                         extra_required,
                         extra_supported,
+                        genres,
                     })
                 })
                 .collect()
@@ -837,6 +869,41 @@ fn resolve_repo_relative_url(repo_url: &str, raw_script: &str) -> Result<String,
     validate_external_url(&format!("{base}/{}", trimmed.trim_start_matches('/')))
 }
 
+fn resolve_nuvio_language(obj: &serde_json::Map<String, serde_json::Value>) -> String {
+    for key in ["contentLanguage", "language", "lang", "languages"] {
+        if let Some(val) = obj.get(key) {
+            if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                return s.to_string();
+            }
+            if let Some(arr) = val.as_array() {
+                let langs: Vec<String> = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                    .collect();
+                if !langs.is_empty() {
+                    if let Some(ptbr) = langs.iter().find(|l| {
+                        let lo = l.to_ascii_lowercase().replace('_', "-");
+                        lo == "pt-br" || lo == "br"
+                    }) {
+                        return ptbr.clone();
+                    }
+                    if let Some(pt) = langs.iter().find(|l| {
+                        let lo = l.to_ascii_lowercase().replace('_', "-");
+                        lo == "pt" || lo.starts_with("pt-")
+                    }) {
+                        return pt.clone();
+                    }
+                    if langs.len() == 1 {
+                        return langs[0].clone();
+                    }
+                    return "all".to_string();
+                }
+            }
+        }
+    }
+    "en".to_string()
+}
+
 pub fn parse_nuvio_repo_plugins_json(
     repo_id: &str,
     repo_url: &str,
@@ -873,7 +940,7 @@ pub fn parse_nuvio_repo_plugins_json(
             let Ok(safe_script) = resolve_repo_relative_url(repo_url, raw_script) else { continue };
             let name = obj.get("name").and_then(|x| x.as_str()).unwrap_or(internal).trim().to_string();
             let version = obj.get("version").and_then(|x| x.as_str()).unwrap_or("1.0.0").trim().to_string();
-            let language = obj.get("lang").or_else(|| obj.get("language")).and_then(|x| x.as_str()).unwrap_or("en").trim().to_string();
+            let language = resolve_nuvio_language(obj);
             let description = obj.get("description").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
             let icon_url = obj.get("logo").or_else(|| obj.get("iconUrl")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
             let tv_types: Vec<String> = obj.get("supportedTypes")
@@ -998,7 +1065,38 @@ pub struct StremioMetaDetail {
     #[serde(default)]
     pub status: String,
     #[serde(default)]
+    pub website: String,
+    #[serde(default)]
     pub videos: Vec<StremioVideoEpisode>,
+}
+
+fn extract_legitimate_web_url(meta: &serde_json::Value) -> String {
+    let is_safe_http = |raw: &str| -> Option<String> {
+        let trimmed = raw.trim();
+        let parsed = Url::parse(trimmed).ok()?;
+        let scheme = parsed.scheme().to_ascii_lowercase();
+        if (scheme == "https" || scheme == "http") && parsed.host_str().is_some() {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    };
+    for key in ["website", "homepage", "webUrl"] {
+        if let Some(s) = meta.get(key).and_then(|v| v.as_str()).and_then(is_safe_http) {
+            return s;
+        }
+    }
+    if let Some(links) = meta.get("links").and_then(|v| v.as_array()) {
+        for link in links {
+            if let Some(url) = link.get("url").and_then(|v| v.as_str()).and_then(is_safe_http) {
+                let cat = link.get("category").and_then(|v| v.as_str()).unwrap_or("");
+                if !cat.eq_ignore_ascii_case("share") {
+                    return url;
+                }
+            }
+        }
+    }
+    String::new()
 }
 
 fn json_string_vec(meta: &serde_json::Value, key: &str) -> Vec<String> {
@@ -1077,6 +1175,7 @@ pub fn parse_stremio_meta_value(v: &serde_json::Value, content_type: &str, item_
         writer: json_string_vec(meta, "writer"),
         country: meta.get("country").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         status: meta.get("status").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        website: extract_legitimate_web_url(meta),
         videos,
     }
 }
@@ -1098,12 +1197,29 @@ pub async fn fetch_stremio_catalog(
     search_query: Option<&str>,
     skip: Option<u32>,
 ) -> Result<Vec<StremioMetaPreview>, ExternalError> {
+    fetch_stremio_catalog_filtered(manifest_url, content_type, catalog_id, search_query, skip, None).await
+}
+
+pub async fn fetch_stremio_catalog_filtered(
+    manifest_url: &str,
+    content_type: &str,
+    catalog_id: &str,
+    search_query: Option<&str>,
+    skip: Option<u32>,
+    genre: Option<&str>,
+) -> Result<Vec<StremioMetaPreview>, ExternalError> {
     let base = manifest_base_url(manifest_url)?;
     let mut extras = Vec::new();
     if let Some(q) = search_query.filter(|s| !s.trim().is_empty()) {
         extras.push(format!(
             "search={}",
             url::form_urlencoded::byte_serialize(q.trim().as_bytes()).collect::<String>()
+        ));
+    }
+    if let Some(g) = genre.filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("all")) {
+        extras.push(format!(
+            "genre={}",
+            url::form_urlencoded::byte_serialize(g.trim().as_bytes()).collect::<String>()
         ));
     }
     if let Some(sk) = skip.filter(|n| *n > 0) {
@@ -1749,6 +1865,71 @@ pub fn execute_nuvio_plugin(
     execute_nuvio_js_sandboxed(&combined, &call_expr)
 }
 
+fn build_nuvio_prelude(scraper_id: &str, settings_json: Option<&str>, tmdb_api_key: Option<&str>) -> String {
+    let settings_literal = settings_json
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    format!(
+        "globalThis.SCRAPER_ID = {};\nglobalThis.SCRAPER_SETTINGS = {};\nglobalThis.TMDB_API_KEY = {};\n",
+        serde_json::to_string(scraper_id).unwrap_or_else(|_| "\"\"".into()),
+        settings_literal,
+        serde_json::to_string(tmdb_api_key.unwrap_or("")).unwrap_or_else(|_| "\"\"".into()),
+    )
+}
+
+/// Calls a Nuvio JS plugin's catalog/home entry (`getCatalog` or `getHome`) inside the Boa sandbox.
+pub fn execute_nuvio_catalog(
+    source: &str,
+    scraper_id: &str,
+    page: Option<i32>,
+    settings_json: Option<&str>,
+    tmdb_api_key: Option<&str>,
+) -> Result<serde_json::Value, ExternalError> {
+    let combined = format!("{}\n{source}", build_nuvio_prelude(scraper_id, settings_json, tmdb_api_key));
+    let pg = page.unwrap_or(1).max(1);
+    let call_expr = format!(
+        "(function(){{ var __fn = (typeof module !== 'undefined' && module.exports && (module.exports.getCatalog || module.exports.getHome)) || (typeof exports !== 'undefined' && (exports.getCatalog || exports.getHome)) || globalThis.getCatalog || globalThis.getHome; if (typeof __fn !== 'function') return []; return __fn({pg}); }})()"
+    );
+    execute_nuvio_js_sandboxed(&combined, &call_expr)
+}
+
+/// Calls a Nuvio JS plugin's search entry (`search`) inside the Boa sandbox.
+pub fn execute_nuvio_search(
+    source: &str,
+    scraper_id: &str,
+    query: &str,
+    page: Option<i32>,
+    settings_json: Option<&str>,
+    tmdb_api_key: Option<&str>,
+) -> Result<serde_json::Value, ExternalError> {
+    let combined = format!("{}\n{source}", build_nuvio_prelude(scraper_id, settings_json, tmdb_api_key));
+    let q_lit = serde_json::to_string(query.trim()).unwrap_or_else(|_| "\"\"".into());
+    let pg = page.unwrap_or(1).max(1);
+    let call_expr = format!(
+        "(function(){{ var __fn = (typeof module !== 'undefined' && module.exports && module.exports.search) || (typeof exports !== 'undefined' && exports.search) || globalThis.search; if (typeof __fn !== 'function') return []; return __fn({q_lit}, {pg}); }})()"
+    );
+    execute_nuvio_js_sandboxed(&combined, &call_expr)
+}
+
+/// Calls a Nuvio JS plugin's metadata entry (`getMeta` or `getDetails`) inside the Boa sandbox.
+pub fn execute_nuvio_meta(
+    source: &str,
+    scraper_id: &str,
+    item_id: &str,
+    media_type: &str,
+    settings_json: Option<&str>,
+    tmdb_api_key: Option<&str>,
+) -> Result<serde_json::Value, ExternalError> {
+    let combined = format!("{}\n{source}", build_nuvio_prelude(scraper_id, settings_json, tmdb_api_key));
+    let id_lit = serde_json::to_string(item_id).unwrap_or_else(|_| "\"\"".into());
+    let mt_lit = serde_json::to_string(media_type).unwrap_or_else(|_| "\"series\"".into());
+    let call_expr = format!(
+        "(function(){{ var __fn = (typeof module !== 'undefined' && module.exports && (module.exports.getMeta || module.exports.getDetails)) || (typeof exports !== 'undefined' && (exports.getMeta || exports.getDetails)) || globalThis.getMeta || globalThis.getDetails; if (typeof __fn !== 'function') return null; return __fn({id_lit}, {mt_lit}); }})()"
+    );
+    execute_nuvio_js_sandboxed(&combined, &call_expr)
+}
+
 /// Runs a Nuvio JS plugin inside an isolated embedded pure-Rust Boa JS engine
 /// (ZERO Node.js, ZERO filesystem/env/process globals, strict loop iteration cap,
 /// SSRF-guarded `__noxHostFetchFull` + `__noxHostFetchText` + crypto bindings + polyfill).
@@ -1756,28 +1937,39 @@ pub fn execute_nuvio_js_sandboxed(source: &str, call_expr: &str) -> Result<serde
     validate_nuvio_js_source(source)?;
     let src_owned = source.to_string();
     let call_owned = call_expr.to_string();
-    let handle = std::thread::Builder::new()
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
         .name("nox-boa".into())
         .stack_size(16 * 1024 * 1024)
-        .spawn(move || execute_nuvio_js_sandboxed_inner(&src_owned, &call_owned))
+        .spawn(move || {
+            let res = execute_nuvio_js_sandboxed_inner(&src_owned, &call_owned);
+            let _ = tx.send(res);
+        })
         .map_err(|e| ExternalError::Policy(format!("JS worker spawn error: {e}")))?;
-    handle
-        .join()
-        .map_err(|_| ExternalError::Policy("JS worker thread panicked inside sandbox".into()))?
+    match rx.recv_timeout(std::time::Duration::from_secs(25)) {
+        Ok(res) => res,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(ExternalError::Policy(
+            "JS execution timed out inside sandbox (25s limit)".into(),
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(ExternalError::Policy(
+            "JS worker thread panicked inside sandbox".into(),
+        )),
+    }
 }
 
 /// Workaround for Boa 0.19.x FunctionDeclaration self-rebind bug triggered by
 /// obfuscator.io string-table helpers such as:
 /// `function _0x210b(){const _0x296a20=[...];_0x210b=function(){return _0x296a20;};return _0x210b();}`
-/// Rewrites `<ID>=function(){return <ARR>;};return <ID>();` into direct `return <ARR>;`
-/// so calling the helper never recurses infinitely on the original FunctionDeclaration binding.
+/// Preserves hoisting AND single-instance array identity across calls using a per-function
+/// cache property on `globalThis`, so array rotation (`push(shift())`) mutates the shared table
+/// instead of returning a fresh unrotated copy on every call.
 fn normalize_boa_compat_source(source: &str) -> String {
     let needle = "=function(){return ";
     if !source.contains(needle) {
         return source.to_string();
     }
     let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
+    let mut out = String::with_capacity(source.len() + 256);
     let mut cursor = 0usize;
     let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
     while let Some(rel) = source[cursor..].find(needle) {
@@ -1807,9 +1999,22 @@ fn normalize_boa_compat_source(source: &str) -> String {
         let arr_ok = !arr_id.is_empty() && arr_id.bytes().all(is_ident);
         if arr_ok && source[ret_call_start..].starts_with(&expected_tail) {
             let tail_end = ret_call_start + expected_tail.len();
-            out.push_str(&source[cursor..ret_call_start]);
-            out.push_str(arr_id);
-            out.push(';');
+            let cache_prop = format!("__nox_tbl_{fn_id}");
+            let hdr_marker = format!("function {fn_id}(){{");
+            let segment = &source[cursor..id_start];
+            if let Some(hdr_rel) = segment.rfind(&hdr_marker) {
+                let hdr_end = hdr_rel + hdr_marker.len();
+                out.push_str(&segment[..hdr_end]);
+                out.push_str(&format!(
+                    "var __nox_t=globalThis.{cache_prop};if(__nox_t)return __nox_t;"
+                ));
+                out.push_str(&segment[hdr_end..]);
+                out.push_str(&format!("globalThis.{cache_prop}={arr_id};return {arr_id};"));
+            } else {
+                out.push_str(&source[cursor..ret_call_start]);
+                out.push_str(arr_id);
+                out.push(';');
+            }
             cursor = tail_end;
         } else {
             out.push_str(&source[cursor..eq_pos + needle.len()]);
@@ -1972,6 +2177,13 @@ mod tests {
                 r#"{"id":"a","name":"A","version":"1.0.0","types":["series"],"resources":["stream"],"catalogs":[]}"#
             ).unwrap(),
             Some(ExternalRepoFormat::Stremio)
+        );
+        assert_eq!(
+            detect_repo_format(
+                "http://127.0.0.1:49281/nuvio/manifest.json",
+                r#"{"name":"Lab Nuvio","scrapers":[{"id":"peachify","filename":"peachify.js"}]}"#
+            ).unwrap(),
+            Some(ExternalRepoFormat::NuvioJs)
         );
         assert_eq!(
             detect_repo_format("https://x.test/repo.json", r#"{"name":"CS","pluginLists":["https://x/p.json"]}"#).unwrap(),
@@ -2303,5 +2515,120 @@ mod tests {
         let movie = serde_json::json!({ "meta": { "id": "tt999", "type": "movie", "name": "Film" } });
         let parsed_movie = parse_stremio_meta_value(&movie, "movie", "tt999");
         assert!(parsed_movie.videos.is_empty());
+        assert_eq!(parsed_movie.website, "");
+
+        let with_web = serde_json::json!({ "meta": { "id": "tt1", "type": "movie", "name": "Web", "website": "https://example.org/movie/1" } });
+        assert_eq!(parse_stremio_meta_value(&with_web, "movie", "tt1").website, "https://example.org/movie/1");
+
+        let unsafe_web = serde_json::json!({ "meta": { "id": "tt2", "type": "movie", "name": "Bad", "website": "javascript:alert(1)", "links": [{"category": "imdb", "url": "https://www.imdb.com/title/tt2/"}] } });
+        assert_eq!(parse_stremio_meta_value(&unsafe_web, "movie", "tt2").website, "https://www.imdb.com/title/tt2/");
+    }
+
+    #[test]
+    fn nuvio_catalog_search_and_meta_helpers_work_and_keep_sandbox() {
+        let src = r#"
+            async function getCatalog(page) { return [{ id: 'n-' + page, name: 'Demo Café', type: 'movie' }]; }
+            async function search(q, page) { return [{ id: 's-1', name: q + ' #' + page, type: 'series' }]; }
+            async function getMeta(id, mt) { return { id: id, type: mt, name: 'Meta ' + id, website: 'https://example.org/' + id }; }
+            module.exports = { getCatalog, search, getMeta };
+        "#;
+        let cat = execute_nuvio_catalog(src, "demo", Some(2), None, None).unwrap();
+        assert_eq!(cat[0]["id"], "n-2");
+        assert_eq!(cat[0]["name"], "Demo Café");
+        let sr = execute_nuvio_search(src, "demo", "AÇÃO", Some(1), None, None).unwrap();
+        assert_eq!(sr[0]["name"], "AÇÃO #1");
+        let meta = execute_nuvio_meta(src, "demo", "tt777", "series", None, None).unwrap();
+        assert_eq!(meta["website"], "https://example.org/tt777");
+        assert!(execute_nuvio_catalog("require('fs');", "bad", None, None, None).is_err());
+    }
+
+    #[test]
+    fn nuvio_manifest_language_array_preserves_pt_and_text_decoder_works() {
+        let raw = r#"{
+          "name": "Demo Nuvio",
+          "scrapers": [
+            {"id":"videasy","name":"VIDEASY","contentLanguage":["en","de","pt"],"filename":"providers/videasy.js","supportedTypes":["movie","tv"]},
+            {"id":"multi","name":"Multi","contentLanguage":["en","hi"],"filename":"providers/multi.js","supportedTypes":["movie"]}
+          ]
+        }"#;
+        let (_, parsed) = parse_nuvio_repo_plugins_json("r1", "https://example.test/manifest.json", raw).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].language, "pt");
+        assert_eq!(parsed[1].language, "all");
+
+        let src = r#"
+          function testEnc() {
+            const enc = new TextEncoder();
+            const dec = new TextDecoder('utf-8');
+            const bytes = enc.encode('Ação 🇧🇷');
+            const out = dec.decode(bytes);
+            const b = Buffer.from('Nox');
+            return { out, ok: Buffer.isBuffer(b), b64: b.toString('base64') };
+          }
+          module.exports = { testEnc };
+        "#;
+        let out = execute_nuvio_js_sandboxed(src, "module.exports.testEnc()").unwrap();
+        assert_eq!(out["out"], "Ação 🇧🇷");
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["b64"], "Tm94");
+    }
+
+    #[test]
+    fn nuvio_real_downloaded_scrapers_load_in_boa_and_pure_js_sha256_matches() {
+        let sha_out = execute_nuvio_js_sandboxed(
+            "module.exports = { h: () => require('crypto-js/sha256')('abc').toString() };",
+            "module.exports.h()",
+        ).unwrap();
+        assert_eq!(sha_out, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+        let substr_out = execute_nuvio_js_sandboxed(
+            "module.exports = { s: () => 'abcdef'.substr(2, 3) + '|' + 'abcdef'.substr(-2) + '|' + 'abcdef'.substr(1, -5) };",
+            "module.exports.s()",
+        ).unwrap();
+        assert_eq!(substr_out, "cde|ef|");
+
+        let Ok(samples_dir) = std::env::var("NOX_NUVIO_SAMPLES_DIR") else {
+            return;
+        };
+        let dir = std::path::Path::new(&samples_dir);
+        if !dir.is_dir() {
+            return;
+        }
+        let mut ok_count = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("js"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let src = std::fs::read_to_string(&p).unwrap();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            let t0 = std::time::Instant::now();
+            let res = execute_nuvio_js_sandboxed(
+                &src,
+                "({ getStreams: typeof ((typeof module!=='undefined'&&module&&module.exports&&module.exports.getStreams)||globalThis.getStreams) })",
+            );
+            let ms = t0.elapsed().as_millis();
+            match res {
+                Ok(v) if v["getStreams"] == "function" => {
+                    eprintln!("BOA_OK {name} ({ms}ms)");
+                    ok_count += 1;
+                }
+                Ok(v) => {
+                    eprintln!("BOA_BAD {name} ({ms}ms): {v}");
+                    failures.push(format!("{name}: unexpected {v}"));
+                }
+                Err(e) => {
+                    eprintln!("BOA_ERR {name} ({ms}ms): {e}");
+                    // Large bundled node-forge obfuscated scripts (e.g. Peachify 720 KB) may exceed debug Boa 25s limit;
+                    // record exact error instead of hanging the suite.
+                    failures.push(format!("{name} ({ms}ms): {e}"));
+                }
+            }
+        }
+        eprintln!("BOA_SUMMARY ok={ok_count} failures={}", failures.len());
+        assert!(ok_count >= 8, "Expected 8/8 real Nuvio scrapers loaded in Boa, got {ok_count}; failures={failures:#?}");
     }
 }

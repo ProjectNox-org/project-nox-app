@@ -9,17 +9,19 @@
 
 #![cfg(target_os = "windows")]
 
-use crate::sandbox::ResourcePaths;
+use crate::sandbox::{strip_win_verbatim, ResourcePaths};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
+use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
-    INVALID_HANDLE_VALUE, S_OK, WAIT_TIMEOUT,
+    INVALID_HANDLE_VALUE, S_OK, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::Isolation::{
@@ -91,10 +93,28 @@ pub fn ensure_appcontainer_profile(
     }
 }
 
+fn ro_acl_cache() -> &'static Mutex<HashSet<(PathBuf, String, bool)>> {
+    static CACHE: OnceLock<Mutex<HashSet<(PathBuf, String, bool)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 pub fn grant_dir_acl(path: &Path, sid_string: &str, read_write: bool) -> Result<(), String> {
-    if !path.exists() {
-        std::fs::create_dir_all(path)
-            .map_err(|e| format!("Erro criando dir ACL {}: {e}", path.display()))?;
+    let clean_path = strip_win_verbatim(path);
+    if !clean_path.exists() {
+        std::fs::create_dir_all(&clean_path)
+            .map_err(|e| format!("Erro criando dir ACL {}: {e}", clean_path.display()))?;
+    }
+    let cache_key = (clean_path.clone(), sid_string.to_string(), read_write);
+    let is_static_ro = !read_write && {
+        let lower = clean_path.to_string_lossy().to_ascii_lowercase();
+        lower.ends_with(r"\jre") || lower.ends_with(r"\bridge")
+    };
+    if is_static_ro {
+        if let Ok(guard) = ro_acl_cache().lock() {
+            if guard.contains(&cache_key) {
+                return Ok(());
+            }
+        }
     }
     let perm = if read_write { "(OI)(CI)M" } else { "(OI)(CI)RX" };
     let grant_arg = format!("*{sid_string}:{perm}");
@@ -105,9 +125,11 @@ pub fn grant_dir_acl(path: &Path, sid_string: &str, read_write: bool) -> Result<
             use std::os::windows::process::CommandExt;
             c.creation_flags(CREATE_NO_WINDOW);
         }
-        c.arg(path)
+        c.arg(&clean_path)
             .arg("/grant")
             .arg(grant_arg)
+            .arg("/T")
+            .arg("/C")
             .arg("/Q")
             .output()
             .map_err(|e| format!("Erro executando icacls: {e}"))?
@@ -115,9 +137,14 @@ pub fn grant_dir_acl(path: &Path, sid_string: &str, read_write: bool) -> Result<
     if !out.status.success() {
         return Err(format!(
             "icacls falhou em {}: {}",
-            path.display(),
+            clean_path.display(),
             String::from_utf8_lossy(&out.stderr).trim()
         ));
+    }
+    if is_static_ro {
+        if let Ok(mut guard) = ro_acl_cache().lock() {
+            guard.insert(cache_key);
+        }
     }
     Ok(())
 }
@@ -139,6 +166,21 @@ impl AppContainerProcess {
             return false;
         }
         unsafe { WaitForSingleObject(self.process_handle, 0) == WAIT_TIMEOUT }
+    }
+
+    pub fn try_exit_code(&self) -> Option<u32> {
+        if self.process_handle.is_null() || self.process_handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        unsafe {
+            if WaitForSingleObject(self.process_handle, 0) == WAIT_OBJECT_0 {
+                let mut code: u32 = 1;
+                if GetExitCodeProcess(self.process_handle, &mut code) != 0 {
+                    return Some(code);
+                }
+            }
+        }
+        None
     }
 
     pub fn kill(&mut self) {
@@ -210,12 +252,15 @@ pub fn spawn_jvm_in_appcontainer(
     args: &[String],
 ) -> Result<AppContainerProcess, String> {
     let (pkg_sid, sid_str) = ensure_appcontainer_profile(profile_name, display_name)?;
-    for d in ro_dirs {
+    let clean_exe = strip_win_verbatim(exe);
+    let clean_ro: Vec<PathBuf> = ro_dirs.iter().map(|d| strip_win_verbatim(d)).collect();
+    let clean_rw: Vec<PathBuf> = rw_dirs.iter().map(|d| strip_win_verbatim(d)).collect();
+    for d in &clean_ro {
         if let Err(e) = grant_dir_acl(d, &sid_str, false) {
             eprintln!("[NOX] aviso icacls RO em {}: {e}", d.display());
         }
     }
-    for d in rw_dirs {
+    for d in &clean_rw {
         grant_dir_acl(d, &sid_str, true)?;
     }
 
@@ -298,12 +343,22 @@ pub fn spawn_jvm_in_appcontainer(
         si.StartupInfo.hStdError = err_w;
         si.lpAttributeList = attr_list;
 
-        let mut cmdline = quote_win_arg(&exe.to_string_lossy());
-        for a in args {
+        let eff_args = crate::sandbox::normalize_appcontainer_jvm_args(
+            args,
+            clean_rw.first().map(|p| p.as_path()),
+            cfg!(target_pointer_width = "32"),
+        );
+        let mut cmdline = quote_win_arg(&clean_exe.to_string_lossy());
+        for a in &eff_args {
             cmdline.push(' ');
             cmdline.push_str(&quote_win_arg(a));
         }
         let mut wcmd = wide_null(&cmdline);
+        let cwd_w: Option<Vec<u16>> = clean_rw.first().map(|d| wide_null(&d.to_string_lossy()));
+        let cwd_ptr = cwd_w
+            .as_ref()
+            .map(|v| v.as_ptr())
+            .unwrap_or(std::ptr::null());
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         let created = CreateProcessW(
             std::ptr::null(),
@@ -313,7 +368,7 @@ pub fn spawn_jvm_in_appcontainer(
             1,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
             std::ptr::null(),
-            std::ptr::null(),
+            cwd_ptr,
             &si.StartupInfo,
             &mut pi,
         );
@@ -328,6 +383,16 @@ pub fn spawn_jvm_in_appcontainer(
             CloseHandle(err_r);
             return Err(format!("CreateProcessW em AppContainer falhou (err={err})"));
         }
+        eprintln!(
+            "[NOX-AC] spawn pid={} profile={} exe={} cwd={}",
+            pi.dwProcessId,
+            profile_name,
+            clean_exe.display(),
+            clean_rw
+                .first()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        );
 
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if !job.is_null() && job != INVALID_HANDLE_VALUE {
@@ -362,16 +427,21 @@ pub fn run_convert_in_appcontainer(
     out_jar_name: &str,
     out_meta_name: &str,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(out_dir).map_err(|e| format!("Erro criando dir conversão: {e}"))?;
+    let clean_out_dir = strip_win_verbatim(out_dir);
+    let clean_bridge_jar = strip_win_verbatim(&res.bridge_jar);
+    let clean_jre_dir = strip_win_verbatim(&res.jre_dir);
+    let clean_bridge_dir = strip_win_verbatim(&res.bridge_dir);
+    let clean_jre_java = strip_win_verbatim(&res.jre_java);
+    std::fs::create_dir_all(&clean_out_dir).map_err(|e| format!("Erro criando dir conversão: {e}"))?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let staged_apk = out_dir.join(format!("_input_{}_{nonce}.apk", std::process::id()));
+    let staged_apk = clean_out_dir.join(format!("_input_{}_{nonce}.apk", std::process::id()));
     std::fs::copy(apk_path, &staged_apk).map_err(|e| format!("Erro copiando APK para sandbox: {e}"))?;
-    let out_jar = out_dir.join(out_jar_name);
-    let out_meta = out_dir.join(out_meta_name);
-    let tmp_arg = format!("-Djava.io.tmpdir={}", out_dir.display());
+    let out_jar = clean_out_dir.join(out_jar_name);
+    let out_meta = clean_out_dir.join(out_meta_name);
+    let tmp_arg = format!("-Djava.io.tmpdir={}", clean_out_dir.display());
     let xmx_arg = if cfg!(target_pointer_width = "64") {
         "-Xmx1024m"
     } else {
@@ -382,7 +452,7 @@ pub fn run_convert_in_appcontainer(
         xmx_arg.into(),
         tmp_arg,
         "-jar".into(),
-        res.bridge_jar.to_string_lossy().into_owned(),
+        clean_bridge_jar.to_string_lossy().into_owned(),
         "--convert".into(),
         staged_apk.to_string_lossy().into_owned(),
         out_jar.to_string_lossy().into_owned(),
@@ -392,9 +462,9 @@ pub fn run_convert_in_appcontainer(
         "ProjectNox.ExtConvert",
         "Project Nox Extension Converter",
         false,
-        &[res.jre_dir.as_path(), res.bridge_dir.as_path()],
-        &[out_dir],
-        &res.jre_java,
+        &[clean_jre_dir.as_path(), clean_bridge_dir.as_path()],
+        &[clean_out_dir.as_path()],
+        &clean_jre_java,
         &args,
     )?;
     let mut stderr_buf = Vec::new();

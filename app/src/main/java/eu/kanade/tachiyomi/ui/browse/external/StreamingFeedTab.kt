@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.browse.external
 
+import cafe.adriel.voyager.navigator.currentOrThrow
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +69,7 @@ data class StreamingFeedSectionResult(
     val sectionTitle: String,
     val items: List<StremioMetaPreview>,
     val error: String? = null,
+    val repoId: String = "",
 )
 
 /**
@@ -99,6 +102,7 @@ object StreamingFeedLoader {
 @Composable
 fun streamingFeedTab(onOpenAddonsStore: () -> Unit = {}): TabContent {
     val context = LocalContext.current
+    val navigator = cafe.adriel.voyager.navigator.LocalNavigator.currentOrThrow
     val scope = rememberCoroutineScope()
     val revision by ExternalAddonsStore.revision.collectAsState()
     val addons = remember(revision) { ExternalAddonsStore.list(context).filter { it.enabled && it.format == "Stremio" } }
@@ -121,28 +125,30 @@ fun streamingFeedTab(onOpenAddonsStore: () -> Unit = {}): TabContent {
                     val manifest = manifestRes?.getOrNull()
                     if (manifest == null) {
                         results.add(
-                            StreamingFeedSectionResult(
-                                sourceId = entry.id,
-                                sourceName = entry.name,
-                                sectionTitle = entry.name,
-                                items = emptyList(),
-                                error = manifestRes?.exceptionOrNull()?.message ?: "Tempo esgotado ao carregar fonte",
-                            ),
-                        )
-                    } else {
-                        val feedCats = manifest.browsableCatalogs().take(2)
-                        feedCats.forEach { cat ->
-                            val catRes = withTimeoutOrNull(12_000L) {
-                                runCatching { stremioClient.fetchCatalog(manifest, cat.type, cat.id).take(14) }
-                            }
-                            results.add(
                                 StreamingFeedSectionResult(
-                                    sourceId = "${entry.id}:${cat.type}:${cat.id}",
+                                    sourceId = entry.id,
                                     sourceName = entry.name,
-                                    sectionTitle = "${entry.name} • ${cat.name.ifBlank { cat.id }}",
-                                    items = catRes?.getOrNull().orEmpty(),
-                                    error = if (catRes == null) "Tempo esgotado" else catRes.exceptionOrNull()?.message,
+                                    sectionTitle = entry.name,
+                                    items = emptyList(),
+                                    error = manifestRes?.exceptionOrNull()?.message ?: "Tempo esgotado ao carregar fonte",
+                                    repoId = entry.id,
                                 ),
+                            )
+                        } else {
+                            val feedCats = manifest.browsableCatalogs().take(2)
+                            feedCats.forEach { cat ->
+                                val catRes = withTimeoutOrNull(12_000L) {
+                                    runCatching { stremioClient.fetchCatalog(manifest, cat.type, cat.id).take(14) }
+                                }
+                                results.add(
+                                    StreamingFeedSectionResult(
+                                        sourceId = "${entry.id}:${cat.type}:${cat.id}",
+                                        sourceName = entry.name,
+                                        sectionTitle = "${entry.name} • ${cat.name.ifBlank { cat.id }}",
+                                        items = catRes?.getOrNull().orEmpty(),
+                                        error = if (catRes == null) "Tempo esgotado" else catRes.exceptionOrNull()?.message,
+                                        repoId = entry.id,
+                                    ),
                             )
                         }
                     }
@@ -245,42 +251,20 @@ fun streamingFeedTab(onOpenAddonsStore: () -> Unit = {}): TabContent {
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                                 .clickable {
-                                                    val addonEntry = addons.firstOrNull { sec.sourceId.startsWith(it.id) } ?: return@clickable
-                                                    scope.launch {
-                                                        val playRes = withContext(Dispatchers.IO) {
-                                                            runCatching {
-                                                                val m = stremioClient.fetchManifest(addonEntry.url)
-                                                                val d = stremioClient.fetchMeta(m, meta.type, meta.id)
-                                                                val targetVid = d.videos.firstOrNull()?.id ?: d.id
-                                                                val streams = stremioClient.fetchStreams(m, d.type, targetVid)
-                                                                Triple(m, d, streams)
-                                                            }
-                                                        }
-                                                        playRes.onSuccess { (m, d, streams) ->
-                                                            val httpStreams = streams.filter { it.url.isNotBlank() }
-                                                            val first = httpStreams.firstOrNull() ?: return@onSuccess
-                                                            val cands = httpStreams.map {
-                                                                StreamCandidate(
-                                                                    url = it.url,
-                                                                    label = it.name.ifBlank { it.title }.take(64),
-                                                                    headers = it.headers,
-                                                                    subtitles = it.subtitles.map { s -> s.url },
-                                                                )
-                                                            }
-                                                            context.startActivity(
-                                                                ExternalStreamPlayerActivity.newIntent(
-                                                                    context = context,
-                                                                    url = first.url,
-                                                                    title = d.name,
-                                                                    headers = first.headers,
-                                                                    subtitles = first.subtitles.map { s -> s.url },
-                                                                    candidates = cands,
-                                                                    streamKey = "${m.id}:${d.id}",
-                                                                    coverUrl = cover,
-                                                                ),
-                                                            )
-                                                        }
-                                                    }
+                                                    val targetRepoId = sec.repoId.ifBlank { sec.sourceId }
+                                                    val addonEntry = addons.firstOrNull { it.id == targetRepoId } ?: return@clickable
+                                                    navigator.push(
+                                                        StreamingDetailScreen(
+                                                            sourceFormat = "Stremio",
+                                                            providerId = addonEntry.id,
+                                                            providerName = addonEntry.name,
+                                                            providerUrl = addonEntry.url,
+                                                            metaType = meta.type.ifBlank { "series" },
+                                                            itemId = meta.id,
+                                                            initialTitle = meta.name,
+                                                            initialPoster = cover,
+                                                        ),
+                                                    )
                                                 },
                                         ) {
                                             if (cover.isNotBlank()) {

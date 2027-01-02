@@ -2913,44 +2913,37 @@ private fun cs3LoadDetails(params: JsonObject): JsonObject {
             detail.backgroundPosterUrl?.let { put("backgroundPosterUrl", it) }
             detail.showStatus?.let { put("showStatus", it.name) }
         }
+        if (detail is com.lagradost.cloudstream3.MovieLoadResponse) {
+            put("isMovie", true)
+            put("dataUrl", detail.dataUrl)
+        } else if (detail is com.lagradost.cloudstream3.LiveStreamLoadResponse) {
+            put("isLive", true)
+            put("dataUrl", detail.dataUrl)
+        }
         put("episodes", buildJsonArray {
             if (detail is com.lagradost.cloudstream3.AnimeLoadResponse) {
                 for ((dub, eps) in detail.episodes) {
-                    eps.forEachIndexed { idx, ep ->
+                    eps.forEach { ep ->
                         add(buildJsonObject {
                             put("data", ep.data)
                             put("name", ep.name ?: "")
-                            put("season", ep.season ?: 1)
-                            put("episode", ep.episode ?: (idx + 1))
+                            ep.season?.let { put("season", it) }
+                            ep.episode?.let { put("episode", it) }
                             put("posterUrl", ep.posterUrl ?: "")
                             put("dubStatus", dub.name)
                         })
                     }
                 }
             } else if (detail is com.lagradost.cloudstream3.TvSeriesLoadResponse) {
-                detail.episodes.forEachIndexed { idx, ep ->
+                detail.episodes.forEach { ep ->
                     add(buildJsonObject {
                         put("data", ep.data)
                         put("name", ep.name ?: "")
-                        put("season", ep.season ?: 1)
-                        put("episode", ep.episode ?: (idx + 1))
+                        ep.season?.let { put("season", it) }
+                        ep.episode?.let { put("episode", it) }
                         put("posterUrl", ep.posterUrl ?: "")
                     })
                 }
-            } else if (detail is com.lagradost.cloudstream3.MovieLoadResponse) {
-                add(buildJsonObject {
-                    put("data", detail.dataUrl)
-                    put("name", detail.name)
-                    put("season", 1)
-                    put("episode", 1)
-                })
-            } else if (detail is com.lagradost.cloudstream3.LiveStreamLoadResponse) {
-                add(buildJsonObject {
-                    put("data", detail.dataUrl)
-                    put("name", detail.name)
-                    put("season", 1)
-                    put("episode", 1)
-                })
             }
         })
     }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -40,6 +41,7 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.presentation.core.util.plus
 import tachiyomi.presentation.core.util.selectedBackground
 import tachiyomi.presentation.core.util.shouldExpandFAB
 
@@ -74,7 +76,7 @@ data class MigrateMangaScreen(
         Scaffold(
             topBar = { scrollBehavior ->
                 AppBar(
-                    title = state.source!!.name,
+                    title = state.source?.name.orEmpty(),
                     navigateUp = {
                         if (state.selectionMode) {
                             viewModel.clearSelection()
@@ -142,9 +144,12 @@ data class MigrateMangaScreen(
     ) {
         FastScrollLazyColumn(
             state = lazyListState,
-            contentPadding = contentPadding,
+            contentPadding = contentPadding + PaddingValues(bottom = if (state.selectionMode) 88.dp else 0.dp),
         ) {
-            items(state.titles) { manga ->
+            items(
+                items = state.titles,
+                key = { it.id },
+            ) { manga ->
                 MigrateMangaItem(
                     manga = manga,
                     isSelected = manga.id in state.selection,

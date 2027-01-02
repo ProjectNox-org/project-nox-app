@@ -59,9 +59,10 @@ use crate::updater::{
     current_target_key, evaluate_manifest, UpdateCheckResult, UpdateManifest,
 };
 use nox_core_external::{
-    canonicalize_stremio_url, compute_external_source_id, execute_nuvio_js_sandboxed,
-    execute_nuvio_plugin, fetch_and_detect_repo, fetch_cloudstream_repo_plugins,
-    fetch_nuvio_repo_plugins, fetch_stremio_catalog, fetch_stremio_meta, fetch_stremio_streams,
+    canonicalize_stremio_url, compute_external_source_id, execute_nuvio_catalog,
+    execute_nuvio_js_sandboxed, execute_nuvio_meta, execute_nuvio_plugin, execute_nuvio_search,
+    fetch_and_detect_repo, fetch_cloudstream_repo_plugins, fetch_nuvio_repo_plugins,
+    fetch_stremio_catalog_filtered, fetch_stremio_meta, fetch_stremio_streams,
     fetch_stremio_subtitles, is_resource_supported, normalize_sha256_hex, parse_stremio_manifest,
     validate_cs3_archive, validate_nuvio_js_source, ExternalRepoFormat, ExternalRepoPluginEntry,
 };
@@ -4700,7 +4701,9 @@ pub(crate) fn stage_novel_js_for_worker(bridge: &BridgeManager, host_js_path: &s
     }
     #[cfg(not(target_os = "linux"))]
     {
-        staged_path.to_string_lossy().to_string()
+        crate::sandbox::strip_win_verbatim(&staged_path)
+            .to_string_lossy()
+            .to_string()
     }
 }
 
@@ -6289,26 +6292,236 @@ async fn nuvio_execute_plugin(
     .map_err(|e| format!("Falha worker Nuvio JS: {e}"))?
 }
 
+fn load_nuvio_plugin_context(
+    state: &AppState,
+    plugin_id: &str,
+) -> Result<(String, String, Option<String>, Option<String>), String> {
+    let list = state.db.list_installed_external_plugins()?;
+    let plugin = list
+        .into_iter()
+        .find(|p| p.id == plugin_id && p.format == "Nuvio JS")
+        .ok_or_else(|| "Plugin Nuvio JS não instalado.".to_string())?;
+    let source = std::fs::read_to_string(&plugin.local_path)
+        .map_err(|e| format!("Erro lendo plugin JS local: {e}"))?;
+    let tmdb_key = state
+        .db
+        .get_setting("external.tmdbApiKey")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<String>(&raw).ok());
+    let settings_json = state
+        .db
+        .get_setting(&format!("external.nuvioSettings.{plugin_id}"))
+        .ok()
+        .flatten();
+    Ok((source, plugin.internal_name, settings_json, tmdb_key))
+}
+
+#[tauri::command]
+async fn nuvio_catalog(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    page: Option<i32>,
+) -> Result<Value, String> {
+    let (source, scraper_id, settings_json, tmdb_key) = load_nuvio_plugin_context(&state, &plugin_id)?;
+    tokio::task::spawn_blocking(move || {
+        execute_nuvio_catalog(
+            &source,
+            &scraper_id,
+            page,
+            settings_json.as_deref(),
+            tmdb_key.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Falha worker Nuvio JS catálogo: {e}"))?
+}
+
+#[tauri::command]
+async fn nuvio_search(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    query: String,
+    page: Option<i32>,
+) -> Result<Value, String> {
+    let (source, scraper_id, settings_json, tmdb_key) = load_nuvio_plugin_context(&state, &plugin_id)?;
+    tokio::task::spawn_blocking(move || {
+        execute_nuvio_search(
+            &source,
+            &scraper_id,
+            &query,
+            page,
+            settings_json.as_deref(),
+            tmdb_key.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Falha worker Nuvio JS busca: {e}"))?
+}
+
+#[tauri::command]
+async fn nuvio_meta(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    item_id: String,
+    media_type: String,
+) -> Result<Value, String> {
+    let (source, scraper_id, settings_json, tmdb_key) = load_nuvio_plugin_context(&state, &plugin_id)?;
+    tokio::task::spawn_blocking(move || {
+        execute_nuvio_meta(
+            &source,
+            &scraper_id,
+            &item_id,
+            &media_type,
+            settings_json.as_deref(),
+            tmdb_key.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Falha worker Nuvio JS detalhes: {e}"))?
+}
+
+#[tauri::command]
+async fn nuvio_aggregate_streams(
+    state: State<'_, AppState>,
+    tmdb_id: String,
+    media_type: String,
+    season: Option<i32>,
+    episode: Option<i32>,
+) -> Result<Value, String> {
+    let plugins: Vec<_> = state
+        .db
+        .list_installed_external_plugins()?
+        .into_iter()
+        .filter(|p| p.enabled && p.format == "Nuvio JS")
+        .collect();
+    if plugins.is_empty() || tmdb_id.trim().is_empty() {
+        return Ok(Value::Array(Vec::new()));
+    }
+    let tmdb_key = state
+        .db
+        .get_setting("external.tmdbApiKey")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<String>(&raw).ok());
+    let mut set = tokio::task::JoinSet::new();
+    for plugin in plugins {
+        let settings_json = state
+            .db
+            .get_setting(&format!("external.nuvioSettings.{}", plugin.id))
+            .ok()
+            .flatten();
+        let tid = tmdb_id.clone();
+        let mt = media_type.clone();
+        let tk = tmdb_key.clone();
+        set.spawn(async move {
+            let Ok(source) = std::fs::read_to_string(&plugin.local_path) else { return None };
+            let sid = plugin.internal_name.clone();
+            let fut = tokio::task::spawn_blocking(move || {
+                execute_nuvio_plugin(&source, &sid, &tid, &mt, season, episode, settings_json.as_deref(), tk.as_deref()).ok()
+            });
+            let val = tokio::time::timeout(std::time::Duration::from_secs(12), fut).await.ok()?.ok()??;
+            let arr = val.as_array()?;
+            let mut out = Vec::new();
+            for s in arr {
+                let mut v = s.clone();
+                if let Some(obj) = v.as_object_mut() {
+                    obj.entry("addonName").or_insert_with(|| json!(plugin.name));
+                    obj.entry("addonId").or_insert_with(|| json!(plugin.id));
+                    obj.entry("ecosystem").or_insert_with(|| json!("Nuvio JS"));
+                }
+                out.push(v);
+            }
+            Some(out)
+        });
+    }
+    let mut all_streams: Vec<Value> = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(mut chunk)) = res {
+            all_streams.append(&mut chunk);
+        }
+    }
+    Ok(Value::Array(all_streams))
+}
+
 #[tauri::command]
 async fn stremio_aggregate_streams(
     state: State<'_, AppState>,
     content_type: String,
     video_id: String,
+    exclude_manifest_url: Option<String>,
 ) -> Result<Value, String> {
-    let repos = state.db.list_external_repos()?;
-    let mut all_streams: Vec<Value> = Vec::new();
-    for repo in repos.into_iter().filter(|r| r.enabled && r.format == "Stremio") {
-        let Ok((safe_url, _fmt, body)) = fetch_and_detect_repo(&repo.url).await else { continue };
-        let Ok(manifest) = parse_stremio_manifest(&safe_url, &body) else { continue };
-        if !is_resource_supported(&manifest, "stream", &content_type, Some(&video_id)) { continue; }
-        if let Ok(streams) = fetch_stremio_streams(&repo.url, &content_type, &video_id).await {
-            for s in streams {
-                if let Ok(mut v) = serde_json::to_value(s) {
-                    v["addonName"] = json!(repo.name);
-                    v["addonId"] = json!(repo.id);
-                    all_streams.push(v);
+    let repos: Vec<_> = state
+        .db
+        .list_external_repos()?
+        .into_iter()
+        .filter(|r| r.enabled && r.format == "Stremio")
+        .collect();
+    if repos.is_empty() {
+        return Ok(Value::Array(Vec::new()));
+    }
+    let excl = exclude_manifest_url
+        .as_deref()
+        .map(|u| canonicalize_stremio_url(u).unwrap_or_else(|_| u.trim().to_string()))
+        .unwrap_or_default();
+    let mut set = tokio::task::JoinSet::new();
+    for repo in repos {
+        let canon = canonicalize_stremio_url(&repo.url).unwrap_or_else(|_| repo.url.clone());
+        if !excl.is_empty() && canon == excl {
+            continue;
+        }
+        let ct = content_type.clone();
+        let vid = video_id.clone();
+        set.spawn(async move {
+            let task = async move {
+                let (safe_url, body) = {
+                    let cache = stremio_manifest_cache();
+                    let guard = cache.lock().await;
+                    if let Some((ts, su, b)) = guard.get(&repo.url) {
+                        if ts.elapsed() < std::time::Duration::from_secs(900) {
+                            Some((su.clone(), b.clone()))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 }
-            }
+                .unwrap_or_else(|| (String::new(), String::new()));
+                let (safe_url, body) = if !safe_url.is_empty() {
+                    (safe_url, body)
+                } else {
+                    let (su, _fmt, b) = fetch_and_detect_repo(&repo.url).await.ok()?;
+                    let mut guard = stremio_manifest_cache().lock().await;
+                    guard.insert(repo.url.clone(), (std::time::Instant::now(), su.clone(), b.clone()));
+                    (su, b)
+                };
+                let manifest = parse_stremio_manifest(&safe_url, &body).ok()?;
+                if !is_resource_supported(&manifest, "stream", &ct, Some(&vid)) {
+                    return None;
+                }
+                let streams = fetch_stremio_streams(&repo.url, &ct, &vid).await.ok()?;
+                let mut out = Vec::new();
+                for s in streams {
+                    if let Ok(mut v) = serde_json::to_value(s) {
+                        v["addonName"] = json!(repo.name);
+                        v["addonId"] = json!(repo.id);
+                        v["ecosystem"] = json!("Stremio");
+                        out.push(v);
+                    }
+                }
+                Some(out)
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(6), task).await.ok().flatten()
+        });
+    }
+    let mut all_streams: Vec<Value> = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(mut chunk)) = res {
+            all_streams.append(&mut chunk);
         }
     }
     Ok(Value::Array(all_streams))
@@ -6395,10 +6608,18 @@ async fn stremio_catalog(
     catalog_id: String,
     search_query: Option<String>,
     skip: Option<u32>,
+    genre: Option<String>,
 ) -> Result<Value, String> {
-    let items = fetch_stremio_catalog(&manifest_url, &content_type, &catalog_id, search_query.as_deref(), skip)
-        .await
-        .map_err(|e| e.to_string())?;
+    let items = fetch_stremio_catalog_filtered(
+        &manifest_url,
+        &content_type,
+        &catalog_id,
+        search_query.as_deref(),
+        skip,
+        genre.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     serde_json::to_value(items).map_err(|e| e.to_string())
 }
 
@@ -10636,6 +10857,10 @@ pub fn run() {
             validate_nuvio_script,
             run_nuvio_js,
             nuvio_execute_plugin,
+            nuvio_catalog,
+            nuvio_search,
+            nuvio_meta,
+            nuvio_aggregate_streams,
             stremio_manifest,
             stremio_catalog,
             stremio_meta,

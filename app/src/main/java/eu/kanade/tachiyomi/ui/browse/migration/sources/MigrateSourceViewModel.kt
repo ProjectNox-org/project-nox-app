@@ -34,6 +34,7 @@ class MigrateSourceViewModel(
             getSourcesWithFavoriteCount.subscribe()
                 .catch {
                     logcat(LogPriority.ERROR, it)
+                    mutableState.update { state -> state.copy(isLoading = false) }
                     _channel.send(Event.FailedFetchingSourcesWithCount)
                 }
                 .collectLatest { sources ->

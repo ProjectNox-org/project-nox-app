@@ -108,25 +108,29 @@ object ExternalRepoFormatDetector {
             return ExternalRepoFormat.CLOUDSTREAM
         }
 
-        // 2. Stremio manifest.json (also covers Nuvio HTTP add-ons — single shared engine!)
-        if (trimmed.startsWith("{") &&
-            "\"resources\"" in lowerBody &&
-            "\"types\"" in lowerBody &&
-            "\"id\"" in lowerBody &&
-            (lowerUrl.endsWith("/manifest.json") || "\"catalogs\"" in lowerBody || "\"idprefixes\"" in lowerBody)
-        ) {
-            return ExternalRepoFormat.STREMIO
-        }
-
-        // 3. Nuvio JS plugin repository manifest (JS scripts referenced via `providers`/`plugins` + `.js`)
-        if (trimmed.startsWith("{") &&
-            ("\"providers\"" in lowerBody || "\"scrapers\"" in lowerBody || "\"plugins\"" in lowerBody) &&
-            (".js" in lowerBody || "\"scripturl\"" in lowerBody)
-        ) {
+        // 2. Nuvio JS plugin repository manifest (JS scripts referenced via `providers`/`scrapers`/`plugins` + `.js`/`scriptUrl`/`filename`)
+        // Checked before Stremio because real Nuvio JS repos also end in `/manifest.json`.
+        val hasStremioResources = "\"resources\"" in lowerBody
+        val hasNuvioContainer =
+            "\"providers\"" in lowerBody || "\"scrapers\"" in lowerBody || "\"plugins\"" in lowerBody
+        val hasNuvioScriptHint =
+            ".js" in lowerBody || "\"scripturl\"" in lowerBody || "\"filename\"" in lowerBody
+        if (trimmed.startsWith("{") && hasNuvioContainer && (hasNuvioScriptHint || "\"scrapers\"" in lowerBody) && !hasStremioResources) {
             return ExternalRepoFormat.NUVIO_JS
         }
         if (trimmed.startsWith("[") && ".js" in lowerBody && "\"url\"" in lowerBody) {
             return ExternalRepoFormat.NUVIO_JS
+        }
+
+        // 3. Stremio manifest.json (also covers Nuvio HTTP add-ons — single shared engine!)
+        if (trimmed.startsWith("{") &&
+            hasStremioResources &&
+            "\"types\"" in lowerBody &&
+            "\"id\"" in lowerBody &&
+            "\"scrapers\"" !in lowerBody &&
+            (lowerUrl.endsWith("/manifest.json") || "\"catalogs\"" in lowerBody || "\"idprefixes\"" in lowerBody)
+        ) {
+            return ExternalRepoFormat.STREMIO
         }
 
         // 4. Aniyomi legacy index

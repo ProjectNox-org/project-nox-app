@@ -426,6 +426,7 @@ impl AppDb {
                 author TEXT,
                 cover_url TEXT,
                 original_cover_url TEXT,
+                has_custom_cover INTEGER NOT NULL DEFAULT 0,
                 category TEXT NOT NULL DEFAULT 'Default',
                 favorite INTEGER NOT NULL DEFAULT 1,
                 chapters_read INTEGER NOT NULL DEFAULT 0,
@@ -710,6 +711,12 @@ impl AppDb {
         // R22: idempotent migration for repo enable/disable toggle without bumping DB_SCHEMA_VERSION
         let _ = conn.execute(
             "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        // R23.1/R24 (D-18): ensure cover-protection columns exist even on DBs already stamped at DB_SCHEMA_VERSION
+        let _ = conn.execute("ALTER TABLE library_items ADD COLUMN original_cover_url TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE library_items ADD COLUMN has_custom_cover INTEGER NOT NULL DEFAULT 0",
             [],
         );
         let db = Self {
@@ -4521,6 +4528,24 @@ fn parse_source_id_str(raw: &str) -> Result<i64, String> {
         } else {
             Ok(crate::repo::compute_novel_source_id(slug.trim(), ""))
         }
+    } else if let Some(rest) = trimmed.strip_prefix("stremio:") {
+        Ok(nox_core_external::compute_external_source_id(
+            nox_core_external::ExternalRepoFormat::Stremio,
+            rest,
+        ))
+    } else if let Some(rest) = trimmed
+        .strip_prefix("cs3:")
+        .or_else(|| trimmed.strip_prefix("cloudstream:"))
+    {
+        Ok(nox_core_external::compute_external_source_id(
+            nox_core_external::ExternalRepoFormat::Cloudstream,
+            rest,
+        ))
+    } else if let Some(rest) = trimmed.strip_prefix("nuvio:") {
+        Ok(nox_core_external::compute_external_source_id(
+            nox_core_external::ExternalRepoFormat::NuvioJs,
+            rest,
+        ))
     } else {
         trimmed.parse::<i64>().map_err(|_| format!("sourceId inválido: '{raw}'"))
     }
@@ -6771,6 +6796,47 @@ mod tests {
     }
 
     #[test]
+    fn r24_streaming_string_source_ids_deserialize_to_deterministic_md5_i64() {
+        let s1: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"streaming:stremio:lab.nox.full:stremio://lab.nox.full/series/lab_series_01","contentType":"streaming","sourceId":"stremio:lab.nox.full","sourceIdStr":"stremio:lab.nox.full","url":"stremio://lab.nox.full/series/lab_series_01","title":"Serie Lab"}"#,
+        )
+        .unwrap();
+        let s2: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"streaming:cs3:netcinez:cs3://netcinez/series/abc","contentType":"streaming","sourceId":"cs3:netcinez","url":"cs3://netcinez/series/abc","title":"Serie CS3"}"#,
+        )
+        .unwrap();
+        let s3: LibraryItemDto = serde_json::from_str(
+            r#"{"stableId":"streaming:nuvio:videasy:nuvio://videasy/movie/123","contentType":"streaming","sourceId":"nuvio:videasy","url":"nuvio://videasy/movie/123","title":"Filme Nuvio"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            s1.source_id,
+            nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::Stremio,
+                "lab.nox.full",
+            )
+        );
+        assert_eq!(
+            s2.source_id,
+            nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::Cloudstream,
+                "netcinez",
+            )
+        );
+        assert_eq!(
+            s3.source_id,
+            nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::NuvioJs,
+                "videasy",
+            )
+        );
+        assert!(serde_json::from_str::<LibraryItemDto>(
+            r#"{"stableId":"x","contentType":"manga","sourceId":"not_a_number","url":"u","title":"t"}"#,
+        )
+        .is_err());
+    }
+
+    #[test]
     fn r26_1_pc_r26_02_external_source_id_md5_migration_is_atomic_conflict_safe_and_idempotent() {
         use nox_core_external::{
             compute_external_source_id, compute_legacy_sha256_external_source_id, ExternalRepoFormat,
@@ -7036,6 +7102,105 @@ mod tests {
             )
             .unwrap();
         assert_eq!(lib_sid, raw_pt_id);
+    }
+
+    #[test]
+    fn r24_migrates_missing_has_custom_cover_on_v6_db_before_upsert() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("legacy_v6_no_cover_cols.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE library_items (
+                    stable_id TEXT PRIMARY KEY,
+                    content_type TEXT NOT NULL,
+                    source_id INTEGER NOT NULL,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    cover_url TEXT,
+                    category TEXT NOT NULL DEFAULT 'Default',
+                    favorite INTEGER NOT NULL DEFAULT 1,
+                    chapters_read INTEGER NOT NULL DEFAULT 0,
+                    chapters_total INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        }
+        let db = AppDb::open(&db_path).unwrap();
+        let item = LibraryItemDto {
+            stable_id: "streaming:stremio:com.nox.lab.full:lab_series_01".to_string(),
+            content_type: "streaming".to_string(),
+            source_id: nox_core_external::compute_external_source_id(
+                nox_core_external::ExternalRepoFormat::Stremio,
+                "stremio:com.nox.lab.full",
+            ),
+            url: "stremio://com.nox.lab.full/series/lab_series_01".to_string(),
+            title: "Série Controle Temporada Zero".to_string(),
+            author: Some("Lab Full".to_string()),
+            cover_url: Some("https://example.invalid/poster.png".to_string()),
+            original_cover_url: Some("https://example.invalid/poster.png".to_string()),
+            category: "Default".to_string(),
+            favorite: true,
+            chapters_read: 0,
+            chapters_total: 102,
+            updated_at: "2027-01-02T09:55:00Z".to_string(),
+        };
+        db.upsert_library_item(&item).expect("upsert must succeed after idempotent v6 migration");
+        let items = db.list_library_items(Some("streaming")).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].content_type, "streaming");
+    }
+
+    #[test]
+    fn r28_23_migrates_missing_has_custom_cover_on_v6_db_novel_md5() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("legacy_v6_novel.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE library_items (
+                    stable_id TEXT PRIMARY KEY,
+                    content_type TEXT NOT NULL,
+                    source_id INTEGER NOT NULL,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    cover_url TEXT,
+                    category TEXT NOT NULL DEFAULT 'Default',
+                    favorite INTEGER NOT NULL DEFAULT 1,
+                    chapters_read INTEGER NOT NULL DEFAULT 0,
+                    chapters_total INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at)
+                VALUES ('novel:3:/n1', 'novel', 3, '/n1', 'Legada', 'Default', 1, 0, 1, '2026-01-01T00:00:00Z');
+                PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        }
+        let db = AppDb::open(&db_path).unwrap();
+        let md5_sid: i64 = 5418490971450929680;
+        let item = LibraryItemDto {
+            stable_id: format!("novel:{md5_sid}:/novels/r28-windows-md5"),
+            content_type: "novel".to_string(),
+            source_id: md5_sid,
+            url: "/novels/r28-windows-md5".to_string(),
+            title: "Novel Mania R28".to_string(),
+            author: Some("QA R28".to_string()),
+            cover_url: Some("https://novelmania.com.br/cover.jpg".to_string()),
+            original_cover_url: Some("https://novelmania.com.br/cover.jpg".to_string()),
+            category: "Default".to_string(),
+            favorite: true,
+            chapters_read: 0,
+            chapters_total: 6,
+            updated_at: "2027-01-02T13:20:00Z".to_string(),
+        };
+        db.upsert_library_item(&item).expect("novel upsert must succeed on migrated v6 db");
+        let items = db.list_library_items(Some("novel")).unwrap();
+        assert!(items.iter().any(|i| i.stable_id == item.stable_id && i.source_id == md5_sid));
     }
 }
 

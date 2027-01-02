@@ -156,7 +156,7 @@ data class MigrateSourceSearchScreen(
                     current = currentManga,
                     target = dialog.target,
                     // Initiated from the context of [currentManga] so we show [dialog.target].
-                    onClickTitle = { navigator.push(MangaScreen(dialog.target.id)) },
+                    onClickTitle = { navigator.push(MangaScreen(dialog.target.id, true)) },
                     onDismissRequest = onDismissRequest,
                     onComplete = {
                         scope.launch {

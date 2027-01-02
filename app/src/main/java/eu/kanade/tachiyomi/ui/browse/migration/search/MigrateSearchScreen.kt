@@ -14,6 +14,10 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.feature.migration.list.MigrationListScreen
 
+internal fun shouldPopPreviousMangaScreen(stack: List<Any>): Boolean {
+    return stack.getOrNull(stack.lastIndex - 1) is MangaScreen
+}
+
 class MigrateSearchScreen(private val mangaId: Long) : Screen() {
 
     @Composable
@@ -37,7 +41,11 @@ class MigrateSearchScreen(private val mangaId: Long) : Screen() {
             getManga = { viewModel.getManga(it) },
             onChangeSearchFilter = viewModel::setSourceFilter,
             onToggleResults = viewModel::toggleFilterResults,
-            onClickSource = { navigator.push(MigrateSourceSearchScreen(state.from!!, it.id, state.searchQuery)) },
+            onClickSource = { source ->
+                state.from?.let { from ->
+                    navigator.push(MigrateSourceSearchScreen(from, source.id, state.searchQuery))
+                }
+            },
             onClickItem = {
                 val migrateListScreen = navigator.items
                     .filterIsInstance<MigrationListScreen>()
@@ -63,13 +71,10 @@ class MigrateSearchScreen(private val mangaId: Long) : Screen() {
                     onClickTitle = { navigator.push(MangaScreen(dialog.target.id, true)) },
                     onDismissRequest = { viewModel.clearDialog() },
                     onComplete = {
-                        if (navigator.lastItem is MangaScreen) {
-                            val lastItem = navigator.lastItem
-                            navigator.popUntil { navigator.items.contains(lastItem) }
-                            navigator.push(MangaScreen(dialog.target.id))
-                        } else {
-                            navigator.replace(MangaScreen(dialog.target.id))
+                        if (shouldPopPreviousMangaScreen(navigator.items)) {
+                            navigator.pop()
                         }
+                        navigator.replace(MangaScreen(dialog.target.id))
                     },
                 )
             }

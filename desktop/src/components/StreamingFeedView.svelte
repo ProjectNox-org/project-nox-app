@@ -28,16 +28,19 @@
     feedTimeoutSeconds = 45,
     onOpenSource,
     onOpenAddonsStore,
+    onOpenWork,
   }: {
     externalRepos: ExternalRepo[];
     feedTimeoutSeconds?: number;
     onOpenSource: (repoId: string) => void;
     onOpenAddonsStore: () => void;
+    onOpenWork?: (repo: ExternalRepo, item: FeedMetaItem) => void;
   } = $props();
 
   let sections = $state<FeedSection[]>([]);
   let loading = $state(false);
   let customOrder = $state<string[]>([]);
+  let feedGen = 0;
 
   const activeRepos = $derived(externalRepos.filter((r) => r.enabled));
 
@@ -73,14 +76,18 @@
   }
 
   async function loadFeed() {
-    if (activeRepos.length === 0) {
-      sections = [];
+    const gen = ++feedGen;
+    const plugins = await invoke<any[]>('list_installed_external_plugins').catch(() => []);
+    const activePlugins = (Array.isArray(plugins) ? plugins : []).filter((p) => p.enabled && !p.isResolverOnly);
+    if (activeRepos.length === 0 && activePlugins.length === 0) {
+      if (gen === feedGen) sections = [];
       return;
     }
     loading = true;
     const timeoutMs = Math.max(5, Math.min(60, Number(feedTimeoutSeconds) || 20)) * 1000;
     const loaded: FeedSection[] = [];
     for (const repo of activeRepos) {
+      if (gen !== feedGen) return;
       if (repo.format === 'Stremio') {
         try {
           const manifest = await withTimeout(
@@ -91,6 +98,7 @@
             .filter((c: any) => !(Array.isArray(c?.extra_required) && c.extra_required.includes('search')))
             .slice(0, 2);
           for (const cat of cats) {
+            if (gen !== feedGen) return;
             const secId = `${repo.id}:${cat.type}:${cat.id}`;
             try {
               const items = await withTimeout(
@@ -100,6 +108,7 @@
                   catalogId: cat.id,
                   searchQuery: null,
                   skip: null,
+                  genre: null,
                 }),
                 timeoutMs,
               );
@@ -139,18 +148,83 @@
             error: String(e?.message || e || 'Fonte indisponível'),
           });
         }
-      } else {
-        loaded.push({
-          id: `${repo.id}:repo`,
-          repoId: repo.id,
-          repoName: repo.name,
-          format: repo.format,
-          title: `${repo.name} (${repo.format})`,
-          items: [],
-          error: null,
-        });
       }
     }
+    for (const pl of activePlugins.slice(0, 6)) {
+      if (gen !== feedGen) return;
+      if (pl.format === 'CloudStream' && pl.pluginClass) {
+        try {
+          const origin = `cs3:${pl.pluginClass}`;
+          const providerName = pl.providerNames?.[0] || pl.name;
+          const res = await withTimeout(
+            invoke<any>('cs3_home', { origin, provider: providerName, page: 1, name: null, data: null }),
+            Math.min(timeoutMs, 15000),
+          );
+          const slice = (Array.isArray(res?.items) ? res.items : []).slice(0, 14).map((x: any) => ({
+            id: String(x.url || x.id || ''),
+            type: String(x.type || 'series'),
+            name: String(x.name || ''),
+            poster: String(x.posterUrl || x.poster || ''),
+          }));
+          for (const it of slice) {
+            if (it.poster) ensureStreamingImg(it.poster, '', true);
+          }
+          loaded.push({
+            id: `cs3:${pl.id}`,
+            repoId: pl.id,
+            repoName: pl.name,
+            format: 'CloudStream',
+            title: `${pl.name} • CloudStream`,
+            items: slice,
+            error: null,
+          });
+        } catch (e: any) {
+          loaded.push({
+            id: `cs3:${pl.id}`,
+            repoId: pl.id,
+            repoName: pl.name,
+            format: 'CloudStream',
+            title: `${pl.name} • CloudStream`,
+            items: [],
+            error: String(e?.message || e || 'Fonte indisponível'),
+          });
+        }
+      } else if (pl.format === 'Nuvio JS') {
+        try {
+          const res = await withTimeout(
+            invoke<any>('nuvio_catalog', { pluginId: pl.id, page: 1 }),
+            Math.min(timeoutMs, 15000),
+          );
+          const rawList = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : (Array.isArray(res?.metas) ? res.metas : []));
+          const slice = rawList.slice(0, 14).map((x: any) => ({
+            id: String(x.id || x.url || ''),
+            type: String(x.type || 'movie'),
+            name: String(x.name || x.title || ''),
+            poster: String(x.poster || x.posterUrl || x.cover || ''),
+          }));
+          loaded.push({
+            id: `nuvio:${pl.id}`,
+            repoId: pl.id,
+            repoName: pl.name,
+            format: 'Nuvio JS',
+            title: `${pl.name} • Nuvio JS`,
+            items: slice,
+            error: null,
+          });
+        } catch (e: any) {
+          loaded.push({
+            id: `nuvio:${pl.id}`,
+            repoId: pl.id,
+            repoName: pl.name,
+            format: 'Nuvio JS',
+            title: `${pl.name} • Nuvio JS`,
+            items: [],
+            error: String(e?.message || e || 'Fonte indisponível'),
+          });
+        }
+      }
+    }
+    if (gen !== feedGen) return;
     if (customOrder.length > 0) {
       loaded.sort((a, b) => {
         const ia = customOrder.indexOf(a.id);
@@ -224,10 +298,25 @@
           </div>
         {:else if sec.items.length > 0}
           <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;align-items:flex-start">
-            {#each sec.items as it (`${sec.id}_${it.id}`)}
+            {#each sec.items as it, idx (`${sec.id}_${it.type}_${it.id}_${idx}`)}
               <button
                 type="button"
-                onclick={() => onOpenSource(sec.repoId)}
+                onclick={() => {
+                  if (onOpenWork) {
+                    const repoObj = activeRepos.find((r) => r.id === sec.repoId) || {
+                      id: sec.repoId,
+                      name: sec.repoName,
+                      format: sec.format,
+                      url: '',
+                      enabled: true,
+                      itemCount: 0,
+                      addedAt: '',
+                    };
+                    onOpenWork(repoObj, it);
+                  } else {
+                    onOpenSource(sec.repoId);
+                  }
+                }}
                 style="flex:0 0 120px;display:flex;flex-direction:column;align-items:stretch;border:none;background:none;padding:0;text-align:start;cursor:pointer;color:inherit"
               >
                 <div style="width:120px;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:var(--surface-high);position:relative;flex-shrink:0">

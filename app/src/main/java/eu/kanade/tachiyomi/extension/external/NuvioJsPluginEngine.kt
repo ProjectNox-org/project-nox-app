@@ -131,9 +131,7 @@ class NuvioRepoParser(
                 ?: return@mapNotNull null
             val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim() ?: id
             val version = obj["version"]?.jsonPrimitive?.contentOrNull?.trim() ?: "1.0.0"
-            val lang = obj["lang"]?.jsonPrimitive?.contentOrNull?.trim()
-                ?: obj["language"]?.jsonPrimitive?.contentOrNull?.trim()
-                ?: "en"
+            val lang = resolveNuvioLanguage(obj)
             val rawScript = obj["scriptUrl"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: obj["url"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: obj["filename"]?.jsonPrimitive?.contentOrNull?.trim()
@@ -164,5 +162,32 @@ class NuvioRepoParser(
         }
         require(plugins.isNotEmpty()) { "Nuvio manifest contains no valid JS plugins" }
         return NuvioRepoManifest(name = repoName, description = description, repoUrl = repoUrl, plugins = plugins)
+    }
+
+    internal fun resolveNuvioLanguage(obj: JsonObject): String {
+        for (key in listOf("contentLanguage", "language", "lang", "languages")) {
+            val el = obj[key] ?: continue
+            if (el is kotlinx.serialization.json.JsonPrimitive && el.isString) {
+                val s = el.contentOrNull?.trim().orEmpty()
+                if (s.isNotEmpty()) return s
+            }
+            if (el is JsonArray) {
+                val langs = el.mapNotNull { item ->
+                    (item as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                if (langs.isNotEmpty()) {
+                    langs.firstOrNull {
+                        val lo = it.lowercase().replace('_', '-')
+                        lo == "pt-br" || lo == "br"
+                    }?.let { return it }
+                    langs.firstOrNull {
+                        val lo = it.lowercase().replace('_', '-')
+                        lo == "pt" || lo.startsWith("pt-")
+                    }?.let { return it }
+                    return if (langs.size == 1) langs[0] else "all"
+                }
+            }
+        }
+        return "en"
     }
 }

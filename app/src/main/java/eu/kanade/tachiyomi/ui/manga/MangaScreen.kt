@@ -129,6 +129,49 @@ class MangaScreen(
         }
 
         val successState = state as MangaViewModel.State.Success
+        // Route Streaming library works directly into the unified StreamingDetailScreen (R24)
+        val rawUrl = successState.manga.url
+        val isStreamingScheme = rawUrl.startsWith("stremio://", ignoreCase = true) ||
+            rawUrl.startsWith("cs3://", ignoreCase = true) ||
+            rawUrl.startsWith("nuvio://", ignoreCase = true) ||
+            rawUrl.startsWith("streaming://", ignoreCase = true)
+        if (isStreamingScheme) {
+            val match = Regex("""^(stremio|cs3|nuvio|streaming)://([^/]+)/([^/]+)(?:/(.+))?$""", RegexOption.IGNORE_CASE).find(rawUrl)
+            if (match != null) {
+                val scheme = match.groupValues[1].lowercase()
+                val provId = match.groupValues[2]
+                val mType = if (match.groupValues[4].isNotEmpty()) match.groupValues[3] else "series"
+                val mId = java.net.URLDecoder.decode(if (match.groupValues[4].isNotEmpty()) match.groupValues[4] else match.groupValues[3], "UTF-8")
+                val addonEntry = remember(provId) {
+                    eu.kanade.tachiyomi.ui.browse.external.ExternalAddonsStore.list(context).firstOrNull { it.id == provId }
+                }
+                val pluginEntry = remember(provId, scheme) {
+                    if (scheme == "streaming" && addonEntry == null) {
+                        eu.kanade.tachiyomi.ui.browse.external.ExternalAddonsStore.listPlugins(context).firstOrNull { it.id == provId }
+                    } else {
+                        null
+                    }
+                }
+                val fmt = when (scheme) {
+                    "stremio" -> "Stremio"
+                    "nuvio" -> "Nuvio JS"
+                    "streaming" -> addonEntry?.format ?: pluginEntry?.format ?: "CloudStream"
+                    else -> "CloudStream"
+                }
+                eu.kanade.tachiyomi.ui.browse.external.StreamingDetailScreen(
+                    sourceFormat = fmt,
+                    providerId = provId,
+                    providerName = addonEntry?.name ?: pluginEntry?.name ?: successState.manga.author.orEmpty().ifBlank { fmt },
+                    providerUrl = addonEntry?.url.orEmpty(),
+                    metaType = mType,
+                    itemId = mId,
+                    initialTitle = successState.manga.title,
+                    initialPoster = successState.manga.thumbnailUrl.orEmpty(),
+                    existingMangaId = successState.manga.id,
+                ).Content()
+                return
+            }
+        }
         val isHttpSource = remember(successState.manga.id, successState.source.id) {
             val s = successState.source
             s is HttpSource || s is eu.kanade.tachiyomi.animesource.online.AnimeHttpSource || s is eu.kanade.tachiyomi.novelsource.online.NovelHttpSource
