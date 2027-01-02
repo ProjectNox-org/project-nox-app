@@ -19,9 +19,19 @@ export function repoUrlDedupeKey(raw: string): string {
   const hashIdx = trimmed.indexOf('#');
   const noHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
   const qIdx = noHash.indexOf('?');
-  const base = (qIdx >= 0 ? noHash.slice(0, qIdx) : noHash).replace(/\/+$/, '');
+  const rawBase = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
   const query = qIdx >= 0 ? noHash.slice(qIdx) : '';
-  return `${base}${query}`;
+  const schemeSep = rawBase.indexOf('://');
+  if (schemeSep > 0) {
+    const scheme = rawBase.slice(0, schemeSep).toLowerCase();
+    const rest = rawBase.slice(schemeSep + 3);
+    const pathSep = rest.indexOf('/');
+    const base = pathSep >= 0
+      ? `${scheme}://${rest.slice(0, pathSep).toLowerCase()}${rest.slice(pathSep).replace(/\/+$/, '')}`
+      : `${scheme}://${rest.toLowerCase()}`;
+    return `${base}${query}`;
+  }
+  return `${rawBase.replace(/\/+$/, '')}${query}`;
 }
 
 export function redactRepoUrl(raw: string): string {
@@ -48,13 +58,21 @@ export function validateRepoUrlClient(
   if (!trimmed) {
     return { ok: false, normalized: '', duplicate: false, error: 'Informe uma URL de repositório.' };
   }
-  if (/\s/.test(trimmed)) {
+  if (/[\s\u0000-\u001F\u007F]/.test(trimmed)) {
     return {
       ok: false,
       normalized: '',
       duplicate: false,
-      error: 'A URL contém espaços não codificados. Use %20 em vez de espaço.',
+      error: 'A URL contém espaços ou caracteres de controle não permitidos. Use %20 em vez de espaço.',
     };
+  }
+  const schemeSep = trimmed.indexOf('://');
+  if (schemeSep > 0) {
+    const afterScheme = trimmed.slice(schemeSep + 3);
+    const authority = afterScheme.split(/[/?#]/, 1)[0];
+    if (!authority) {
+      return { ok: false, normalized: '', duplicate: false, error: 'Host ausente na URL.' };
+    }
   }
   let parsed: URL;
   try {

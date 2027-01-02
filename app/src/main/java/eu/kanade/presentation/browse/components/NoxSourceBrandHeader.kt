@@ -933,7 +933,7 @@ fun NoxSourceBrandHeader(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutConfirm = false }) {
-                    Text("Cancelar", color = Color(0xFF93C5FD))
+                    Text(stringResource(MR.strings.action_cancel), color = Color(0xFF93C5FD))
                 }
             },
         )

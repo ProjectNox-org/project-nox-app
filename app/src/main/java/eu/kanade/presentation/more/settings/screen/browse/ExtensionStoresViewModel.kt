@@ -20,6 +20,7 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.ext_store_invalid_url
 import tachiyomi.i18n.ext_store_unknown_error
+import tachiyomi.i18n.extensionStoresScreen_addStore_alreadyExists
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -63,10 +64,7 @@ class ExtensionStoresViewModel(
         val app = Injekt.get<Application>()
         val raw = throwable?.message?.trim().orEmpty()
         if (raw.isEmpty()) return app.stringResource(MR.strings.ext_store_unknown_error)
-        val redacted = raw
-            .replace(Regex("https?://[^@\\s]+@"), "https://[redacted]@")
-            .replace(Regex("(?i)(token|key|password|secret)=[^&\\s]+"), "$1=[redacted]")
-            .replace(Regex("(?i)bearer\\s+[a-z0-9._\\-]+"), "Bearer [redacted]")
+        val redacted = RepoUrlValidator.sanitizeError(raw)
         val low = redacted.lowercase()
         return when {
             low.contains("invalid") && low.contains("url") || low.contains("scheme") || low.contains("https") ->
@@ -83,19 +81,28 @@ class ExtensionStoresViewModel(
      * @param baseUrl The baseUrl of the repo to create.
      */
     fun createRepo(baseUrl: String) {
-        val cleaned = baseUrl.trim()
         val app = Injekt.get<Application>()
-        if (!cleaned.startsWith("https://", ignoreCase = true) || cleaned.contains(' ')) {
+        val existingUrls = (state.value as? ExtensionStoreScreenState.Success)
+            ?.stores
+            ?.map { it.indexUrl }
+            .orEmpty()
+        val validation = RepoUrlValidator.validate(baseUrl, existingUrls)
+        if (!validation.ok) {
+            val errorMsg = if (validation.errorKind == RepoUrlValidator.ErrorKind.DUPLICATE) {
+                app.stringResource(MR.strings.extensionStoresScreen_addStore_alreadyExists)
+            } else {
+                app.stringResource(MR.strings.ext_store_invalid_url)
+            }
             updateSuccessState {
                 it.copy(
                     dialog = when (it.dialog) {
                         is ExtensionStoreDialog.Create -> it.dialog.copy(
                             processing = false,
-                            errorMessage = app.stringResource(MR.strings.ext_store_invalid_url),
+                            errorMessage = errorMsg,
                         )
                         is ExtensionStoreDialog.Confirm -> it.dialog.copy(
                             processing = false,
-                            errorMessage = app.stringResource(MR.strings.ext_store_invalid_url),
+                            errorMessage = errorMsg,
                         )
                         else -> it.dialog
                     },
@@ -103,6 +110,7 @@ class ExtensionStoresViewModel(
             }
             return
         }
+        val cleaned = validation.normalized
         viewModelScope.launchIO {
             repoOpMutex.withLock {
                 updateSuccessState {
@@ -174,12 +182,13 @@ class ExtensionStoresViewModel(
     }
 
     fun addFromDeeplink(storeIndexUrl: String) {
-        val normalized = storeIndexUrl.trim().trimEnd('/')
+        val normalized = RepoUrlValidator.dedupeKey(storeIndexUrl)
         updateSuccessState { state ->
             state.copy(
                 dialog = ExtensionStoreDialog.Confirm(
                     url = storeIndexUrl.trim(),
-                    alreadyExists = state.stores.any { it.indexUrl.trim().trimEnd('/') == normalized },
+                    alreadyExists = normalized.isNotEmpty() &&
+                        state.stores.any { RepoUrlValidator.dedupeKey(it.indexUrl) == normalized },
                 ),
             )
         }
