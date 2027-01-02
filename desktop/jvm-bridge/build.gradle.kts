@@ -58,3 +58,26 @@ tasks.register<Jar>("fatJar") {
         exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/versions/*/module-info.class", "module-info.class")
     }
 }
+
+sourceSets {
+    create("r27Test") {
+        compileClasspath += sourceSets["main"].output + configurations["testCompileClasspath"]
+        runtimeClasspath += output + compileClasspath + configurations["testRuntimeClasspath"]
+    }
+}
+
+kotlin.target.compilations.getByName("r27Test").associateWith(
+    kotlin.target.compilations.getByName("main")
+)
+
+tasks.register<Test>("r27Test") {
+    description = "Runs R27 PT-BR extension compatibility & bridge regression tests"
+    group = "verification"
+    testClassesDirs = sourceSets["r27Test"].output.classesDirs
+    classpath = sourceSets["r27Test"].runtimeClasspath
+    useJUnitPlatform()
+}
+
+tasks.named("check") {
+    dependsOn("r27Test")
+}

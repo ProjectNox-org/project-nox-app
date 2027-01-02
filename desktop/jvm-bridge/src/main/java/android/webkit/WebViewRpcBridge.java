@@ -55,6 +55,22 @@ public final class WebViewRpcBridge {
         }
     }
 
+    /**
+     * Permanently disables reverse-RPC transport during bridge shutdown/EOF so any late
+     * `wv.destroy()` calls cannot re-enter `PENDING_STDIO` and deadlock for 35 seconds.
+     */
+    public static void shutdownTransport() {
+        STDIO_SENDER = null;
+        failAllStdio("Bridge shutting down");
+        java.util.Iterator<java.util.Map.Entry<String, java.util.concurrent.atomic.AtomicBoolean>> pit =
+            ACTIVE_POLLERS.entrySet().iterator();
+        while (pit.hasNext()) {
+            java.util.Map.Entry<String, java.util.concurrent.atomic.AtomicBoolean> e = pit.next();
+            pit.remove();
+            e.getValue().set(false);
+        }
+    }
+
     private static boolean isStdioActive() {
         if (STDIO_SENDER == null) return false;
         String flag = firstNonEmpty(System.getProperty("nox.wv.rpc.stdio"), System.getenv("NOX_WEBVIEW_RPC_STDIO"));
@@ -333,9 +349,6 @@ public final class WebViewRpcBridge {
         }
         if (view != null) {
             dispatchJsCalls(view, resp.optJSONArray("jsCalls"));
-            if (view.describeJsInterfaces().length() > 0 || client != null) {
-                startJsCallPoller(view, id, resolveProfileKey(view, profileKey, url));
-            }
         }
 
         // Sync cookies learned by real WebView back into OkHttp DesktopCookieJar (structured preferred, legacy fallback)
@@ -401,7 +414,11 @@ public final class WebViewRpcBridge {
         if (view != null) {
             org.json.JSONObject ifaces = view.describeJsInterfaces();
             if (ifaces.length() > 0) req.put("jsInterfaces", ifaces);
+            String ua = view.getSettings().getUserAgentString();
+            if (ua != null && !ua.trim().isEmpty()) req.put("userAgent", ua);
         }
+        String ck = baseUrl != null ? CookieManager.getInstance().getCookie(baseUrl) : null;
+        if (ck != null && !ck.isEmpty()) req.put("cookies", ck);
         org.json.JSONObject resp = post(req);
         String safeBase = baseUrl != null ? baseUrl : "about:blank";
         if (resp == null || (resp.has("error") && !resp.optBoolean("ok", true))) {
@@ -411,6 +428,9 @@ public final class WebViewRpcBridge {
                 try { client.onPageFinished(view, safeBase); } catch (Throwable ignored) {}
             }
             return;
+        }
+        if (baseUrl != null && !baseUrl.trim().isEmpty()) {
+            syncResponseCookies(baseUrl, resp.optString("finalUrl", baseUrl), resp);
         }
         if (view != null) {
             dispatchJsCalls(view, resp.optJSONArray("jsCalls"));
@@ -630,6 +650,28 @@ public final class WebViewRpcBridge {
             req.put("profileKey", profileKey.trim());
         }
         post(req);
+    }
+
+    /**
+     * Sends a destroy request asynchronously without waiting on `wvRespId`, safe from
+     * `cancel_request` on the stdin reader thread and during shutdown.
+     */
+    public static void destroyFireAndForget(String id, String profileKey) {
+        stopJsCallPoller(id);
+        java.util.function.Consumer<String> sender = STDIO_SENDER;
+        if (sender == null) return;
+        org.json.JSONObject req = new org.json.JSONObject();
+        req.put("op", "destroy");
+        req.put("id", id);
+        if (profileKey != null && !profileKey.trim().isEmpty() && !"default".equals(profileKey)) {
+            req.put("profileKey", profileKey.trim());
+        }
+        try {
+            org.json.JSONObject env = new org.json.JSONObject();
+            env.put("wvReqId", "wv-ff-" + STDIO_SEQ.incrementAndGet());
+            env.put("wvRpc", req);
+            sender.accept(env.toString());
+        } catch (Throwable ignored) {}
     }
 
     public static void unregisterView(WebView view) {

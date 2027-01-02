@@ -13,6 +13,8 @@ public class Preference {
     private Object defaultValue;
     private boolean enabled = true;
     private boolean visible = true;
+    private boolean persistent = true;
+    private int order = 0;
     private CharSequence dialogTitle;
     private CharSequence dialogMessage;
     private OnPreferenceChangeListener changeListener;
@@ -33,6 +35,10 @@ public class Preference {
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public boolean isVisible() { return visible; }
     public void setVisible(boolean visible) { this.visible = visible; }
+    public boolean isPersistent() { return persistent; }
+    public void setPersistent(boolean persistent) { this.persistent = persistent; }
+    public int getOrder() { return order; }
+    public void setOrder(int order) { this.order = order; }
     public CharSequence getDialogTitle() { return dialogTitle; }
     public void setDialogTitle(CharSequence title) { this.dialogTitle = title; }
     public CharSequence getDialogMessage() { return dialogMessage; }

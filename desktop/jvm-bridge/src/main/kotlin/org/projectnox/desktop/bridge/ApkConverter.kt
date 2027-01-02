@@ -69,7 +69,7 @@ data class ConvertedExtensionMeta(
     val hasNativeLibs: Boolean,
     val nativeLibs: List<String>,
     val iconPath: String? = null,
-    val converterVersion: Int = 2,
+    val converterVersion: Int = 3,
     val bridgeSha256: String = "",
     val signingCertSha256: String = "",
     val isDebuggable: Boolean = false,
@@ -79,6 +79,7 @@ object ApkConverter {
     private const val MAX_APK_BYTES = 100L * 1024L * 1024L
     private const val MAX_ENTRY_BYTES = 64L * 1024L * 1024L
     private const val MAX_ENTRIES = 10_000
+    internal const val CURRENT_CONVERTER_VERSION = 3
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
     fun convert(apkFile: File, outJar: File, outMeta: File): ConvertedExtensionMeta {
@@ -109,8 +110,9 @@ object ApkConverter {
             }.getOrNull()
             if (cached != null &&
                 cached.apkSha256 == apkSha &&
-                cached.converterVersion >= 2 &&
-                (selfBridgeSha.isEmpty() || cached.bridgeSha256 == selfBridgeSha) &&
+                cached.converterVersion >= CURRENT_CONVERTER_VERSION &&
+                selfBridgeSha.isNotEmpty() &&
+                cached.bridgeSha256 == selfBridgeSha &&
                 cached.jarSha256 == sha256(outJar)
             ) {
                 return cached
@@ -269,9 +271,9 @@ object ApkConverter {
             workClasses = repairSkippedSuperConstructors(workClasses)
             workClasses = repairInterfaceMethodRefs(workClasses)
             workClasses = repairInterfaceMethodModifiers(workClasses)
-            workClasses = recomputeFramesWithDexHierarchy(workClasses)
-            workClasses = insertMissingCheckcastsForStrictVerification(workClasses)
-            workClasses = recomputeFramesWithDexHierarchy(workClasses)
+            val framedPass1 = recomputeFramesWithDexHierarchy(workClasses)
+            val checkcasted = insertMissingCheckcastsForStrictVerification(framedPass1)
+            workClasses = recomputeFramesWithDexHierarchy(checkcasted, fallbackBytesByEntry = framedPass1)
             val finalClasses = workClasses
             val stagedJar = File(tmpDir, "${outJar.name}.staged")
             ZipOutputStream(FileOutputStream(stagedJar)).use { zos ->
@@ -312,7 +314,7 @@ object ApkConverter {
                 hasNativeLibs = nativeLibs.isNotEmpty(),
                 nativeLibs = nativeLibs.sorted(),
                 iconPath = extractedIconPath,
-                converterVersion = 2,
+                converterVersion = CURRENT_CONVERTER_VERSION,
                 bridgeSha256 = selfBridgeSha,
                 signingCertSha256 = signingCertSha,
                 isDebuggable = manifestMeta.isDebuggable,
@@ -527,143 +529,161 @@ object ApkConverter {
                     val stmts = code.stmts ?: continue
                     if (stmts.isEmpty()) continue
 
-                    var state = HashMap<Int, AllocRef>()
-                    val labelStates = HashMap<com.googlecode.d2j.DexLabel, Map<Int, AllocRef>>()
-                    var afterUncondJump = false
+                    val isInstanceInit = method.method.name == "<init>" &&
+                        (method.access and DexConstants.ACC_STATIC) == 0
+                    val thisReg = if (isInstanceInit) {
+                        code.totalRegister - countMethodParamWords(method)
+                    } else {
+                        -1
+                    }
+                    val tryHandlerLabels = HashSet<com.googlecode.d2j.DexLabel>().apply {
+                        code.tryStmts?.forEach { ts -> ts.handler?.forEach { h -> add(h) } }
+                    }
 
-                    for (i in stmts.indices) {
-                        val stmt: DexStmtNode = stmts[i]
-                        if (stmt is DexLabelStmtNode) {
-                            val lblState = labelStates[stmt.label]
-                            state = if (afterUncondJump) {
-                                if (lblState != null) HashMap(lblState) else HashMap()
-                            } else if (lblState != null) {
-                                val merged = HashMap<Int, AllocRef>()
-                                for ((k, v) in state) {
-                                    if (lblState[k] == v) merged[k] = v
-                                }
-                                merged
-                            } else {
-                                state
-                            }
-                            afterUncondJump = false
-                            continue
-                        }
-                        if (afterUncondJump) continue
+                    // Run bounded fixpoint pass (<= 4 iterations) to handle backward jumps and try/catch handlers cleanly
+                    for (pass in 0 until 4) {
+                        var changedThisPass = false
+                        var state = HashMap<Int, AllocRef>()
+                        val labelStates = HashMap<com.googlecode.d2j.DexLabel, Map<Int, AllocRef>>()
+                        var afterUncondJump = false
 
-                        when (stmt) {
-                            is TypeStmtNode -> {
-                                when (stmt.op) {
-                                    Op.NEW_INSTANCE -> {
-                                        state[stmt.a] = AllocRef(nextAllocId++, stmt.type)
+                        for (i in stmts.indices) {
+                            val stmt: DexStmtNode = stmts[i]
+                            if (stmt is DexLabelStmtNode) {
+                                val lblState = labelStates[stmt.label]
+                                state = if (afterUncondJump) {
+                                    if (lblState != null) HashMap(lblState) else HashMap()
+                                } else if (lblState != null) {
+                                    val merged = HashMap<Int, AllocRef>()
+                                    for ((k, v) in state) {
+                                        if (lblState[k] == v) merged[k] = v
                                     }
-                                    Op.NEW_ARRAY, Op.INSTANCE_OF, Op.CHECK_CAST -> {
-                                        // CHECK_CAST preserves uninit ref? No, Dalvik verifier forbids check-cast on uninit.
+                                    merged
+                                } else if (stmt.label in tryHandlerLabels) {
+                                    HashMap()
+                                } else {
+                                    state
+                                }
+                                afterUncondJump = false
+                                continue
+                            }
+                            if (afterUncondJump) continue
+
+                            when (stmt) {
+                                is TypeStmtNode -> {
+                                    when (stmt.op) {
+                                        Op.NEW_INSTANCE -> {
+                                            state[stmt.a] = AllocRef(nextAllocId++, stmt.type)
+                                        }
+                                        Op.NEW_ARRAY, Op.INSTANCE_OF, Op.CHECK_CAST -> {
+                                            clearReg(state, stmt.a)
+                                        }
+                                        else -> clearReg(state, stmt.a)
+                                    }
+                                }
+                                is Stmt2RNode -> {
+                                    when (stmt.op) {
+                                        Op.MOVE_OBJECT, Op.MOVE_OBJECT_FROM16, Op.MOVE_OBJECT_16 -> {
+                                            val srcRef = state[stmt.b]
+                                            if (srcRef != null) state[stmt.a] = srcRef else state.remove(stmt.a)
+                                        }
+                                        else -> clearReg(state, stmt.a)
+                                    }
+                                }
+                                is ConstStmtNode -> clearReg(state, stmt.a)
+                                is Stmt1RNode -> {
+                                    when (stmt.op) {
+                                        Op.MOVE_RESULT_OBJECT, Op.MOVE_RESULT, Op.MOVE_RESULT_WIDE, Op.MOVE_EXCEPTION -> clearReg(state, stmt.a)
+                                        Op.THROW, Op.RETURN, Op.RETURN_OBJECT, Op.RETURN_WIDE -> afterUncondJump = true
+                                        else -> {}
+                                    }
+                                }
+                                is Stmt2R1NNode -> clearReg(state, stmt.distReg)
+                                is Stmt3RNode -> {
+                                    val name = stmt.op?.name ?: ""
+                                    if (name.startsWith("AGET") || name.startsWith("ADD_") || name.startsWith("SUB_") ||
+                                        name.startsWith("MUL_") || name.startsWith("DIV_") || name.startsWith("REM_") ||
+                                        name.startsWith("AND_") || name.startsWith("OR_") || name.startsWith("XOR_") ||
+                                        name.startsWith("SHL_") || name.startsWith("SHR_") || name.startsWith("USHR_") ||
+                                        name.startsWith("CMP")
+                                    ) {
                                         clearReg(state, stmt.a)
                                     }
-                                    else -> clearReg(state, stmt.a)
                                 }
-                            }
-                            is Stmt2RNode -> {
-                                when (stmt.op) {
-                                    Op.MOVE_OBJECT, Op.MOVE_OBJECT_FROM16, Op.MOVE_OBJECT_16 -> {
-                                        val srcRef = state[stmt.b]
-                                        if (srcRef != null) state[stmt.a] = srcRef else state.remove(stmt.a)
+                                is FieldStmtNode -> {
+                                    val name = stmt.op?.name ?: ""
+                                    if (name.startsWith("IGET") || name.startsWith("SGET")) {
+                                        clearReg(state, stmt.a)
                                     }
-                                    else -> clearReg(state, stmt.a)
                                 }
-                            }
-                            is ConstStmtNode -> clearReg(state, stmt.a)
-                            is Stmt1RNode -> {
-                                when (stmt.op) {
-                                    Op.MOVE_RESULT_OBJECT, Op.MOVE_RESULT, Op.MOVE_RESULT_WIDE, Op.MOVE_EXCEPTION -> clearReg(state, stmt.a)
-                                    Op.THROW, Op.RETURN, Op.RETURN_OBJECT, Op.RETURN_WIDE -> afterUncondJump = true
-                                    else -> {}
+                                is FilledNewArrayStmtNode -> {}
+                                is JumpStmtNode -> {
+                                    mergeInto(labelStates, stmt.label, state)
+                                    if (stmt.op == Op.GOTO || stmt.op == Op.GOTO_16 || stmt.op == Op.GOTO_32) {
+                                        afterUncondJump = true
+                                    }
                                 }
-                            }
-                            is Stmt2R1NNode -> clearReg(state, stmt.distReg)
-                            is Stmt3RNode -> {
-                                val name = stmt.op?.name ?: ""
-                                if (name.startsWith("AGET") || name.startsWith("ADD_") || name.startsWith("SUB_") ||
-                                    name.startsWith("MUL_") || name.startsWith("DIV_") || name.startsWith("REM_") ||
-                                    name.startsWith("AND_") || name.startsWith("OR_") || name.startsWith("XOR_") ||
-                                    name.startsWith("SHL_") || name.startsWith("SHR_") || name.startsWith("USHR_") ||
-                                    name.startsWith("CMP")
-                                ) {
-                                    clearReg(state, stmt.a)
+                                is PackedSwitchStmtNode -> {
+                                    stmt.labels?.forEach { mergeInto(labelStates, it, state) }
                                 }
-                            }
-                            is FieldStmtNode -> {
-                                val name = stmt.op?.name ?: ""
-                                if (name.startsWith("IGET") || name.startsWith("SGET")) {
-                                    clearReg(state, stmt.a)
+                                is SparseSwitchStmtNode -> {
+                                    stmt.labels?.forEach { mergeInto(labelStates, it, state) }
                                 }
-                            }
-                            is FilledNewArrayStmtNode -> {}
-                            is JumpStmtNode -> {
-                                mergeInto(labelStates, stmt.label, state)
-                                if (stmt.op == Op.GOTO || stmt.op == Op.GOTO_16 || stmt.op == Op.GOTO_32) {
-                                    afterUncondJump = true
-                                }
-                            }
-                            is PackedSwitchStmtNode -> {
-                                stmt.labels?.forEach { mergeInto(labelStates, it, state) }
-                            }
-                            is SparseSwitchStmtNode -> {
-                                stmt.labels?.forEach { mergeInto(labelStates, it, state) }
-                            }
-                            is MethodStmtNode -> {
-                                val op = stmt.op
-                                val m = stmt.method
-                                if ((op == Op.INVOKE_DIRECT || op == Op.INVOKE_DIRECT_RANGE) &&
-                                    m.name == "<init>" &&
-                                    stmt.args.isNotEmpty()
-                                ) {
-                                    val receiverReg = stmt.args[0]
-                                    val ref = state[receiverReg]
-                                    if (ref != null) {
-                                        val allocType = ref.typeDesc
-                                        // Only rewrite when calling a superclass <init> on a concrete subclass instance.
-                                        if (allocType != m.owner &&
-                                            isInstantiable(allocType) &&
-                                            isSubclassOf(allocType, m.owner)
-                                        ) {
-                                            val newMethod = Method(allocType, "<init>", m.proto)
-                                            stmts[i] = MethodStmtNode(op, stmt.args, newMethod)
-                                            val key = CtorKey(allocType, m.proto)
-                                            neededForwardCtors.putIfAbsent(key, m.owner)
-                                            rewrittenCalls++
-                                        }
-                                        // Clear all aliases of this exact allocation (now initialized)
-                                        state.entries.removeIf { it.value.id == ref.id }
-                                    } else if (method.method.name == "<init>" &&
-                                        clz.superClass != null &&
-                                        m.owner != clz.className &&
-                                        m.owner != clz.superClass &&
-                                        isSubclassOf(clz.superClass, m.owner)
+                                is MethodStmtNode -> {
+                                    val op = stmt.op
+                                    val m = stmt.method
+                                    if ((op == Op.INVOKE_DIRECT || op == Op.INVOKE_DIRECT_RANGE) &&
+                                        m.name == "<init>" &&
+                                        stmt.args.isNotEmpty()
                                     ) {
-                                        // R8 skipped an intermediate superclass <init> (e.g. `q extends q1` calling
-                                        // `f0.<init>()` directly on `this`). JVM strictly requires direct superClass.
-                                        val directSuper = clz.superClass
-                                        val newMethod = Method(directSuper, "<init>", m.proto)
-                                        stmts[i] = MethodStmtNode(op, stmt.args, newMethod)
-                                        neededForwardCtors.putIfAbsent(CtorKey(directSuper, m.proto), m.owner)
-                                        rewrittenCalls++
+                                        val receiverReg = stmt.args[0]
+                                        val ref = state[receiverReg]
+                                        if (ref != null) {
+                                            val allocType = ref.typeDesc
+                                            if (allocType != m.owner &&
+                                                isInstantiable(allocType) &&
+                                                isSubclassOf(allocType, m.owner)
+                                            ) {
+                                                val newMethod = Method(allocType, "<init>", m.proto)
+                                                stmts[i] = MethodStmtNode(op, stmt.args, newMethod)
+                                                val directSuper = classesByDesc[allocType]?.superClass ?: m.owner
+                                                neededForwardCtors.putIfAbsent(CtorKey(allocType, m.proto), directSuper)
+                                                rewrittenCalls++
+                                                changedThisPass = true
+                                            }
+                                            state.entries.removeIf { it.value.id == ref.id }
+                                        } else if (isInstanceInit &&
+                                            receiverReg == thisReg &&
+                                            clz.superClass != null &&
+                                            m.owner != clz.className &&
+                                            m.owner != clz.superClass &&
+                                            isSubclassOf(clz.superClass, m.owner)
+                                        ) {
+                                            val directSuper = clz.superClass
+                                            val newMethod = Method(directSuper, "<init>", m.proto)
+                                            stmts[i] = MethodStmtNode(op, stmt.args, newMethod)
+                                            val superOfDirect = classesByDesc[directSuper]?.superClass ?: m.owner
+                                            neededForwardCtors.putIfAbsent(CtorKey(directSuper, m.proto), superOfDirect)
+                                            rewrittenCalls++
+                                            changedThisPass = true
+                                        }
                                     }
                                 }
-                            }
-                            else -> {
-                                if (stmt.op == Op.RETURN_VOID) {
-                                    afterUncondJump = true
+                                else -> {
+                                    if (stmt.op == Op.RETURN_VOID) {
+                                        afterUncondJump = true
+                                    }
                                 }
                             }
                         }
+                        if (!changedThisPass) break
                     }
                 }
             }
         }
 
         // Synthesize missing forwarding <init> constructors recursively directly in DexClassNode
+        // ALWAYS chaining strictly to targetClass.superClass (never skipping an intermediate super).
         val queue = ArrayDeque(neededForwardCtors.entries.map { it.key to it.value })
         val visited = HashSet<CtorKey>()
         var synthesized = 0
@@ -677,7 +697,8 @@ object ApkConverter {
             }
             if (alreadyExists) continue
 
-            val actualSuper = superOwner.ifBlank { targetClass.superClass ?: "Ljava/lang/Object;" }
+            val actualSuper = (targetClass.superClass?.takeIf { it.isNotBlank() && it != targetClass.className })
+                ?: superOwner.ifBlank { "Ljava/lang/Object;" }
             val paramTypes = key.proto.parameterTypes ?: emptyArray()
             var slot = 1 // slot 0 is `this`
             for (pt in paramTypes) {
@@ -938,7 +959,7 @@ object ApkConverter {
                 while (cur != null) {
                     if (cur is MethodInsnNode &&
                         !cur.itf &&
-                        cur.opcode == Opcodes.INVOKESTATIC &&
+                        (cur.opcode == Opcodes.INVOKESTATIC || cur.opcode == Opcodes.INVOKESPECIAL) &&
                         isInterface(cur.owner)
                     ) {
                         cur.itf = true
@@ -995,6 +1016,7 @@ object ApkConverter {
                 if (isStatic) {
                     val clean = (acc and (Opcodes.ACC_ABSTRACT or Opcodes.ACC_FINAL or Opcodes.ACC_PROTECTED).inv()) or Opcodes.ACC_PUBLIC
                     if (clean != acc) { m.access = clean; changed = true }
+                    if ((node.version and 0xFFFF) < Opcodes.V1_8) { node.version = Opcodes.V1_8; changed = true }
                 } else if (hasBody) {
                     // Java 8+ default or private interface method: strip illegal flags & ensure V1_8
                     val isPrivate = (acc and Opcodes.ACC_PRIVATE) != 0
@@ -1598,8 +1620,10 @@ object ApkConverter {
                     }
                     continue
                 }
+                val srcFrames = runCatching { Analyzer(SourceInterpreter()).analyze(node.name, method) }.getOrNull()
                 val insns = method.instructions.toArray()
                 val insertions = ArrayList<Pair<AbstractInsnNode, TypeInsnNode>>()
+                val afterInsertions = ArrayList<Pair<AbstractInsnNode, TypeInsnNode>>()
                 for (i in insns.indices) {
                     val frame = frames[i] ?: continue
                     val insn = insns[i]
@@ -1620,13 +1644,13 @@ object ApkConverter {
                                     ) {
                                         insertions.add(insn to TypeInsnNode(Opcodes.CHECKCAST, fieldType.internalName))
                                     } else if (stackSize >= 2 && needsCast(frame.getStack(stackSize - 2).type, insn.owner)) {
-                                        // Receiver sits below value: insert cast on preceding ALOAD if direct
-                                        val prev1 = insn.previous?.let { generateSequence(it) { p -> p.previous }.firstOrNull { p -> p.opcode >= 0 } }
-                                        val prev2 = prev1?.previous?.let { generateSequence(it) { p -> p.previous }.firstOrNull { p -> p.opcode >= 0 } }
-                                        if (prev2 is VarInsnNode && prev2.opcode == Opcodes.ALOAD) {
-                                            method.instructions.insert(prev2, TypeInsnNode(Opcodes.CHECKCAST, insn.owner))
-                                            classChanged = true
-                                            totalCasts++
+                                        val sf = srcFrames?.getOrNull(i)
+                                        val producers = sf?.getStack(stackSize - 2)?.insns
+                                        if (producers != null && producers.size == 1) {
+                                            val prod = producers.first()
+                                            if (prod.opcode != Opcodes.DUP && prod.opcode != Opcodes.DUP2) {
+                                                afterInsertions.add(prod to TypeInsnNode(Opcodes.CHECKCAST, insn.owner))
+                                            }
                                         }
                                     }
                                 }
@@ -1640,23 +1664,23 @@ object ApkConverter {
                                 if (argTypes.isEmpty()) {
                                     insertions.add(insn to TypeInsnNode(Opcodes.CHECKCAST, insn.owner))
                                 } else {
-                                    // Walk backward argTypes.size real instructions to locate receiver push when simple
-                                    var cur: AbstractInsnNode? = insn.previous
-                                    var steps = 0
-                                    while (cur != null && steps < argTypes.size) {
-                                        if (cur.opcode >= 0) steps++
-                                        if (steps < argTypes.size) cur = cur.previous
-                                    }
-                                    while (cur != null && cur.opcode < 0) cur = cur.previous
-                                    if (cur is VarInsnNode && cur.opcode == Opcodes.ALOAD) {
-                                        method.instructions.insert(cur, TypeInsnNode(Opcodes.CHECKCAST, insn.owner))
-                                        classChanged = true
-                                        totalCasts++
+                                    val sf = srcFrames?.getOrNull(i)
+                                    val producers = sf?.getStack(receiverIdx)?.insns
+                                    if (producers != null && producers.size == 1) {
+                                        val prod = producers.first()
+                                        if (prod.opcode != Opcodes.DUP && prod.opcode != Opcodes.DUP2) {
+                                            afterInsertions.add(prod to TypeInsnNode(Opcodes.CHECKCAST, insn.owner))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+                for ((prod, castInsn) in afterInsertions) {
+                    method.instructions.insert(prod, castInsn)
+                    classChanged = true
+                    totalCasts++
                 }
                 for ((target, castInsn) in insertions) {
                     method.instructions.insertBefore(target, castInsn)
@@ -1677,6 +1701,7 @@ object ApkConverter {
 
     private fun recomputeFramesWithDexHierarchy(
         classBytesByEntry: Map<String, ByteArray>,
+        fallbackBytesByEntry: Map<String, ByteArray>? = null,
     ): Map<String, ByteArray> {
         data class TypeMeta(val superName: String?, val interfaces: List<String>, val isInterface: Boolean)
 
@@ -1769,9 +1794,15 @@ object ApkConverter {
                 out[entryName] = cw.toByteArray()
                 recomputed++
             } catch (e: Throwable) {
-                out[entryName] = bytes
+                val reverted = fallbackBytesByEntry?.get(entryName)
+                if (reverted != null && !reverted.contentEquals(bytes)) {
+                    out[entryName] = reverted
+                    System.err.println("[CONVERT] Frame recompute fallback (reverted mutated class to pre-mutation bytes) for $entryName: ${e.message}")
+                } else {
+                    out[entryName] = bytes
+                    System.err.println("[CONVERT] Frame recompute fallback for $entryName: ${e.message}")
+                }
                 fallbacks++
-                System.err.println("[CONVERT] Frame recompute fallback for $entryName: ${e.message}")
             }
         }
         System.err.println("[CONVERT] Recomputed frames for $recomputed classes (fallbacks=$fallbacks)")
