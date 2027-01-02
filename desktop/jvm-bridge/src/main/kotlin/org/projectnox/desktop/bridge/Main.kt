@@ -155,6 +155,11 @@ private fun classifyBridgeError(t: Throwable): Pair<String, String> {
                 }
                 return code to "HTTP $c: ${msg.take(240)}"
             }
+            cur is java.io.IOException && cur !is java.io.FileNotFoundException &&
+                (low.contains("verifyerror") || low.contains("linkageerror") ||
+                    low.contains("nosuchmethoderror") || low.contains("noclassdeffounderror") ||
+                    low.contains("incompatibleclasschangeerror")) ->
+                return "SOURCE_INCOMPATIBLE_RUNTIME" to "Incompatibilidade de bytecode/API da extensão (${msg.take(240)})"
             cur is java.io.IOException && cur !is java.io.FileNotFoundException ->
                 return "SOURCE_IO_FAILED" to "Erro de rede/I/O ao acessar a fonte (${cur::class.simpleName}: ${msg.take(220)})"
             cur is eu.kanade.tachiyomi.network.CloudflareChallengeException ->
