@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { canonicalizeLang, extMatchesEnabledLangs } from '../lang.ts';
+import { repoUrlDedupeKey, validateRepoUrlClient, redactRepoUrl } from '../repoUrl.ts';
+import { cloneFilters, countActiveFilters } from '../sourceFilters.ts';
+import { matchesSourceSearch, dedupeByKey, recordSearchHistoryEntry } from '../sourceSearch.ts';
 
 const MOCK_SCRIPT = '/home/awerkori/.local/share/opencode/nox-workspace/laboratorios/nox-desktop/r26-work/scripts/mock_repo_and_scale_server.py';
 
@@ -124,4 +128,58 @@ test('R26 loopback mock server validates 0..200 scale, BOM, empty, HTML, 429 Ret
   } finally {
     proc.kill('SIGTERM');
   }
+});
+
+test('R26 contract guard: R22 lang.ts canonicalization and pt-BR alias matching', () => {
+  assert.equal(canonicalizeLang('pt_BR'), 'pt-BR');
+  assert.equal(canonicalizeLang('ptbr'), 'pt-BR');
+  assert.equal(canonicalizeLang('pt-PT'), 'pt-PT');
+  assert.equal(canonicalizeLang('zh-sg'), 'zh-CN');
+  assert.equal(canonicalizeLang('zh-hk'), 'zh-TW');
+  assert.equal(canonicalizeLang('in'), 'id');
+  assert.equal(canonicalizeLang('multi'), 'all');
+  assert.equal(canonicalizeLang('es-la'), 'es-419');
+  assert.equal(extMatchesEnabledLangs('pt', ['pt-BR']), true);
+  assert.equal(extMatchesEnabledLangs('pt-BR', ['pt']), true);
+  assert.equal(extMatchesEnabledLangs('en', ['pt-BR']), false);
+  assert.equal(extMatchesEnabledLangs('ja', ['*']), true);
+});
+
+test('R26 contract guard: R22 repoUrl.ts preserves %xx encoding and rejects creds/HTTP', () => {
+  const raw = 'https://example.invalid/My%20Repo%20pt-BR/index.min.json?lang=pt%2DBR';
+  const res = validateRepoUrlClient(raw, []);
+  assert.equal(res.ok, true);
+  assert.equal(res.normalized, raw);
+  assert.equal(repoUrlDedupeKey(raw), repoUrlDedupeKey(`${raw}#frag`));
+  assert.equal(validateRepoUrlClient(`${raw}/`, [raw]).ok, true);
+  assert.equal(validateRepoUrlClient('https://user:pass@example.invalid/index.pb', []).ok, false);
+  assert.equal(validateRepoUrlClient('http://insecure.invalid/index.pb', []).ok, false);
+  assert.equal(redactRepoUrl('https://user:secret@example.invalid/repo?token=abc'), 'https://example.invalid/repo');
+});
+
+test('R26 contract guard: R22 sourceFilters.ts clones without mutating defaults and counts diffs', () => {
+  const defaults = [
+    { name: 'Header', type: 'header' },
+    { name: 'Sort', type: 'sort', state: { index: 0, ascending: false }, values: ['Pop', 'New'] },
+    { name: 'Genres', type: 'group', children: [{ name: 'Action', type: 'tristate', state: 0 }] },
+  ];
+  const cur = cloneFilters(defaults);
+  assert.equal(countActiveFilters(cur, defaults), 0);
+  cur[1].state.ascending = true;
+  cur[2].children[0].state = 1;
+  assert.equal(defaults[1].state.ascending, false, 'cloneFilters must deep-clone');
+  assert.equal(countActiveFilters(cur, defaults), 2);
+});
+
+test('R26 contract guard: R22 sourceSearch.ts Unicode, accents, dedupe, and scoped history', () => {
+  assert.equal(matchesSourceSearch('coracao acao', 'Aventura Coração — Ação'), true);
+  assert.equal(matchesSourceSearch('日本語', 'Nox 日本語 Edition'), true);
+  const deduped = dedupeByKey(
+    [{ id: '1', name: 'A' }, { id: '1', name: 'A-dup' }, { id: '2', name: 'B' }],
+    (x) => x.id,
+  );
+  assert.deepEqual(deduped.map((x) => x.id), ['1', '2']);
+  const h = recordSearchHistoryEntry({}, 'manga:123', 'One Piece');
+  assert.deepEqual(h['manga:123'], ['One Piece']);
+  assert.equal(h['anime:123'], undefined);
 });
