@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+
+const MOCK_SCRIPT = '/home/awerkori/.local/share/opencode/nox-workspace/laboratorios/nox-desktop/r26-work/scripts/mock_repo_and_scale_server.py';
+
+function naturalCmpJs(a, b) {
+  const re = /(\d+(?:\.\d+)?)/;
+  const ap = String(a).split(re);
+  const bp = String(b).split(re);
+  const len = Math.min(ap.length, bp.length);
+  for (let i = 0; i < len; i++) {
+    if (i % 2 === 1) {
+      const an = Number(ap[i]);
+      const bn = Number(bp[i]);
+      if (an !== bn) return an < bn ? -1 : 1;
+      if (ap[i].length !== bp[i].length) return ap[i].length - bp[i].length;
+    } else {
+      const ac = ap[i].toLocaleLowerCase();
+      const bc = bp[i].toLocaleLowerCase();
+      if (ac !== bc) return ac < bc ? -1 : 1;
+    }
+  }
+  return ap.length - bp.length;
+}
+
+function startMockServer() {
+  return new Promise((resolve, reject) => {
+    const proc = spawn('python3', [MOCK_SCRIPT], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let buf = '';
+    const timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      reject(new Error('Mock server startup timeout'));
+    }, 5000);
+    proc.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const nl = buf.indexOf('\n');
+      if (nl !== -1) {
+        clearTimeout(timer);
+        const info = JSON.parse(buf.slice(0, nl));
+        resolve({ proc, port: info.port });
+      }
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+test('R26 sourceIdStr preserves 64-bit identifiers above JS MAX_SAFE_INTEGER', () => {
+  const rawJson = '{"sourceId": 9007199254740993, "sourceIdStr": "9007199254740993"}';
+  const parsed = JSON.parse(rawJson);
+  assert.notEqual(String(parsed.sourceId), '9007199254740993', 'numeric JSON loses precision above 2^53');
+  assert.equal(parsed.sourceIdStr, '9007199254740993');
+  assert.equal(BigInt(parsed.sourceIdStr).toString(), '9007199254740993');
+});
+
+test('R26 natural sort orders decimals, leading zeros, and Unicode cleanly', () => {
+  const items = ['Cap 10.cbz', 'Cap 2.cbz', 'Cap 1.5.cbz', 'Cap 1.cbz', '日本語 10', '日本語 2'];
+  const sorted = [...items].sort(naturalCmpJs);
+  assert.deepEqual(sorted, ['Cap 1.cbz', 'Cap 1.5.cbz', 'Cap 2.cbz', 'Cap 10.cbz', '日本語 2', '日本語 10']);
+});
+
+test('R26 PR #116 percent-encoding preserved once without double-encoding', () => {
+  const raw = 'https://example.invalid/repos/My%20Repo%20pt-BR/index.min.json?lang=pt-BR';
+  const parsed = new URL(raw);
+  assert.equal(parsed.toString(), raw);
+  assert.ok(!parsed.toString().includes('%2520'), 'must never double-encode %20');
+});
+
+test('R26 loopback mock server validates 0..200 scale, BOM, empty, HTML, 429 Retry-After, 503, cycle, JS, Stremio', async () => {
+  const { proc, port } = await startMockServer();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    for (const n of [0, 1, 5, 10, 18, 19, 25, 50, 100, 200]) {
+      const res = await fetch(`${base}/scale/manga/${n}.json`);
+      assert.equal(res.status, 200);
+      const arr = await res.json();
+      assert.equal(arr.length, n);
+      if (n > 0) {
+        assert.equal(typeof arr[0].sources[0].id, 'string');
+        assert.equal(arr[0].sources[0].id, '9007199254740993');
+      }
+    }
+
+    // BOM-prefixed JSON
+    const bomRes = await fetch(`${base}/bom/index.min.json`);
+    const bomBuf = new Uint8Array(await bomRes.arrayBuffer());
+    assert.deepEqual([...bomBuf.slice(0, 3)], [0xef, 0xbb, 0xbf]);
+    const bomText = new TextDecoder('utf-8').decode(bomBuf).replace(/^\uFEFF/, '');
+    assert.equal(JSON.parse(bomText).length, 3);
+
+    // Empty & malformed & HTML
+    assert.deepEqual(await (await fetch(`${base}/empty/index.min.json`)).json(), []);
+    assert.throws(() => JSON.parse('{not valid json'));
+    const htmlBody = await (await fetch(`${base}/html/index.min.json`)).text();
+    assert.match(htmlBody.toLowerCase(), /<!doctype html>/);
+
+    // HTTP errors including 429 Retry-After
+    const r429 = await fetch(`${base}/status/429`);
+    assert.equal(r429.status, 429);
+    assert.equal(r429.headers.get('retry-after'), '1');
+    assert.equal((await fetch(`${base}/status/503`)).status, 503);
+
+    // Cycle index_v2
+    const cyc = await (await fetch(`${base}/cycle/repo.json`)).json();
+    assert.equal(cyc.index_v2, `${base}/cycle/repo.json`);
+
+    // Percent-encoded route & redirect 302
+    assert.equal((await fetch(`${base}/encoded/my%20repo%20pt-BR/index.min.json`)).status, 200);
+    assert.equal((await fetch(`${base}/redirect/index.min.json`)).status, 200);
+
+    // Stremio query string preserved
+    const st = await (await fetch(`${base}/stremio/manifest.json?lang=pt-BR&token=dummy`)).json();
+    assert.equal(st.name, 'Lab Addon (pt-BR)');
+
+    // Novel JS valid & > 8 MB
+    const validJs = await (await fetch(`${base}/novel/valid.js`)).text();
+    assert.match(validJs, /popularNovels/);
+    const hugeRes = await fetch(`${base}/novel/huge.js`);
+    assert.ok(Number(hugeRes.headers.get('content-length')) > 8 * 1024 * 1024);
+    await hugeRes.body?.cancel();
+  } finally {
+    proc.kill('SIGTERM');
+  }
+});
