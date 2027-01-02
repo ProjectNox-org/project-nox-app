@@ -36,7 +36,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.TravelExplore
@@ -339,9 +343,15 @@ fun addonsStoreTab(): TabContent {
     val revision by ExternalAddonsStore.revision.collectAsState()
     val addons = remember(revision) { ExternalAddonsStore.list(context) }
     val installedPlugins = remember(revision) { ExternalAddonsStore.listPlugins(context) }
+    val prefs = remember(context) { context.applicationContext.getSharedPreferences("streaming_ext_prefs", Context.MODE_PRIVATE) }
     var repoQuery by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
-    var formatFilter by remember { mutableStateOf("Todos") }
+    var formatFilter by remember { mutableStateOf(prefs.getString("filter_format", "Todos") ?: "Todos") }
+    var langFilter by remember { mutableStateOf(prefs.getString("filter_lang", "Todos") ?: "Todos") }
+    var repoFilterId by remember { mutableStateOf(prefs.getString("filter_repo_id", "") ?: "") }
+    var groupByRepo by remember { mutableStateOf(prefs.getBoolean("group_by_repo", false)) }
+    var sortMode by remember { mutableStateOf(prefs.getString("sort_mode", "name_asc") ?: "name_asc") }
+    var collapsedRepos by remember { mutableStateOf(prefs.getStringSet("collapsed_repos", emptySet())?.toSet() ?: emptySet()) }
     var formatHint by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -367,11 +377,30 @@ fun addonsStoreTab(): TabContent {
     val stremioAll = remember(addons) { addons.filter { it.format == "Stremio" } }
     val installedStreamingCount = installedPlugins.size + stremioAll.size
 
-    val filteredAddons = remember(addons, formatFilter) {
-        addons.filter { formatFilter == "Todos" || it.format == formatFilter }
+    val repoById = remember(addons) { addons.associateBy { it.id } }
+    val availableLangs = remember(installedPlugins) {
+        installedPlugins.map { LocaleHelper.canonicalizeLanguageCode(it.language).ifBlank { "all" } }
+            .distinct()
+            .sorted()
     }
-    val filteredPlugins = remember(installedPlugins, formatFilter) {
-        installedPlugins.filter { formatFilter == "Todos" || it.format == formatFilter }
+    val filteredAddons = remember(addons, formatFilter, repoFilterId) {
+        addons.filter {
+            (formatFilter == "Todos" || it.format == formatFilter) &&
+                (repoFilterId.isBlank() || it.id == repoFilterId)
+        }
+    }
+    val filteredPlugins = remember(installedPlugins, formatFilter, langFilter, repoFilterId, sortMode) {
+        val base = installedPlugins.filter {
+            (formatFilter == "Todos" || it.format == formatFilter) &&
+                (langFilter == "Todos" || LocaleHelper.canonicalizeLanguageCode(it.language).ifBlank { "all" } == langFilter) &&
+                (repoFilterId.isBlank() || it.repoId == repoFilterId)
+        }
+        when (sortMode) {
+            "name_desc" -> base.sortedByDescending { it.name.lowercase() }
+            "lang" -> base.sortedWith(compareBy({ it.language.lowercase() }, { it.name.lowercase() }))
+            "format" -> base.sortedWith(compareBy({ it.format.lowercase() }, { it.name.lowercase() }))
+            else -> base.sortedBy { it.name.lowercase() }
+        }
     }
     val httpClient = remember {
         OkHttpClient.Builder()
@@ -661,13 +690,34 @@ fun addonsStoreTab(): TabContent {
                     onDismissRequest = { showFilterDialog = false },
                     title = { Text("Filtrar extensões") },
                     text = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Todos", "Stremio", "Nuvio JS", "CloudStream").forEach { label ->
-                                FilterChip(
-                                    selected = formatFilter == label,
-                                    onClick = { formatFilter = label },
-                                    label = { Text(label) },
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Formato", style = MaterialTheme.typography.labelLarge)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf("Todos", "Stremio", "Nuvio JS", "CloudStream")) { label ->
+                                    FilterChip(
+                                        selected = formatFilter == label,
+                                        onClick = {
+                                            formatFilter = label
+                                            prefs.edit().putString("filter_format", label).apply()
+                                        },
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                            if (availableLangs.isNotEmpty()) {
+                                Text("Idioma", style = MaterialTheme.typography.labelLarge)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(listOf("Todos") + availableLangs) { lc ->
+                                        FilterChip(
+                                            selected = langFilter == lc,
+                                            onClick = {
+                                                langFilter = lc
+                                                prefs.edit().putString("filter_lang", lc).apply()
+                                            },
+                                            label = { Text(if (lc == "Todos") "Todos" else lc.uppercase()) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     },
@@ -916,13 +966,34 @@ fun addonsStoreTab(): TabContent {
                     return@LazyColumn
                 }
 
-                if (formatFilter != "Todos") {
+                if (formatFilter != "Todos" || langFilter != "Todos") {
                     item {
-                        FilterChip(
-                            selected = true,
-                            onClick = { formatFilter = "Todos" },
-                            label = { Text("$formatFilter ×") },
-                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (formatFilter != "Todos") {
+                                item {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = {
+                                            formatFilter = "Todos"
+                                            prefs.edit().putString("filter_format", "Todos").apply()
+                                        },
+                                        label = { Text("$formatFilter ×") },
+                                    )
+                                }
+                            }
+                            if (langFilter != "Todos") {
+                                item {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = {
+                                            langFilter = "Todos"
+                                            prefs.edit().putString("filter_lang", "Todos").apply()
+                                        },
+                                        label = { Text("${langFilter.uppercase()} ×") },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 message?.let { msg ->
@@ -931,7 +1002,7 @@ fun addonsStoreTab(): TabContent {
                     }
                 }
 
-                // AD04-03 + AD04-04: Standardized search bar + unified continuous list (NO tab chips!)
+                // AD04-03 + AD04-04: Standardized search bar + organization chips (parity with Manga/Anime/Novel)
                 item {
                     OutlinedTextField(
                         value = repoQuery,
@@ -941,6 +1012,88 @@ fun addonsStoreTab(): TabContent {
                         shape = RoundedCornerShape(24.dp),
                         placeholder = { Text("Pesquisar extensões...") },
                     )
+                }
+                item {
+                    val sortOrder = listOf("name_asc", "name_desc", "lang", "format")
+                    val sortLabel = when (sortMode) {
+                        "name_desc" -> "Z → A"
+                        "lang" -> "Idioma"
+                        "format" -> "Formato"
+                        else -> "A → Z"
+                    }
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = groupByRepo,
+                                onClick = {
+                                    val next = !groupByRepo
+                                    groupByRepo = next
+                                    prefs.edit().putBoolean("group_by_repo", next).apply()
+                                },
+                                leadingIcon = { Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Agrupar por repositório") },
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val nextIdx = (sortOrder.indexOf(sortMode) + 1) % sortOrder.size
+                                    val next = sortOrder[nextIdx]
+                                    sortMode = next
+                                    prefs.edit().putString("sort_mode", next).apply()
+                                },
+                                leadingIcon = { Icon(Icons.Outlined.SortByAlpha, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text(sortLabel) },
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = formatFilter != "Todos" || langFilter != "Todos",
+                                onClick = { showFilterDialog = true },
+                                leadingIcon = { Icon(Icons.Outlined.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Filtros") },
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showStoreDialog = true },
+                                leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Repositórios") },
+                            )
+                        }
+                    }
+                }
+                if (addons.size > 1) {
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = repoFilterId.isBlank(),
+                                    onClick = {
+                                        repoFilterId = ""
+                                        prefs.edit().putString("filter_repo_id", "").apply()
+                                    },
+                                    label = { Text("Todos (${addons.size})") },
+                                )
+                            }
+                            items(addons, key = { "rf_${it.id}" }) { r ->
+                                FilterChip(
+                                    selected = repoFilterId == r.id,
+                                    onClick = {
+                                        val next = if (repoFilterId == r.id) "" else r.id
+                                        repoFilterId = next
+                                        prefs.edit().putString("filter_repo_id", next).apply()
+                                    },
+                                    label = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                    }
                 }
                 item {
                     Row(
@@ -1057,9 +1210,13 @@ fun addonsStoreTab(): TabContent {
 
                 // AD04-03: Unified continuous list — 1) Installed addons & plugins, 2) Registered repositories
                 val qNorm = repoQuery.trim().lowercase()
-                val stremioInstalled = filteredAddons.filter { it.format == "Stremio" && (qNorm.isBlank() || it.name.lowercase().contains(qNorm)) }
+                val stremioInstalled = filteredAddons
+                    .filter { it.format == "Stremio" && (qNorm.isBlank() || it.name.lowercase().contains(qNorm)) }
+                    .let { if (sortMode == "name_desc") it.sortedByDescending { a -> a.name.lowercase() } else it.sortedBy { a -> a.name.lowercase() } }
                 val pluginsMatching = filteredPlugins.filter { qNorm.isBlank() || it.name.lowercase().contains(qNorm) }
-                val repoAddonsMatching = filteredAddons.filter { it.format != "Stremio" && (qNorm.isBlank() || it.name.lowercase().contains(qNorm)) }
+                val repoAddonsMatching = filteredAddons
+                    .filter { it.format != "Stremio" && (qNorm.isBlank() || it.name.lowercase().contains(qNorm)) }
+                    .let { if (sortMode == "name_desc") it.sortedByDescending { a -> a.name.lowercase() } else it.sortedBy { a -> a.name.lowercase() } }
                 if (stremioInstalled.isEmpty() && pluginsMatching.isEmpty() && repoAddonsMatching.isEmpty()) {
                     item {
                         Surface(
@@ -1079,6 +1236,166 @@ fun addonsStoreTab(): TabContent {
                         }
                     }
                 }
+                if (groupByRepo && (stremioInstalled.isNotEmpty() || pluginsMatching.isNotEmpty() || repoAddonsMatching.isNotEmpty())) {
+                    val groupedPluginMap = pluginsMatching.groupBy { it.repoId.ifBlank { "unknown" } }
+                    val allKeys = (groupedPluginMap.keys + stremioInstalled.map { it.id } + repoAddonsMatching.map { it.id }).distinct()
+                        .sortedBy { k -> repoById[k]?.name?.lowercase() ?: k.lowercase() }
+                    if (allKeys.size > 1) {
+                        val allCollapsed = allKeys.all { it in collapsedRepos }
+                        item(key = "grp_expand_all") {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    val next = if (allCollapsed) collapsedRepos - allKeys.toSet() else collapsedRepos + allKeys.toSet()
+                                    collapsedRepos = next
+                                    prefs.edit().putStringSet("collapsed_repos", next).apply()
+                                }) {
+                                    Icon(
+                                        if (allCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (allCollapsed) "Expandir todos" else "Recolher todos")
+                                }
+                            }
+                        }
+                    }
+                    allKeys.forEach { repoKey ->
+                        val repoMeta = repoById[repoKey]
+                        val groupPlugins = groupedPluginMap[repoKey].orEmpty()
+                        val isStremio = repoMeta?.format == "Stremio"
+                        val isCollapsed = repoKey in collapsedRepos
+                        val groupLabel = repoMeta?.name ?: repoKey
+                        val groupCount = if (groupPlugins.isNotEmpty()) groupPlugins.size else (repoMeta?.itemCount ?: 0)
+                        item(key = "grp_hdr_$repoKey") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val next = if (isCollapsed) collapsedRepos - repoKey else collapsedRepos + repoKey
+                                        collapsedRepos = next
+                                        prefs.edit().putStringSet("collapsed_repos", next).apply()
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        if (isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                                        contentDescription = if (isCollapsed) "Expandir" else "Recolher",
+                                    )
+                                    Text(
+                                        "$groupLabel ($groupCount)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    repoMeta?.format?.let { fmt ->
+                                        Text(fmt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        if (!isCollapsed) {
+                            if (isStremio && repoMeta != null) {
+                                item(key = "grp_stremio_$repoKey") {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            if (selectionMode) {
+                                                Checkbox(
+                                                    checked = repoMeta.id in selectedIds,
+                                                    onCheckedChange = {
+                                                        selectedIds = if (repoMeta.id in selectedIds) selectedIds - repoMeta.id else selectedIds + repoMeta.id
+                                                    },
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(repoMeta.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${repoMeta.format} · ${formatItemCount(repoMeta.itemCount)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Switch(checked = repoMeta.enabled, onCheckedChange = { ExternalAddonsStore.toggle(context, repoMeta.id, it) })
+                                            TextButton(onClick = { ExternalAddonsStore.remove(context, repoMeta.id) }) { Text("Remover") }
+                                        }
+                                    }
+                                }
+                            }
+                            itemsIndexed(groupPlugins, key = { idx, plugin -> "grp_pl_${repoKey}_${idx}_${plugin.id}" }) { _, plugin ->
+                                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (selectionMode) {
+                                            Checkbox(
+                                                checked = plugin.id in selectedIds,
+                                                onCheckedChange = {
+                                                    selectedIds = if (plugin.id in selectedIds) selectedIds - plugin.id else selectedIds + plugin.id
+                                                },
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(plugin.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${plugin.format} · ${plugin.language.uppercase()} · ${plugin.version}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(checked = plugin.enabled, onCheckedChange = { ExternalAddonsStore.togglePlugin(context, plugin.id, it) })
+                                        TextButton(onClick = { ExternalAddonsStore.uninstallPlugin(context, plugin.id) }) { Text("Remover") }
+                                    }
+                                }
+                            }
+                            if (!isStremio && repoMeta != null && groupPlugins.isEmpty()) {
+                                item(key = "grp_repo_open_$repoKey") {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text("${formatItemCount(repoMeta.itemCount)} disponíveis", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            OutlinedButton(onClick = {
+                                                openRepo = repoMeta
+                                                repoLoading = true
+                                                message = null
+                                                cs3Plugins = emptyList()
+                                                nuvioPlugins = emptyList()
+                                                scope.launch {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            if (repoMeta.format == "CloudStream") {
+                                                                CloudStreamRepoParser().fetchRepository(repoMeta.url).plugins to emptyList<NuvioPluginEntry>()
+                                                            } else {
+                                                                emptyList<CloudStreamPluginEntry>() to NuvioRepoParser().fetchRepository(repoMeta.url).plugins
+                                                            }
+                                                        }
+                                                    }
+                                                    repoLoading = false
+                                                    res.onSuccess { (cs3, nuv) ->
+                                                        cs3Plugins = cs3
+                                                        nuvioPlugins = nuv
+                                                    }.onFailure { t ->
+                                                        message = t.message ?: "Erro abrindo repositório."
+                                                    }
+                                                }
+                                            }) { Text("Abrir repositório") }
+                                            TextButton(onClick = { ExternalAddonsStore.remove(context, repoMeta.id) }) { Text("Remover") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 itemsIndexed(stremioInstalled, key = { idx, entry -> "stremio_${idx}_${entry.id}" }) { _, entry ->
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(
@@ -1105,6 +1422,7 @@ fun addonsStoreTab(): TabContent {
                     }
                 }
                 itemsIndexed(pluginsMatching, key = { idx, plugin -> "plugin_${idx}_${plugin.id}" }) { _, plugin ->
+                    val repoName = repoById[plugin.repoId]?.name
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1121,7 +1439,7 @@ fun addonsStoreTab(): TabContent {
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(plugin.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${plugin.format} · ${plugin.language.uppercase()} · ${plugin.version}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${plugin.format} · ${plugin.language.uppercase()} · ${plugin.version}${if (!repoName.isNullOrBlank()) " · $repoName" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Switch(checked = plugin.enabled, onCheckedChange = { ExternalAddonsStore.togglePlugin(context, plugin.id, it) })
                             TextButton(onClick = { ExternalAddonsStore.uninstallPlugin(context, plugin.id) }) { Text("Remover") }
@@ -1190,6 +1508,7 @@ fun addonsStoreTab(): TabContent {
                             }
                         }
                     }
+                }
                 }
             }
         },

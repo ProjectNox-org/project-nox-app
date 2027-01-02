@@ -421,7 +421,7 @@
         {/if}
       {/if}
     {:else}
-      <div class="settings-groups-grid">
+      <div class="settings-groups-grid" data-testid="settings-vertical-list">
         {#each groupedCategories as grp (grp.id)}
           <div class="settings-group-col">
             <div class="settings-group-heading" role="heading" aria-level="3">{grp.label}</div>
@@ -772,7 +772,7 @@
 <style>
   .settings-shell {
     width: 100%;
-    max-width: var(--page-reading-max-w);
+    max-width: min(var(--page-reading-max-w, 860px), 840px);
     margin: 0 auto;
     align-self: center;
     padding-inline: 0;
@@ -783,22 +783,17 @@
     padding-bottom: 36px;
   }
   .settings-groups-grid {
-    display: grid;
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-direction: column;
     gap: 14px;
-  }
-  @media (min-width: 1000px) {
-    .settings-groups-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      align-items: start;
-      gap: 18px;
-    }
+    width: 100%;
   }
   .settings-group-col {
     display: flex;
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+    width: 100%;
   }
   .settings-search-row {
     display: flex;
@@ -841,6 +836,14 @@
     display: flex;
     flex-direction: column;
     gap: 0;
+    padding: 4px 0;
+  }
+  .settings-grouped-card > :global(.pref-row) {
+    border-radius: 0;
+    padding: 12px 16px;
+  }
+  .settings-grouped-card > :global(.pref-row + .pref-row) {
+    border-top: 1px solid color-mix(in srgb, var(--outline-variant) 42%, transparent);
   }
   .pref-icon-medallion {
     width: 36px;

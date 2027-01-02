@@ -76,9 +76,32 @@
   let uninstallSummary = $state<{ ok: number; failed: Array<{ name: string; error: string }> } | null>(null);
   let detailPlugin = $state<RepoPluginItem | InstalledPluginItem | null>(null);
 
+  function readStreamingPref<T>(key: string, fallback: T): T {
+    try {
+      if (typeof localStorage === 'undefined') return fallback;
+      const raw = localStorage.getItem(key);
+      if (raw === null) return fallback;
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeStreamingPref(key: string, val: unknown) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, JSON.stringify(val));
+      }
+    } catch {}
+    void invoke('set_app_setting', { key, valueJson: JSON.stringify(val) }).catch(() => {});
+  }
+
   let urlInput = $state('');
-  let filterFormat = $state<'all' | 'Stremio' | 'Nuvio JS' | 'CloudStream'>('all');
-  let filterLang = $state<string>('all');
+  let filterFormat = $state<'all' | 'Stremio' | 'Nuvio JS' | 'CloudStream'>(readStreamingPref('ext.streaming.filterFormat', 'all'));
+  let filterLang = $state<string>(readStreamingPref('ext.streaming.filterLang', 'all'));
+  let groupByRepo = $state<boolean>(readStreamingPref('ext.streaming.groupByRepo', false));
+  let sortMode = $state<'name_asc' | 'name_desc' | 'lang' | 'format'>(readStreamingPref('ext.streaming.sort', 'name_asc'));
+  let collapsedRepos = $state<Record<string, boolean>>(readStreamingPref('ext.streaming.collapsedRepos', {}));
   let searchQuery = $state('');
 
   let busy = $state(false);
@@ -145,10 +168,109 @@
     return Array.from(s).sort();
   });
 
-  const stremioInstalled = $derived(externalRepos.filter((r) => r.format === 'Stremio' && matchesFilters(r.name, r.format, 'all', '')));
-  const filteredInstalledPlugins = $derived(installedPlugins.filter((p) => matchesFilters(p.name, p.format, p.language, p.description)));
+  const repoMap = $derived(new Map(externalRepos.map((r) => [r.id, r])));
+
+  const repoFilterOptions = $derived.by(() => {
+    const counts = new Map<string, { id: string; name: string; count: number }>();
+    for (const p of allCachedPlugins) {
+      const repo = repoMap.get(p.repoId);
+      const name = repo?.name || p.repoId || 'Repositório';
+      const cur = counts.get(p.repoId);
+      if (cur) cur.count += 1;
+      else counts.set(p.repoId, { id: p.repoId, name, count: 1 });
+    }
+    return Array.from(counts.values()).sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  function sortPlugins<T extends { name: string; language: string; format: string }>(list: T[]): T[] {
+    const copy = [...list];
+    return copy.sort((a, b) => {
+      if (sortMode === 'name_desc') return b.name.localeCompare(a.name);
+      if (sortMode === 'lang') return normLang(a.language).localeCompare(normLang(b.language)) || a.name.localeCompare(b.name);
+      if (sortMode === 'format') return a.format.localeCompare(b.format) || a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  function buildInstalledGroups(items: InstalledPluginItem[]): Array<{ key: string; label: string; items: InstalledPluginItem[]; collapsed: boolean }> {
+    const map = new Map<string, { label: string; items: InstalledPluginItem[] }>();
+    for (const p of items) {
+      const repoKey = p.repoId || 'unknown';
+      const key = `inst:${repoKey}`;
+      const label = repoMap.get(p.repoId)?.name || p.repoId || 'Repositório';
+      const cur = map.get(key);
+      if (cur) cur.items.push(p);
+      else map.set(key, { label, items: [p] });
+    }
+    return Array.from(map.entries())
+      .map(([key, val]) => ({
+        key,
+        label: val.label,
+        items: sortPlugins(val.items),
+        collapsed: Boolean(collapsedRepos[key]),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
+
+  function buildAvailableGroups(items: RepoPluginItem[]): Array<{ key: string; label: string; items: RepoPluginItem[]; collapsed: boolean }> {
+    const map = new Map<string, { label: string; items: RepoPluginItem[] }>();
+    for (const p of items) {
+      const key = p.repoId || 'unknown';
+      const label = repoMap.get(p.repoId)?.name || p.repoId || 'Repositório';
+      const cur = map.get(key);
+      if (cur) cur.items.push(p);
+      else map.set(key, { label, items: [p] });
+    }
+    return Array.from(map.entries())
+      .map(([key, val]) => ({
+        key,
+        label: val.label,
+        items: sortPlugins(val.items),
+        collapsed: Boolean(collapsedRepos[key]),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
+
+  function toggleRepoGroupCollapsed(key: string) {
+    collapsedRepos = { ...collapsedRepos, [key]: !collapsedRepos[key] };
+    writeStreamingPref('ext.streaming.collapsedRepos', collapsedRepos);
+  }
+
+  function setAllRepoGroupsCollapsed(keys: string[], collapse: boolean) {
+    const next = { ...collapsedRepos };
+    for (const k of keys) next[k] = collapse;
+    collapsedRepos = next;
+    writeStreamingPref('ext.streaming.collapsedRepos', collapsedRepos);
+  }
+
+  function setFilterFormat(val: 'all' | 'Stremio' | 'Nuvio JS' | 'CloudStream') {
+    filterFormat = val;
+    writeStreamingPref('ext.streaming.filterFormat', val);
+  }
+
+  function setFilterLang(val: string) {
+    filterLang = val;
+    writeStreamingPref('ext.streaming.filterLang', val);
+  }
+
+  function toggleGroupByRepo() {
+    groupByRepo = !groupByRepo;
+    writeStreamingPref('ext.streaming.groupByRepo', groupByRepo);
+  }
+
+  function setSortMode(val: 'name_asc' | 'name_desc' | 'lang' | 'format') {
+    sortMode = val;
+    writeStreamingPref('ext.streaming.sort', val);
+  }
+
+  const stremioInstalled = $derived(
+    externalRepos
+      .filter((r) => r.format === 'Stremio' && matchesFilters(r.name, r.format, 'all', ''))
+      .sort((a, b) => (sortMode === 'name_desc' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)))
+  );
+  const filteredInstalledPlugins = $derived(sortPlugins(installedPlugins.filter((p) => matchesFilters(p.name, p.format, p.language, p.description))));
   const activeAvailableBase = $derived(openRepo ? repoPlugins : allCachedPlugins);
-  const filteredAvailablePlugins = $derived(activeAvailableBase.filter((p) => matchesFilters(p.name, p.format, p.language, p.description)));
+  const filteredAvailablePlugins = $derived(sortPlugins(activeAvailableBase.filter((p) => matchesFilters(p.name, p.format, p.language, p.description))));
   const filteredUpdates = $derived(updatesList.filter((u) => {
     if (filterFormat !== 'all' && u.format !== filterFormat) return false;
     const q = searchQuery.trim().toLowerCase();
@@ -232,7 +354,42 @@
     }
   }
 
+  async function hydrateStreamingPrefsFromDb() {
+    try {
+      const all = await invoke<Record<string, string>>('get_all_app_settings');
+      if (!all || typeof all !== 'object') return;
+      const parseVal = (k: string): unknown => {
+        const raw = all[k];
+        if (typeof raw !== 'string') return undefined;
+        try { return JSON.parse(raw); } catch { return undefined; }
+      };
+      const fmt = parseVal('ext.streaming.filterFormat');
+      if (fmt === 'all' || fmt === 'Stremio' || fmt === 'Nuvio JS' || fmt === 'CloudStream') {
+        filterFormat = fmt;
+      }
+      const lng = parseVal('ext.streaming.filterLang');
+      if (typeof lng === 'string' && lng) {
+        filterLang = lng;
+      }
+      const grp = parseVal('ext.streaming.groupByRepo');
+      if (typeof grp === 'boolean') {
+        groupByRepo = grp;
+      }
+      const srt = parseVal('ext.streaming.sort');
+      if (srt === 'name_asc' || srt === 'name_desc' || srt === 'lang' || srt === 'format') {
+        sortMode = srt;
+      }
+      const col = parseVal('ext.streaming.collapsedRepos');
+      if (col && typeof col === 'object' && !Array.isArray(col)) {
+        collapsedRepos = col as Record<string, boolean>;
+      }
+    } catch {
+      // Keep localStorage fallback when running without backend settings store.
+    }
+  }
+
   onMount(() => {
+    void hydrateStreamingPrefsFromDb();
     void refreshAll();
   });
 
@@ -494,20 +651,101 @@
     </div>
   </div>
 
-  <!-- Filtros ativos discretos centralizados -->
-  <div style="display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px" data-testid="streaming-ext-centered-filters">
-    {#if openRepo}
+  <!-- Controles padronizados centralizados (paridade Mangá/Anime/Light Novel) -->
+  <div style="display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px" data-testid="streaming-ext-centered-filters">
+    <button
+      type="button"
+      class="btn btn-tonal btn-sm"
+      data-testid="streaming-ext-lang-btn"
+      onclick={() => (showFilterModal = true)}
+      aria-label="Idiomas"
+    >
+      <Icon name="globe" size={14} />
+      <span>{filterLang === 'all' ? 'Todos os idiomas' : langLabel(filterLang)}</span>
+    </button>
+    <button
+      type="button"
+      class="btn btn-sm {groupByRepo ? 'btn-primary' : 'btn-tonal'}"
+      data-testid="streaming-ext-group-repo-toggle"
+      aria-pressed={groupByRepo}
+      onclick={toggleGroupByRepo}
+    >
+      <Icon name="layers" size={14} /> <span>Agrupar por repositório</span>
+    </button>
+    <div data-testid="streaming-ext-sort-select">
+      <NoxSelect
+        value={sortMode}
+        ariaLabel="Ordenar extensões"
+        minWidth="148px"
+        options={[
+          { value: 'name_asc', label: 'Nome (A → Z)' },
+          { value: 'name_desc', label: 'Nome (Z → A)' },
+          { value: 'lang', label: 'Idioma' },
+          { value: 'format', label: 'Formato' },
+        ]}
+        onchange={(v) => setSortMode(String(v) as any)}
+      />
+    </div>
+    <button
+      type="button"
+      class="btn btn-tonal btn-sm"
+      data-testid="streaming-ext-filter-btn"
+      onclick={() => (showFilterModal = true)}
+    >
+      <Icon name="filter" size={14} /> <span>Filtros</span>
+    </button>
+    <button
+      type="button"
+      class="btn btn-tonal btn-sm"
+      data-testid="streaming-ext-manage-repos-btn"
+      onclick={() => (showReposModal = true)}
+    >
+      <Icon name="folder" size={14} /> <span>Repositórios</span>
+    </button>
+    {#if filterFormat !== 'all'}
+      <button type="button" class="chip active" onclick={() => setFilterFormat('all')}>{filterFormat} ×</button>
+    {/if}
+    {#if filterLang !== 'all'}
+      <button type="button" class="chip active" onclick={() => setFilterLang('all')}>{langLabel(filterLang)} ×</button>
+    {/if}
+  </div>
+  {#if repoFilterOptions.length > 1}
+    <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-bottom:8px" data-testid="streaming-ext-repo-filter-bar">
+      <button
+        type="button"
+        class="chip"
+        class:active={!openRepo}
+        onclick={() => { openRepo = null; repoPlugins = []; }}
+      >
+        Todos ({allCachedPlugins.length})
+      </button>
+      {#each repoFilterOptions as r (r.id)}
+        <button
+          type="button"
+          class="chip"
+          class:active={openRepo?.id === r.id}
+          onclick={() => {
+            const targetRepo = repoMap.get(r.id);
+            if (!targetRepo) return;
+            if (openRepo?.id === r.id) {
+              openRepo = null;
+              repoPlugins = [];
+            } else {
+              void loadRepoDrilldown(targetRepo, false);
+            }
+          }}
+        >
+          {r.name} ({r.count})
+        </button>
+      {/each}
+    </div>
+  {:else if openRepo}
+    <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
       <button type="button" class="chip active" onclick={() => { openRepo = null; repoPlugins = []; }}>
         {openRepo.name} ×
       </button>
-    {/if}
-    {#if filterFormat !== 'all'}
-      <button type="button" class="chip active" onclick={() => (filterFormat = 'all')}>{filterFormat} ×</button>
-    {/if}
-    {#if filterLang !== 'all'}
-      <button type="button" class="chip active" onclick={() => (filterLang = 'all')}>{langLabel(filterLang)} ×</button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 
   <!-- Barra contextual de lote / progresso -->
   {#if batchProgress}
@@ -594,6 +832,7 @@
     <div class="section-heading" style="margin-top:10px" data-testid="streaming-ext-section-installed">
       <span>Instaladas ({stremioInstalled.length + installedUpToDatePlugins.length})</span>
     </div>
+    {#if stremioInstalled.length > 0 || !groupByRepo}
     <div class="ext-grid" style="grid-template-columns:repeat(auto-fill,minmax(440px,1fr))">
       {#each stremioInstalled as repo (repo.id)}
         <div class="surface-card ext-compact-card">
@@ -616,6 +855,7 @@
           </div>
         </div>
       {/each}
+      {#if !groupByRepo}
       {#each installedUpToDatePlugins as p (p.id)}
         <div class="surface-card ext-compact-card">
           {#if selectMode}
@@ -631,7 +871,7 @@
             </div>
             <div class="ext-card-text">
               <div class="ext-card-title">{p.name}</div>
-              <div class="ext-card-sub">{langLabel(p.language)} · {p.format} · v{p.version}</div>
+              <div class="ext-card-sub">{langLabel(p.language)} · {p.format} · v{p.version}{repoMap.get(p.repoId)?.name ? ` · ${repoMap.get(p.repoId)!.name}` : ''}</div>
             </div>
           </button>
           <div style="display:flex;align-items:center;gap:6px">
@@ -642,42 +882,152 @@
           </div>
         </div>
       {/each}
+      {/if}
     </div>
+    {/if}
+    {#if groupByRepo && installedUpToDatePlugins.length > 0}
+      {@const installedGroups = buildInstalledGroups(installedUpToDatePlugins)}
+      {#each installedGroups as group (group.key)}
+        <button
+          type="button"
+          class="section-heading"
+          data-testid="streaming-ext-installed-group-toggle"
+          aria-expanded={!group.collapsed}
+          style="width:100%;display:flex;align-items:center;justify-content:space-between;background:transparent;border:none;cursor:pointer;text-align:start;padding:6px 4px;color:inherit"
+          onclick={() => toggleRepoGroupCollapsed(group.key)}
+        >
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <Icon name={group.collapsed ? 'forward' : 'arrowDown'} size={15} />
+            <span>{group.label} ({group.items.length})</span>
+          </span>
+        </button>
+        {#if !group.collapsed}
+          <div class="ext-grid" style="grid-template-columns:repeat(auto-fill,minmax(440px,1fr))">
+            {#each group.items as p (p.id)}
+              <div class="surface-card ext-compact-card">
+                {#if selectMode}
+                  <input type="checkbox" aria-label={`Selecionar ${p.name}`} checked={!!selectedIds[p.id]} onchange={() => toggleSelect(p.id)} />
+                {/if}
+                <button type="button" class="ext-card-main" onclick={() => (detailPlugin = p)}>
+                  <div class="ext-icon-box">
+                    {#if getStreamingImg(p.iconUrl, '', true)}
+                      <img src={getStreamingImg(p.iconUrl, '', true)} alt="" loading="lazy" onerror={() => markStreamingImgFailed(p.iconUrl, '', true)} />
+                    {:else}
+                      <span>{(p.name || '?').slice(0, 1).toUpperCase()}</span>
+                    {/if}
+                  </div>
+                  <div class="ext-card-text">
+                    <div class="ext-card-title">{p.name}</div>
+                    <div class="ext-card-sub">{langLabel(p.language)} · {p.format} · v{p.version}{repoMap.get(p.repoId)?.name ? ` · ${repoMap.get(p.repoId)!.name}` : ''}</div>
+                  </div>
+                </button>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <button role="switch" aria-checked={p.enabled} type="button" class="nox-switch" class:on={p.enabled} aria-label={`Ativar ou desativar ${p.name}`} onclick={() => togglePlugin(p)}></button>
+                  <button type="button" class="icon-btn" title="Desinstalar" aria-label={`Desinstalar ${p.name}`} onclick={() => uninstallPlugin(p.id, p.name)}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {/each}
+    {/if}
   {/if}
 
   {#if loadingPlugins}
     <div style="padding:24px;text-align:center;color:var(--text-dim);font-size:0.9rem">Carregando extensões disponíveis...</div>
   {:else if availableNotInstalled.length > 0}
-    <div class="section-heading" style="margin-top:10px" data-testid="streaming-ext-section-available">
+    {@const availableGroups = buildAvailableGroups(availableNotInstalled)}
+    <div class="section-heading" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" data-testid="streaming-ext-section-available">
       <span>Disponíveis para instalação ({availableNotInstalled.length})</span>
+      {#if groupByRepo && availableGroups.length > 1}
+        {@const allCollapsed = availableGroups.every((g) => g.collapsed)}
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          data-testid="streaming-ext-expand-collapse-all"
+          onclick={() => setAllRepoGroupsCollapsed(availableGroups.map((g) => g.key), !allCollapsed)}
+        >
+          <Icon name={allCollapsed ? 'arrowDown' : 'arrowUp'} size={14} />
+          <span>{allCollapsed ? 'Expandir todos' : 'Recolher todos'}</span>
+        </button>
+      {/if}
     </div>
-    <div class="ext-grid" data-testid="streaming-extensions-available-grid" style="grid-template-columns:repeat(auto-fill,minmax(440px,1fr))">
-      {#each availableNotInstalled as p (p.id)}
-        <div class="surface-card ext-compact-card">
-          {#if selectMode}
-            <input type="checkbox" aria-label={`Selecionar ${p.name}`} checked={!!selectedIds[p.id]} onchange={() => toggleSelect(p.id)} />
-          {/if}
-          <button type="button" class="ext-card-main" onclick={() => (detailPlugin = p)}>
-            <div class="ext-icon-box">
-              {#if getStreamingImg(p.iconUrl, '', true)}
-                <img src={getStreamingImg(p.iconUrl, '', true)} alt="" loading="lazy" onerror={() => markStreamingImgFailed(p.iconUrl, '', true)} />
-              {:else}
-                <span>{(p.name || '?').slice(0, 1).toUpperCase()}</span>
-              {/if}
-            </div>
-            <div class="ext-card-text">
-              <div class="ext-card-title">{p.name}</div>
-              <div class="ext-card-sub">{langLabel(p.language)} · {p.format} · v{p.version}</div>
-            </div>
-          </button>
-          <div class="ext-card-action">
-            <button type="button" class="btn btn-primary btn-sm" disabled={installingId === p.id || batchRunning} onclick={() => installPlugin(p)}>
-              {installingId === p.id ? 'Instalando...' : 'Instalar'}
-            </button>
+    {#if groupByRepo}
+      {#each availableGroups as group (group.key)}
+        <button
+          type="button"
+          class="section-heading"
+          data-testid="streaming-ext-group-toggle"
+          aria-expanded={!group.collapsed}
+          style="width:100%;display:flex;align-items:center;justify-content:space-between;background:transparent;border:none;cursor:pointer;text-align:start;padding:6px 4px;color:inherit"
+          onclick={() => toggleRepoGroupCollapsed(group.key)}
+        >
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <Icon name={group.collapsed ? 'forward' : 'arrowDown'} size={15} />
+            <span>{group.label} ({group.items.length})</span>
+          </span>
+        </button>
+        {#if !group.collapsed}
+          <div class="ext-grid" data-testid="streaming-extensions-available-grid" style="grid-template-columns:repeat(auto-fill,minmax(440px,1fr))">
+            {#each group.items as p (p.id)}
+              <div class="surface-card ext-compact-card">
+                {#if selectMode}
+                  <input type="checkbox" aria-label={`Selecionar ${p.name}`} checked={!!selectedIds[p.id]} onchange={() => toggleSelect(p.id)} />
+                {/if}
+                <button type="button" class="ext-card-main" onclick={() => (detailPlugin = p)}>
+                  <div class="ext-icon-box">
+                    {#if getStreamingImg(p.iconUrl, '', true)}
+                      <img src={getStreamingImg(p.iconUrl, '', true)} alt="" loading="lazy" onerror={() => markStreamingImgFailed(p.iconUrl, '', true)} />
+                    {:else}
+                      <span>{(p.name || '?').slice(0, 1).toUpperCase()}</span>
+                    {/if}
+                  </div>
+                  <div class="ext-card-text">
+                    <div class="ext-card-title">{p.name}</div>
+                    <div class="ext-card-sub">{langLabel(p.language)} · {p.format} · v{p.version}{repoMap.get(p.repoId)?.name ? ` · ${repoMap.get(p.repoId)!.name}` : ''}</div>
+                  </div>
+                </button>
+                <div class="ext-card-action">
+                  <button type="button" class="btn btn-primary btn-sm" disabled={installingId === p.id || batchRunning} onclick={() => installPlugin(p)}>
+                    {installingId === p.id ? 'Instalando...' : 'Instalar'}
+                  </button>
+                </div>
+              </div>
+            {/each}
           </div>
-        </div>
+        {/if}
       {/each}
-    </div>
+    {:else}
+      <div class="ext-grid" data-testid="streaming-extensions-available-grid" style="grid-template-columns:repeat(auto-fill,minmax(440px,1fr))">
+        {#each availableNotInstalled as p (p.id)}
+          <div class="surface-card ext-compact-card">
+            {#if selectMode}
+              <input type="checkbox" aria-label={`Selecionar ${p.name}`} checked={!!selectedIds[p.id]} onchange={() => toggleSelect(p.id)} />
+            {/if}
+            <button type="button" class="ext-card-main" onclick={() => (detailPlugin = p)}>
+              <div class="ext-icon-box">
+                {#if getStreamingImg(p.iconUrl, '', true)}
+                  <img src={getStreamingImg(p.iconUrl, '', true)} alt="" loading="lazy" onerror={() => markStreamingImgFailed(p.iconUrl, '', true)} />
+                {:else}
+                  <span>{(p.name || '?').slice(0, 1).toUpperCase()}</span>
+                {/if}
+              </div>
+              <div class="ext-card-text">
+                <div class="ext-card-title">{p.name}</div>
+                <div class="ext-card-sub">{langLabel(p.language)} · {p.format} · v{p.version}{repoMap.get(p.repoId)?.name ? ` · ${repoMap.get(p.repoId)!.name}` : ''}</div>
+              </div>
+            </button>
+            <div class="ext-card-action">
+              <button type="button" class="btn btn-primary btn-sm" disabled={installingId === p.id || batchRunning} onclick={() => installPlugin(p)}>
+                {installingId === p.id ? 'Instalando...' : 'Instalar'}
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
   {:else if filteredUpdates.length === 0 && stremioInstalled.length === 0 && installedUpToDatePlugins.length === 0}
     <div class="empty-state" style="min-height:175px;padding:18px 20px">
       <div class="empty-icon-ring"><Icon name="ext" size={32} /></div>
@@ -764,7 +1114,7 @@
           <span style="font-size:0.84rem;color:var(--text-dim)">Formato</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             {#each [['all', 'Todos'], ['CloudStream', 'CloudStream'], ['Nuvio JS', 'Nuvio JS'], ['Stremio', 'Stremio']] as [val, label]}
-              <button type="button" class="chip" class:active={filterFormat === val} onclick={() => (filterFormat = val as any)}>{label}</button>
+              <button type="button" class="chip" class:active={filterFormat === val} onclick={() => setFilterFormat(val as any)}>{label}</button>
             {/each}
           </div>
         </div>
@@ -779,7 +1129,7 @@
                 { value: 'all', label: 'Todos os idiomas' },
                 ...availableLangs.map((lc) => ({ value: lc, label: langLabel(lc) })),
               ]}
-              onchange={(v) => (filterLang = String(v))}
+              onchange={(v) => setFilterLang(String(v))}
             />
           </div>
         {/if}

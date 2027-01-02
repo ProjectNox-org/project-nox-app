@@ -263,7 +263,7 @@
       enabledExtLangs = defaultEnabledExtLangs('pt-BR');
     }
     extRepoFilter = '';
-    extGroupByRepo = false;
+    extGroupByRepo = Boolean(extGroupByRepoByMedia[safeNext]);
     extVisibleLimit = 48;
     sourceContextMenu = null;
     if (activeTab === 'updates') updatesMediaFilter = safeNext;
@@ -589,6 +589,8 @@
   let extSelectedPkgs = $state<Record<string, boolean>>({});
   let extRepoFilter = $state('');
   let extGroupByRepo = $state(false);
+  let extGroupByRepoByMedia = $state<Record<string, boolean>>({});
+  let collapsedExtGroups = $state<Record<string, boolean>>({});
   let extVisibleLimit = $state(48);
   let extBusyByPkg = $state<Record<string, 'installing' | 'updating' | 'removing'>>({});
   let extErrorByPkg = $state<Record<string, string>>({});
@@ -2211,21 +2213,53 @@
     });
   });
 
+  function extGroupCollapseKey(groupKey: string): string {
+    return `${mediaTab}:${extGroupByRepo ? 'repo' : 'lang'}:${groupKey}`;
+  }
+
+  function isExtGroupCollapsed(groupKey: string): boolean {
+    return Boolean(collapsedExtGroups[extGroupCollapseKey(groupKey)]);
+  }
+
+  function toggleExtGroupCollapsed(groupKey: string) {
+    const k = extGroupCollapseKey(groupKey);
+    collapsedExtGroups = { ...collapsedExtGroups, [k]: !collapsedExtGroups[k] };
+    void saveSetting('ext.collapsedGroups', collapsedExtGroups);
+  }
+
+  function setAllExtGroupsCollapsed(collapse: boolean) {
+    const next = { ...collapsedExtGroups };
+    for (const g of availableExtensionsGrouped) {
+      next[extGroupCollapseKey(g.lang)] = collapse;
+    }
+    collapsedExtGroups = next;
+    void saveSetting('ext.collapsedGroups', collapsedExtGroups);
+  }
+
   // Window rendered available items without imposing any artificial cap; section headers show true totals.
   const windowedAvailableGroups = $derived.by(() => {
     let remaining = extVisibleLimit;
-    const out: Array<{ lang: string; label: string; total: number; items: RepoExtension[] }> = [];
+    const out: Array<{ lang: string; label: string; total: number; collapsed: boolean; items: RepoExtension[] }> = [];
     for (const g of availableExtensionsGrouped) {
+      const collapsed = isExtGroupCollapsed(g.lang);
+      if (collapsed) {
+        out.push({ lang: g.lang, label: g.label, total: g.items.length, collapsed: true, items: [] });
+        continue;
+      }
       if (remaining <= 0) break;
       const slice = g.items.slice(0, remaining);
       remaining -= slice.length;
-      out.push({ lang: g.lang, label: g.label, total: g.items.length, items: slice });
+      out.push({ lang: g.lang, label: g.label, total: g.items.length, collapsed: false, items: slice });
     }
     return out;
   });
 
   const renderedAvailableCount = $derived(
     windowedAvailableGroups.reduce((acc, g) => acc + g.items.length, 0)
+  );
+
+  const visibleUncollapsedTotal = $derived(
+    availableExtensionsGrouped.reduce((acc, g) => acc + (isExtGroupCollapsed(g.lang) ? 0 : g.items.length), 0)
   );
 
   const totalAvailableUninstalled = $derived(
@@ -3051,7 +3085,14 @@
       for (const mt of ['manga', 'anime', 'novel']) {
         const mv = get(`ext.enabledLangs.${mt}`);
         if (Array.isArray(mv) && mv.length > 0) enabledExtLangsByMedia = { ...enabledExtLangsByMedia, [mt]: mv };
+        const gr = get(`ext.groupByRepo.${mt}`);
+        if (typeof gr === 'boolean') extGroupByRepoByMedia = { ...extGroupByRepoByMedia, [mt]: gr };
       }
+      const cg = get('ext.collapsedGroups');
+      if (cg && typeof cg === 'object' && !Array.isArray(cg)) {
+        collapsedExtGroups = cg as Record<string, boolean>;
+      }
+      extGroupByRepo = Boolean(extGroupByRepoByMedia[mediaTab]);
       if (Array.isArray(enabledExtLangsByMedia[mediaTab]) && enabledExtLangsByMedia[mediaTab].length > 0) {
         enabledExtLangs = enabledExtLangsByMedia[mediaTab];
       } else if (mediaTab !== 'streaming') {
@@ -8135,10 +8176,28 @@
               type="button"
               class="btn btn-sm {extGroupByRepo ? 'btn-primary' : 'btn-tonal'}"
               data-testid="ext-group-repo-toggle"
-              onclick={() => { extGroupByRepo = !extGroupByRepo; extVisibleLimit = 48; }}
+              aria-pressed={extGroupByRepo}
+              onclick={() => {
+                extGroupByRepo = !extGroupByRepo;
+                extGroupByRepoByMedia = { ...extGroupByRepoByMedia, [mediaTab]: extGroupByRepo };
+                extVisibleLimit = 48;
+                void saveSetting(`ext.groupByRepo.${mediaTab}`, extGroupByRepo);
+              }}
             >
               <Icon name="layers" size={14} /> <span>{t.groupByRepo}</span>
             </button>
+            {#if availableExtensionsGrouped.length > 1}
+              {@const allCollapsed = availableExtensionsGrouped.every((g) => isExtGroupCollapsed(g.lang))}
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                data-testid="ext-group-expand-collapse-all"
+                onclick={() => setAllExtGroupsCollapsed(!allCollapsed)}
+              >
+                <Icon name={allCollapsed ? 'arrowDown' : 'arrowUp'} size={14} />
+                <span>{allCollapsed ? 'Expandir todos' : 'Recolher todos'}</span>
+              </button>
+            {/if}
             <button
               type="button"
               class="btn btn-tonal btn-sm"
@@ -8324,9 +8383,20 @@
               </div>
             {:else if windowedAvailableGroups.length > 0}
               {#each windowedAvailableGroups as group (group.lang)}
-                <div class="section-heading" data-testid="ext-section-available">
-                  <span>{group.label} ({group.total})</span>
-                </div>
+                <button
+                  type="button"
+                  class="section-heading"
+                  data-testid="ext-section-available"
+                  aria-expanded={!group.collapsed}
+                  style="width:100%;display:flex;align-items:center;justify-content:space-between;background:transparent;border:none;cursor:pointer;text-align:start;padding:6px 4px;color:inherit"
+                  onclick={() => toggleExtGroupCollapsed(group.lang)}
+                >
+                  <span data-testid="ext-group-toggle" style="display:inline-flex;align-items:center;gap:6px">
+                    <Icon name={group.collapsed ? 'forward' : 'arrowDown'} size={15} />
+                    <span>{group.label} ({group.total})</span>
+                  </span>
+                </button>
+                {#if !group.collapsed}
                 <div class="ext-grid">
                   {#each group.items as ext (ext.repoUrl + ext.pkgName)}
                     <div style="display:flex;align-items:center;gap:8px">
@@ -8355,9 +8425,10 @@
                     </div>
                   {/each}
                 </div>
+                {/if}
               {/each}
               <div bind:this={extListSentinelEl} style="height:2px;width:100%" aria-hidden="true"></div>
-              {#if renderedAvailableCount < totalAvailableUninstalled}
+              {#if renderedAvailableCount < visibleUncollapsedTotal}
                 <div style="display:flex;justify-content:center;gap:10px;margin:16px 0;flex-wrap:wrap">
                   <button
                     type="button"
@@ -8365,14 +8436,14 @@
                     data-testid="ext-load-more-btn"
                     onclick={() => { extVisibleLimit += 48; }}
                   >
-                    Mostrar mais ({totalAvailableUninstalled - renderedAvailableCount} restantes)
+                    Mostrar mais ({visibleUncollapsedTotal - renderedAvailableCount} restantes)
                   </button>
                   <button
                     type="button"
                     class="btn btn-ghost btn-sm"
-                    onclick={() => { extVisibleLimit = totalAvailableUninstalled + 100; }}
+                    onclick={() => { extVisibleLimit = visibleUncollapsedTotal + 100; }}
                   >
-                    Mostrar todas ({totalAvailableUninstalled})
+                    Mostrar todas ({visibleUncollapsedTotal})
                   </button>
                 </div>
               {/if}
@@ -8526,133 +8597,129 @@
               </div>
             {/if}
 
-            <div class="more-grid">
-              <div class="more-col">
-                <!-- Group 1: Quick Modes (exact Android order) -->
-                <div class="more-group-title">{t.moreQuickModes || 'Quick modes'}</div>
-                <div class="more-group-card">
-                  <div class="pref-row">
-                    <span class="pref-icon"><Icon name="download" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.moreOfflineOnly || 'Downloaded only'}</span>
-                      <span class="pref-sub">{t.moreOfflineOnlySub || 'Filters all entries in your library'}</span>
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={downloadedOnly}
-                      aria-label={t.moreOfflineOnly || 'Downloaded only'}
-                      class="nox-switch"
-                      class:on={downloadedOnly}
-                      onclick={() => { downloadedOnly = !downloadedOnly; saveSetting('ui.downloadedOnly', downloadedOnly); }}
-                    ></button>
-                  </div>
-                  <div class="pref-row">
-                    <span class="pref-icon"><Icon name="incognito" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.moreIncognito || 'Incognito mode'}</span>
-                      <span class="pref-sub">{t.moreIncognitoSub || 'Pauses reading history and external presence'}</span>
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={incognitoMode}
-                      aria-label={t.moreIncognito || 'Incognito mode'}
-                      class="nox-switch"
-                      class:on={incognitoMode}
-                      onclick={() => {
-                        incognitoMode = !incognitoMode;
-                        saveSetting('ui.incognitoMode', incognitoMode);
-                        syncDiscordPresence('nav');
-                      }}
-                    ></button>
-                  </div>
+            <div class="more-grid" data-testid="more-vertical-list">
+              <!-- Group 1: Quick Modes (exact Android MoreScreen.kt order) -->
+              <div class="more-group-title">{t.moreQuickModes || 'Quick modes'}</div>
+              <div class="more-group-card">
+                <div class="pref-row">
+                  <span class="pref-icon"><Icon name="download" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.moreOfflineOnly || 'Downloaded only'}</span>
+                    <span class="pref-sub">{t.moreOfflineOnlySub || 'Filters all entries in your library'}</span>
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={downloadedOnly}
+                    aria-label={t.moreOfflineOnly || 'Downloaded only'}
+                    class="nox-switch"
+                    class:on={downloadedOnly}
+                    onclick={() => { downloadedOnly = !downloadedOnly; saveSetting('ui.downloadedOnly', downloadedOnly); }}
+                  ></button>
                 </div>
-
-                <!-- Group 3: Settings & Info (exact Android order) -->
-                <div class="more-group-title">{t.moreSettingsInfo || 'Settings & info'}</div>
-                <div class="more-group-card">
-                  <button type="button" class="pref-row" data-testid="more-item-settings" onclick={() => openMoreSection('settings')}>
-                    <span class="pref-icon"><Icon name="settings" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.settings}</span>
-                      <span class="pref-sub">{t.moreSettingsSub || 'Appearance, navigation, reader, player, and integrations'}</span>
-                    </span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                  <button type="button" class="pref-row highlight" data-testid="more-item-support" onclick={() => openMoreSection('support')}>
-                    <span class="pref-icon"><Icon name="support" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.support}</span>
-                      <span class="pref-sub">{t.supportSubtitle}</span>
-                    </span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                  <button type="button" class="pref-row" data-testid="more-item-about" onclick={() => openMoreSection('about')}>
-                    <span class="pref-icon"><Icon name="info" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.about}</span>
-                      <span class="pref-sub">Project Nox v{appInfo.version}-Preview</span>
-                    </span>
-                    <Icon name="forward" size={18} />
-                  </button>
+                <div class="pref-row">
+                  <span class="pref-icon"><Icon name="incognito" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.moreIncognito || 'Incognito mode'}</span>
+                    <span class="pref-sub">{t.moreIncognitoSub || 'Pauses reading history and external presence'}</span>
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={incognitoMode}
+                    aria-label={t.moreIncognito || 'Incognito mode'}
+                    class="nox-switch"
+                    class:on={incognitoMode}
+                    onclick={() => {
+                      incognitoMode = !incognitoMode;
+                      saveSetting('ui.incognitoMode', incognitoMode);
+                      syncDiscordPresence('nav');
+                    }}
+                  ></button>
                 </div>
               </div>
 
-              <div class="more-col">
-                <!-- Group 2: Management (EXACT Android order: Hist? -> Downloads -> Traduções -> Categorias -> Estatísticas -> Dados -> Nox Sync) -->
-                <div class="more-group-title">{t.moreManagement || 'Management'}</div>
-                <div class="more-group-card">
-                  {#if moveHistoryToMore}
-                    <button type="button" class="pref-row" onclick={() => { pushNavHistory(); activeTab = 'history'; }}>
-                      <span class="pref-icon"><Icon name="history" size={22} /></span>
-                      <span class="pref-copy"><span class="pref-title">{t.history}</span></span>
-                      <Icon name="forward" size={18} />
-                    </button>
-                  {/if}
-                  <button type="button" class="pref-row" data-testid="more-item-downloads" onclick={() => openMoreSection('downloads')}>
-                    <span class="pref-icon"><Icon name="download" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.downloads}</span>
-                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (selectPluralCategory(downloadStore.all.length, locale) === 'one' ? (t.moreQueueOne || t.moreQueueCount || '{n} item in queue') : (t.moreQueueCount || '{n} items in queue')).replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
-                    </span>
+              <!-- Group 2: Management (EXACT Android MoreScreen.kt order: Hist? -> Downloads -> Traduções -> Categorias -> Estatísticas -> Dados -> Nox Sync) -->
+              <div class="more-group-title">{t.moreManagement || 'Management'}</div>
+              <div class="more-group-card">
+                {#if moveHistoryToMore}
+                  <button type="button" class="pref-row" onclick={() => { pushNavHistory(); activeTab = 'history'; }}>
+                    <span class="pref-icon"><Icon name="history" size={22} /></span>
+                    <span class="pref-copy"><span class="pref-title">{t.history}</span></span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" data-testid="more-item-translation" onclick={() => openMoreSection('translation')}>
-                    <span class="pref-icon"><Icon name="translate" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.r25TranslationQueue || 'Translation queue'}</span>
-                      <span class="pref-sub" dir="auto">{globalTrActiveCount > 0 ? `${globalTrActiveCount}` : (t.translation || 'OCR')}</span>
-                    </span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                  <button type="button" class="pref-row" data-testid="more-item-categories" onclick={() => openMoreSection('categories')}>
-                    <span class="pref-icon"><Icon name="label" size={22} /></span>
-                    <span class="pref-copy"><span class="pref-title">{t.categories}</span></span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                  <button type="button" class="pref-row" data-testid="more-item-stats" onclick={() => openMoreSection('stats')}>
-                    <span class="pref-icon"><Icon name="stats" size={22} /></span>
-                    <span class="pref-copy"><span class="pref-title">{t.stats}</span></span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                  <button type="button" class="pref-row" onclick={() => { openMoreSection('settings'); settingsCategory = 'data'; }}>
-                    <span class="pref-icon"><Icon name="storage" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.moreDataStorage || 'Data and storage'}</span>
-                      <span class="pref-sub">{t.moreDataStorageSub || 'Local folder, backup, and restore'}</span>
-                    </span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                  <button type="button" class="pref-row highlight" onclick={() => openMoreSection('sync')}>
-                    <span class="pref-icon"><Icon name="sync" size={22} /></span>
-                    <span class="pref-copy">
-                      <span class="pref-title">{t.syncTitle}</span>
-                      <span class="pref-sub">{syncInfo?.trustedPeers?.length ? `${syncInfo.trustedPeers.length}` : (t.moreSyncSub || 'Local network sync (Nox Sync)')}</span>
-                    </span>
-                    <Icon name="forward" size={18} />
-                  </button>
-                </div>
+                {/if}
+                <button type="button" class="pref-row" data-testid="more-item-downloads" onclick={() => openMoreSection('downloads')}>
+                  <span class="pref-icon"><Icon name="download" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.downloads}</span>
+                    <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (selectPluralCategory(downloadStore.all.length, locale) === 'one' ? (t.moreQueueOne || t.moreQueueCount || '{n} item in queue') : (t.moreQueueCount || '{n} items in queue')).replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row" data-testid="more-item-translation" onclick={() => openMoreSection('translation')}>
+                  <span class="pref-icon"><Icon name="translate" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.r25TranslationQueue || 'Translation queue'}</span>
+                    <span class="pref-sub" dir="auto">{globalTrActiveCount > 0 ? `${globalTrActiveCount}` : (t.translation || 'OCR')}</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row" data-testid="more-item-categories" onclick={() => openMoreSection('categories')}>
+                  <span class="pref-icon"><Icon name="label" size={22} /></span>
+                  <span class="pref-copy"><span class="pref-title">{t.categories}</span></span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row" data-testid="more-item-stats" onclick={() => openMoreSection('stats')}>
+                  <span class="pref-icon"><Icon name="stats" size={22} /></span>
+                  <span class="pref-copy"><span class="pref-title">{t.stats}</span></span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row" onclick={() => { openMoreSection('settings'); settingsCategory = 'data'; }}>
+                  <span class="pref-icon"><Icon name="storage" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.moreDataStorage || 'Data and storage'}</span>
+                    <span class="pref-sub">{t.moreDataStorageSub || 'Local folder, backup, and restore'}</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row highlight" onclick={() => openMoreSection('sync')}>
+                  <span class="pref-icon"><Icon name="sync" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.syncTitle}</span>
+                    <span class="pref-sub">{syncInfo?.trustedPeers?.length ? `${syncInfo.trustedPeers.length}` : (t.moreSyncSub || 'Local network sync (Nox Sync)')}</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
+              </div>
+
+              <!-- Group 3: Settings & Info (exact Android MoreScreen.kt order) -->
+              <div class="more-group-title">{t.moreSettingsInfo || 'Settings & info'}</div>
+              <div class="more-group-card">
+                <button type="button" class="pref-row" data-testid="more-item-settings" onclick={() => openMoreSection('settings')}>
+                  <span class="pref-icon"><Icon name="settings" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.settings}</span>
+                    <span class="pref-sub">{t.moreSettingsSub || 'Appearance, navigation, reader, player, and integrations'}</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row highlight" data-testid="more-item-support" onclick={() => openMoreSection('support')}>
+                  <span class="pref-icon"><Icon name="support" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.support}</span>
+                    <span class="pref-sub">{t.supportSubtitle}</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
+                <button type="button" class="pref-row" data-testid="more-item-about" onclick={() => openMoreSection('about')}>
+                  <span class="pref-icon"><Icon name="info" size={22} /></span>
+                  <span class="pref-copy">
+                    <span class="pref-title">{t.about}</span>
+                    <span class="pref-sub">Project Nox v{appInfo.version}-Preview</span>
+                  </span>
+                  <Icon name="forward" size={18} />
+                </button>
               </div>
             </div>
 
@@ -10240,9 +10307,25 @@
     gap: 8px;
   }
   .more-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: min(var(--page-reading-max-w, 860px), 840px);
+    width: 100%;
+    margin: 0 auto;
+  }
+  .more-grid .more-group-title {
+    padding: 8px 6px 2px;
+    line-height: 1.25;
+  }
+  :global(.more-grid .more-group-card) {
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    gap: 0;
+  }
+  :global(.more-grid .pref-row + .pref-row) {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
   @media (min-width: 960px) {
     :global(.more-header) {
@@ -10250,7 +10333,9 @@
       justify-content: space-between;
       align-items: center;
       padding: 4px 8px 8px;
-      margin-bottom: 6px;
+      margin: 0 auto 6px;
+      max-width: min(var(--page-reading-max-w, 860px), 840px);
+      width: 100%;
       gap: 6px;
     }
     .more-header-brand {
@@ -10262,45 +10347,22 @@
       width: 40px;
       height: 40px;
     }
-    .more-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      align-items: stretch;
-      gap: 14px;
-    }
-    .more-grid .more-col {
-      gap: 4px;
-      height: 100%;
-    }
-    :global(.more-grid .more-col > .more-group-card:last-child) {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-start;
-    }
-    .more-grid .more-group-title {
-      padding: 4px 6px 2px;
-      line-height: 1.2;
-    }
-    :global(.more-grid .more-group-card) {
-      padding: 4px;
-      gap: 1px;
-    }
     :global(.more-grid .pref-row) {
-      padding: 6px 12px;
+      padding: 10px 14px;
       gap: 12px;
-      min-height: 44px;
+      min-height: 52px;
     }
     :global(.more-grid .pref-copy) {
-      gap: 1px;
-      line-height: 1.22;
+      gap: 2px;
+      line-height: 1.25;
     }
     :global(.more-grid .pref-title) {
-      font-size: 0.94rem;
-      line-height: 1.22;
+      font-size: 0.95rem;
+      line-height: 1.25;
     }
     :global(.more-grid .pref-sub) {
-      font-size: 0.8rem;
-      line-height: 1.2;
+      font-size: 0.81rem;
+      line-height: 1.22;
     }
   }
   .more-col {
