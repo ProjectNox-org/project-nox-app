@@ -2587,7 +2587,10 @@ mod tests {
         ).unwrap();
         assert_eq!(substr_out, "cde|ef|");
 
-        let dir = std::path::Path::new("/home/awerkori/.local/share/opencode/nox-workspace/laboratorios/nox-desktop/r24-r29-work/probes/nuvio_samples");
+        let Ok(samples_dir) = std::env::var("NOX_NUVIO_SAMPLES_DIR") else {
+            return;
+        };
+        let dir = std::path::Path::new(&samples_dir);
         if !dir.is_dir() {
             return;
         }
