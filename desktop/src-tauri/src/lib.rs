@@ -5371,6 +5371,24 @@ fn source_webview_action(
     webview::webview_action(&app, &source_id, &action, url.as_deref())
 }
 
+fn is_novel_js_ext_meta(pkg_name: &str, media_type: &str, ext_class: &str, jar_path: &str) -> bool {
+    pkg_name == "__novel_rhino__"
+        || media_type.eq_ignore_ascii_case("novel")
+        || ext_class == "novel-js"
+        || jar_path.to_ascii_lowercase().ends_with(".js")
+}
+
+fn is_novel_js_package(state: &AppState, pkg_name: &str) -> bool {
+    if pkg_name == "__novel_rhino__" {
+        return true;
+    }
+    state
+        .db
+        .get_extension(pkg_name)
+        .ok()
+        .is_some_and(|ext| is_novel_js_ext_meta(&ext.pkg_name, &ext.media_type, &ext.ext_class, &ext.jar_path))
+}
+
 #[tauri::command]
 async fn sync_webview_cookies(
     app: tauri::AppHandle,
@@ -5385,15 +5403,23 @@ async fn sync_webview_cookies(
     if let Some(ref ua) = ua_opt {
         payload["userAgent"] = json!(ua);
     }
-    let res = call_ext(&state, &pkg_name, "set_cookies", payload.clone()).await?;
+    let res = if is_novel_js_package(&state, &pkg_name) {
+        state
+            .bridge
+            .call_rpc("__novel_rhino__", "set_cookies", payload)
+            .await?
+    } else {
+        let ext_res = call_ext(&state, &pkg_name, "set_cookies", payload.clone()).await?;
+        // Also mirror cookies/UA into the shared Light Novel Rhino worker so interactive WebView verification works immediately for novels.
+        let _ = state.bridge.call_rpc("__novel_rhino__", "set_cookies", payload).await;
+        ext_res
+    };
     let stored = res.get("stored").and_then(|v| v.as_u64()).unwrap_or(0);
     if stored > 0 {
         if let Ok(mut g) = state.bridge_only_cover_sources.lock() {
             g.insert(format!("{pkg_name}:{source_id}"));
         }
     }
-    // Also mirror cookies/UA into the shared Light Novel Rhino worker so interactive WebView verification works immediately for novels.
-    let _ = state.bridge.call_rpc("__novel_rhino__", "set_cookies", payload).await;
     Ok(json!({
         "ok": true,
         "collected": count,
@@ -5493,7 +5519,15 @@ async fn check_source_session(
     if trimmed.is_empty() {
         return Ok(json!({ "hasSession": false, "count": 0 }));
     }
-    match call_ext(&state, &pkg_name, "get_cookies", json!({ "url": trimmed })).await {
+    let cookie_res = if is_novel_js_package(&state, &pkg_name) {
+        state
+            .bridge
+            .call_rpc("__novel_rhino__", "get_cookies", json!({ "url": trimmed }))
+            .await
+    } else {
+        call_ext(&state, &pkg_name, "get_cookies", json!({ "url": trimmed })).await
+    };
+    match cookie_res {
         Ok(res) => {
             let count = res.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
             Ok(json!({ "hasSession": count > 0, "count": count }))
@@ -5515,7 +5549,14 @@ async fn clear_source_cookies(
         g.remove(&format!("{pkg_name}:{source_id}"));
     }
     let _ = state.db.clear_metadata_cache();
-    call_ext(&state, &pkg_name, "clear_cookies", json!({ "url": url })).await
+    if is_novel_js_package(&state, &pkg_name) {
+        state
+            .bridge
+            .call_rpc("__novel_rhino__", "clear_cookies", json!({ "url": url }))
+            .await
+    } else {
+        call_ext(&state, &pkg_name, "clear_cookies", json!({ "url": url })).await
+    }
 }
 
 #[tauri::command]
@@ -11740,5 +11781,16 @@ mod tests {
         assert!(
             read_validated_pdf_bytes(data_tmp.path(), base_tmp.path(), &outside_pdf.to_string_lossy()).is_err()
         );
+    }
+
+    #[test]
+    fn r281_is_novel_js_ext_meta_routes_light_novels_to_shared_rhino() {
+        assert!(is_novel_js_ext_meta("__novel_rhino__", "manga", "SomeClass", "/ext/a.jar"));
+        assert!(is_novel_js_ext_meta("novel.drivedepobre", "novel", "novel-js", "/ext/novel.drivedepobre.js"));
+        assert!(is_novel_js_ext_meta("novel.foo", "NOVEL", "other", "/ext/foo"));
+        assert!(is_novel_js_ext_meta("novel.bar", "unknown", "novel-js", "/ext/bar"));
+        assert!(is_novel_js_ext_meta("novel.baz", "unknown", "other", "/ext/baz.JS"));
+        assert!(!is_novel_js_ext_meta("eu.kanade.tachiyomi.extension.pt.toonlivre", "manga", "eu.kanade.Foo", "/ext/toonlivre.jar"));
+        assert!(!is_novel_js_ext_meta("eu.kanade.tachiyomi.animeextension.pt.amuy", "anime", "eu.kanade.Bar", "/ext/amuy.jar"));
     }
 }

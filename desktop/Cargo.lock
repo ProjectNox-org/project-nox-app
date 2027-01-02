@@ -4676,6 +4676,7 @@ dependencies = [
  "flate2",
  "hex",
  "image",
+ "javascriptcore-rs",
  "keyring",
  "libc",
  "libloading 0.8.9",

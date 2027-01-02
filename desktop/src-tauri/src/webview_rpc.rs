@@ -1351,14 +1351,62 @@ impl WebViewRpcServer {
     async fn eval_and_capture(&self, label: &str, script: &str, timeout: Duration) -> String {
         let label_lock = self.eval_lock_for(label).await;
         let _eval_guard = label_lock.lock().await;
-        let nonce = random_hex(8);
-        let (tx, rx) = oneshot::channel::<String>();
-        if let Ok(mut pm) = self.pending.lock() {
-            pm.waiters.insert(nonce.clone(), tx);
+        #[cfg(target_os = "linux")]
+        {
+            let (tx, rx) = oneshot::channel::<String>();
+            let lbl = label.to_string();
+            let script_owned = script.to_string();
+            let eval_res = run_on_main(&self.app, move |app| {
+                let Some(win) = app.get_webview_window(&lbl) else {
+                    return Err("WebView não encontrada".into());
+                };
+                win.with_webview(move |webview| {
+                    use java_script_core::ValueExt;
+                    use webkit2gtk::WebViewExt;
+                    webview.inner().evaluate_javascript(
+                        &script_owned,
+                        None,
+                        None,
+                        None::<&webkit2gtk::gio::Cancellable>,
+                        move |res| {
+                            let out = match res {
+                                Ok(val) => {
+                                    if val.is_undefined() || val.is_null() {
+                                        "null".to_string()
+                                    } else if let Some(j) = val.to_json(0) {
+                                        j.to_string()
+                                    } else {
+                                        serde_json::to_string(&val.to_str().to_string())
+                                            .unwrap_or_else(|_| "null".into())
+                                    }
+                                }
+                                Err(_) => "null".to_string(),
+                            };
+                            let _ = tx.send(out);
+                        },
+                    );
+                })
+                .map_err(|e| e.to_string())
+            })
+            .await;
+            if eval_res.is_err() {
+                return "null".into();
+            }
+            return match tokio::time::timeout(timeout, rx).await {
+                Ok(Ok(v)) => v,
+                _ => "null".into(),
+            };
         }
-        let script_lit = serde_json::to_string(script).unwrap_or_else(|_| "\"\"".into());
-        let wrapper = format!(
-            r#"(async () => {{
+        #[cfg(not(target_os = "linux"))]
+        {
+            let nonce = random_hex(8);
+            let (tx, rx) = oneshot::channel::<String>();
+            if let Ok(mut pm) = self.pending.lock() {
+                pm.waiters.insert(nonce.clone(), tx);
+            }
+            let script_lit = serde_json::to_string(script).unwrap_or_else(|_| "\"\"".into());
+            let wrapper = format!(
+                r#"(async () => {{
   try {{
     if (typeof document.title === 'string' && !document.title.startsWith('{TITLE_PREFIX}') && !document.title.startsWith('{TITLE_CHUNK_PREFIX}')) {{
       window.__noxOrigTitle = document.title;
@@ -1381,30 +1429,31 @@ impl WebViewRpcServer {
     }}
   }}
 }})();"#
-        );
-        let lbl = label.to_string();
-        let eval_res = run_on_main(&self.app, move |app| {
-            let Some(win) = app.get_webview_window(&lbl) else {
-                return Err("WebView não encontrada".into());
-            };
-            win.eval(&wrapper).map_err(|e| e.to_string())
-        })
-        .await;
-        if eval_res.is_err() {
-            if let Ok(mut pm) = self.pending.lock() {
-                pm.waiters.remove(&nonce);
-                pm.chunk_buffers.remove(&nonce);
-            }
-            return "null".into();
-        }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(v)) => v,
-            _ => {
+            );
+            let lbl = label.to_string();
+            let eval_res = run_on_main(&self.app, move |app| {
+                let Some(win) = app.get_webview_window(&lbl) else {
+                    return Err("WebView não encontrada".into());
+                };
+                win.eval(&wrapper).map_err(|e| e.to_string())
+            })
+            .await;
+            if eval_res.is_err() {
                 if let Ok(mut pm) = self.pending.lock() {
                     pm.waiters.remove(&nonce);
                     pm.chunk_buffers.remove(&nonce);
                 }
-                "null".into()
+                return "null".into();
+            }
+            match tokio::time::timeout(timeout, rx).await {
+                Ok(Ok(v)) => v,
+                _ => {
+                    if let Ok(mut pm) = self.pending.lock() {
+                        pm.waiters.remove(&nonce);
+                        pm.chunk_buffers.remove(&nonce);
+                    }
+                    "null".into()
+                }
             }
         }
     }
@@ -1624,7 +1673,7 @@ impl WebViewRpcServer {
                     let _ = self
                         .eval_and_capture(
                             &label,
-                            &format!("if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json});true"),
+                            &format!("(() => {{ if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json}); return true; }})()"),
                             eval_budget.min(Duration::from_millis(1200)),
                         )
                         .await;
@@ -1978,7 +2027,7 @@ impl WebViewRpcServer {
                             let _ = self
                                 .eval_and_capture(
                                     &label,
-                                    &format!("if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json});true"),
+                                    &format!("(() => {{ if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json}); return true; }})()"),
                                     Duration::from_secs(3),
                                 )
                                 .await;
@@ -2270,7 +2319,7 @@ impl WebViewRpcServer {
                     let _ = self
                         .eval_and_capture(
                             &label,
-                            &format!("if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json});true"),
+                            &format!("(() => {{ if(window.__noxRegisterJsInterfaces)window.__noxRegisterJsInterfaces({spec_json}); return true; }})()"),
                             Duration::from_secs(3),
                         )
                         .await;

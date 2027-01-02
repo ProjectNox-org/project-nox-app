@@ -1008,4 +1008,97 @@ class R28NovelRuntimeCompatTest {
         assertEquals(eu.kanade.tachiyomi.network.DesktopCookieJar, client.cookieJar)
         assertEquals(false, client.fastFallback)
     }
+
+    @Test
+    fun `R281 trySessionCookieFastPath sends jar cookies returns 200 and rejects challenge responses`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val seenCookies = java.util.concurrent.atomic.AtomicReference("")
+        val seenDest = java.util.concurrent.atomic.AtomicReference("")
+        val seenMode = java.util.concurrent.atomic.AtomicReference("")
+        val seenSite = java.util.concurrent.atomic.AtomicReference("")
+        val mode = java.util.concurrent.atomic.AtomicReference("ok")
+        server.createContext("/livros") { ex ->
+            seenCookies.set(ex.requestHeaders.getFirst("Cookie") ?: "")
+            seenDest.set(ex.requestHeaders.getFirst("Sec-Fetch-Dest") ?: "")
+            seenMode.set(ex.requestHeaders.getFirst("Sec-Fetch-Mode") ?: "")
+            seenSite.set(ex.requestHeaders.getFirst("Sec-Fetch-Site") ?: "")
+            when (mode.get()) {
+                "ok" -> {
+                    val bytes = "<html><body><p>Catálogo Drive de Pobre</p></body></html>".toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                    ex.sendResponseHeaders(200, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+                "antibot" -> {
+                    val bytes = "<html><body>Blocked</body></html>".toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("x-antibot", "challenge")
+                    ex.sendResponseHeaders(200, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+                else -> {
+                    val bytes = "<html><body><form id=\"ddp-desafio-form\"></form></body></html>".toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                    ex.sendResponseHeaders(200, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+            }
+        }
+        server.start()
+        try {
+            val port = server.address.port
+            val url = "http://127.0.0.1:$port/livros"
+            eu.kanade.tachiyomi.network.DesktopCookieJar.setCookieStructured(
+                url, "nox_session_test", "verified123", "127.0.0.1", "/", false, false, System.currentTimeMillis() + 60_000L, true,
+            )
+            val parsed = NovelRuntime.ParsedFetchOpts(
+                request = okhttp3.Request.Builder().url(url).get().build(),
+                followRedirects = true,
+                timeoutMs = 5_000L,
+                textEncoding = null,
+                useWebview = true,
+                method = "GET",
+            )
+
+            val okJson = NovelRuntime.trySessionCookieFastPath(url, parsed)
+            assertTrue(okJson != null, "Expected 200 fast-path response")
+            assertTrue(seenCookies.get().contains("nox_session_test=verified123"), "Expected cookie in header, got: ${seenCookies.get()}")
+            assertEquals("document", seenDest.get())
+            assertEquals("navigate", seenMode.get())
+            assertEquals("none", seenSite.get())
+            assertTrue(okJson!!.contains("Catálogo Drive de Pobre"))
+
+            val sameOriginParsed = parsed.copy(referer = "http://127.0.0.1:$port/")
+            assertTrue(NovelRuntime.trySessionCookieFastPath(url, sameOriginParsed) != null)
+            assertEquals("same-origin", seenSite.get())
+
+            mode.set("antibot")
+            assertEquals(null, NovelRuntime.trySessionCookieFastPath(url, parsed))
+
+            mode.set("ddp_form")
+            assertEquals(null, NovelRuntime.trySessionCookieFastPath(url, parsed))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `R281 Drive de Pobre catalog HTML is not misclassified while real Turnstile challenge is detected`() {
+        val realCatalogHtml = """
+            <!DOCTYPE html><html lang="pt-BR"><head>
+            <title>Ficção fantástica - Drive de Pobre</title>
+            <script src="/script/antibot/pv.js?v=b64780f" defer></script>
+            </head><body><a class="book-grid__link" href="/livros/abc">4 3 2 1</a></body></html>
+        """.trimIndent()
+        val realChallengeHtml = """
+            <!DOCTYPE html><html lang="pt-BR"><head>
+            <title>Só um instante — Drive de Pobre</title></head><body>
+            <form id="ddp-desafio-form" method="post" action="/desafio/verificar">
+            <div class="cf-turnstile" data-sitekey="test"></div></form></body></html>
+        """.trimIndent()
+
+        assertFalse(NovelRuntime.isChallengeHtml(realCatalogHtml))
+        assertFalse(NovelRuntime.isChapterChallengeHtml(realCatalogHtml))
+        assertTrue(NovelRuntime.isChallengeHtml(realChallengeHtml))
+        assertTrue(NovelRuntime.isChapterChallengeHtml(realChallengeHtml))
+    }
 }

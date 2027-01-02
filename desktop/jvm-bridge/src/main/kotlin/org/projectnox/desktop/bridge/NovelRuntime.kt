@@ -147,6 +147,20 @@ object NovelRuntime {
             .build()
     }
 
+    /** OkHttp client sharing NoxDns + DesktopCookieJar + IPv4 parity WITHOUT CloudflareInterceptor. */
+    private val httpSessionReuse: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(eu.kanade.tachiyomi.network.NoxDns)
+            .cookieJar(eu.kanade.tachiyomi.network.DesktopCookieJar)
+            .addInterceptor(eu.kanade.tachiyomi.network.UserAgentInterceptor { DEFAULT_UA })
+            .fastFallback(false)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+
     private const val DEFAULT_UA =
         "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36"
 
@@ -256,7 +270,7 @@ object NovelRuntime {
         sessionMap(pluginId).clear()
     }
 
-    private fun isChallengeHtml(html: String): Boolean =
+    internal fun isChallengeHtml(html: String): Boolean =
         html.contains("ddp-desafio-form", ignoreCase = true) ||
             html.contains("cf-turnstile", ignoreCase = true) ||
             html.contains("cf-browser-verification", ignoreCase = true) ||
@@ -320,7 +334,7 @@ object NovelRuntime {
         }
     }
 
-    private data class ParsedFetchOpts(
+    internal data class ParsedFetchOpts(
         val request: Request,
         val followRedirects: Boolean,
         val timeoutMs: Long?,
@@ -485,7 +499,96 @@ object NovelRuntime {
         }.build()
     }
 
+    internal fun trySessionCookieFastPath(url: String, parsed: ParsedFetchOpts): String? {
+        if (parsed.method != "GET") return null
+        val jarCookie = eu.kanade.tachiyomi.network.DesktopCookieJar.getCookieHeader(url)
+        if (jarCookie.isBlank()) return null
+        val ua = eu.kanade.tachiyomi.network.DesktopCookieJar.getUserAgent(url)
+            ?.takeIf { it.isNotBlank() }
+            ?: parsed.headersMap.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value
+            ?: DEFAULT_UA
+        val reqBuilder = okhttp3.Request.Builder().url(url).get()
+        parsed.headersMap.forEach { (k, v) ->
+            if (!k.equals("cookie", ignoreCase = true) && !k.equals("user-agent", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
+        reqBuilder.header("User-Agent", ua)
+        if (!parsed.referer.isNullOrBlank() && parsed.headersMap.keys.none { it.equals("referer", ignoreCase = true) }) {
+            reqBuilder.header("Referer", parsed.referer)
+        }
+        val isJsonAccept = parsed.acceptHeader?.contains("application/json", ignoreCase = true) == true
+        if (!isJsonAccept) {
+            if (parsed.headersMap.keys.none { it.equals("sec-fetch-dest", ignoreCase = true) }) {
+                reqBuilder.header("Sec-Fetch-Dest", "document")
+            }
+            if (parsed.headersMap.keys.none { it.equals("sec-fetch-mode", ignoreCase = true) }) {
+                reqBuilder.header("Sec-Fetch-Mode", "navigate")
+            }
+            if (parsed.headersMap.keys.none { it.equals("sec-fetch-site", ignoreCase = true) }) {
+                val targetHost = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull()
+                val refHost = parsed.referer?.let { r -> runCatching { URI(r).host?.lowercase(Locale.ROOT) }.getOrNull() }
+                val fetchSite = if (!refHost.isNullOrBlank() && refHost == targetHost) "same-origin" else "none"
+                reqBuilder.header("Sec-Fetch-Site", fetchSite)
+            }
+        }
+        val client = if (parsed.followRedirects && parsed.timeoutMs == null) {
+            httpSessionReuse
+        } else {
+            httpSessionReuse.newBuilder().apply {
+                if (!parsed.followRedirects) {
+                    followRedirects(false)
+                    followSslRedirects(false)
+                }
+                parsed.timeoutMs?.let { t ->
+                    callTimeout(t, TimeUnit.MILLISECONDS)
+                    readTimeout(t, TimeUnit.MILLISECONDS)
+                }
+            }.build()
+        }
+        return runCatching {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code !in 200..299) return@use null
+                if (resp.header("x-antibot")?.equals("challenge", ignoreCase = true) == true) return@use null
+                if (resp.header("cf-mitigated")?.contains("challenge", ignoreCase = true) == true) return@use null
+                val rawBytes = readBodyCapped(resp, url)
+                val charset = parsed.textEncoding?.let { runCatching { Charset.forName(it) }.getOrNull() }
+                    ?: resp.body?.contentType()?.charset(Charsets.UTF_8)
+                    ?: Charsets.UTF_8
+                val body = String(rawBytes, charset)
+                if (isChallengeHtml(body)) return@use null
+                val ct = resp.header("Content-Type") ?: "text/html; charset=utf-8"
+                buildJsonObject {
+                    put("ok", true)
+                    put("status", resp.code)
+                    put("statusText", resp.message.ifBlank { "OK" })
+                    put("url", resp.request.url.toString())
+                    put("body", body)
+                    if (rawBytes.size <= MAX_BODY_BASE64_BYTES) {
+                        put("bodyBase64", Base64.getEncoder().encodeToString(rawBytes))
+                    }
+                    put("contentType", ct)
+                    put("headers", buildJsonObject {
+                        resp.headers.names().forEach { name ->
+                            val v = resp.header(name) ?: ""
+                            put(name, v)
+                            val low = name.lowercase()
+                            if (low == "content-type" || low == "location" || low == "cf-mitigated" || low == "x-antibot") {
+                                put(low, v)
+                            }
+                        }
+                    })
+                }.toString()
+            }
+        }.getOrNull()
+    }
+
     private fun fetchViaWebViewRpc(url: String, parsed: ParsedFetchOpts): String {
+        val isJsonFetch = parsed.acceptHeader?.contains("application/json", ignoreCase = true) == true
+        val needsInPageFetch = isJsonFetch || (parsed.method != "GET" && parsed.method != "HEAD")
+        if (!needsInPageFetch && parsed.method == "GET") {
+            trySessionCookieFastPath(url, parsed)?.let { return it }
+        }
         if (!android.webkit.WebViewRpcBridge.isAvailable()) {
             // Fallback honest error if running outside Tauri without WebView RPC
             return buildJsonObject {
@@ -494,14 +597,14 @@ object NovelRuntime {
                 put("statusText", "WEBVIEW_RPC_UNAVAILABLE")
                 put("url", url)
                 put("body", "WEBVIEW_RPC_UNAVAILABLE: WebView RPC não está disponível nesta sessão.")
-                put("headers", buildJsonObject { put("x-antibot", "challenge") })
+                put("headers", buildJsonObject { put("x-antibot", "challenge"); put("cf-mitigated", "challenge") })
                 put("error", "WEBVIEW_RPC_UNAVAILABLE")
             }.toString()
         }
-        val isJsonFetch = parsed.acceptHeader?.contains("application/json", ignoreCase = true) == true
-        val needsInPageFetch = isJsonFetch || (parsed.method != "GET" && parsed.method != "HEAD")
         val startUrl = if (needsInPageFetch && !parsed.referer.isNullOrBlank()) parsed.referer else url
-        val timeoutMs = (parsed.timeoutMs ?: 25_000L).coerceIn(3_000L, 45_000L)
+        val isLinuxHost = System.getProperty("os.name", "").lowercase(java.util.Locale.ROOT).contains("linux")
+        val maxWaitMs = if (isLinuxHost) 12_000L else 45_000L
+        val timeoutMs = (parsed.timeoutMs ?: 25_000L).coerceIn(3_000L, maxWaitMs)
         val deadlineMs = System.currentTimeMillis() + timeoutMs
         val profileKey = android.webkit.WebViewRpcBridge.deriveProfileKey(startUrl)
         val wv = android.webkit.WebView(null)
@@ -518,6 +621,10 @@ object NovelRuntime {
                 if (!parsed.referer.isNullOrBlank() && navHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
                     navHeaders["Referer"] = parsed.referer
                 }
+            }
+            val jarCookie = eu.kanade.tachiyomi.network.DesktopCookieJar.getCookieHeader(startUrl)
+            if (jarCookie.isNotBlank()) {
+                navHeaders["Cookie"] = jarCookie
             }
             val ua = parsed.headersMap.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value
                 ?: eu.kanade.tachiyomi.network.DesktopCookieJar.getUserAgent(startUrl)
@@ -559,19 +666,33 @@ object NovelRuntime {
                 }.getOrNull()
                 pageUrl = obj?.get("url")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: pageUrl
                 pageHtml = obj?.get("html")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val challenge = pageHtml.isBlank() || isChallengeHtml(pageHtml)
-                if (!challenge) break
+                val isRealChallenge = isChallengeHtml(pageHtml) || wv.isLastLoadChallengeDetected()
+                if (pageHtml.isNotBlank() && !isRealChallenge) break
                 if (System.currentTimeMillis() >= deadlineMs) {
+                    if (isRealChallenge) {
+                        return buildJsonObject {
+                            put("ok", false)
+                            put("status", 403)
+                            put("statusText", "Challenge Timeout")
+                            put("url", pageUrl)
+                            put("body", pageHtml)
+                            put("contentType", "text/html; charset=utf-8")
+                            put("headers", buildJsonObject {
+                                put("content-type", "text/html; charset=utf-8")
+                                put("x-antibot", "challenge")
+                                put("cf-mitigated", "challenge")
+                            })
+                        }.toString()
+                    }
                     return buildJsonObject {
                         put("ok", false)
-                        put("status", 403)
-                        put("statusText", "Challenge Timeout")
+                        put("status", 502)
+                        put("statusText", "WebView Empty Document")
                         put("url", pageUrl)
-                        put("body", pageHtml)
-                        put("contentType", "text/html; charset=utf-8")
+                        put("body", "WebView returned empty document for $pageUrl")
+                        put("contentType", "text/plain; charset=utf-8")
                         put("headers", buildJsonObject {
-                            put("content-type", "text/html; charset=utf-8")
-                            put("x-antibot", "challenge")
+                            put("content-type", "text/plain; charset=utf-8")
                         })
                     }.toString()
                 }
