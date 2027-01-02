@@ -259,10 +259,19 @@
       return { searchable, aux };
     }
 
-    const pool =
+    const rawPool =
       sourceFilter === 'pinned'
         ? visibleSourcesForMedia.filter((s) => pinnedIds.includes(s.sourceId))
         : visibleSourcesForMedia;
+    const pool = rawPool.filter((s) => {
+      if (!s.pkgName || s.pkgName.startsWith('__builtin_')) return false;
+      const ext = installedExts.find((e) => e.pkgName === s.pkgName);
+      if (!ext) return false;
+      if (mediaTab === 'novel') return ext.extClass === 'novel-js';
+      if (mediaTab === 'anime') return (ext.mediaType || 'manga') === 'anime';
+      if (mediaTab === 'manga') return (ext.mediaType || 'manga') === 'manga' && ext.extClass !== 'novel-js';
+      return true;
+    });
     return {
       searchable: pool.map((s) => ({
         id: `${s.pkgName}:${s.sourceId}`,
@@ -284,7 +293,7 @@
         const ext = installedExts.find((e) => e.pkgName === p.pkgName);
         const pluginUrl = ext?.repoUrl || '';
         const jsPath = ext?.jarPath || '';
-        const res: any = await invoke('novel_search', { pluginUrl, jsPath, pkgName: p.pkgName, site: p.baseUrl || '', query: q, page: 1 });
+        const res: any = await invoke('novel_search', { pluginUrl, jsPath, pkgName: p.pkgName, site: p.baseUrl || '', query: q, page: 1, timeoutMs: 18000, tag: 'global_search' });
         items = Array.isArray(res?.novels) ? res.novels : Array.isArray(res?.mangas) ? res.mangas : [];
       } else if (p.format === 'anime') {
         const res: any = await invoke('anime_search', { pkgName: p.pkgName, sourceId: p.sourceId, query: q, page: 1 });

@@ -215,6 +215,7 @@ class NovelNativeApi(
                     )
                 }.toString())
             ) {
+                runCatching { android.webkit.CookieManager.getInstance().flush() }
                 latch.countDown()
             }
         }
@@ -264,7 +265,7 @@ class NovelNativeApi(
                     return@evaluateJavascript
                 }
                 if (challenge) {
-                    finish(403, curUrl, html, mapOf("x-antibot" to "challenge"))
+                    finish(403, curUrl, html, mapOf("x-antibot" to "challenge", "cf-mitigated" to "challenge"))
                     return@evaluateJavascript
                 }
                 if (!needsInPageFetch) {
@@ -406,34 +407,69 @@ class NovelNativeApi(
             put("statusText", if (interrupted) "Challenge Timeout" else "WebView Error")
             put("url", req.url)
             put("body", "")
-            put("headers", buildJsonObject { put("x-antibot", "challenge") })
+            put(
+                "headers",
+                buildJsonObject {
+                    put("x-antibot", "challenge")
+                    if (interrupted) put("cf-mitigated", "challenge")
+                },
+            )
         }.toString()
     }
 
+    private fun tryWebViewGetFallback(url: String, parsed: ParsedRequest): String? {
+        if (parsed.useWebview || parsed.method != "GET") return null
+        val canUseWebView = webViewFetcher != null || runCatching { Injekt.get<Application>() }.getOrNull() != null
+        if (!canUseWebView) return null
+        val req = WebViewFetchRequest(
+            url = url,
+            method = "GET",
+            headers = parsed.headersMap,
+            referer = parsed.referer,
+            acceptHeader = parsed.acceptHeader,
+            followRedirects = parsed.followRedirects,
+            timeoutMs = (parsed.timeoutMs ?: 15_000L).coerceAtMost(15_000L),
+            pluginId = pluginId,
+        )
+        return runCatching {
+            webViewFetcher?.fetch(req) ?: defaultFetchViaWebView(req)
+        }.getOrNull()
+    }
+
+    private fun parseResponseStatus(rawJson: String): Int? = runCatching {
+        (Json.parseToJsonElement(rawJson) as? JsonObject)
+            ?.get("status")
+            ?.jsonPrimitive
+            ?.contentOrNull
+            ?.toIntOrNull()
+    }.getOrNull()
+
     override fun fetch(url: String, optionsJson: String?): String {
+        var parsed: ParsedRequest? = null
         return try {
-            val parsed = buildRequest(url, optionsJson)
-            if (parsed.useWebview) {
+            val reqParsed = buildRequest(url, optionsJson)
+            parsed = reqParsed
+            if (reqParsed.useWebview) {
                 val req = WebViewFetchRequest(
                     url = url,
-                    method = parsed.method,
-                    headers = parsed.headersMap,
-                    body = parsed.bodyString,
-                    referer = parsed.referer,
-                    acceptHeader = parsed.acceptHeader,
-                    followRedirects = parsed.followRedirects,
-                    timeoutMs = parsed.timeoutMs ?: 25_000L,
+                    method = reqParsed.method,
+                    headers = reqParsed.headersMap,
+                    body = reqParsed.bodyString,
+                    referer = reqParsed.referer,
+                    acceptHeader = reqParsed.acceptHeader,
+                    followRedirects = reqParsed.followRedirects,
+                    timeoutMs = reqParsed.timeoutMs ?: 25_000L,
                     pluginId = pluginId,
                 )
                 return webViewFetcher?.fetch(req) ?: defaultFetchViaWebView(req)
             }
-            val effectiveClient = if (!parsed.followRedirects || parsed.timeoutMs != null) {
+            val effectiveClient = if (!reqParsed.followRedirects || reqParsed.timeoutMs != null) {
                 client.newBuilder().apply {
-                    if (!parsed.followRedirects) {
+                    if (!reqParsed.followRedirects) {
                         followRedirects(false)
                         followSslRedirects(false)
                     }
-                    parsed.timeoutMs?.let { t ->
+                    reqParsed.timeoutMs?.let { t ->
                         callTimeout(t, java.util.concurrent.TimeUnit.MILLISECONDS)
                         readTimeout(t, java.util.concurrent.TimeUnit.MILLISECONDS)
                     }
@@ -441,13 +477,44 @@ class NovelNativeApi(
             } else {
                 client
             }
-            effectiveClient.newCall(parsed.request).execute().use { response ->
+            effectiveClient.newCall(reqParsed.request).execute().use { response ->
                 val bytes = readBodyCapped(response, url)
-                val charset = parsed.textEncoding?.let {
+                val charset = reqParsed.textEncoding?.let {
                     runCatching { Charset.forName(it) }.getOrNull()
                 } ?: response.body?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
                 val responseBody = String(bytes, charset)
                 val finalUrl = response.request.url.toString()
+                val rawHeaders = linkedMapOf<String, String>()
+                response.headers.names().forEach { name ->
+                    val value = response.headers[name] ?: ""
+                    rawHeaders[name] = value
+                    val lower = name.lowercase()
+                    if (lower in LOWERCASE_KEY_HEADERS && !rawHeaders.containsKey(lower)) {
+                        rawHeaders[lower] = value
+                    }
+                }
+                val isChallenge = isChallengeResponse(response.code, rawHeaders, responseBody)
+                if (isChallenge) {
+                    if (rawHeaders["x-antibot"].isNullOrBlank()) {
+                        rawHeaders["x-antibot"] = "challenge"
+                    }
+                    val cfMitigated = rawHeaders["cf-mitigated"] ?: rawHeaders.entries
+                        .firstOrNull { it.key.equals("cf-mitigated", ignoreCase = true) }?.value
+                    if (!cfMitigated.isNullOrBlank() && cfMitigated.contains("challenge", ignoreCase = true)) {
+                        rawHeaders["cf-mitigated"] = cfMitigated
+                    } else if (
+                        responseBody.contains("cf-turnstile", ignoreCase = true) ||
+                        responseBody.contains("Just a moment", ignoreCase = true) ||
+                        responseBody.contains("Só um instante", ignoreCase = true) ||
+                        responseBody.contains("challenge-platform", ignoreCase = true)
+                    ) {
+                        rawHeaders["cf-mitigated"] = "challenge"
+                    }
+                    val fallback = tryWebViewGetFallback(url, reqParsed)
+                    if (fallback != null && (parseResponseStatus(fallback) ?: 0) in 200..299) {
+                        return fallback
+                    }
+                }
 
                 buildJsonObject {
                     put("status", response.code)
@@ -457,22 +524,22 @@ class NovelNativeApi(
                     put(
                         "headers",
                         buildJsonObject {
-                            response.headers.names().forEach { name ->
-                                put(name, response.headers[name] ?: "")
-                            }
+                            rawHeaders.forEach { (k, v) -> put(k, v) }
                         },
                     )
                 }.toString()
             }
         } catch (e: Exception) {
             runCatching { Log.e(LOG_TAG, "fetch failed for plugin=$pluginId url=$url", e) }
-            buildJsonObject {
-                put("status", 0)
-                put("statusText", e.message ?: "Network error")
-                put("url", url)
-                put("body", e.message ?: "")
-                put("headers", buildJsonObject {})
-            }.toString()
+            val classified = classifyFetchException(e, url)
+            val reqParsed = parsed
+            if (reqParsed != null && classified["status"]?.jsonPrimitive?.contentOrNull == "403") {
+                val fallback = tryWebViewGetFallback(url, reqParsed)
+                if (fallback != null) {
+                    return fallback
+                }
+            }
+            classified.toString()
         }
     }
 
@@ -688,6 +755,62 @@ class NovelNativeApi(
         private const val LOG_TAG = "NovelNativeApi"
         private const val MAX_RESPONSE_BYTES = 8L * 1024L * 1024L
         private const val DEFAULT_BUFFER_BYTES = 16 * 1024
+        private val LOWERCASE_KEY_HEADERS = setOf("content-type", "location", "cf-mitigated", "x-antibot")
+        private val CHALLENGE_BODY_MARKERS = listOf(
+            "cf-turnstile",
+            "just a moment",
+            "só um instante",
+            "ddp-desafio-form",
+            "challenge-platform",
+        )
+        private val CHALLENGE_EXCEPTION_MARKERS = listOf(
+            "cloudflare",
+            "cf-mitigated",
+            "anti-bot",
+            "turnstile",
+            "challenge",
+        )
+
+        internal fun isChallengeResponse(code: Int, headers: Map<String, String>, body: String): Boolean {
+            if (code != 403 && code != 503) return false
+            val cfMitigated = headers.entries.firstOrNull { it.key.equals("cf-mitigated", ignoreCase = true) }?.value
+            if (cfMitigated?.contains("challenge", ignoreCase = true) == true) return true
+            val xAntibot = headers.entries.firstOrNull { it.key.equals("x-antibot", ignoreCase = true) }?.value
+            if (xAntibot?.contains("challenge", ignoreCase = true) == true) return true
+            return CHALLENGE_BODY_MARKERS.any { body.contains(it, ignoreCase = true) }
+        }
+
+        internal fun classifyFetchException(e: Throwable, url: String): JsonObject {
+            val isCloudflare = generateSequence(e) { it.cause }.any { cause ->
+                val className = cause::class.java.name
+                val message = cause.message.orEmpty()
+                className.contains("CloudflareBypassException", ignoreCase = true) ||
+                    CHALLENGE_EXCEPTION_MARKERS.any { message.contains(it, ignoreCase = true) }
+            }
+            return if (isCloudflare) {
+                buildJsonObject {
+                    put("status", 403)
+                    put("statusText", "Cloudflare verification required")
+                    put("url", url)
+                    put("body", e.message ?: "Cloudflare verification required")
+                    put(
+                        "headers",
+                        buildJsonObject {
+                            put("x-antibot", "challenge")
+                            put("cf-mitigated", "challenge")
+                        },
+                    )
+                }
+            } else {
+                buildJsonObject {
+                    put("status", 0)
+                    put("statusText", e.message ?: "Network error")
+                    put("url", url)
+                    put("body", e.message ?: "")
+                    put("headers", buildJsonObject {})
+                }
+            }
+        }
 
         private val pluginStores = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
         private val localStores = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()

@@ -28,6 +28,7 @@
     mediaFilter: 'all' | MediaTab;
     errorsRaw?: string;
     refreshing?: boolean;
+    refreshVersion?: number;
     groupByTitle?: boolean;
     isMediaVisible: (ct: string) => boolean;
     normalizeContentType: (ct: string) => MediaTab;
@@ -45,6 +46,7 @@
     mediaFilter = 'all',
     errorsRaw = '',
     refreshing = false,
+    refreshVersion = 0,
     groupByTitle = true,
     isMediaVisible,
     normalizeContentType,
@@ -84,6 +86,7 @@
   }
 
   $effect(() => {
+    void refreshVersion;
     void loadUpdates();
   });
 

@@ -218,6 +218,18 @@ class NovelReaderActivity : ComponentActivity() {
     private val exitSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val volumeScrollChannel = Channel<Int>(Channel.BUFFERED)
     private var volumeKeysScrollEnabled: Boolean = false
+    private var pendingWebViewChapterId: Long? = null
+    private var retryChapterAfterWebView: ((Long) -> Unit)? = null
+    private val webViewChallengeLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) {
+        runCatching { android.webkit.CookieManager.getInstance().flush() }
+        val chapterId = pendingWebViewChapterId
+        pendingWebViewChapterId = null
+        if (chapterId != null) {
+            retryChapterAfterWebView?.invoke(chapterId)
+        }
+    }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (volumeKeysScrollEnabled) {
@@ -353,6 +365,8 @@ class NovelReaderActivity : ComponentActivity() {
         var isLoading by mutableStateOf(isLoading)
         var isTranslating by mutableStateOf(isTranslating)
         var error by mutableStateOf(error)
+        var requiresWebViewUrl by mutableStateOf<String?>(null)
+        var autoRetriedAfterWebView: Boolean = false
     }
 
     sealed interface NovelRenderEntry {
@@ -703,6 +717,8 @@ class NovelReaderActivity : ComponentActivity() {
         }
         audioPlayer?.release()
         audioPlayer = null
+        retryChapterAfterWebView = null
+        pendingWebViewChapterId = null
         epubBookCache.clear()
         extEpubTempFiles.clear()
         val imgDir = epubImgCacheDir
@@ -1089,12 +1105,52 @@ class NovelReaderActivity : ComponentActivity() {
                             }
                         }
                     } catch (e: Exception) {
+                        val isChallenge = e is eu.kanade.tachiyomi.extension.novel.NovelWebViewChallengeException ||
+                            eu.kanade.tachiyomi.extension.novel.isWebViewChallengeError(e.message)
                         withContext(Dispatchers.Main) {
-                            state.error = e.message ?: "Erro ao carregar texto"
+                            if (isChallenge) {
+                                val fallbackBase = runCatching {
+                                    val m = mangaById[state.chapter.mangaId] ?: manga
+                                    (m?.let { sourceManager.get(it.source) } as? NovelSourceWrapper)?.baseUrl.orEmpty()
+                                }.getOrDefault("")
+                                val targetUrl = if (e is eu.kanade.tachiyomi.extension.novel.NovelWebViewChallengeException) {
+                                    e.challengeUrl
+                                } else {
+                                    eu.kanade.tachiyomi.extension.novel.resolveAbsoluteChallengeUrl(
+                                        fallbackBase,
+                                        state.chapter.url,
+                                    )
+                                }
+                                state.requiresWebViewUrl = targetUrl.takeIf { it.isNotBlank() }
+                                state.error = if (e is eu.kanade.tachiyomi.extension.novel.NovelWebViewChallengeException) {
+                                    e.message ?: "Verificação de segurança (Cloudflare/WebView) necessária para abrir este capítulo."
+                                } else {
+                                    "Verificação de segurança (Cloudflare/WebView) necessária para abrir este capítulo."
+                                }
+                            } else {
+                                state.requiresWebViewUrl = null
+                                state.error = e.message ?: "Erro ao carregar texto"
+                            }
                             state.isTranslating = false
                             state.isLoading = false
                         }
                     }
+                }
+            }
+
+            DisposableEffect(loadedChapters) {
+                retryChapterAfterWebView = { chapId ->
+                    val targetState = loadedChapters.firstOrNull { it.chapter.id == chapId }
+                    if (targetState != null && !targetState.autoRetriedAfterWebView) {
+                        targetState.autoRetriedAfterWebView = true
+                        targetState.requiresWebViewUrl = null
+                        targetState.error = null
+                        targetState.isLoading = true
+                        loadChapterContent(targetState)
+                    }
+                }
+                onDispose {
+                    retryChapterAfterWebView = null
                 }
             }
 
@@ -1966,12 +2022,42 @@ class NovelReaderActivity : ComponentActivity() {
                                                     color = MaterialTheme.colorScheme.error,
                                                 )
                                                 Spacer(modifier = Modifier.height(8.dp))
-                                                Button(onClick = {
-                                                    item.isLoading = true
-                                                    item.error = null
-                                                    loadChapterContent(item)
-                                                }) {
-                                                    Text(stringResource(MR.strings.action_retry))
+                                                val challengeUrl = item.requiresWebViewUrl
+                                                if (!challengeUrl.isNullOrBlank()) {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        Button(onClick = {
+                                                            val itemManga = mangaById[item.chapter.mangaId] ?: manga
+                                                            item.autoRetriedAfterWebView = false
+                                                            pendingWebViewChapterId = item.chapter.id
+                                                            webViewChallengeLauncher.launch(
+                                                                eu.kanade.tachiyomi.ui.webview.WebViewActivity.newIntent(
+                                                                    this@NovelReaderActivity,
+                                                                    challengeUrl,
+                                                                    itemManga?.source,
+                                                                    itemManga?.title ?: item.chapter.name,
+                                                                ),
+                                                            )
+                                                        }) {
+                                                            Text("Abrir no WebView")
+                                                        }
+                                                        androidx.compose.material3.OutlinedButton(onClick = {
+                                                            item.isLoading = true
+                                                            item.error = null
+                                                            loadChapterContent(item)
+                                                        }) {
+                                                            Text(stringResource(MR.strings.action_retry))
+                                                        }
+                                                    }
+                                                } else {
+                                                    Button(onClick = {
+                                                        item.isLoading = true
+                                                        item.error = null
+                                                        loadChapterContent(item)
+                                                    }) {
+                                                        Text(stringResource(MR.strings.action_retry))
+                                                    }
                                                 }
                                             }
                                         }

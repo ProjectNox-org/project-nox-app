@@ -595,7 +595,14 @@ impl AppDb {
                 is_bookmarked INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_library_updates_fetched ON library_updates(fetched_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_library_updates_media_source ON library_updates(content_type, source_id, fetched_at DESC);",
+            CREATE INDEX IF NOT EXISTS idx_library_updates_media_source ON library_updates(content_type, source_id, fetched_at DESC);
+            CREATE TABLE IF NOT EXISTS library_known_chapters (
+                stable_id TEXT NOT NULL,
+                chapter_url TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                PRIMARY KEY (stable_id, chapter_url)
+            );
+            CREATE INDEX IF NOT EXISTS idx_library_known_chapters_stable ON library_known_chapters(stable_id);",
         )
         .map_err(|e| format!("Erro criando schema SQLite: {e}"))?;
         // Gate legacy ALTER TABLE / full-table UPDATE migrations behind PRAGMA user_version.
@@ -1161,8 +1168,7 @@ impl AppDb {
                     source_name = excluded.source_name,
                     work_title = excluded.work_title,
                     chapter_name = excluded.chapter_name,
-                    cover_url = COALESCE(NULLIF(excluded.cover_url, ''), library_updates.cover_url),
-                    fetched_at = excluded.fetched_at",
+                    cover_url = COALESCE(NULLIF(excluded.cover_url, ''), library_updates.cover_url)",
                 params![
                     id,
                     ct,
@@ -1183,6 +1189,153 @@ impl AppDb {
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(count)
+    }
+
+    pub fn sync_library_work_chapters(
+        &self,
+        stable_id: &str,
+        content_type: &str,
+        source_id: i64,
+        source_name: &str,
+        work_url: &str,
+        work_title: &str,
+        cover_url: Option<&str>,
+        chapters: &[LibraryChapterRef],
+        seed_only: bool,
+    ) -> Result<SyncLibraryChaptersResult, String> {
+        // Deduplicate strictly by non-empty URL while preserving order.
+        // Do NOT deduplicate by chapter name — distinct URLs with the same title are valid.
+        let mut seen_urls = std::collections::HashSet::<String>::new();
+        let mut dedup = Vec::<(String, String)>::new();
+        for ch in chapters {
+            let url = ch.url.trim();
+            if url.is_empty() {
+                continue;
+            }
+            if seen_urls.insert(url.to_string()) {
+                dedup.push((url.to_string(), ch.name.trim().to_string()));
+            }
+        }
+
+        let ct = if content_type.trim().is_empty() {
+            "manga".to_string()
+        } else {
+            content_type.trim().to_ascii_lowercase()
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        let mut known = std::collections::HashSet::<String>::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT chapter_url FROM library_known_chapters WHERE stable_id = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![stable_id], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                known.insert(r.map_err(|e| e.to_string())?);
+            }
+        }
+
+        if seed_only || known.is_empty() {
+            for (url, _) in &dedup {
+                tx.execute(
+                    "INSERT OR IGNORE INTO library_known_chapters (stable_id, chapter_url, first_seen_at) VALUES (?1, ?2, ?3)",
+                    params![stable_id, url, now],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            if !dedup.is_empty() {
+                tx.execute(
+                    "UPDATE library_items SET chapters_total = ?1 WHERE stable_id = ?2",
+                    params![dedup.len() as i64, stable_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(SyncLibraryChaptersResult {
+                new_count: 0,
+                total_chapters: dedup.len(),
+                inserted_updates: 0,
+            });
+        }
+
+        let mut completed = std::collections::HashSet::<String>::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT chapter_url FROM chapter_progress WHERE content_type = ?1 AND manga_url = ?2 AND completed = 1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![ct, work_url], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                completed.insert(r.map_err(|e| e.to_string())?);
+            }
+        }
+
+        let mut new_count = 0usize;
+        let mut inserted_updates = 0usize;
+        for (url, name) in &dedup {
+            if known.contains(url) {
+                continue;
+            }
+            let added = tx
+                .execute(
+                    "INSERT OR IGNORE INTO library_known_chapters (stable_id, chapter_url, first_seen_at) VALUES (?1, ?2, ?3)",
+                    params![stable_id, url, now],
+                )
+                .map_err(|e| e.to_string())?;
+            if added == 0 {
+                continue;
+            }
+            new_count += 1;
+            let id = format!("{ct}:{source_id}:{url}");
+            let is_read = if completed.contains(url) { 1i64 } else { 0i64 };
+            let up = tx
+                .execute(
+                    "INSERT INTO library_updates (
+                        id, content_type, source_id, source_name, work_url, work_title,
+                        chapter_url, chapter_name, cover_url, fetched_at, is_read, is_bookmarked
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)
+                    ON CONFLICT(id) DO UPDATE SET
+                        source_name = excluded.source_name,
+                        work_title = excluded.work_title,
+                        chapter_name = excluded.chapter_name,
+                        cover_url = COALESCE(NULLIF(excluded.cover_url, ''), library_updates.cover_url)",
+                    params![
+                        id,
+                        ct,
+                        source_id,
+                        source_name,
+                        work_url,
+                        work_title,
+                        url,
+                        name,
+                        cover_url,
+                        now,
+                        is_read,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            inserted_updates += up;
+        }
+        if !dedup.is_empty() {
+            tx.execute(
+                "UPDATE library_items SET chapters_total = ?1 WHERE stable_id = ?2",
+                params![dedup.len() as i64, stable_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(SyncLibraryChaptersResult {
+            new_count,
+            total_chapters: dedup.len(),
+            inserted_updates,
+        })
     }
 
     pub fn set_updates_read(&self, ids: &[String], read: bool) -> Result<usize, String> {
@@ -1931,6 +2084,8 @@ impl AppDb {
     pub fn remove_library_item(&self, stable_id: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
         conn.execute("DELETE FROM library_items WHERE stable_id=?1", params![stable_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM library_known_chapters WHERE stable_id=?1", params![stable_id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -7202,6 +7357,154 @@ mod tests {
         let items = db.list_library_items(Some("novel")).unwrap();
         assert!(items.iter().any(|i| i.stable_id == item.stable_id && i.source_id == md5_sid));
     }
+
+    #[test]
+    fn r281_sync_library_work_chapters_seed_diff_and_idempotency() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("r281_chapters.db");
+        let stable_id = "novel:42:/novels/r281";
+        let work_url = "/novels/r281";
+
+        let ch = |u: &str, n: &str| LibraryChapterRef {
+            url: u.to_string(),
+            name: n.to_string(),
+        };
+
+        {
+            let db = AppDb::open(&db_path).unwrap();
+            let item = LibraryItemDto {
+                stable_id: stable_id.to_string(),
+                content_type: "novel".to_string(),
+                source_id: 42,
+                url: work_url.to_string(),
+                title: "R28.1 Novel".to_string(),
+                author: Some("Autor".to_string()),
+                cover_url: Some("https://example.com/c.jpg".to_string()),
+                original_cover_url: Some("https://example.com/c.jpg".to_string()),
+                category: "Favoritas".to_string(),
+                favorite: true,
+                chapters_read: 1,
+                chapters_total: 0,
+                updated_at: "2027-01-01T00:00:00Z".to_string(),
+            };
+            db.upsert_library_item(&item).unwrap();
+
+            // (a) Initial seed must NOT generate updates, must preserve chapters_read/category,
+            // and must preserve distinct URLs even when chapter titles repeat.
+            let seed_res = db
+                .sync_library_work_chapters(
+                    stable_id,
+                    "novel",
+                    42,
+                    "Fonte R28",
+                    work_url,
+                    "R28.1 Novel",
+                    Some("https://example.com/c.jpg"),
+                    &[
+                        ch("/ch/1", "Capítulo Extra"),
+                        ch("/ch/2", "Capítulo Extra"),
+                        ch("/ch/1", "Capítulo Extra"), // duplicate URL ignored
+                    ],
+                    true,
+                )
+                .unwrap();
+            assert_eq!(seed_res.new_count, 0);
+            assert_eq!(seed_res.inserted_updates, 0);
+            assert_eq!(seed_res.total_chapters, 2);
+            assert_eq!(db.list_library_updates(None, None, false, false, 50, 0).unwrap().len(), 0);
+
+            // (b) +2 new chapters generate exactly 2 updates and preserve chapters_read/category
+            let diff_res = db
+                .sync_library_work_chapters(
+                    stable_id,
+                    "novel",
+                    42,
+                    "Fonte R28",
+                    work_url,
+                    "R28.1 Novel",
+                    Some("https://example.com/c.jpg"),
+                    &[
+                        ch("/ch/1", "Capítulo Extra"),
+                        ch("/ch/2", "Capítulo Extra"),
+                        ch("/ch/3", "Capítulo 3"),
+                        ch("/ch/4", "Capítulo 4"),
+                    ],
+                    false,
+                )
+                .unwrap();
+            assert_eq!(diff_res.new_count, 2);
+            assert_eq!(diff_res.inserted_updates, 2);
+            assert_eq!(diff_res.total_chapters, 4);
+
+            let items = db.list_library_items(Some("novel")).unwrap();
+            let saved = items.iter().find(|i| i.stable_id == stable_id).unwrap();
+            assert_eq!(saved.chapters_total, 4);
+            assert_eq!(saved.chapters_read, 1);
+            assert_eq!(saved.category, "Favoritas");
+
+            let updates = db.list_library_updates(None, None, false, false, 50, 0).unwrap();
+            assert_eq!(updates.len(), 2);
+            let id_ch3 = "novel:42:/ch/3".to_string();
+            db.set_updates_read(&[id_ch3.clone()], true).unwrap();
+            db.set_updates_bookmarked(&[id_ch3.clone()], true).unwrap();
+            let before_ch3 = updates.iter().find(|u| u.id == id_ch3).unwrap().clone();
+
+            // upsert_library_updates must NOT overwrite fetched_at on conflict
+            let mut reheated = before_ch3.clone();
+            reheated.fetched_at = "2099-01-01T00:00:00Z".to_string();
+            reheated.chapter_name = "Capítulo 3 Revisado".to_string();
+            db.upsert_library_updates(&[reheated]).unwrap();
+            let after_upsert = db.list_library_updates(None, None, false, false, 50, 0).unwrap();
+            let after_ch3 = after_upsert.iter().find(|u| u.id == id_ch3).unwrap();
+            assert_eq!(after_ch3.fetched_at, before_ch3.fetched_at, "fetched_at must not be overwritten");
+            assert_eq!(after_ch3.chapter_name, "Capítulo 3 Revisado");
+            assert!(after_ch3.is_read);
+            assert!(after_ch3.is_bookmarked);
+        }
+
+        // (e) Persistence after reopening SQLite file + (c) repeated refresh yields 0 new / 0 duplicates
+        {
+            let db = AppDb::open(&db_path).unwrap();
+            let repeat = db
+                .sync_library_work_chapters(
+                    stable_id,
+                    "novel",
+                    42,
+                    "Fonte R28",
+                    work_url,
+                    "R28.1 Novel",
+                    Some("https://example.com/c.jpg"),
+                    &[
+                        ch("/ch/1", "Capítulo Extra"),
+                        ch("/ch/2", "Capítulo Extra"),
+                        ch("/ch/3", "Capítulo 3"),
+                        ch("/ch/4", "Capítulo 4"),
+                    ],
+                    false,
+                )
+                .unwrap();
+            assert_eq!(repeat.new_count, 0);
+            assert_eq!(repeat.inserted_updates, 0);
+            assert_eq!(repeat.total_chapters, 4);
+
+            let updates = db.list_library_updates(None, None, false, false, 50, 0).unwrap();
+            assert_eq!(updates.len(), 2);
+            let ch3 = updates.iter().find(|u| u.id == "novel:42:/ch/3").unwrap();
+            assert!(ch3.is_read);
+            assert!(ch3.is_bookmarked);
+
+            db.remove_library_item(stable_id).unwrap();
+            let conn = db.conn.lock().unwrap();
+            let left: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM library_known_chapters WHERE stable_id = ?1",
+                    params![stable_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, 0);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -7232,6 +7535,21 @@ pub struct LibraryUpdateDto {
     pub is_read: bool,
     #[serde(default)]
     pub is_bookmarked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryChapterRef {
+    pub url: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncLibraryChaptersResult {
+    pub new_count: usize,
+    pub total_chapters: usize,
+    pub inserted_updates: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

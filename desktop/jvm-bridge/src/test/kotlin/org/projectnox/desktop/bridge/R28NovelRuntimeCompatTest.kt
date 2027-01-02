@@ -939,4 +939,62 @@ class R28NovelRuntimeCompatTest {
         assertEquals("?k=v", u3["search"]!!.jsonPrimitive.content)
         assertEquals("#end", u3["hash"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun `R28-20 __noxGetMeta probe uses isolated __meta_probe__ namespace and does not pollute default`() {
+        NovelRuntime.storageSet("default", "keepKey", "keepValue")
+        NovelRuntime.storageDelete("__meta_probe__", "probeSideEffect")
+        val script = """
+            exports.default = {
+              id: 'probe-test-plugin',
+              name: 'Probe Test',
+              site: 'https://example.org',
+              version: '1.0.0',
+              popularNovels: function() { return []; },
+              parseNovel: function() { return {}; },
+              parseChapter: function() { return ''; },
+              searchNovels: function() { return []; }
+            };
+            try {
+              var s = require('@libs/storage').storage;
+              s.set('probeSideEffect', 'leaked');
+            } catch (e) {}
+        """.trimIndent()
+        val meta = NovelRuntime.evalPluginCall(script, "probe-test.js", "__noxGetMeta();", "__meta_probe__")
+        assertEquals("probe-test-plugin", meta["id"]?.jsonPrimitive?.content)
+        assertEquals("keepValue", NovelRuntime.storageGet("default", "keepKey")?.trim('"'))
+        assertEquals(null, NovelRuntime.storageGet("default", "probeSideEffect"))
+        assertTrue(NovelRuntime.storageGet("__meta_probe__", "probeSideEffect")?.contains("leaked") == true)
+        NovelRuntime.storageDelete("__meta_probe__", "probeSideEffect")
+        NovelRuntime.storageDelete("default", "keepKey")
+    }
+
+    @Test
+    fun `R281 htmlparser2 emits #data DataNode contents inside script tags via ontext`() {
+        val script = """
+            var htmlparser2 = require('htmlparser2');
+            var scripts = [];
+            var inScript = false;
+            var parser = new htmlparser2.Parser({
+                onopentag: function(name) { if (name === 'script') inScript = true; },
+                ontext: function(t) { if (inScript) scripts.push(t); },
+                onclosetag: function(name) { if (name === 'script') inScript = false; }
+            });
+            parser.write('<html><head></head><body><script>window.chapters = [{"title":"Ch 1","url":"/c1"}];</script></body></html>');
+            parser.end();
+            exports.default = {
+              id: 'r281-data-node-test',
+              name: scripts.join(''),
+              site: 'https://example.test',
+              version: '1.0.0',
+              popularNovels: function() { return []; },
+              parseNovel: function() { return {}; },
+              parseChapter: function() { return ''; },
+              searchNovels: function() { return []; }
+            };
+        """.trimIndent()
+        val meta = NovelRuntime.evalPluginCall(script, "r281-datanode.js", "__noxGetMeta();", "__meta_probe__")
+        val captured = meta["name"]?.jsonPrimitive?.content.orEmpty()
+        assertTrue(captured.contains("window.chapters"), "Expected script #data payload in ontext, got: $captured")
+    }
 }

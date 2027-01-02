@@ -1356,6 +1356,37 @@ fn upsert_library_updates(
 }
 
 #[tauri::command]
+fn sync_library_work_chapters(
+    state: State<'_, AppState>,
+    stable_id: String,
+    content_type: String,
+    source_id: serde_json::Value,
+    source_name: String,
+    work_url: String,
+    work_title: String,
+    cover_url: Option<String>,
+    chapters: Vec<db::LibraryChapterRef>,
+    seed_only: Option<bool>,
+) -> Result<db::SyncLibraryChaptersResult, String> {
+    let parsed_source_id: i64 = match &source_id {
+        serde_json::Value::String(s) => s.trim().parse::<i64>().unwrap_or(0),
+        serde_json::Value::Number(n) => n.as_i64().unwrap_or(0),
+        _ => 0,
+    };
+    state.db.sync_library_work_chapters(
+        &stable_id,
+        &content_type,
+        parsed_source_id,
+        &source_name,
+        &work_url,
+        &work_title,
+        cover_url.as_deref(),
+        &chapters,
+        seed_only.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
 fn set_updates_read(
     state: State<'_, AppState>,
     ids: Vec<String>,
@@ -4619,6 +4650,69 @@ pub(crate) fn sanitize_novel_plugin_url(purl: &str) -> String {
     }
 }
 
+pub(crate) fn is_stale_staged_novel_js(fname: &str, stem: &str, staged_name: &str) -> bool {
+    if fname == staged_name || fname.contains(".staging.") {
+        return false;
+    }
+    let prefix = format!("{stem}_");
+    let Some(rest) = fname.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some(hash_part) = rest.strip_suffix(".js") else {
+        return false;
+    };
+    hash_part.len() == 16 && hash_part.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+pub(crate) fn read_validated_pdf_bytes(
+    data_root: &std::path::Path,
+    base_dir: &std::path::Path,
+    raw_path: &str,
+) -> Result<Vec<u8>, String> {
+    const MAX_PDF_BYTES: u64 = 150 * 1024 * 1024;
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Caminho do PDF vazio.".into());
+    }
+    let target_canon = std::fs::canonicalize(trimmed)
+        .map_err(|e| format!("Arquivo PDF não encontrado ou inacessível: {e}"))?;
+    if !target_canon.is_file() {
+        return Err("O caminho informado não é um arquivo válido.".into());
+    }
+    let allowed_roots: Vec<std::path::PathBuf> = [
+        data_root.join("cache").join("novel_documents"),
+        base_dir.join("localnovel"),
+    ]
+    .into_iter()
+    .filter_map(|p| std::fs::canonicalize(p).ok())
+    .collect();
+    if !allowed_roots.iter().any(|r| target_canon.starts_with(r)) {
+        return Err("Acesso negado: o arquivo PDF está fora dos diretórios permitidos.".into());
+    }
+    let meta = std::fs::metadata(&target_canon)
+        .map_err(|e| format!("Falha ao ler metadados do PDF: {e}"))?;
+    if meta.len() > MAX_PDF_BYTES {
+        return Err("O arquivo PDF excede o limite máximo permitido (150 MB).".into());
+    }
+    let bytes = std::fs::read(&target_canon)
+        .map_err(|e| format!("Falha ao ler bytes do PDF: {e}"))?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err("O arquivo informado não é um PDF válido (cabeçalho ausente).".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+fn read_cached_novel_document_bytes(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let cfg = storage::load_config(&state.data_root);
+    let base_dir = std::path::PathBuf::from(cfg.base_dir);
+    let bytes = read_validated_pdf_bytes(&state.data_root, &base_dir, &path)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 pub(crate) fn stage_novel_js_for_worker(bridge: &BridgeManager, host_js_path: &str) -> String {
     const MAX_NOVEL_JS_BYTES: u64 = 8 * 1024 * 1024;
     let p_str = host_js_path.trim();
@@ -4686,11 +4780,10 @@ pub(crate) fn stage_novel_js_for_worker(bridge: &BridgeManager, host_js_path: &s
             return String::new();
         }
     }
-    let stale_prefix = format!("{stem}_");
     if let Ok(entries) = std::fs::read_dir(&rhino_dir) {
         for entry in entries.flatten() {
             let fname = entry.file_name().to_string_lossy().to_string();
-            if fname != staged_name && fname.starts_with(&stale_prefix) && fname.ends_with(".js") && !fname.contains(".staging.") {
+            if is_stale_staged_novel_js(&fname, &stem, &staged_name) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -4992,11 +5085,7 @@ async fn novel_chapter_content(
                 format!("EPUB salvo em: {}\n(Não foi possível extrair texto automático: {e})", doc_path.display())
             })
         } else {
-            format!(
-                "Documento PDF baixado e pronto para leitura.\nArquivo: {}\nLocal: {}",
-                marker.filename,
-                doc_path.display()
-            )
+            "Documento PDF pronto no leitor integrado.".to_string()
         };
         if let Some(obj) = res.as_object_mut() {
             obj.insert("text".into(), json!(extracted_text));
@@ -11068,6 +11157,8 @@ pub fn run() {
             novel_search,
             novel_details,
             novel_chapter_content,
+            read_cached_novel_document_bytes,
+            sync_library_work_chapters,
             get_saved_searches,
             set_saved_searches,
         ])
@@ -11496,5 +11587,70 @@ mod tests {
 
         assert_eq!(stage_novel_js_for_worker(&bridge, ""), "");
         assert_eq!(stage_novel_js_for_worker(&bridge, "/nonexistent/plugin.js"), "");
+    }
+
+    #[test]
+    fn r281_is_stale_staged_novel_js_matches_only_exact_hex_hash() {
+        assert!(is_stale_staged_novel_js(
+            "novel_0123456789abcdef.js",
+            "novel",
+            "novel_fedcba9876543210.js"
+        ));
+        assert!(!is_stale_staged_novel_js(
+            "novel_br_0123456789abcdef.js",
+            "novel",
+            "novel_fedcba9876543210.js"
+        ));
+        assert!(!is_stale_staged_novel_js(
+            "novel_0123456789abcdef.staging.1.js",
+            "novel",
+            "novel_fedcba9876543210.js"
+        ));
+        assert!(!is_stale_staged_novel_js(
+            "novel_current1234567.js",
+            "novel",
+            "novel_current1234567.js"
+        ));
+    }
+
+    #[test]
+    fn r281_read_validated_pdf_bytes_enforces_roots_and_magic() {
+        let data_tmp = tempfile::TempDir::new().unwrap();
+        let base_tmp = tempfile::TempDir::new().unwrap();
+        let outside_tmp = tempfile::TempDir::new().unwrap();
+
+        let cache_dir = data_tmp.path().join("cache").join("novel_documents").join("abc");
+        let local_dir = base_tmp.path().join("localnovel");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::create_dir_all(&local_dir).unwrap();
+
+        let pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n";
+        let cached_pdf = cache_dir.join("cached.pdf");
+        let local_pdf = local_dir.join("local.pdf");
+        let fake_pdf = cache_dir.join("fake.pdf");
+        let outside_pdf = outside_tmp.path().join("evil.pdf");
+
+        std::fs::write(&cached_pdf, pdf_bytes).unwrap();
+        std::fs::write(&local_pdf, pdf_bytes).unwrap();
+        std::fs::write(&fake_pdf, b"<html>not a pdf</html>").unwrap();
+        std::fs::write(&outside_pdf, pdf_bytes).unwrap();
+
+        // Allowed roots + valid magic
+        assert_eq!(
+            read_validated_pdf_bytes(data_tmp.path(), base_tmp.path(), &cached_pdf.to_string_lossy()).unwrap(),
+            pdf_bytes
+        );
+        assert_eq!(
+            read_validated_pdf_bytes(data_tmp.path(), base_tmp.path(), &local_pdf.to_string_lossy()).unwrap(),
+            pdf_bytes
+        );
+        // Rejects non-PDF content
+        assert!(
+            read_validated_pdf_bytes(data_tmp.path(), base_tmp.path(), &fake_pdf.to_string_lossy()).is_err()
+        );
+        // Rejects path outside allowed roots
+        assert!(
+            read_validated_pdf_bytes(data_tmp.path(), base_tmp.path(), &outside_pdf.to_string_lossy()).is_err()
+        );
     }
 }

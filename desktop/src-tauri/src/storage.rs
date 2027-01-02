@@ -2231,6 +2231,32 @@ mod tests {
         assert!(!target_req.contains("cookie:"), "cross-origin redirect must strip Cookie: {target_req}");
         assert!(!target_req.contains("referer:"), "cross-origin redirect must strip Referer: {target_req}");
     }
+
+    #[test]
+    fn r281_blocks_remote_to_loopback_redirect() {
+        for target in [
+            "http://127.0.0.1:8080/secret.pdf",
+            "http://localhost:3000/secret.pdf",
+            "http://[::1]:8080/secret.pdf",
+        ] {
+            let next = reqwest::Url::parse(target).unwrap();
+            let err = validate_novel_redirect(false, true, &next)
+                .expect_err("remote -> loopback redirect must be blocked");
+            assert!(
+                err.contains("origem remota não pode redirecionar para host local"),
+                "unexpected error for {target}: {err}"
+            );
+            // Loopback origin redirecting to loopback remains allowed for local tests
+            assert!(
+                validate_novel_redirect(true, false, &next).is_ok(),
+                "loopback -> loopback redirect should remain allowed for {target}"
+            );
+        }
+        let remote_http = reqwest::Url::parse("http://example.com/a.pdf").unwrap();
+        assert!(validate_novel_redirect(false, true, &remote_http).is_err());
+        let remote_https = reqwest::Url::parse("https://cdn.example.com/a.pdf").unwrap();
+        assert!(validate_novel_redirect(false, true, &remote_https).is_ok());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2726,6 +2752,24 @@ pub async fn download_novel_document_cached(
     .await
 }
 
+fn validate_novel_redirect(
+    orig_is_loopback: bool,
+    saw_https: bool,
+    next_url: &reqwest::Url,
+) -> Result<(), String> {
+    validate_novel_doc_url(next_url)?;
+    if !orig_is_loopback && is_loopback_host(next_url) {
+        return Err(
+            "Redirecionamento bloqueado: origem remota não pode redirecionar para host local."
+                .into(),
+        );
+    }
+    if saw_https && next_url.scheme() == "http" && !is_loopback_host(next_url) {
+        return Err("Redirecionamento bloqueado: downgrade HTTPS para HTTP não é permitido.".into());
+    }
+    Ok(())
+}
+
 async fn download_novel_document_cached_with_limit(
     data_root: &Path,
     marker: &NovelDocumentMarker,
@@ -2778,6 +2822,7 @@ async fn download_novel_document_cached_with_limit(
     let safe_ua = user_agent.filter(|s| !s.trim().is_empty() && !s.contains(['\r', '\n', '\0']));
 
     let mut current_url = parsed_url;
+    let orig_is_loopback = is_loopback_host(&current_url);
     let mut saw_https = current_url.scheme() == "https";
     let mut hops = 0usize;
     let resp = loop {
@@ -2806,10 +2851,7 @@ async fn download_novel_document_cached_with_limit(
             let next_url = current_url
                 .join(loc.trim())
                 .map_err(|e| format!("Redirecionamento inválido: {e}"))?;
-            validate_novel_doc_url(&next_url)?;
-            if saw_https && next_url.scheme() == "http" && !is_loopback_host(&next_url) {
-                return Err("Redirecionamento bloqueado: downgrade HTTPS para HTTP não é permitido.".into());
-            }
+            validate_novel_redirect(orig_is_loopback, saw_https, &next_url)?;
             saw_https = saw_https || next_url.scheme() == "https";
             current_url = next_url;
             hops += 1;

@@ -1689,6 +1689,10 @@ object NovelRuntime {
             if (cbs.ontext && !(state && state._paused)) { try { cbs.ontext(String(node.getWholeText ? node.getWholeText() : node.text())); } catch (_e) {} }
             return;
           }
+          if (nn === '#data') {
+            if (cbs.ontext && !(state && state._paused)) { try { cbs.ontext(String(node.getWholeData ? node.getWholeData() : '')); } catch (_e) {} }
+            return;
+          }
           if (nn === '#comment') {
             if (cbs.oncomment && !(state && state._paused)) { try { cbs.oncomment(String(node.getData ? node.getData() : '')); } catch (_e) {} }
             return;
@@ -2956,7 +2960,7 @@ object NovelRuntime {
                 put("filters", buildJsonArray {})
             }
         }
-        val meta = runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull()
+        val meta = runCatching { evalPluginCall(loaded, "__noxGetMeta();", "__meta_probe__") }.getOrNull()
         val pluginIdKey = meta?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: loaded.scriptUrl
         val res = runCatching {
             evalPluginCall(
@@ -3028,7 +3032,7 @@ object NovelRuntime {
             loadError = it.message ?: it.javaClass.simpleName
             null
         }
-        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();", "__meta_probe__") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: siteHint).trimEnd('/')
 
         // 1. Primary: Execute real LNReader plugin JS popularNovels(page, { showLatestNovels, filters })
@@ -3115,7 +3119,7 @@ object NovelRuntime {
             loadError = it.message ?: it.javaClass.simpleName
             null
         }
-        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();", "__meta_probe__") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: siteHint).trimEnd('/')
 
         var rhinoError: String? = loadError
@@ -3200,7 +3204,7 @@ object NovelRuntime {
             loadError = it.message ?: it.javaClass.simpleName
             null
         }
-        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();", "__meta_probe__") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: runCatching { val u = URI(rawUrl); "${u.scheme}://${u.host}" }.getOrDefault("")).trimEnd('/')
 
@@ -3315,7 +3319,7 @@ object NovelRuntime {
             loadError = it.message ?: it.javaClass.simpleName
             null
         }
-        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();") }.getOrNull() else null
+        val meta = if (loaded != null && loaded.script.isNotBlank()) runCatching { evalPluginCall(loaded, "__noxGetMeta();", "__meta_probe__") }.getOrNull() else null
         val site = (meta?.get("site")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: runCatching { val u = URI(rawUrl); "${u.scheme}://${u.host}" }.getOrDefault("")).trimEnd('/')
 

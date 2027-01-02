@@ -832,6 +832,9 @@
   let novelToc = $state<Array<{ title: string; chapterIndex: number; level: number }>>([]);
   let novelChapterIndex = $state(0);
   let novelTotalChapters = $state(0);
+  let novelParentChapterUrl = $state('');
+  let novelPdfInitialPage = $state(0);
+  let updatesRevision = $state(0);
   let dropOverlayActive = $state(false);
 
   // History UX state
@@ -883,6 +886,54 @@
       (ex) => (ex.mediaType || 'manga') === mt && ex.sources.some((s) => matchesSourceIdForMedia(s.id, exactSourceId(item), mt))
     );
     return match?.pkgName || String(item.sourceId || 'local');
+  }
+
+  function resolveExtensionForLibraryItem(it: LibraryItem): InstalledExt | undefined {
+    const mt = it.contentType || 'manga';
+    const sid = String(it.sourceIdStr || it.sourceId || '').trim();
+    if (!sid || sid === '0' || sid === 'local') return undefined;
+    const bySource = installed.find(
+      (ex) => (ex.mediaType || 'manga') === mt && ex.sources.some((s) => matchesSourceIdForMedia(s.id, sid, mt))
+    );
+    if (bySource) return bySource;
+    if (it.pkgName) {
+      return installed.find((ex) => ex.pkgName === it.pkgName && (ex.mediaType || 'manga') === mt);
+    }
+    return undefined;
+  }
+
+  async function syncChaptersForLibraryWork(
+    libItem: LibraryItem,
+    chapters: Array<{ url?: string; name?: string }>,
+    seedOnly: boolean,
+  ): Promise<{ newCount: number; totalChapters: number; insertedUpdates: number }> {
+    const validChapters = (chapters || [])
+      .filter((c) => c && c.url)
+      .map((c) => ({ url: String(c.url), name: String(c.name || '') }));
+    if (validChapters.length === 0) return { newCount: 0, totalChapters: 0, insertedUpdates: 0 };
+    const rawSid = String(libItem.sourceIdStr || libItem.sourceId || '0').trim();
+    const sidStr = /^-?\d+$/.test(rawSid) ? rawSid : '0';
+    const ext = resolveExtensionForLibraryItem(libItem);
+    const sourceName = resolveSourceName(rawSid, libItem.contentType || 'novel') || ext?.name || '';
+    try {
+      const res = await invoke<{ newCount: number; totalChapters: number; insertedUpdates: number }>(
+        'sync_library_work_chapters',
+        {
+          stableId: libItem.stableId,
+          contentType: libItem.contentType || 'novel',
+          sourceId: sidStr,
+          sourceName,
+          workUrl: libItem.url,
+          workTitle: libItem.title,
+          coverUrl: libItem.coverUrl || null,
+          chapters: validChapters,
+          seedOnly,
+        },
+      );
+      return res || { newCount: 0, totalChapters: validChapters.length, insertedUpdates: 0 };
+    } catch {
+      return { newCount: 0, totalChapters: validChapters.length, insertedUpdates: 0 };
+    }
   }
 
   function resolveSourceName(sourceId: number | string, contentType = 'manga'): string {
@@ -1881,57 +1932,97 @@
       libraryItems = next;
       // Group library entries by source so consecutive errors track per source and multi-work
       // sources skip cleanly when `library.skipUnavailableSources` is enabled.
-      const bySource = new Map<string, LibraryItem[]>();
+      const bySource = new Map<string, { ext: InstalledExt; rawSid: string; items: LibraryItem[] }>();
       for (const it of next) {
-        if (!it.pkgName || it.sourceId == null || String(it.sourceId) === '0') continue;
-        const sKey = `${it.pkgName}:${it.sourceId}`;
-        const list = bySource.get(sKey) ?? [];
-        list.push(it);
-        bySource.set(sKey, list);
+        const rawSid = String(it.sourceIdStr || it.sourceId || '').trim();
+        if (!rawSid || rawSid === '0' || rawSid === 'local') continue;
+        const ext = resolveExtensionForLibraryItem(it);
+        if (!ext) continue;
+        const sKey = `${ext.pkgName}:${rawSid}`;
+        const bucket = bySource.get(sKey) ?? { ext, rawSid, items: [] };
+        bucket.items.push(it);
+        bySource.set(sKey, bucket);
       }
       let skippedSources = 0;
       let checkedSources = 0;
       let failedSources = 0;
-      for (const [sKey, items] of bySource.entries()) {
+      let totalNewChapters = 0;
+      for (const [sKey, { ext, rawSid, items }] of bySource.entries()) {
         if (ctrl.signal.aborted) break;
         if (!opts.forceAll && skipUnavailable && isSourceInCooldown(sKey)) {
           skippedSources++;
           continue;
         }
         checkedSources++;
-        const sample = items[0];
-        const cmd = sample.contentType === 'anime'
-          ? 'anime_details'
-          : (sample.contentType === 'novel' ? 'novel_details' : 'manga_details');
-        try {
+        let sourceFailed = false;
+        let lastErrMsg = '';
+        for (const it of items) {
           if (ctrl.signal.aborted) {
             recordSourceOutcome(sKey, false, '', true);
             break;
           }
-          const detailArgs = sample.contentType === 'anime'
-            ? { pkgName: sample.pkgName, sourceId: Number(sample.sourceId), animeUrl: sample.url, title: sample.title }
-            : (sample.contentType === 'novel'
-                ? { pkgName: sample.pkgName, sourceId: Number(sample.sourceId), novelUrl: sample.url, title: sample.title }
-                : { pkgName: sample.pkgName, sourceId: Number(sample.sourceId), mangaUrl: sample.url, title: sample.title });
-          await invoke(cmd, detailArgs);
-          recordSourceOutcome(sKey, true);
-        } catch (err) {
-          const msg = String(err ?? '');
-          const isCancelled = ctrl.signal.aborted || /abort|cancel/i.test(msg);
-          if (!isCancelled) {
-            recordSourceOutcome(sKey, false, msg, false);
+          try {
+            if (it.contentType === 'novel') {
+              const det: any = await invoke('novel_details', {
+                pluginUrl: ext.repoUrl || '',
+                jsPath: ext.jarPath || '',
+                pkgName: ext.pkgName,
+                url: it.url,
+                path: null,
+                forceRefresh: true,
+              });
+              const chs = Array.isArray(det?.chapters) ? det.chapters : [];
+              if (chs.length > 0) {
+                const syncRes = await syncChaptersForLibraryWork(it, chs, false);
+                totalNewChapters += Number(syncRes?.newCount || 0);
+              }
+            } else if (it.contentType === 'anime') {
+              await invoke('anime_details', {
+                pkgName: ext.pkgName,
+                sourceId: rawSid,
+                url: it.url,
+                forceRefresh: true,
+              });
+            } else {
+              await invoke('get_manga_details', {
+                pkgName: ext.pkgName,
+                sourceId: rawSid,
+                mangaUrl: it.url,
+                title: it.title,
+                memoJson: null,
+                forceRefresh: true,
+              });
+            }
+          } catch (err) {
+            const msg = String(err ?? '');
+            const isCancelled = ctrl.signal.aborted || /abort|cancel/i.test(msg);
+            if (!isCancelled) {
+              sourceFailed = true;
+              lastErrMsg = msg;
+            }
+          }
+        }
+        if (!ctrl.signal.aborted) {
+          if (sourceFailed) {
+            recordSourceOutcome(sKey, false, lastErrMsg, false);
             failedSources++;
+          } else {
+            recordSourceOutcome(sKey, true);
           }
         }
       }
+      libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null });
+      updatesRevision++;
       lastSkippedSourcesCount = skippedSources;
       if (!silent) {
         if (ctrl.signal.aborted) {
           notify('Atualização da biblioteca cancelada.');
         } else if (skippedSources > 0) {
-          notify(`Biblioteca atualizada (${skippedSources} fonte(s) indisponível(is) ignorada(s); ${checkedSources} verificada(s)).`);
+          notify(`Biblioteca atualizada: ${totalNewChapters} novo(s) capítulo(s) (${skippedSources} fonte(s) ignorada(s); ${checkedSources} verificada(s)).`);
         } else if (failedSources > 0) {
-          notify(`Biblioteca atualizada (${failedSources} fonte(s) com falha temporária).`, 'err');
+          notify(`Biblioteca atualizada: ${totalNewChapters} novo(s) capítulo(s) (${failedSources} fonte(s) com falha temporária).`, totalNewChapters > 0 ? 'ok' : 'err');
+        } else if (totalNewChapters > 0) {
+          notify(`Biblioteca atualizada: ${totalNewChapters} novo(s) capítulo(s).`);
         } else {
           notify('Biblioteca atualizada.');
         }
@@ -3757,66 +3848,97 @@
     }
   }
 
-  async function openLocalEbook(rawPath: string, chapterIndex = 0, resumePos = 0) {
+  async function openLocalEbook(
+    rawPath: string,
+    chapterIndex = 0,
+    resumePos = 0,
+    contextOverride?: {
+      work: any;
+      sourcePkg: string;
+      sourceId: string;
+      sourceName: string;
+      parentChapterUrl: string;
+      parentChapterName?: string;
+      documentKind: string;
+      documentFilename?: string;
+    },
+  ) {
     const cleanPath = String(rawPath || '').split('#ch=')[0];
     if (!cleanPath) return;
     novelLoading = true;
     novelReaderOpen = true;
     activeChapter = null;
-    novelDocumentPath = '';
-    novelDocumentKind = '';
-    novelDocumentFilename = '';
+    novelDocumentPath = contextOverride ? cleanPath : '';
+    novelDocumentKind = contextOverride ? contextOverride.documentKind : '';
+    novelDocumentFilename = contextOverride ? (contextOverride.documentFilename || '') : '';
+    novelParentChapterUrl = contextOverride ? contextOverride.parentChapterUrl : '';
+    novelPdfInitialPage = 0;
     novelChapterText = '';
     novelScrollRatio = resumePos;
     try {
       const needInspect = novelEbookPath !== cleanPath || novelToc.length === 0 || novelTotalChapters <= 0;
-      let metaTitle = selectedWork?.title || cleanPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || 'Livro';
-      let metaAuthor = '';
+      let metaTitle = contextOverride?.work?.title || selectedWork?.title || cleanPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || 'Livro';
+      let metaAuthor = contextOverride?.work?.author || '';
       if (needInspect) {
         const meta: any = await invoke('inspect_local_ebook', { path: cleanPath });
         novelEbookPath = cleanPath;
         novelToc = Array.isArray(meta?.toc) ? meta.toc : [];
         novelTotalChapters = Number(meta?.chapterCount) || Math.max(1, novelToc.length);
-        metaTitle = meta?.title || metaTitle;
-        metaAuthor = meta?.author || '';
+        metaTitle = contextOverride ? (contextOverride.work?.title || meta?.title || metaTitle) : (meta?.title || metaTitle);
+        metaAuthor = contextOverride ? (contextOverride.work?.author || meta?.author || metaAuthor) : (meta?.author || metaAuthor);
         const fmtLabel = String(meta?.format || '').toUpperCase();
-        novelRuntimeLabel = meta?.isKf8 ? `${fmtLabel} · KF8` : (fmtLabel || 'Local Offline');
-        selectedWork = {
-          ...(selectedWork?.url === cleanPath ? selectedWork : {}),
-          title: metaTitle,
-          author: metaAuthor,
-          url: cleanPath,
-          sourceId: 0,
-          contentType: 'novel',
-          thumbnailUrl: meta?.coverPath || selectedWork?.thumbnailUrl || '',
-          coverUrl: meta?.coverPath || selectedWork?.coverUrl || '',
-        };
+        novelRuntimeLabel = meta?.isKf8 ? `${fmtLabel} · KF8` : (fmtLabel || (contextOverride ? 'EPUB integrado' : 'Local Offline'));
+        if (contextOverride) {
+          selectedWork = contextOverride.work;
+        } else {
+          selectedWork = {
+            ...(selectedWork?.url === cleanPath ? selectedWork : {}),
+            title: metaTitle,
+            author: metaAuthor,
+            url: cleanPath,
+            sourceId: 0,
+            contentType: 'novel',
+            thumbnailUrl: meta?.coverPath || selectedWork?.thumbnailUrl || '',
+            coverUrl: meta?.coverPath || selectedWork?.coverUrl || '',
+          };
+        }
       }
       const safeIdx = Math.max(0, Math.min(Math.max(0, novelTotalChapters - 1), chapterIndex));
       const ch: any = await invoke('read_ebook_chapter', { path: cleanPath, chapterIndex: safeIdx });
       novelChapterIndex = Number(ch?.index ?? safeIdx);
       novelTotalChapters = Number(ch?.chapterCount ?? novelTotalChapters) || 1;
-      novelChapterTitle = ch?.title || novelToc[novelChapterIndex]?.title || `Capítulo ${novelChapterIndex + 1}`;
-      novelChapterUrl = `${cleanPath}#ch=${novelChapterIndex}`;
+      novelChapterTitle = ch?.title || novelToc[novelChapterIndex]?.title || contextOverride?.parentChapterName || `Capítulo ${novelChapterIndex + 1}`;
+      novelChapterUrl = contextOverride?.parentChapterUrl || `${cleanPath}#ch=${novelChapterIndex}`;
       novelChapterText = ch?.text || '';
-      activeExtPkg = 'local.novel';
-      activeSourceId = '0';
-      syncDiscordPresence('novel', selectedWork?.title || metaTitle, novelChapterTitle, false, {
-        coverUrl: selectedWork?.coverUrl || '',
-        sourceName: 'Livro local',
+      const savePkg = contextOverride ? contextOverride.sourcePkg : 'local.novel';
+      const saveSid = contextOverride ? contextOverride.sourceId : '0';
+      const saveSrcName = contextOverride ? contextOverride.sourceName : 'Livro local';
+      const saveWorkUrl = contextOverride?.work?.url || cleanPath;
+      const saveWorkTitle = contextOverride?.work?.title || selectedWork?.title || metaTitle;
+      if (contextOverride) {
+        activeExtPkg = savePkg;
+        activeSourceId = saveSid;
+        activeSourceName = saveSrcName;
+      } else {
+        activeExtPkg = 'local.novel';
+        activeSourceId = '0';
+      }
+      syncDiscordPresence('novel', saveWorkTitle, novelChapterTitle, false, {
+        coverUrl: selectedWork?.coverUrl || selectedWork?.thumbnailUrl || '',
+        sourceName: saveSrcName,
         forceImmediate: true,
       });
       if (!incognitoMode) {
         invoke('record_reading_history', {
           item: {
             contentType: 'novel',
-            mangaTitle: selectedWork?.title || metaTitle,
-            mangaUrl: cleanPath,
+            mangaTitle: saveWorkTitle,
+            mangaUrl: saveWorkUrl,
             chapterName: novelChapterTitle,
             chapterUrl: novelChapterUrl,
-            sourcePkg: 'local.novel',
-            sourceId: '0',
-            coverUrl: selectedWork?.coverUrl || null,
+            sourcePkg: savePkg,
+            sourceId: saveSid,
+            coverUrl: coverRefForDb(selectedWork?.coverUrl || selectedWork?.thumbnailUrl) || null,
             pageIndex: novelChapterIndex,
             positionSec: resumePos,
             durationSec: 1,
@@ -3828,6 +3950,7 @@
       notify(typeof e === 'string' ? e : 'Falha ao abrir livro local.', 'err');
       novelReaderOpen = false;
       novelEbookPath = '';
+      novelParentChapterUrl = '';
       novelToc = [];
       novelTotalChapters = 0;
     } finally {
@@ -6051,8 +6174,30 @@
         if (gen !== detailsGen) return;
         if (det) {
           selectedWork = { ...selectedWork, ...det, thumbnailUrl: det.thumbnailUrl || selectedWork?.thumbnailUrl || work.thumbnailUrl };
-          workChapters = Array.isArray(det.chapters) ? det.chapters : workChapters;
+          const nextChs = Array.isArray(det.chapters) ? det.chapters : workChapters;
+          workChapters = nextChs;
           novelRuntimeLabel = det.runtime || '';
+          const matchLibForSync = libraryItems.find(
+            (it) =>
+              it.contentType === (selectedWork?.contentType || 'novel') &&
+              matchesSourceIdForMedia(it.sourceIdStr || String(it.sourceId), sidSnap, it.contentType || 'novel') &&
+              it.url === work.url
+          );
+          if (forceRefresh && matchLibForSync && nextChs.length > 0) {
+            void syncChaptersForLibraryWork(matchLibForSync, nextChs, false).then((syncRes) => {
+              if (syncRes.totalChapters > 0) {
+                libraryItems = libraryItems.map((it) =>
+                  it.stableId === matchLibForSync.stableId
+                    ? { ...it, chaptersTotal: syncRes.totalChapters }
+                    : it
+                );
+              }
+              updatesRevision++;
+              if (syncRes.newCount > 0) {
+                notify(`${syncRes.newCount} novo(s) capítulo(s) encontrado(s).`);
+              }
+            });
+          }
           const detCover = selectWorkDetailCoverSource({ ...selectedWork, thumbnailUrl: det.thumbnailUrl || selectedWork?.thumbnailUrl });
           if (detCover && !selectedWork?.hasCustomCover) {
             const matchLib = libraryItems.find(
@@ -6237,6 +6382,22 @@
     return chapterSortAsc ? list.reverse() : list;
   });
 
+  const novelOnlineChapters = $derived.by(() => {
+    if (novelEbookPath || novelDocumentKind === 'pdf') return [];
+    const list = workChapters.filter((c) => Boolean(c?.url));
+    if (list.length < 2) return list;
+    const firstNum = Number(list[0]?.chapterNumber ?? NaN);
+    const lastNum = Number(list[list.length - 1]?.chapterNumber ?? NaN);
+    if (Number.isFinite(firstNum) && Number.isFinite(lastNum) && firstNum > lastNum) {
+      return [...list].reverse();
+    }
+    return list;
+  });
+
+  const novelOnlineIdx = $derived(
+    novelOnlineChapters.findIndex((c) => c.url === (novelParentChapterUrl || novelChapterUrl))
+  );
+
   function isInLibrary(workOrUrl: any): boolean {
     if (!workOrUrl) return false;
     if (typeof workOrUrl === 'string') {
@@ -6295,6 +6456,9 @@
       };
       await invoke('upsert_library_item', { item });
       libraryItems = [item, ...libraryItems.filter((it) => it.stableId !== stableId)];
+      if (workChapters.length > 0) {
+        void syncChaptersForLibraryWork(item, workChapters, true);
+      }
       notify('Adicionado à biblioteca!');
     } catch (e) {
       notify(typeof e === 'string' ? e : 'Erro ao atualizar biblioteca.', 'err');
@@ -6387,6 +6551,8 @@
       novelDocumentPath = '';
       novelDocumentKind = '';
       novelDocumentFilename = '';
+      novelParentChapterUrl = '';
+      novelPdfInitialPage = 0;
       try {
         // AD3-09: ALWAYS check valid offline chapter FIRST (zero network dependency!)
         const offline = await invoke<{ path: string } | null>('resolve_offline_media', {
@@ -6413,6 +6579,90 @@
           path: ch.path || null,
         });
         if (myGen !== openSessionGen) return;
+        if (res?.documentKind === 'epub' && res?.documentPath) {
+          let prog: any = null;
+          try {
+            prog = await invoke<any>('get_chapter_progress', {
+              contentType: 'novel',
+              sourcePkg: activeExtPkg,
+              mangaUrl: selectedWork?.url || '',
+              chapterUrl: ch.url,
+            });
+            if (!prog) {
+              prog = await invoke<any>('get_chapter_progress', {
+                contentType: 'novel',
+                sourcePkg: 'local.novel',
+                mangaUrl: res.documentPath,
+                chapterUrl: res.documentPath,
+              });
+            }
+          } catch {}
+          const savedIdx = Math.max(0, Number(prog?.pageIndex) || 0);
+          const savedRatio = Math.max(0, Math.min(1, Number(prog?.positionSec) || 0));
+          inFlightChapterKey = '';
+          await openLocalEbook(res.documentPath, savedIdx, savedRatio, {
+            work: selectedWork,
+            sourcePkg: activeExtPkg,
+            sourceId: activeSourceId,
+            sourceName: activeSourceName || '',
+            parentChapterUrl: ch.url,
+            parentChapterName: ch.name || '',
+            documentKind: 'epub',
+            documentFilename: res.documentFilename || '',
+          });
+          return;
+        }
+        if (res?.documentKind === 'pdf' && res?.documentPath) {
+          let prog: any = null;
+          try {
+            prog = await invoke<any>('get_chapter_progress', {
+              contentType: 'novel',
+              sourcePkg: activeExtPkg,
+              mangaUrl: selectedWork?.url || '',
+              chapterUrl: ch.url,
+            });
+          } catch {}
+          const savedPageIdx = Math.max(0, Number(prog?.pageIndex) || 0);
+          const savedRatio = Math.max(0, Math.min(1, Number(prog?.positionSec) || 0));
+          novelEbookPath = '';
+          novelToc = [];
+          novelTotalChapters = 0;
+          novelDocumentPath = res.documentPath;
+          novelDocumentKind = 'pdf';
+          novelDocumentFilename = res.documentFilename || '';
+          novelParentChapterUrl = ch.url;
+          novelChapterUrl = ch.url;
+          novelPdfInitialPage = savedPageIdx;
+          novelChapterIndex = savedPageIdx;
+          novelScrollRatio = savedRatio;
+          novelChapterText = '';
+          novelRuntimeLabel = 'PDF integrado';
+          syncDiscordPresence('novel', selectedWork?.title || activeSourceName, ch.name || '', false, {
+            coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '',
+            sourceName: activeSourceName || '',
+            forceImmediate: true,
+          });
+          if (!incognitoMode && selectedWork?.title && selectedWork?.url) {
+            invoke('record_reading_history', {
+              item: {
+                contentType: 'novel',
+                mangaTitle: selectedWork.title,
+                mangaUrl: selectedWork.url,
+                chapterName: ch.name || '',
+                chapterUrl: ch.url,
+                sourcePkg: activeExtPkg,
+                sourceId: activeSourceId,
+                coverUrl: coverRefForDb(selectedWork.thumbnailUrl || selectedWork.coverUrl),
+                pageIndex: savedPageIdx,
+                positionSec: savedRatio,
+                durationSec: 1,
+                readAt: new Date().toISOString(),
+              },
+            }).catch(() => {});
+            autoPushTrackers(activeSourceId, selectedWork.url || selectedWork.title, 'novel', ch.name || '');
+          }
+          return;
+        }
         novelChapterText = res?.text || '';
         novelDocumentPath = res?.documentPath || '';
         novelDocumentKind = res?.documentKind || '';
@@ -7818,6 +8068,7 @@
           mediaFilter={updatesMediaFilter}
           errorsRaw={updatesErrorsRaw}
           refreshing={libRefreshing}
+          refreshVersion={updatesRevision}
           groupByTitle={true}
           isMediaVisible={(ct) => isMediaVisible(ct, visFlags)}
           {normalizeContentType}
@@ -7827,10 +8078,15 @@
           onOpenUpdate={(u) => {
             pushNavHistory();
             workOriginTab = 'updates';
-            mediaTab = normalizeContentType(u.contentType) as MediaTab;
+            const normCt = normalizeContentType(u.contentType) as MediaTab;
+            mediaTab = normCt;
             activeSourceId = String(u.sourceId);
+            const matchedExt = installed.find(
+              (ex) => (ex.mediaType || 'manga') === normCt && ex.sources.some((s) => matchesSourceIdForMedia(s.id, u.sourceId, normCt))
+            );
+            if (matchedExt) activeExtPkg = matchedExt.pkgName;
             activeSourceName = u.sourceName || resolveSourceName(u.sourceId, u.contentType);
-            openWorkDetails({ url: u.workUrl, title: u.workTitle, thumbnailUrl: u.coverUrl || '', coverUrl: u.coverUrl || '' }, false, true);
+            openWorkDetails({ url: u.workUrl, title: u.workTitle, thumbnailUrl: u.coverUrl || '', coverUrl: u.coverUrl || '', contentType: normCt, sourceId: String(u.sourceId), sourceIdStr: String(u.sourceId) }, false, true);
           }}
           onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
         />
@@ -9598,22 +9854,72 @@
       documentKind={novelDocumentKind}
       documentFilename={novelDocumentFilename}
       initialScrollRatio={novelScrollRatio}
-      hasPrev={Boolean(novelEbookPath) && novelChapterIndex > 0}
-      hasNext={Boolean(novelEbookPath) && novelChapterIndex + 1 < novelTotalChapters}
+      initialPageIndex={novelPdfInitialPage}
+      hasPrev={novelEbookPath ? novelChapterIndex > 0 : (novelOnlineIdx > 0)}
+      hasNext={novelEbookPath ? novelChapterIndex + 1 < novelTotalChapters : (novelOnlineIdx >= 0 && novelOnlineIdx + 1 < novelOnlineChapters.length)}
       loading={novelLoading}
       runtimeLabel={novelRuntimeLabel}
       onBack={() => {
         cancelActiveChapterOpen('novel_chapter_content');
         novelReaderOpen = false;
         novelEbookPath = '';
+        novelParentChapterUrl = '';
+        novelDocumentPath = '';
+        novelDocumentKind = '';
+        novelDocumentFilename = '';
+        novelPdfInitialPage = 0;
         novelToc = [];
         novelTotalChapters = 0;
         novelChapterIndex = 0;
         syncDiscordPresence('nav');
       }}
-      onPrev={() => { if (novelEbookPath && novelChapterIndex > 0) void openLocalEbook(novelEbookPath, novelChapterIndex - 1, 0); }}
-      onNext={() => { if (novelEbookPath && novelChapterIndex + 1 < novelTotalChapters) void openLocalEbook(novelEbookPath, novelChapterIndex + 1, 0); }}
-      onSelectChapter={(idx, ratio = 0) => { if (novelEbookPath) void openLocalEbook(novelEbookPath, idx, ratio); }}
+      onPrev={() => {
+        if (novelEbookPath && novelChapterIndex > 0) {
+          void openLocalEbook(novelEbookPath, novelChapterIndex - 1, 0, novelParentChapterUrl ? {
+            work: selectedWork,
+            sourcePkg: activeExtPkg,
+            sourceId: activeSourceId,
+            sourceName: activeSourceName || '',
+            parentChapterUrl: novelParentChapterUrl,
+            documentKind: novelDocumentKind || 'epub',
+            documentFilename: novelDocumentFilename || '',
+          } : undefined);
+        } else if (!novelEbookPath && novelOnlineIdx > 0) {
+          void openChapter(novelOnlineChapters[novelOnlineIdx - 1]);
+        }
+      }}
+      onNext={() => {
+        if (novelEbookPath && novelChapterIndex + 1 < novelTotalChapters) {
+          void openLocalEbook(novelEbookPath, novelChapterIndex + 1, 0, novelParentChapterUrl ? {
+            work: selectedWork,
+            sourcePkg: activeExtPkg,
+            sourceId: activeSourceId,
+            sourceName: activeSourceName || '',
+            parentChapterUrl: novelParentChapterUrl,
+            documentKind: novelDocumentKind || 'epub',
+            documentFilename: novelDocumentFilename || '',
+          } : undefined);
+        } else if (!novelEbookPath && novelOnlineIdx >= 0 && novelOnlineIdx + 1 < novelOnlineChapters.length) {
+          void openChapter(novelOnlineChapters[novelOnlineIdx + 1]);
+        }
+      }}
+      onSelectChapter={(idx, ratio = 0) => {
+        if (novelEbookPath) {
+          void openLocalEbook(novelEbookPath, idx, ratio, novelParentChapterUrl ? {
+            work: selectedWork,
+            sourcePkg: activeExtPkg,
+            sourceId: activeSourceId,
+            sourceName: activeSourceName || '',
+            parentChapterUrl: novelParentChapterUrl,
+            documentKind: novelDocumentKind || 'epub',
+            documentFilename: novelDocumentFilename || '',
+          } : undefined);
+        }
+      }}
+      onPageChange={(pgIdx, tot) => {
+        novelChapterIndex = pgIdx;
+        novelTotalChapters = tot;
+      }}
       onProgress={(ratio) => {
         const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
         syncDiscordPresence(
@@ -9623,15 +9929,16 @@
           false,
           { coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '', sourceName: activeSourceName || '' },
         );
-        if (!incognitoMode && selectedWork?.url && novelChapterUrl) {
+        const saveChapterUrl = novelParentChapterUrl || novelChapterUrl;
+        if (!incognitoMode && selectedWork?.url && saveChapterUrl) {
           invoke('upsert_chapter_progress', {
             progress: {
               contentType: 'novel',
               sourcePkg: activeExtPkg,
               mangaUrl: selectedWork.url,
-              chapterUrl: novelChapterUrl,
+              chapterUrl: saveChapterUrl,
               chapterName: novelChapterTitle,
-              pageIndex: novelEbookPath ? novelChapterIndex : 0,
+              pageIndex: (novelEbookPath || novelDocumentKind === 'pdf') ? novelChapterIndex : 0,
               positionSec: ratio,
               durationSec: 1,
               completed: ratio >= 0.92,

@@ -39,7 +39,48 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-private const val ASYNC_DEADLINE_MS = 30_000L
+private const val ASYNC_DEADLINE_MS = 45_000L
+
+class NovelWebViewChallengeException(
+    message: String,
+    val challengeUrl: String,
+) : java.io.IOException(message)
+
+internal fun resolveAbsoluteChallengeUrl(baseUrl: String, relativeOrAbs: String): String {
+    val base = baseUrl.trim()
+    val target = relativeOrAbs.trim()
+    if (target.isBlank()) return base
+    if (target.startsWith("http://", ignoreCase = true) || target.startsWith("https://", ignoreCase = true)) {
+        return target
+    }
+    if (target.startsWith("//")) return "https:$target"
+    if (base.isBlank()) return target
+    return runCatching { java.net.URI(base).resolve(target).toString() }
+        .getOrElse { "${base.trimEnd('/')}/${target.trimStart('/')}" }
+}
+
+internal fun isWebViewChallengeError(message: String?): Boolean {
+    if (message.isNullOrBlank()) return false
+    val lower = message.lowercase()
+    val directMarkers = listOf(
+        "cloudflare",
+        "x-antibot",
+        "cf-mitigated",
+        "open in webview",
+        "ddp-desafio",
+        "turnstile",
+        "challenge verification",
+        "só um instante",
+        "just a moment",
+    )
+    if (directMarkers.any { lower.contains(it) }) return true
+    val hasChallengeStatus = lower.contains("403") || lower.contains("503")
+    if (hasChallengeStatus) {
+        val statusMarkers = listOf("challenge", "antibot", "anti-bot", "webview", "cloudflare", "ddp-desafio", "turnstile")
+        if (statusMarkers.any { lower.contains(it) }) return true
+    }
+    return false
+}
 
 class NovelSourceWrapper(
     val plugin: NovelPlugin,
@@ -551,19 +592,33 @@ class NovelSourceWrapper(
         return emptyList()
     }
 
-    suspend fun getChapterText(mangaUrl: String, chapterUrl: String): String = runInJs { runtime ->
-        val escapedChapter = escapeJsString(chapterUrl)
-        val escapedManga = escapeJsString(mangaUrl)
-        val script = """
-            (function() {
-                var p = module.exports.default || module.exports;
-                return p.parseChapter('$escapedChapter', '$escapedManga');
-            })()
-        """.trimIndent()
-        val jsonStr = evaluateAsyncMethod(runtime, script)
-        if (jsonStr == "null" || jsonStr.isBlank()) return@runInJs ""
-        val json = Injekt.get<Json>().parseToJsonElement(jsonStr)
-        (json as? JsonPrimitive)?.contentOrNull.orEmpty()
+    suspend fun getChapterText(mangaUrl: String, chapterUrl: String): String {
+        return try {
+            runInJs { runtime ->
+                val escapedChapter = escapeJsString(chapterUrl)
+                val escapedManga = escapeJsString(mangaUrl)
+                val script = """
+                    (function() {
+                        var p = module.exports.default || module.exports;
+                        return p.parseChapter('$escapedChapter', '$escapedManga');
+                    })()
+                """.trimIndent()
+                val jsonStr = evaluateAsyncMethod(runtime, script)
+                if (jsonStr == "null" || jsonStr.isBlank()) return@runInJs ""
+                val json = Injekt.get<Json>().parseToJsonElement(jsonStr)
+                (json as? JsonPrimitive)?.contentOrNull.orEmpty()
+            }
+        } catch (e: NovelWebViewChallengeException) {
+            throw e
+        } catch (e: Exception) {
+            if (isWebViewChallengeError(e.message)) {
+                throw NovelWebViewChallengeException(
+                    "Verificação de segurança (Cloudflare/WebView) necessária para abrir este capítulo.",
+                    resolveAbsoluteChallengeUrl(baseUrl, chapterUrl),
+                )
+            }
+            throw e
+        }
     }
 
     private fun parseNovelsJson(jsonStr: String): MangasPage {
@@ -613,7 +668,7 @@ class NovelSourceWrapper(
     }
 
     companion object {
-        private const val JS_TIMEOUT_MS = 30_000L
+        private const val JS_TIMEOUT_MS = 45_000L
         private const val MAX_ASYNC_TICKS = 500
         private const val MAX_CONCURRENT_RUNTIMES = 4
         private const val RUNTIME_ACQUIRE_TIMEOUT_SEC = 60L

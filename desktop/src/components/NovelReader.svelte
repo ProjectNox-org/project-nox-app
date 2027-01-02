@@ -38,6 +38,7 @@
     documentKind?: string;
     documentFilename?: string;
     initialScrollRatio?: number;
+    initialPageIndex?: number;
     hasPrev?: boolean;
     hasNext?: boolean;
     loading?: boolean;
@@ -46,6 +47,7 @@
     onPrev?: () => void;
     onNext?: () => void;
     onSelectChapter?: (index: number, ratio?: number) => void;
+    onPageChange?: (pageIndex: number, totalPages: number) => void;
     onProgress?: (scrollRatio: number) => void;
   }
 
@@ -61,6 +63,7 @@
     documentKind = '',
     documentFilename = '',
     initialScrollRatio = 0,
+    initialPageIndex = 0,
     hasPrev = false,
     hasNext = false,
     loading = false,
@@ -69,6 +72,7 @@
     onPrev,
     onNext,
     onSelectChapter,
+    onPageChange,
     onProgress,
   }: Props = $props();
 
@@ -103,6 +107,221 @@
   let focusMode = $state(false);
   let chapterOpenedAt = Date.now();
   const bookNotes = $derived(allAnnotations[ebookPath || workTitle] ?? []);
+  // Integrated PDF viewer (pdfjs-dist legacy, lazy-loaded only when documentKind === 'pdf')
+  const isPdfMode = $derived(documentKind === 'pdf' && Boolean(documentPath));
+  let pdfDoc = $state<any>(null);
+  let pdfDocRef: any = null;
+  let pdfLoading = $state(false);
+  let pdfError = $state('');
+  let pdfPage = $state(1);
+  let pdfTotalPages = $state(0);
+  let pdfScale = $state(1.0);
+  let pdfFitWidth = $state(true);
+  let pdfOutlineToc = $state<TocEntry[]>([]);
+  let pdfCanvasEl: HTMLCanvasElement | undefined = $state();
+  let pdfRenderTask: any = null;
+  let pdfLoadGen = 0;
+  let pdfLastSavedKey = '';
+  const effectiveToc = $derived(isPdfMode ? pdfOutlineToc : toc);
+
+  function emitPdfProgress(page: number, total: number) {
+    const safeTotal = Math.max(1, total);
+    const ratio = safeTotal > 1 ? Math.max(0, Math.min(1, (page - 1) / (safeTotal - 1))) : 1;
+    progressPct = Math.round(ratio * 100);
+    const key = `${documentPath}:${page}`;
+    if (key !== pdfLastSavedKey) {
+      pdfLastSavedKey = key;
+      onPageChange?.(page - 1, safeTotal);
+      onProgress?.(ratio);
+    }
+  }
+
+  function goToPdfPage(next: number) {
+    if (!pdfTotalPages) return;
+    const clamped = Math.max(1, Math.min(pdfTotalPages, next));
+    if (clamped !== pdfPage) {
+      pdfPage = clamped;
+      emitPdfProgress(clamped, pdfTotalPages);
+      if (scrollEl) scrollEl.scrollTop = 0;
+    }
+  }
+
+  function destroyPdfDoc() {
+    if (pdfRenderTask) {
+      try { pdfRenderTask.cancel(); } catch {}
+      pdfRenderTask = null;
+    }
+    if (pdfDocRef) {
+      const old = pdfDocRef;
+      pdfDocRef = null;
+      void old.destroy().catch(() => {});
+    }
+    pdfDoc = null;
+  }
+
+  async function loadPdfDocument(path: string, startPageIdx: number, startRatio: number) {
+    const gen = ++pdfLoadGen;
+    pdfLoading = true;
+    pdfError = '';
+    pdfOutlineToc = [];
+    pdfTotalPages = 0;
+    pdfLastSavedKey = '';
+    try {
+      const [pdfjs, workerMod] = await Promise.all([
+        import('pdfjs-dist/legacy/build/pdf.mjs'),
+        import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+      ]);
+      if (gen !== pdfLoadGen) return;
+      pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+      const buf = await invoke<ArrayBuffer>('read_cached_novel_document_bytes', { path });
+      if (gen !== pdfLoadGen) return;
+      const data = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      const loadingTask = pdfjs.getDocument({ data });
+      const doc = await loadingTask.promise;
+      if (gen !== pdfLoadGen) {
+        await doc.destroy().catch(() => {});
+        return;
+      }
+      if (pdfDocRef && pdfDocRef !== doc) {
+        void pdfDocRef.destroy().catch(() => {});
+      }
+      pdfDocRef = doc;
+      pdfDoc = doc;
+      const numPages = Math.max(1, Number(doc.numPages) || 1);
+      pdfTotalPages = numPages;
+      const entries: TocEntry[] = [];
+      try {
+        const outline = await doc.getOutline();
+        if (Array.isArray(outline) && outline.length > 0) {
+          const flatten = async (nodes: any[], level: number) => {
+            for (const n of nodes) {
+              if (!n) continue;
+              let pageIdx = 0;
+              try {
+                let dest = n.dest;
+                if (typeof dest === 'string') dest = await doc.getDestination(dest);
+                if (Array.isArray(dest) && dest[0]) {
+                  pageIdx = await doc.getPageIndex(dest[0]);
+                }
+              } catch {
+                pageIdx = 0;
+              }
+              entries.push({
+                title: String(n.title || `Seção ${entries.length + 1}`),
+                chapterIndex: Math.max(0, Math.min(numPages - 1, pageIdx)),
+                level: Math.min(3, level),
+              });
+              if (Array.isArray(n.items) && n.items.length > 0 && entries.length < 400) {
+                await flatten(n.items, level + 1);
+              }
+            }
+          };
+          await flatten(outline, 0);
+        }
+      } catch {}
+      if (entries.length === 0) {
+        if (numPages <= 200) {
+          for (let i = 0; i < numPages; i++) {
+            entries.push({ title: `Página ${i + 1}`, chapterIndex: i, level: 0 });
+          }
+        } else {
+          const step = Math.ceil(numPages / 100);
+          for (let i = 0; i < numPages; i += step) {
+            entries.push({ title: `Página ${i + 1}`, chapterIndex: i, level: 0 });
+          }
+          if (entries[entries.length - 1]?.chapterIndex !== numPages - 1) {
+            entries.push({ title: `Página ${numPages}`, chapterIndex: numPages - 1, level: 0 });
+          }
+        }
+      }
+      if (gen !== pdfLoadGen) return;
+      pdfOutlineToc = entries;
+      const targetPage =
+        startPageIdx > 0
+          ? Math.max(1, Math.min(numPages, startPageIdx + 1))
+          : startRatio > 0
+            ? Math.max(1, Math.min(numPages, Math.round(startRatio * (numPages - 1)) + 1))
+            : 1;
+      pdfPage = targetPage;
+      pdfFitWidth = true;
+      emitPdfProgress(targetPage, numPages);
+    } catch (e: any) {
+      if (gen !== pdfLoadGen) return;
+      pdfError = typeof e === 'string' ? e : (e?.message || 'Falha ao abrir PDF.');
+    } finally {
+      if (gen === pdfLoadGen) pdfLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (!isPdfMode) {
+      ++pdfLoadGen;
+      destroyPdfDoc();
+      pdfOutlineToc = [];
+      pdfTotalPages = 0;
+      pdfError = '';
+      pdfLoading = false;
+      return;
+    }
+    const path = documentPath;
+    const startIdx = initialPageIndex;
+    const startRatio = initialScrollRatio;
+    void loadPdfDocument(path, startIdx, startRatio);
+    return () => {
+      ++pdfLoadGen;
+      destroyPdfDoc();
+    };
+  });
+
+  $effect(() => {
+    const doc = pdfDoc;
+    const pageNum = pdfPage;
+    const canvas = pdfCanvasEl;
+    const fit = pdfFitWidth;
+    const manualScale = pdfScale;
+    if (!isPdfMode || !doc || !canvas) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        if (pdfRenderTask) {
+          try { pdfRenderTask.cancel(); } catch {}
+          pdfRenderTask = null;
+        }
+        const page = await doc.getPage(pageNum);
+        if (cancelled) return;
+        const baseVp = page.getViewport({ scale: 1 });
+        let scale = manualScale;
+        if (fit) {
+          const containerW = scrollEl ? Math.max(320, scrollEl.clientWidth - marginX * 2 - 24) : 820;
+          scale = Math.max(0.5, Math.min(2.5, containerW / Math.max(1, baseVp.width)));
+          pdfScale = Number(scale.toFixed(2));
+        }
+        const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+        const vp = page.getViewport({ scale });
+        canvas.width = Math.floor(vp.width * dpr);
+        canvas.height = Math.floor(vp.height * dpr);
+        canvas.style.width = `${Math.floor(vp.width)}px`;
+        canvas.style.height = `${Math.floor(vp.height)}px`;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const task = page.render({ canvasContext: ctx, viewport: vp });
+        pdfRenderTask = task;
+        await task.promise;
+        if (pdfRenderTask === task) pdfRenderTask = null;
+      } catch (e: any) {
+        if (cancelled || e?.name === 'RenderingCancelledException') return;
+        pdfError = typeof e === 'string' ? e : (e?.message || 'Erro ao renderizar página do PDF.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (pdfRenderTask) {
+        try { pdfRenderTask.cancel(); } catch {}
+        pdfRenderTask = null;
+      }
+    };
+  });
   // R13-P2 §13.4: OS-native local TTS backend (espeak-ng/SAPI WAV) with Web Speech fallback
   let ttsActive = $state(false);
   let ttsPaused = $state(false);
@@ -1077,6 +1296,12 @@
       } else {
         hudVisible = !hudVisible;
       }
+    } else if (isPdfMode && (e.key === 'ArrowLeft' || e.key === 'PageUp')) {
+      e.preventDefault();
+      goToPdfPage(pdfPage - 1);
+    } else if (isPdfMode && (e.key === 'ArrowRight' || e.key === 'PageDown')) {
+      e.preventDefault();
+      goToPdfPage(pdfPage + 1);
     } else if (e.key === 'ArrowLeft') {
       if (readMode === 'paged' && scrollEl && scrollEl.scrollLeft > 10) {
         scrollEl.scrollBy({ left: -scrollEl.clientWidth, behavior: 'smooth' });
@@ -1104,10 +1329,14 @@
     <div class="nr-titles">
       <div class="nr-work">{workTitle}</div>
       <div class="nr-ch">
-        {chapterTitle}{totalChapters > 1 ? ` (${currentChapterIndex + 1}/${totalChapters})` : ''} · <span data-testid="novel-eta">~{estMinutes} min</span>{runtimeLabel ? ` · ${runtimeLabel}` : ''}{showTranslated ? ` · ${trNovelToLang}` : ''}{trAutoTranslateNovels && !showTranslated ? ' · Auto' : ''}
+        {#if isPdfMode}
+          {chapterTitle}{pdfTotalPages > 0 ? ` · Página ${pdfPage}/${pdfTotalPages}` : ''} · PDF integrado
+        {:else}
+          {chapterTitle}{totalChapters > 1 ? ` (${currentChapterIndex + 1}/${totalChapters})` : ''} · <span data-testid="novel-eta">~{estMinutes} min</span>{runtimeLabel ? ` · ${runtimeLabel}` : ''}{showTranslated ? ` · ${trNovelToLang}` : ''}{trAutoTranslateNovels && !showTranslated ? ' · Auto' : ''}
+        {/if}
       </div>
     </div>
-    {#if toc.length > 0 || bookBookmarks.length > 0}
+    {#if effectiveToc.length > 0 || bookBookmarks.length > 0}
       <button type="button" class="icon-btn" onclick={() => { tocOpen = !tocOpen; searchOpen = false; controlsOpen = false; }} title="Sumário e marcadores" aria-label="Sumário e marcadores">
         <Icon name="list" size={18} />
       </button>
@@ -1322,7 +1551,7 @@
     <aside class="nr-drawer" aria-label="Sumário, marcadores e notas">
       <div class="nr-drawer-tabs">
         <button type="button" class="btn btn-sm" class:btn-primary={tocTab === 'toc'} class:btn-tonal={tocTab !== 'toc'} onclick={() => (tocTab = 'toc')}>
-          Sumário ({toc.length})
+          Sumário ({effectiveToc.length})
         </button>
         <button type="button" class="btn btn-sm" class:btn-primary={tocTab === 'bookmarks'} class:btn-tonal={tocTab !== 'bookmarks'} onclick={() => (tocTab = 'bookmarks')}>
           Marcadores ({bookBookmarks.length})
@@ -1334,13 +1563,17 @@
       </div>
       <div class="nr-drawer-list">
         {#if tocTab === 'toc'}
-          {#each toc as entry, ti (ti)}
+          {#each effectiveToc as entry, ti (ti)}
             <button
               type="button"
               class="nr-drawer-item"
-              class:active={entry.chapterIndex === currentChapterIndex}
+              class:active={isPdfMode ? entry.chapterIndex === pdfPage - 1 : entry.chapterIndex === currentChapterIndex}
               style={`padding-left:${12 + Math.min(3, entry.level || 0) * 14}px`}
-              onclick={() => { tocOpen = false; onSelectChapter?.(entry.chapterIndex, 0); }}
+              onclick={() => {
+                tocOpen = false;
+                if (isPdfMode) goToPdfPage(entry.chapterIndex + 1);
+                else onSelectChapter?.(entry.chapterIndex, 0);
+              }}
             >
               <span>{entry.title}</span>
             </button>
@@ -1412,8 +1645,54 @@
       class="nr-article font-{showTranslated ? (trNovelTranslationFont === 1 ? 'sans' : trNovelTranslationFont === 2 ? 'mono' : 'serif') : fontFamily}"
       style={`max-width:${maxWidth}px;font-size:${fontSize}px;line-height:${lineHeight};--nr-align:${textAlign}`}
     >
-      {#if loading}
-        <p class="nr-loading">Carregando capítulo...</p>
+      {#if loading || (isPdfMode && pdfLoading)}
+        <p class="nr-loading">{isPdfMode ? 'Carregando PDF...' : 'Carregando capítulo...'}</p>
+      {:else if isPdfMode}
+        <div class="nr-pdf-toolbar">
+          <div class="nr-pdf-group">
+            <button type="button" class="btn btn-tonal btn-sm" disabled={pdfPage <= 1} onclick={() => goToPdfPage(pdfPage - 1)}>
+              Anterior
+            </button>
+            <span class="nr-pdf-page">Página {pdfPage} / {Math.max(1, pdfTotalPages)}</span>
+            <button type="button" class="btn btn-tonal btn-sm" disabled={pdfPage >= pdfTotalPages} onclick={() => goToPdfPage(pdfPage + 1)}>
+              Próxima
+            </button>
+          </div>
+          <div class="nr-pdf-group">
+            <button type="button" class="btn btn-tonal btn-sm" onclick={() => { pdfFitWidth = false; pdfScale = Math.max(0.5, Number((pdfScale - 0.15).toFixed(2))); }} aria-label="Reduzir zoom">
+              -
+            </button>
+            <span class="nr-pdf-zoom">{Math.round(pdfScale * 100)}%</span>
+            <button type="button" class="btn btn-tonal btn-sm" onclick={() => { pdfFitWidth = false; pdfScale = Math.min(3.0, Number((pdfScale + 0.15).toFixed(2))); }} aria-label="Aumentar zoom">
+              +
+            </button>
+            <button type="button" class="btn btn-tonal btn-sm" class:btn-primary={pdfFitWidth} onclick={() => (pdfFitWidth = true)}>
+              Ajustar
+            </button>
+            {#if effectiveToc.length > 0}
+              <button type="button" class="btn btn-tonal btn-sm" onclick={() => { tocOpen = !tocOpen; tocTab = 'toc'; }}>
+                Sumário
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              onclick={() => invoke('storage_open_folder', { customPath: documentPath }).catch(() => {})}
+            >
+              Abrir pasta
+            </button>
+          </div>
+        </div>
+        {#if pdfError}
+          <div class="nr-loading">
+            <p>{pdfError}</p>
+            <button type="button" class="btn btn-tonal btn-sm" onclick={onBack}>Voltar à obra</button>
+          </div>
+        {:else}
+          <div class="nr-pdf-stage">
+            <canvas bind:this={pdfCanvasEl} class="nr-pdf-canvas"></canvas>
+          </div>
+        {/if}
       {:else if paragraphs.length === 0}
         <div class="nr-loading">
           <p>Nenhum texto legível encontrado para este capítulo (a fonte pode exigir WebView, JS ou estar com HTML vazio — compatibilidade LNReader #2443).</p>
@@ -1421,7 +1700,18 @@
         </div>
       {:else}
         <h1 class="nr-h1">{chapterTitle}</h1>
-        {#if documentPath}
+        {#if documentPath && documentKind === 'epub' && ebookPath}
+          <div style="display:flex;justify-content:flex-end;margin:-6px 0 14px">
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              style="opacity:0.8"
+              onclick={() => invoke('storage_open_folder', { customPath: documentPath }).catch(() => {})}
+            >
+              Abrir pasta
+            </button>
+          </div>
+        {:else if documentPath}
           <div class="nr-doc-banner" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:0 0 18px;border-radius:14px;background:rgba(var(--primary-rgb, 147, 51, 234),0.16);border:1px solid rgba(var(--primary-rgb, 168, 85, 247),0.45)">
             <div style="min-width:0">
               <strong style="color:var(--accent);display:block;font-size:13px">{(documentKind || 'doc').toUpperCase()} salvo localmente</strong>
@@ -1433,7 +1723,7 @@
               style="flex-shrink:0;white-space:nowrap"
               onclick={() => invoke('storage_open_folder', { customPath: documentPath }).catch(() => {})}
             >
-              Abrir arquivo
+              Abrir pasta
             </button>
           </div>
         {/if}
@@ -1464,7 +1754,7 @@
 
   <footer class="nr-foot">
     <div class="nr-bar"><div class="nr-bar-fill" style={`transform:scaleX(${progressPct / 100})`}></div></div>
-    <span>{readMode === 'paged' ? `Pág ${currentPage + 1}/${totalPages} · ` : ''}{progressPct}%</span>
+    <span>{isPdfMode ? `Pág ${pdfPage}/${Math.max(1, pdfTotalPages)} · ` : readMode === 'paged' ? `Pág ${currentPage + 1}/${totalPages} · ` : ''}{progressPct}%</span>
   </footer>
 </div>
 
@@ -1638,4 +1928,22 @@
   .nr-tr-msg { flex: 1; min-width: 0; }
   .nr-tr-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .nr-tts-active { background: rgba(var(--primary-rgb, 147, 51, 234), 0.16); border-radius: 8px; padding: 2px 6px; }
+  .nr-pdf-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    margin: 0 auto 14px;
+    max-width: 960px;
+    border-radius: 12px;
+    background: rgba(var(--surface-rgb, 18, 11, 32), 0.92);
+    border: 1px solid rgba(var(--primary-rgb, 168, 85, 247), 0.35);
+    color: #f1ecff;
+  }
+  .nr-pdf-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .nr-pdf-page, .nr-pdf-zoom { font-size: 0.85rem; font-weight: 600; min-width: 58px; text-align: center; }
+  .nr-pdf-stage { display: flex; justify-content: center; width: 100%; overflow-x: auto; padding-bottom: 24px; }
+  .nr-pdf-canvas { background: #fff; border-radius: 6px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45); max-width: 100%; height: auto; }
 </style>
