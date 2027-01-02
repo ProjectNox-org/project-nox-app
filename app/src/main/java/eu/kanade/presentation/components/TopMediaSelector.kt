@@ -150,8 +150,8 @@ private fun NoxIntegratedMediaTabs(
             .fillMaxWidth()
             .then(
                 when {
-                    glassEnabled -> Modifier.background(surfaceColor.copy(alpha = if (bgActive) 0.78f else 0.65f))
-                    bgActive -> Modifier.background(surfaceColor.copy(alpha = 0.90f))
+                    bgActive -> Modifier.background(Color.Transparent)
+                    glassEnabled -> Modifier.background(surfaceColor.copy(alpha = 0.65f))
                     else -> Modifier
                 },
             ),

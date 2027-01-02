@@ -86,7 +86,7 @@ fun SourceIcon(
                     .clip(MaterialTheme.shapes.extraSmall),
             )
         }
-        source.isLocal() -> {
+        source.isLocal() || source.id == tachiyomi.source.local.LocalAnimeSource.ID -> {
             Image(
                 painter = painterResource(R.drawable.ic_source_local_nox),
                 contentDescription = source.name,

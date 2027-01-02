@@ -62,6 +62,8 @@ assert.equal(formatVideoTimestamp(75), '01:15');
 assert.equal(formatVideoTimestamp(3661), '1:01:01');
 assert.equal(formatLocalizedDuration(-10, 'pt-BR'), '0m');
 assert.equal(formatLocalizedDuration(3660, 'en'), '1h 1m');
+assert.equal(formatLocalizedDuration(0, 'ar'), `${formatLocalizedNumber(0, 'ar')}د`);
+assert.equal(formatLocalizedDuration(5940, 'ar'), `${formatLocalizedNumber(1, 'ar')}س ${formatLocalizedNumber(39, 'ar')}د`);
 assert.equal(typeof formatLocalizedNumber(12345, 'pt-BR'), 'string');
 
 const sortedCh = ['Vol. 1 Ch. 10', 'Vol. 2 Ch. 1', 'Ep. 5.5'].sort(
@@ -86,12 +88,41 @@ assert(formatRelativeDay(1, 'es').length > 0);
 assert(formatRelativeDay(0, 'ar').length > 0);
 assert(formatCalendarDayHeading(new Date(), { dateFormat: 'dd MMM yyyy', timeFormat: 'HOURS_24', relativeTime: true, locale: 'en' }).length > 0);
 
-// 6. R25 i18n keys present across all 18 locales & fallback order fixed
+// 6. R25 + R25.1 i18n keys present across all 18 locales & fallback order fixed
 const i18nSrc = fs.readFileSync(path.resolve('src/lib/i18n.ts'), 'utf8');
-for (const k of ['mainNav', 'moreQuickModes', 'moreManagement', 'moreSettingsInfo', 'r25NewBadge', 'r25HistClearAll', 'r25MigDestSources', 'r25ProfReset', 'r25SupportLivePix']) {
+for (const k of [
+  'mainNav', 'moreQuickModes', 'moreManagement', 'moreSettingsInfo', 'moreQueueOne', 'r25NewBadge',
+  'r25HistClearAll', 'r25MigDestSources', 'r25ProfReset', 'r25SupportLivePix',
+  'r25StatsRepoOne', 'r25StatsRepoMany', 'r25StatsTrackedOne', 'r25StatsTrackedMany',
+  'r25StatsInProgressOne', 'r25StatsInProgressMany', 'r25StatsCompletedOne', 'r25StatsCompletedMany',
+  'r25StatsDayOne', 'r25StatsDayMany', 'r25StatsSecPerPage',
+]) {
   assert(i18nSrc.includes(`${k}:`), `Missing key ${k} in src/lib/i18n.ts`);
 }
+const arBlockR251 = i18nSrc.match(/ar:\s*\{([\s\S]*?)\n  \},/)[1];
+for (const engLeak of [
+  'Completed chapters / episodes',
+  'Watch time',
+  'Installed extensions',
+  'Reading streak',
+  'Estimated reading time',
+  'Library breakdown',
+]) {
+  assert(!arBlockR251.includes(engLeak), `English leak in ar block: ${engLeak}`);
+}
+assert(!i18nSrc.includes('item(ns)') && !i18nSrc.includes('item(s)'), 'Ambiguous item(s)/item(ns) must be replaced by pluralized keys');
 const achSrc = fs.readFileSync(path.resolve('src/lib/achievementsI18n.ts'), 'utf8');
 assert(achSrc.includes("ACH_TEXTS[locale] || ACH_TEXTS['en']"), 'achievementsI18n fallback must prefer en over pt-BR');
+
+// 7. R25.1: stats pluralization across zero, singular, plural, and large numbers
+import { selectPluralCategory } from '../pluralize.ts';
+assert.equal(selectPluralCategory(0, 'pt-BR'), 'other');
+assert.equal(selectPluralCategory(1, 'pt-BR'), 'one');
+assert.equal(selectPluralCategory(2, 'pt-BR'), 'other');
+assert.equal(selectPluralCategory(0, 'en'), 'other');
+assert.equal(selectPluralCategory(1, 'en'), 'one');
+assert.equal(selectPluralCategory(1000000, 'en'), 'other');
+assert.equal(selectPluralCategory(0, 'fr'), 'one');
+assert.equal(selectPluralCategory(2, 'fr'), 'other');
 
 console.log('R25_INTERNAL_PARITY_TEST=PASS');

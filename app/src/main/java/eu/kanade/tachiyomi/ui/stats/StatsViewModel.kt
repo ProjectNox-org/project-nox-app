@@ -51,7 +51,7 @@ class StatsViewModel(
             val overviewStatData = StatsData.Overview(
                 libraryMangaCount = distinctLibraryManga.size,
                 completedMangaCount = distinctLibraryManga.count {
-                    it.manga.status.toInt() == SManga.COMPLETED && it.unreadCount == 0L
+                    it.totalChapters > 0L && it.unreadCount == 0L
                 },
                 totalReadDuration = getTotalReadDuration.await(),
             )

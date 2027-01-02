@@ -295,8 +295,8 @@ pub fn validate_repo_url(raw: &str) -> Result<Url, String> {
     if trimmed.is_empty() {
         return Err("URL inválida: campo vazio.".to_string());
     }
-    if trimmed.chars().any(|c| c.is_whitespace()) {
-        return Err("URL inválida: contém espaços não codificados (use %20).".to_string());
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL inválida: contém caracteres de controle ou espaços não codificados (use %20).".to_string());
     }
     let parsed = Url::parse(trimmed).map_err(|e| format!("URL inválida: {e}"))?;
     match parsed.scheme() {
@@ -369,6 +369,9 @@ fn dedup_extensions(exts: Vec<RepoExtension>) -> Vec<RepoExtension> {
 }
 
 fn validate_redirect_target(url: &Url) -> Result<(), String> {
+    if url.as_str().chars().any(|c| c.is_control()) {
+        return Err("Redirecionamento bloqueado: caracteres de controle não são permitidos.".to_string());
+    }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("Redirecionamento bloqueado: credenciais embutidas não são permitidas.".to_string());
     }
@@ -1172,33 +1175,7 @@ impl Drop for PartFileGuard {
 }
 
 fn redact_snippet_secrets(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    let sensitive_keys = ["token=", "sig=", "key=", "secret=", "password=", "auth="];
-    while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        let mut next_match: Option<(usize, usize)> = None;
-        for pat in sensitive_keys {
-            if let Some(pos) = lower.find(pat) {
-                if next_match.map_or(true, |(best, _)| pos < best) {
-                    next_match = Some((pos, pat.len()));
-                }
-            }
-        }
-        if let Some((pos, pat_len)) = next_match {
-            out.push_str(&rest[..pos + pat_len]);
-            out.push_str("[redacted]");
-            let after = &rest[pos + pat_len..];
-            let end = after
-                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | '<' | '>' | ',' | ';'))
-                .unwrap_or(after.len());
-            rest = &after[end..];
-        } else {
-            out.push_str(rest);
-            break;
-        }
-    }
-    out
+    crate::dns_resolver::redact_sensitive_text(raw)
 }
 
 fn sanitize_error_snippet(head: &[u8], content_type: &str) -> Option<String> {
@@ -2008,10 +1985,12 @@ mod tests {
 
     #[test]
     fn validate_repo_url_preserves_percent_encoding_and_rejects_invalid() {
-        let encoded = "https://example.com/repo%20name/index.min.json?v=1&lang=pt%2DBR";
+        let encoded = "https://example.com/repo%20name/caf%C3%A9/index.min.json?v=1&lang=pt%2DBR";
         let ok = validate_repo_url(encoded).unwrap();
         assert!(ok.as_str().contains("repo%20name"), "percent-encoding must not be double-encoded or dropped: {ok}");
+        assert!(ok.as_str().contains("caf%C3%A9"), "%C3%A9 must be preserved verbatim: {ok}");
         assert!(!ok.as_str().contains("%2520"), "must never double-encode %20: {ok}");
+        assert!(!ok.as_str().contains("%25C3"), "must never double-encode %C3%A9: {ok}");
 
         let uni = "https://example.com/catálogo/extensões/index.pb?tag=日本語";
         let ok_uni = validate_repo_url(uni).unwrap();
@@ -2023,6 +2002,11 @@ mod tests {
         assert!(validate_repo_url("").is_err());
         assert!(validate_repo_url("http://insecure.example.com/index.pb").is_err());
         assert!(validate_repo_url("https://example.com/with space/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\tb/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\rb/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\nb/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\x00b/index.pb").is_err());
+        assert!(validate_repo_url("https://example.com/a\x7fb/index.pb").is_err());
         assert!(validate_repo_url("https://user:pass@example.com/index.pb").is_err());
         assert!(validate_repo_url("javascript:alert(1)").is_err());
 
@@ -2036,6 +2020,13 @@ mod tests {
         assert!(!sanitized.contains("secretpass"), "password leaked: {sanitized}");
         assert!(!sanitized.contains("topsecret"), "token leaked: {sanitized}");
         assert_eq!(sanitized, "https://example.com/repo/index.pb");
+
+        let snippet = redact_snippet_secrets(
+            "secret=S1 sig=S2 auth=S3 token=S4 api_key=S5 api_hash=S6 password=S7 senha=S8 cookie=S9 Authorization: Basic S10 Bearer S11",
+        );
+        for leaked in ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11"] {
+            assert!(!snippet.contains(leaked), "snippet leaked {leaked}: {snippet}");
+        }
     }
 
     #[tokio::test]

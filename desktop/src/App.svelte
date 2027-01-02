@@ -2377,17 +2377,69 @@
       });
   });
 
-  const installedSourcesList = $derived.by(() => {
+  type SourceListRow = {
+    pkgName: string;
+    sourceId: string;
+    name: string;
+    lang: string;
+    baseUrl: string;
+    iconUrl: string;
+    mediaType: string;
+    isNsfw: boolean;
+    supportsLatest: boolean;
+    isBuiltin?: boolean;
+    builtinKind?: 'local' | 'telegram';
+  };
+
+  const builtinSourcesForMedia = $derived.by<SourceListRow[]>(() => {
+    const localId = mediaTab === 'anime' ? '9876543211' : '0';
+    return [
+      {
+        pkgName: '__builtin_local__',
+        sourceId: localId,
+        name: t.localSource || 'Fonte local',
+        lang: 'other',
+        baseUrl: '',
+        iconUrl: '',
+        mediaType: mediaTab,
+        isNsfw: false,
+        supportsLatest: false,
+        isBuiltin: true,
+        builtinKind: 'local',
+      },
+      {
+        pkgName: '__builtin_telegram__',
+        sourceId: '9876543210',
+        name: 'Telegram',
+        lang: 'other',
+        baseUrl: '',
+        iconUrl: '',
+        mediaType: mediaTab,
+        isNsfw: false,
+        supportsLatest: false,
+        isBuiltin: true,
+        builtinKind: 'telegram',
+      },
+    ];
+  });
+
+  const installedSourcesList = $derived.by<SourceListRow[]>(() => {
     const q = srcSearch.trim();
     const langs = srcFilterLangsByMedia[mediaTab] || defaultEnabledExtLangs('pt-BR');
     const hidden = new Set(srcHiddenByMedia[mediaTab] || []);
     const sortMode = srcSortByMedia[mediaTab] || 'name_asc';
-    const rows = installedSourcesAllowedForMedia.filter((s) => {
+    const onlineRows: SourceListRow[] = installedSourcesAllowedForMedia.filter((s) => {
       if (hidden.has(s.sourceId)) return false;
       if (!srcMatchesLangFilter(s.lang, langs)) return false;
       if (q && !matchesSourceSearch(q, s.name, s.pkgName, s.lang, langDisplayName(s.lang))) return false;
       return true;
     });
+    const builtinRows = builtinSourcesForMedia.filter((b) => {
+      if (hidden.has(b.sourceId)) return false;
+      if (q && !matchesSourceSearch(q, b.name, b.builtinKind || '', b.lang, langDisplayName(b.lang))) return false;
+      return true;
+    });
+    const rows = [...onlineRows, ...builtinRows];
     if (sortMode === 'name_desc') return [...rows].sort((a, b) => b.name.localeCompare(a.name));
     if (sortMode === 'lang_asc') return [...rows].sort((a, b) => canonicalizeLang(a.lang).localeCompare(canonicalizeLang(b.lang)) || a.name.localeCompare(b.name));
     return [...rows].sort((a, b) => a.name.localeCompare(b.name));
@@ -2416,7 +2468,7 @@
       } else {
         const byLang = new Map<string, typeof rows>();
         for (const r of rest) {
-          const code = canonicalizeLang(r.lang || 'all');
+          const code = r.lang === 'other' ? 'other' : canonicalizeLang(r.lang || 'all');
           const arr = byLang.get(code) ?? [];
           arr.push(r);
           byLang.set(code, arr);
@@ -2428,10 +2480,16 @@
           if (b === 'pt' || b === 'pt-PT') return 1;
           if (a === 'all') return -1;
           if (b === 'all') return 1;
+          if (a === 'other') return 1;
+          if (b === 'other') return -1;
           return langDisplayName(a).localeCompare(langDisplayName(b));
         });
         for (const [code, items] of sortedLangs) {
-          sections.push({ key: `lang:${code}`, label: langDisplayName(code), items });
+          sections.push({
+            key: `lang:${code}`,
+            label: code === 'other' ? (t.otherLang || 'Outras') : langDisplayName(code),
+            items,
+          });
         }
       }
     }
@@ -2670,6 +2728,7 @@
       return true;
     }
     // Priority 2: confirmation / pick / settings dialogs & modals (topmost first)
+    if (showShowcaseModal) { showShowcaseModal = false; return true; }
     if (showCategoryPopup) { showCategoryPopup = false; return true; }
     if (showBatchUninstallModal) { showBatchUninstallModal = false; return true; }
     if (showBatchModal) { showBatchModal = false; return true; }
@@ -2683,7 +2742,6 @@
     if (showInstalledSourcesFilterModal) { showInstalledSourcesFilterModal = false; return true; }
     if (showGlobalSearchModal) { showGlobalSearchModal = false; return true; }
     if (showLibSettings) { showLibSettings = false; return true; }
-    if (showShowcaseModal) { showShowcaseModal = false; return true; }
     if (showSyncHelp) { showSyncHelp = false; return true; }
     if (showTrackerModal) { showTrackerModal = false; return true; }
     if (showStorageOnboarding) { showStorageOnboarding = false; return true; }
@@ -7043,6 +7101,7 @@
         <button
           type="button"
           class="icon-btn"
+          data-testid="header-profile-btn"
           title="Perfil (Nível {profileLevel})"
           aria-label="Perfil"
           onclick={() => (showShowcaseModal = true)}
@@ -7859,31 +7918,6 @@
             </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:12px;margin-bottom:12px" data-testid={`permanent-sources-${mediaTab}`}>
-            <button type="button" class="surface-card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:start;cursor:pointer" onclick={() => openMoreSection('local')}>
-              <div class="empty-icon-ring" style="width:46px;height:46px;margin:0;flex-shrink:0">
-                <Icon name="folder" size={22} />
-              </div>
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:650;font-size:0.98rem">{t.localFolder}</div>
-                <div style="font-size:0.8rem;color:var(--text-dim)" dir="auto">
-                  {mediaTab === 'anime' ? t.localAnimeDesc : mediaTab === 'novel' ? t.localNovelDesc : t.localMangaDesc}
-                </div>
-              </div>
-              <Icon name="forward" size={18} />
-            </button>
-            <button type="button" class="surface-card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:start;cursor:pointer" onclick={() => { openMoreSection('settings'); settingsCategory = 'telegram'; }}>
-              <div class="empty-icon-ring" style="width:46px;height:46px;margin:0;flex-shrink:0">
-                <Icon name="cloud" size={22} />
-              </div>
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:650;font-size:0.98rem">Telegram Cloud</div>
-                <div style="font-size:0.8rem;color:var(--text-dim)">{telegramInfo?.authorized ? t.cloudFilesSaved : t.connectAccount}</div>
-              </div>
-              <Icon name="forward" size={18} />
-            </button>
-          </div>
-
           {#if totalHiddenSourcesCount > 0 && installedSourcesList.length > 0}
             {@const filterHidden = hiddenSourcesByLangCount + hiddenSourcesManualCount}
             <div class="surface-card" data-testid="sources-hidden-lang-notice" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;flex-wrap:wrap">
@@ -7916,7 +7950,56 @@
             </div>
           {/if}
 
-          {#if installedSourcesList.length === 0 && !srcSearch.trim() && installedSourcesAllForMedia.length > 0}
+          {#if installedSourcesAllForMedia.length === 0 && !srcSearch.trim()}
+            {#each sourcesDisplaySections as sec (sec.key)}
+              <div class="section-heading" data-testid={`sources-section-${sec.key}`}>
+                <span>{sec.label} ({sec.items.length})</span>
+              </div>
+              <div class="ext-grid">
+                {#each sec.items as src (`${sec.key}:${src.pkgName}:${src.sourceId}`)}
+                  <div class="surface-card" style="display:flex;align-items:center;gap:10px;padding:12px 14px" data-testid={src.isBuiltin ? `source-card-${src.builtinKind}` : undefined}>
+                    <button
+                      style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : void openSource(src.pkgName, src.sourceId, src.name, 'popular'))}
+                    >
+                      <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+                        <Icon name={src.builtinKind === 'local' ? 'folder' : src.builtinKind === 'telegram' ? 'cloud' : mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
+                      </div>
+                      <div style="flex:1;min-width:0">
+                        <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
+                        <div style="font-size:0.82rem;color:var(--text-dim)">{src.lang === 'other' ? (t.otherLang || 'Outras') : langDisplayName(src.lang)}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'Desafixar fonte' : 'Fixar fonte'}
+                      style={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'color:var(--accent)' : ''}
+                      onclick={() => togglePinSource(src.sourceId)}
+                    >
+                      <Icon name="bookmark" size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title={src.builtinKind === 'local' ? t.localFolder : 'Telegram Cloud'}
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : (openMoreSection('settings'), (settingsCategory = 'telegram')))}
+                    >
+                      <Icon name="settings" size={18} />
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/each}
+            <div class="empty-state" style="min-height:240px;margin-bottom:108px">
+              <div class="empty-icon-ring"><Icon name="globe" size={34} /></div>
+              <h3>{t.noOnlineExtTitle}</h3>
+              <p dir="auto">{'Acesse Fonte local ou Telegram na lista de fontes, ou instale extensões na aba Extensões.'}</p>
+              <button class="btn btn-primary" onclick={() => (browseTab = 'extensions')}>
+                <Icon name="ext" size={16} /> <span>{t.extensions}</span>
+              </button>
+            </div>
+          {:else if installedSourcesList.length === 0 && !srcSearch.trim() && installedSourcesAllForMedia.length > 0}
             {@const filterHiddenEmpty = hiddenSourcesByLangCount + hiddenSourcesManualCount}
             <div class="empty-state" style="min-height:240px" data-testid="sources-filtered-empty">
               <div class="empty-icon-ring"><Icon name="filter" size={32} /></div>
@@ -7942,15 +8025,6 @@
                 {/if}
               </div>
             </div>
-          {:else if installedSourcesList.length === 0 && !srcSearch.trim()}
-            <div class="empty-state" style="min-height:240px;margin-bottom:108px">
-              <div class="empty-icon-ring"><Icon name="globe" size={34} /></div>
-              <h3>{t.noOnlineExtTitle}</h3>
-              <p dir="auto">{t.noOnlineExtDesc}</p>
-              <button class="btn btn-primary" onclick={() => (browseTab = 'extensions')}>
-                <Icon name="ext" size={16} /> <span>{t.extensions}</span>
-              </button>
-            </div>
           {:else}
             {#each sourcesDisplaySections as sec (sec.key)}
               <div class="section-heading" data-testid={`sources-section-${sec.key}`}>
@@ -7962,7 +8036,9 @@
                   <div
                     class="surface-card"
                     style="display:flex;align-items:center;gap:10px;padding:12px 14px"
+                    data-testid={src.isBuiltin ? `source-card-${src.builtinKind}` : undefined}
                     oncontextmenu={(e) => {
+                      if (src.isBuiltin) return;
                       e.preventDefault();
                       sourceContextMenu = {
                         pkgName: src.pkgName,
@@ -7975,10 +8051,14 @@
                   >
                     <button
                       style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
-                      onclick={() => void openSource(src.pkgName, src.sourceId, src.name, 'popular')}
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : void openSource(src.pkgName, src.sourceId, src.name, 'popular'))}
                     >
                       <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
-                        {#if sourceIconCache[src.pkgName]}
+                        {#if src.builtinKind === 'local'}
+                          <Icon name="folder" size={24} />
+                        {:else if src.builtinKind === 'telegram'}
+                          <Icon name="cloud" size={24} />
+                        {:else if sourceIconCache[src.pkgName]}
                           <img src={sourceIconCache[src.pkgName]} alt={src.name} style="width:100%;height:100%;object-fit:cover" />
                         {:else}
                           <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
@@ -7986,10 +8066,10 @@
                       </div>
                       <div style="flex:1;min-width:0">
                         <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
-                        <div style="font-size:0.82rem;color:var(--text-dim)">{langDisplayName(src.lang)}</div>
+                        <div style="font-size:0.82rem;color:var(--text-dim)">{src.lang === 'other' ? (t.otherLang || 'Outras') : langDisplayName(src.lang)}</div>
                       </div>
                     </button>
-                    {#if src.supportsLatest}
+                    {#if !src.isBuiltin && src.supportsLatest}
                       <button
                         type="button"
                         class="btn btn-tonal btn-sm"
@@ -8012,19 +8092,21 @@
                     <button
                       type="button"
                       class="icon-btn"
-                      title="Configurações da fonte e WebView"
-                      onclick={() => (settingsModalTarget = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl })}
+                      title={src.builtinKind === 'local' ? t.localFolder : src.builtinKind === 'telegram' ? 'Telegram Cloud' : 'Configurações da fonte e WebView'}
+                      onclick={() => (src.builtinKind === 'local' ? openMoreSection('local') : src.builtinKind === 'telegram' ? (openMoreSection('settings'), (settingsCategory = 'telegram')) : (settingsModalTarget = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl }))}
                     >
                       <Icon name="settings" size={18} />
                     </button>
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      aria-label={`Mais ações de ${src.name}`}
-                      onclick={() => (sourceContextMenu = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl, supportsLatest: src.supportsLatest })}
-                    >
-                      <Icon name="more" size={18} />
-                    </button>
+                    {#if !src.isBuiltin}
+                      <button
+                        type="button"
+                        class="icon-btn"
+                        aria-label={`Mais ações de ${src.name}`}
+                        onclick={() => (sourceContextMenu = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl, supportsLatest: src.supportsLatest })}
+                      >
+                        <Icon name="more" size={18} />
+                      </button>
+                    {/if}
                   </div>
                 {/each}
               </div>
@@ -8490,7 +8572,7 @@
                 <!-- Group 3: Settings & Info (exact Android order) -->
                 <div class="more-group-title">{t.moreSettingsInfo || 'Settings & info'}</div>
                 <div class="more-group-card">
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('settings')}>
+                  <button type="button" class="pref-row" data-testid="more-item-settings" onclick={() => openMoreSection('settings')}>
                     <span class="pref-icon"><Icon name="settings" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.settings}</span>
@@ -8498,7 +8580,7 @@
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row highlight" onclick={() => openMoreSection('support')}>
+                  <button type="button" class="pref-row highlight" data-testid="more-item-support" onclick={() => openMoreSection('support')}>
                     <span class="pref-icon"><Icon name="support" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.support}</span>
@@ -8506,7 +8588,7 @@
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('about')}>
+                  <button type="button" class="pref-row" data-testid="more-item-about" onclick={() => openMoreSection('about')}>
                     <span class="pref-icon"><Icon name="info" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.about}</span>
@@ -8528,15 +8610,15 @@
                       <Icon name="forward" size={18} />
                     </button>
                   {/if}
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('downloads')}>
+                  <button type="button" class="pref-row" data-testid="more-item-downloads" onclick={() => openMoreSection('downloads')}>
                     <span class="pref-icon"><Icon name="download" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.downloads}</span>
-                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (t.moreQueueCount || '{n} item(s) in queue').replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
+                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (selectPluralCategory(downloadStore.all.length, locale) === 'one' ? (t.moreQueueOne || t.moreQueueCount || '{n} item in queue') : (t.moreQueueCount || '{n} items in queue')).replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('translation')}>
+                  <button type="button" class="pref-row" data-testid="more-item-translation" onclick={() => openMoreSection('translation')}>
                     <span class="pref-icon"><Icon name="translate" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.r25TranslationQueue || 'Translation queue'}</span>
@@ -8544,12 +8626,12 @@
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('categories')}>
+                  <button type="button" class="pref-row" data-testid="more-item-categories" onclick={() => openMoreSection('categories')}>
                     <span class="pref-icon"><Icon name="label" size={22} /></span>
                     <span class="pref-copy"><span class="pref-title">{t.categories}</span></span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row" onclick={() => openMoreSection('stats')}>
+                  <button type="button" class="pref-row" data-testid="more-item-stats" onclick={() => openMoreSection('stats')}>
                     <span class="pref-icon"><Icon name="stats" size={22} /></span>
                     <span class="pref-copy"><span class="pref-title">{t.stats}</span></span>
                     <Icon name="forward" size={18} />

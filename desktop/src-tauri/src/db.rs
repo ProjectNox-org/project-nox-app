@@ -711,9 +711,11 @@ impl AppDb {
             "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
             [],
         );
-        Ok(Self {
+        let db = Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
-        })
+        };
+        let _ = db.migrate_external_source_ids_sha256_to_md5();
+        Ok(db)
     }
 
     pub fn upsert_repo(
@@ -2624,6 +2626,373 @@ impl AppDb {
         Ok(())
     }
 
+    /// Atomic, idempotent PC-R26-02 migration converting legacy SHA-256 external source IDs
+    /// (and SHA-256-derived `nuvio:`/`cloudstream:` repo/plugin IDs) to MD5 IDs matching Android
+    /// `ExternalSourceId.compute`. Ambiguous conflicts are skipped without clobbering any row.
+    pub fn migrate_external_source_ids_sha256_to_md5(&self) -> Result<ExternalSourceMigrationReport, String> {
+        let mut report = ExternalSourceMigrationReport::default();
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("Erro iniciando transação de migração PC-R26-02: {e}"))?;
+
+        let already: Option<String> = tx
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key='migration.r26_1_ext_source_id_md5_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if matches!(already.as_deref(), Some("true") | Some("\"true\"")) {
+            report.skipped = true;
+            return Ok(report);
+        }
+
+        use nox_core_external::{
+            compute_external_source_id, compute_legacy_sha256_external_source_id, ExternalRepoFormat,
+        };
+        use std::collections::{BTreeMap, HashMap, HashSet};
+
+        // Load existing repos
+        let repos: Vec<(String, String, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, format, url FROM external_repos")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let repo_urls: HashMap<String, String> = repos.iter().map(|(id, _, u)| (id.clone(), u.clone())).collect();
+        let existing_repo_ids: HashSet<String> = repos.iter().map(|(id, _, _)| id.clone()).collect();
+
+        // Candidate repo_id remaps (nuvio:<sha256> -> nuvio:<md5>, cloudstream:<sha256> -> cloudstream:<md5>)
+        let mut repo_id_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut source_id_map: BTreeMap<i64, i64> = BTreeMap::new();
+
+        for (rid, fmt, url) in &repos {
+            let fl = fmt.trim().to_ascii_lowercase();
+            if fl == "stremio" {
+                if let Some(raw_id) = rid.strip_prefix("stremio:") {
+                    let old_sid = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Stremio, raw_id);
+                    let new_sid = compute_external_source_id(ExternalRepoFormat::Stremio, raw_id);
+                    if old_sid != new_sid {
+                        source_id_map.insert(old_sid, new_sid);
+                    }
+                }
+            } else if fl == "nuvio js" || fl == "nuvio_js" {
+                let old_h = compute_legacy_sha256_external_source_id(ExternalRepoFormat::NuvioJs, url);
+                let new_h = compute_external_source_id(ExternalRepoFormat::NuvioJs, url);
+                if rid == &format!("nuvio:{old_h}") && old_h != new_h {
+                    let new_rid = format!("nuvio:{new_h}");
+                    if existing_repo_ids.contains(&new_rid) {
+                        report.conflicts.push(format!("external_repos:{rid}->{new_rid}"));
+                    } else {
+                        repo_id_map.insert(rid.clone(), new_rid);
+                    }
+                }
+            } else if fl == "cloudstream" {
+                let old_h = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Cloudstream, url);
+                let new_h = compute_external_source_id(ExternalRepoFormat::Cloudstream, url);
+                if rid == &format!("cloudstream:{old_h}") && old_h != new_h {
+                    let new_rid = format!("cloudstream:{new_h}");
+                    if existing_repo_ids.contains(&new_rid) {
+                        report.conflicts.push(format!("external_repos:{rid}->{new_rid}"));
+                    } else {
+                        repo_id_map.insert(rid.clone(), new_rid);
+                    }
+                }
+            }
+        }
+
+        // Gather existing plugin/cache rows to build source_id_map and conflict-checked id remaps
+        let installed_rows: Vec<(String, String, String, String, i64)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, repo_id, format, internal_name, source_id FROM installed_external_plugins")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let cache_rows: Vec<(String, String, String, String, i64)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, repo_id, format, internal_name, source_id FROM external_repo_catalog_cache")
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .map_err(|e| e.to_string())?;
+            iter.filter_map(|x| x.ok()).collect()
+        };
+        let existing_inst_ids: HashSet<String> = installed_rows.iter().map(|r| r.0.clone()).collect();
+        let existing_cache_ids: HashSet<String> = cache_rows.iter().map(|r| r.0.clone()).collect();
+        let existing_inst_sids: HashSet<i64> = installed_rows.iter().map(|r| r.4).collect();
+        let existing_cache_sids: HashSet<i64> = cache_rows.iter().map(|r| r.4).collect();
+        let existing_lib_sids: HashSet<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT DISTINCT source_id FROM library_items WHERE source_id < 0")
+                .map_err(|e| e.to_string())?;
+            let collected = stmt
+                .query_map([], |r| r.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(|x| x.ok())
+                .collect();
+            collected
+        };
+
+        let mut blocked_source_ids: HashSet<i64> = HashSet::new();
+        for (_, rid, fmt, internal_name, current_sid) in installed_rows.iter().chain(cache_rows.iter()) {
+            let Some(repo_url) = repo_urls.get(rid) else { continue };
+            let ext_fmt = match fmt.trim().to_ascii_lowercase().as_str() {
+                "cloudstream" => ExternalRepoFormat::Cloudstream,
+                "nuvio js" | "nuvio_js" => ExternalRepoFormat::NuvioJs,
+                "stremio" => ExternalRepoFormat::Stremio,
+                _ => continue,
+            };
+            let key = if ext_fmt == ExternalRepoFormat::Stremio {
+                internal_name.to_string()
+            } else {
+                format!("{}:{}", repo_url.to_lowercase(), internal_name)
+            };
+            let old_sid = compute_legacy_sha256_external_source_id(ext_fmt, &key);
+            let new_sid = compute_external_source_id(ext_fmt, &key);
+            if *current_sid == old_sid && old_sid != new_sid {
+                // Conflict check: if another row already owns new_sid without being the same entity, skip.
+                if existing_inst_sids.contains(&new_sid)
+                    || existing_cache_sids.contains(&new_sid)
+                    || existing_lib_sids.contains(&new_sid)
+                {
+                    let same_already = installed_rows.iter().any(|r| r.4 == new_sid && r.3 == *internal_name)
+                        || cache_rows.iter().any(|r| r.4 == new_sid && r.3 == *internal_name);
+                    if !same_already {
+                        blocked_source_ids.insert(old_sid);
+                        report.conflicts.push(format!("source_id:{old_sid}->{new_sid}"));
+                        continue;
+                    }
+                    // Duplicate already migrated target row exists: block clobbering.
+                    blocked_source_ids.insert(old_sid);
+                    report.conflicts.push(format!("source_id_dup:{old_sid}->{new_sid}"));
+                    continue;
+                }
+                source_id_map.insert(old_sid, new_sid);
+            }
+        }
+        // Check Stremio conflicts against library_items / plugins / cache
+        let stremio_olds: Vec<(i64, i64)> = source_id_map.iter().map(|(&o, &n)| (o, n)).collect();
+        for (old_sid, new_sid) in stremio_olds {
+            if blocked_source_ids.contains(&old_sid) {
+                source_id_map.remove(&old_sid);
+                continue;
+            }
+            if existing_lib_sids.contains(&new_sid) {
+                source_id_map.remove(&old_sid);
+                report.conflicts.push(format!("library_items_conflict:{old_sid}->{new_sid}"));
+            }
+        }
+
+        // Remap external_repos, installed_external_plugins, external_repo_catalog_cache repo_id + plugin id
+        let mut plugin_id_map: BTreeMap<String, String> = BTreeMap::new();
+        for (old_rid, new_rid) in &repo_id_map {
+            tx.execute(
+                "UPDATE external_repos SET id = ?2 WHERE id = ?1",
+                params![old_rid, new_rid],
+            )
+            .map_err(|e| e.to_string())?;
+            report.repos_updated += 1;
+        }
+        for (pid, rid, _, _, _) in &installed_rows {
+            if let Some(new_rid) = repo_id_map.get(rid) {
+                let new_pid = pid.replace(&format!(":{rid}:"), &format!(":{new_rid}:"));
+                if new_pid != *pid && !existing_inst_ids.contains(&new_pid) {
+                    tx.execute(
+                        "UPDATE installed_external_plugins SET id = ?2, repo_id = ?3 WHERE id = ?1",
+                        params![pid, new_pid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    plugin_id_map.insert(pid.clone(), new_pid);
+                } else {
+                    tx.execute(
+                        "UPDATE installed_external_plugins SET repo_id = ?2 WHERE id = ?1",
+                        params![pid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        for (cid, rid, _, _, _) in &cache_rows {
+            if let Some(new_rid) = repo_id_map.get(rid) {
+                let new_cid = cid.replace(&format!(":{rid}:"), &format!(":{new_rid}:"));
+                if new_cid != *cid && !existing_cache_ids.contains(&new_cid) {
+                    tx.execute(
+                        "UPDATE external_repo_catalog_cache SET id = ?2, repo_id = ?3 WHERE id = ?1",
+                        params![cid, new_cid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    plugin_id_map.entry(cid.clone()).or_insert(new_cid);
+                } else {
+                    tx.execute(
+                        "UPDATE external_repo_catalog_cache SET repo_id = ?2 WHERE id = ?1",
+                        params![cid, new_rid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+
+        // Remap numeric source_id across all tables
+        for (&old_sid, &new_sid) in &source_id_map {
+            let old_s = old_sid.to_string();
+            let new_s = new_sid.to_string();
+            report.plugins_updated += tx
+                .execute(
+                    "UPDATE installed_external_plugins SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.cache_updated += tx
+                .execute(
+                    "UPDATE external_repo_catalog_cache SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.library_updated += tx
+                .execute(
+                    "UPDATE library_items SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.history_updated += tx
+                .execute(
+                    "UPDATE reading_history SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_s, new_s],
+                )
+                .map_err(|e| e.to_string())?;
+            report.updates_updated += tx
+                .execute(
+                    "UPDATE library_updates SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_sid, new_sid],
+                )
+                .map_err(|e| e.to_string())?;
+            report.downloads_updated += tx
+                .execute(
+                    "UPDATE download_queue SET source_id = ?2 WHERE source_id = ?1",
+                    params![old_s, new_s],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+
+        // Remap JSON settings (`src.pinned.*`, `src.filter.hidden.*`, `browse.lastUsedSource.*`, `feed.savedSearches`)
+        if !source_id_map.is_empty() || !plugin_id_map.is_empty() {
+            let sid_str_map: HashMap<String, String> = source_id_map
+                .iter()
+                .map(|(o, n)| (o.to_string(), n.to_string()))
+                .collect();
+            let remap_str = |s: &str| -> Option<String> {
+                sid_str_map.get(s).or_else(|| plugin_id_map.get(s)).cloned()
+            };
+            let setting_rows: Vec<(String, String)> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT key, value_json FROM app_settings
+                         WHERE key LIKE 'src.pinned.%'
+                            OR key LIKE 'src.filter.hidden.%'
+                            OR key LIKE 'browse.lastUsedSource.%'
+                            OR key = 'browse.pinnedSources'
+                            OR key = 'browse.disabledSources'
+                            OR key = 'feed.savedSearches'",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let collected = stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|x| x.ok())
+                    .collect();
+                collected
+            };
+            for (k, raw_v) in setting_rows {
+                let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw_v) else {
+                    continue;
+                };
+                let mut changed = false;
+                if let Some(arr) = val.as_array_mut() {
+                    if k == "feed.savedSearches" {
+                        for entry in arr.iter_mut() {
+                            if let Some(obj) = entry.as_object_mut() {
+                                if let Some(sv) = obj.get("sourceId").and_then(|x| x.as_str()).map(str::to_string) {
+                                    if let Some(nv) = remap_str(&sv) {
+                                        obj.insert("sourceId".to_string(), serde_json::Value::String(nv));
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for item in arr.iter_mut() {
+                            if let Some(s) = item.as_str().map(str::to_string) {
+                                if let Some(ns) = remap_str(&s) {
+                                    *item = serde_json::Value::String(ns);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                } else if let Some(s) = val.as_str() {
+                    if let Some(ns) = remap_str(s) {
+                        val = serde_json::Value::String(ns);
+                        changed = true;
+                    }
+                } else if let Some(obj) = val.as_object_mut() {
+                    for v in obj.values_mut() {
+                        if let Some(arr) = v.as_array_mut() {
+                            for item in arr.iter_mut() {
+                                if let Some(s) = item.as_str().map(str::to_string) {
+                                    if let Some(ns) = remap_str(&s) {
+                                        *item = serde_json::Value::String(ns);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    let next_json = serde_json::to_string(&val).map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "UPDATE app_settings SET value_json = ?2 WHERE key = ?1",
+                        params![k, next_json],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    report.settings_updated += 1;
+                }
+            }
+        }
+
+        // Persist lossless alias map (protected by `migration.` prefix) and completion marker
+        if !source_id_map.is_empty() || !plugin_id_map.is_empty() || !repo_id_map.is_empty() {
+            let alias_obj = serde_json::json!({
+                "sourceIds": source_id_map.iter().map(|(o, n)| (o.to_string(), n.to_string())).collect::<BTreeMap<_, _>>(),
+                "repoIds": repo_id_map,
+                "pluginIds": plugin_id_map,
+                "conflicts": report.conflicts,
+            });
+            let alias_json = serde_json::to_string(&alias_obj).map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('migration.r26_1_ext_source_id_alias_map', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![alias_json],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute(
+            "INSERT INTO app_settings (key, value_json) VALUES ('migration.r26_1_ext_source_id_md5_v1', 'true')
+             ON CONFLICT(key) DO UPDATE SET value_json = 'true'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(report)
+    }
+
     pub fn replace_external_repo_cache(
         &self,
         repo_id: &str,
@@ -3368,7 +3737,11 @@ impl AppDb {
         let tracker_accounts = self.list_tracker_accounts()?;
         let roots = data_root.map(LocalPathTokenRoots::from_data_root);
         let mut settings = self.get_all_settings()?;
-        settings.retain(|k, _| !Self::is_secret_setting_key(k) && !k.starts_with("sync.last_outbound_"));
+        settings.retain(|k, _| {
+            !Self::is_secret_setting_key(k)
+                && !k.starts_with("sync.last_outbound_")
+                && !k.starts_with("migration.r26_1_ext_source_id_")
+        });
         if let Some(ref r) = roots {
             for (k, v) in settings.iter_mut() {
                 *v = r.normalize_value(k, v);
@@ -6280,6 +6653,151 @@ mod tests {
     }
 
     #[test]
+    fn r26_1_pc_r26_02_external_source_id_md5_migration_is_atomic_conflict_safe_and_idempotent() {
+        use nox_core_external::{
+            compute_external_source_id, compute_legacy_sha256_external_source_id, ExternalRepoFormat,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("mig.db");
+
+        // 1. Fresh DB sets marker immediately and skips on re-run
+        {
+            let fresh = AppDb::open(&dir.path().join("fresh.db")).unwrap();
+            assert_eq!(fresh.get_setting("migration.r26_1_ext_source_id_md5_v1").unwrap().as_deref(), Some("true"));
+            let rep = fresh.migrate_external_source_ids_sha256_to_md5().unwrap();
+            assert!(rep.skipped);
+        }
+
+        // 2. Legacy SHA-256 DB across Stremio + CloudStream + Nuvio + Manga/Anime/Novel tables
+        let st_key = "com.linvo.cinemeta";
+        let st_old = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Stremio, st_key);
+        let st_new = compute_external_source_id(ExternalRepoFormat::Stremio, st_key);
+
+        let cs_url = "https://example.invalid/cs3.json";
+        let cs_repo_old = format!("cloudstream:{}", compute_legacy_sha256_external_source_id(ExternalRepoFormat::Cloudstream, cs_url));
+        let cs_repo_new = format!("cloudstream:{}", compute_external_source_id(ExternalRepoFormat::Cloudstream, cs_url));
+        let cs_old = compute_legacy_sha256_external_source_id(ExternalRepoFormat::Cloudstream, &format!("{}:MyCs3", cs_url));
+        let cs_new = compute_external_source_id(ExternalRepoFormat::Cloudstream, &format!("{}:MyCs3", cs_url));
+        let cs_pid_old = format!("cs3:{cs_repo_old}:mycs3");
+        let cs_pid_new = format!("cs3:{cs_repo_new}:mycs3");
+
+        let nv_url = "https://example.invalid/nuvio.json";
+        let nv_repo_old = format!("nuvio:{}", compute_legacy_sha256_external_source_id(ExternalRepoFormat::NuvioJs, nv_url));
+        let nv_old = compute_legacy_sha256_external_source_id(ExternalRepoFormat::NuvioJs, &format!("{}:MyProvider", nv_url));
+        let nv_new = compute_external_source_id(ExternalRepoFormat::NuvioJs, &format!("{}:MyProvider", nv_url));
+
+        let db = AppDb::open(&db_path).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("DELETE FROM app_settings WHERE key='migration.r26_1_ext_source_id_md5_v1'", []).unwrap();
+            conn.execute(
+                "INSERT INTO external_repos (id, name, format, url, enabled, item_count, added_at) VALUES (?1, 'Cinemeta', 'Stremio', 'https://example.invalid/manifest.json', 1, 1, '2027-01-01')",
+                params![format!("stremio:{st_key}")],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO external_repos (id, name, format, url, enabled, item_count, added_at) VALUES (?1, 'CS Repo', 'CloudStream', ?2, 1, 1, '2027-01-01')",
+                params![cs_repo_old, cs_url],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO external_repos (id, name, format, url, enabled, item_count, added_at) VALUES (?1, 'NV Repo', 'Nuvio JS', ?2, 1, 1, '2027-01-01')",
+                params![nv_repo_old, nv_url],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO installed_external_plugins (id, repo_id, format, internal_name, name, version, source_url, source_id, installed_at) VALUES (?1, ?2, 'CloudStream', 'MyCs3', 'MyCs3', '1', 'https://example.invalid/a.cs3', ?3, '2027-01-01')",
+                params![cs_pid_old, cs_repo_old, cs_old],
+            ).unwrap();
+            // Seed a conflicting row occupying nv_new in library_items to confirm conflict guard never clobbers!
+            conn.execute(
+                "INSERT INTO installed_external_plugins (id, repo_id, format, internal_name, name, version, source_url, source_id, installed_at) VALUES ('nv:conflict', ?1, 'Nuvio JS', 'MyProvider', 'MyProvider', '1', 'https://example.invalid/p.js', ?2, '2027-01-01')",
+                params![nv_repo_old, nv_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at) VALUES ('lib-conflict', 'streaming', ?1, 'https://example.invalid/conflict', 'Conflict', 'Default', 1, 0, 1, '2027-01-01')",
+                params![nv_new],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO external_repo_catalog_cache (id, repo_id, format, internal_name, name, version, url, source_id, updated_at) VALUES (?1, ?2, 'CloudStream', 'MyCs3', 'MyCs3', '1', 'https://example.invalid/a.cs3', ?3, '2027-01-01')",
+                params![cs_pid_old, cs_repo_old, cs_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at) VALUES ('lib-st', 'streaming', ?1, 'stremio://tt123', 'Movie', 'Default', 1, 0, 1, '2027-01-01')",
+                params![st_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_items (stable_id, content_type, source_id, url, title, category, favorite, chapters_read, chapters_total, updated_at) VALUES ('lib-manga', 'manga', 42, '/m/1', 'Manga', 'Default', 1, 2, 10, '2027-01-01')",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO reading_history (content_type, manga_title, manga_url, chapter_name, chapter_url, source_pkg, source_id, read_at) VALUES ('streaming', 'Movie', 'stremio://tt123', 'Play', 'stremio://tt123/p', 'stremio', ?1, '2027-01-01')",
+                params![st_old.to_string()],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO library_updates (id, content_type, source_id, work_url, work_title, chapter_url, chapter_name, fetched_at) VALUES ('u1', 'streaming', ?1, 'w', 'W', 'c', 'Ep 1', '2027-01-01')",
+                params![cs_old],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO download_queue (id, media_type, source_id, updated_at) VALUES ('d1', 'streaming', ?1, '2027-01-01')",
+                params![cs_old.to_string()],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('src.pinned.streaming', ?1)",
+                params![serde_json::to_string(&vec![cs_pid_old.clone(), st_old.to_string()]).unwrap()],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('feed.savedSearches', ?1)",
+                params![serde_json::json!([{"id":"s1","mediaType":"streaming","sourceId": cs_old.to_string()}]).to_string()],
+            ).unwrap();
+        }
+
+        // Run migration
+        let r1 = db.migrate_external_source_ids_sha256_to_md5().unwrap();
+        assert!(!r1.skipped);
+        assert!(r1.repos_updated >= 1);
+        assert!(r1.plugins_updated >= 1);
+        assert!(r1.library_updated >= 1);
+        assert!(r1.history_updated >= 1);
+        assert!(r1.updates_updated >= 1);
+        assert!(r1.downloads_updated >= 1);
+        assert!(r1.settings_updated >= 2);
+        assert!(r1.conflicts.iter().any(|c| c.contains(&nv_new.to_string())), "expected conflict detection on nv_new: {:?}", r1.conflicts);
+
+        // Verify exact migrated values & untouched Manga + conflicting row
+        {
+            let conn = db.conn.lock().unwrap();
+            let lib_st: i64 = conn.query_row("SELECT source_id FROM library_items WHERE stable_id='lib-st'", [], |r| r.get(0)).unwrap();
+            assert_eq!(lib_st, st_new);
+            let lib_manga: i64 = conn.query_row("SELECT source_id FROM library_items WHERE stable_id='lib-manga'", [], |r| r.get(0)).unwrap();
+            assert_eq!(lib_manga, 42);
+            let hist_st: String = conn.query_row("SELECT source_id FROM reading_history LIMIT 1", [], |r| r.get(0)).unwrap();
+            assert_eq!(hist_st, st_new.to_string());
+            let upd_cs: i64 = conn.query_row("SELECT source_id FROM library_updates WHERE id='u1'", [], |r| r.get(0)).unwrap();
+            assert_eq!(upd_cs, cs_new);
+            let dl_cs: String = conn.query_row("SELECT source_id FROM download_queue WHERE id='d1'", [], |r| r.get(0)).unwrap();
+            assert_eq!(dl_cs, cs_new.to_string());
+            let inst_cs: (String, i64) = conn.query_row("SELECT id, source_id FROM installed_external_plugins WHERE internal_name='MyCs3'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!(inst_cs, (cs_pid_new.clone(), cs_new));
+            let conflict_nv: i64 = conn.query_row("SELECT source_id FROM installed_external_plugins WHERE id='nv:conflict'", [], |r| r.get(0)).unwrap();
+            assert_eq!(conflict_nv, nv_old, "conflicting legacy row must NOT be clobbered");
+        }
+
+        // Settings remapped & alias map preserved across reset
+        let pinned = db.get_setting("src.pinned.streaming").unwrap().unwrap();
+        assert!(pinned.contains(&cs_pid_new) && pinned.contains(&st_new.to_string()));
+        let saved = db.get_setting("feed.savedSearches").unwrap().unwrap();
+        assert!(saved.contains(&cs_new.to_string()));
+        let _ = db.reset_app_settings_to_defaults().unwrap();
+        assert_eq!(db.get_setting("migration.r26_1_ext_source_id_md5_v1").unwrap().as_deref(), Some("true"));
+        assert!(db.get_setting("migration.r26_1_ext_source_id_alias_map").unwrap().is_some());
+
+        // Re-running and reopening is strictly idempotent
+        let r2 = db.migrate_external_source_ids_sha256_to_md5().unwrap();
+        assert!(r2.skipped);
+        drop(db);
+        let reopened = AppDb::open(&db_path).unwrap();
+        assert_eq!(reopened.get_setting("migration.r26_1_ext_source_id_md5_v1").unwrap().as_deref(), Some("true"));
+    }
+
+    #[test]
     fn r23_1_has_custom_cover_protects_custom_and_clears_on_reset() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("r23_1_cover.db");
@@ -6367,4 +6885,19 @@ pub struct LibraryUpdateDto {
     pub is_read: bool,
     #[serde(default)]
     pub is_bookmarked: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSourceMigrationReport {
+    pub skipped: bool,
+    pub repos_updated: usize,
+    pub plugins_updated: usize,
+    pub cache_updated: usize,
+    pub library_updated: usize,
+    pub history_updated: usize,
+    pub updates_updated: usize,
+    pub downloads_updated: usize,
+    pub settings_updated: usize,
+    pub conflicts: Vec<String>,
 }

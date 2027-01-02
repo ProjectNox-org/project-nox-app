@@ -221,3 +221,19 @@ test('R26 Phase 2: UI contracts for nested filters, streaming cancel, incognito 
   assert.match(app, /if \(browseQuery\.trim\(\) && !incognitoMode\)/);
   assert.match(app, /sourceKey=\{`\$\{mediaTab\}:\$\{activeExtPkg\}:\$\{activeSourceId\}`\}/);
 });
+
+test('R26.1 Addendum: Local Source and Telegram appear only in normal list with zero top shortcuts', () => {
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const app = fs.readFileSync(path.join(root, 'src/App.svelte'), 'utf8');
+  const sv = fs.readFileSync(path.join(root, 'src/components/StreamingView.svelte'), 'utf8');
+
+  assert.ok(!app.includes('permanent-sources-'), 'App.svelte must not render top permanent-sources shortcuts');
+  assert.ok(!sv.includes('streaming-permanent-sources'), 'StreamingView.svelte must not render top streaming-permanent-sources shortcuts');
+  assert.match(app, /builtinSourcesForMedia/);
+  assert.match(app, /__builtin_local__/);
+  assert.match(app, /__builtin_telegram__/);
+  assert.match(sv, /builtinStreamingSources/);
+  assert.match(sv, /__builtin_local_streaming__/);
+  assert.match(sv, /__builtin_telegram_streaming__/);
+  assert.ok(!sv.includes('Telegram Cloud acima'), 'empty-state copy must not refer to removed top cards');
+});

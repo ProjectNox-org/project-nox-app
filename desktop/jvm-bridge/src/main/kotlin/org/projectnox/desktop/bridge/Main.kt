@@ -1648,7 +1648,7 @@ private fun serializeAnimeFilter(index: Int, f: AnimeFilter<*>): JsonObject? = r
     }
 }.getOrNull()
 
-private fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
+internal fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
     patches.forEachIndexed { pos, el ->
         val obj = el as? JsonObject ?: return@forEachIndexed
         val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: pos
@@ -1698,7 +1698,7 @@ private fun applyMangaFilterPatches(list: List<*>, patches: JsonArray) {
     }
 }
 
-private fun applyAnimeFilterPatches(list: List<*>, patches: JsonArray) {
+internal fun applyAnimeFilterPatches(list: List<*>, patches: JsonArray) {
     patches.forEachIndexed { pos, el ->
         val obj = el as? JsonObject ?: return@forEachIndexed
         val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: pos

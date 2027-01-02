@@ -204,12 +204,166 @@ impl Resolve for NoxDnsResolver {
     }
 }
 
+/// Redacts URL embedded credentials, Bearer tokens, auth headers, and sensitive query/KV fields.
+/// Shared across `dns_resolver.rs` and `repo.rs` (`PC-R22.1-01` parity with Android `RepoUrlValidator` / TS `errors.ts`).
+pub fn redact_sensitive_text(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    // 1. Redact URL embedded credentials: scheme://user:pass@
+    let mut after_creds = String::with_capacity(raw.len());
+    let mut s = raw;
+    while !s.is_empty() {
+        let lower = s.to_ascii_lowercase();
+        let next_scheme = ["https://", "http://"]
+            .into_iter()
+            .filter_map(|p| lower.find(p).map(|idx| (idx, p.len())))
+            .min_by_key(|(idx, _)| *idx);
+        let Some((idx, plen)) = next_scheme else {
+            after_creds.push_str(s);
+            break;
+        };
+        let auth_start = idx + plen;
+        let rest = &s[auth_start..];
+        let auth_end = rest
+            .find(|c: char| matches!(c, '/' | '?' | '#' | ' ' | '\t' | '\r' | '\n' | '"' | '\''))
+            .unwrap_or(rest.len());
+        let authority = &rest[..auth_end];
+        if let Some(at_pos) = authority.rfind('@') {
+            after_creds.push_str(&s[..auth_start]);
+            after_creds.push_str("[redacted]@");
+            s = &s[auth_start + at_pos + 1..];
+        } else {
+            after_creds.push_str(&s[..auth_start + auth_end]);
+            s = &s[auth_start + auth_end..];
+        }
+    }
+
+    // 2. Redact Bearer tokens: `Bearer <value>`
+    let mut after_bearer = String::with_capacity(after_creds.len());
+    let mut b_rest = after_creds.as_str();
+    while !b_rest.is_empty() {
+        let lower = b_rest.to_ascii_lowercase();
+        if let Some(pos) = lower.find("bearer ") {
+            let prev_ok = pos == 0
+                || !b_rest[..pos]
+                    .chars()
+                    .last()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            after_bearer.push_str(&b_rest[..pos]);
+            if prev_ok {
+                after_bearer.push_str("Bearer [redacted]");
+                let val_start = pos + "bearer ".len();
+                let tail = &b_rest[val_start..];
+                let end = tail
+                    .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '"' | '\'' | '&' | '<' | '>' | ')' | '}'))
+                    .unwrap_or(tail.len());
+                b_rest = &tail[end..];
+            } else {
+                after_bearer.push_str(&b_rest[pos..pos + "bearer ".len()]);
+                b_rest = &b_rest[pos + "bearer ".len()..];
+            }
+        } else {
+            after_bearer.push_str(b_rest);
+            break;
+        }
+    }
+
+    // 3. Redact sensitive key=value / key: value pairs (all 11 PC-R22.1-01 categories + key/set-cookie)
+    let keys = [
+        "authorization",
+        "set-cookie",
+        "password",
+        "api_hash",
+        "api-hash",
+        "api_key",
+        "api-key",
+        "secret",
+        "cookie",
+        "bearer",
+        "token",
+        "senha",
+        "auth",
+        "sig",
+        "key",
+    ];
+    let mut out = String::with_capacity(after_bearer.len());
+    let bytes = after_bearer.as_bytes();
+    let lower_bytes: Vec<u8> = bytes.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        let mut matched: Option<(usize, usize)> = None;
+        if prev_ok {
+            for k in keys {
+                let kb = k.as_bytes();
+                if i + kb.len() < bytes.len() && &lower_bytes[i..i + kb.len()] == kb {
+                    let mut sep_pos = i + kb.len();
+                    let had_closing_quote =
+                        sep_pos < bytes.len() && (bytes[sep_pos] == b'"' || bytes[sep_pos] == b'\'');
+                    if had_closing_quote {
+                        sep_pos += 1;
+                    }
+                    while sep_pos < bytes.len() && (bytes[sep_pos] == b' ' || bytes[sep_pos] == b'\t') {
+                        sep_pos += 1;
+                    }
+                    if sep_pos < bytes.len() && (bytes[sep_pos] == b'=' || bytes[sep_pos] == b':') {
+                        if sep_pos == i + kb.len() || bytes[sep_pos] == b':' || had_closing_quote {
+                            matched = Some((kb.len(), sep_pos));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, sep_pos)) = matched {
+            out.push_str(&after_bearer[i..=sep_pos]);
+            let mut val_start = sep_pos + 1;
+            while val_start < bytes.len() && bytes[val_start] == b' ' {
+                out.push(' ');
+                val_start += 1;
+            }
+            if val_start < bytes.len() && (bytes[val_start] == b'"' || bytes[val_start] == b'\'') {
+                let quote = bytes[val_start];
+                out.push(quote as char);
+                out.push_str("[redacted]");
+                let rest = &after_bearer[val_start + 1..];
+                if let Some(close) = rest.find(quote as char) {
+                    out.push(quote as char);
+                    i = val_start + 1 + close + 1;
+                } else {
+                    i = bytes.len();
+                }
+            } else {
+                out.push_str("[redacted]");
+                let sep = bytes[sep_pos];
+                let rest = &after_bearer[val_start..];
+                let end = rest
+                    .find(|c: char| {
+                        if sep == b':' {
+                            matches!(c, '\r' | '\n' | ';' | ',' | '}' | '&')
+                        } else {
+                            c.is_whitespace() || matches!(c, '&' | '"' | '\'' | '<' | '>' | ',' | ';' | ')' | '}')
+                        }
+                    })
+                    .unwrap_or(rest.len());
+                i = val_start + end;
+            }
+        } else {
+            let ch = after_bearer[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// Formats full error source chain (DNS vs TLS vs timeout vs HTTP status) without altering TLS checks.
 pub fn format_reqwest_error(err: &reqwest::Error) -> String {
-    let mut parts = vec![err.to_string()];
+    let mut parts = vec![redact_sensitive_text(&err.to_string())];
     let mut src: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
     while let Some(s) = src {
-        let txt = s.to_string();
+        let txt = redact_sensitive_text(&s.to_string());
         if !txt.is_empty() && !parts.iter().any(|p| p == &txt) {
             parts.push(txt);
         }
@@ -257,5 +411,25 @@ mod tests {
     fn build_nox_http_client_succeeds_with_strict_tls() {
         let cli = build_nox_http_client(15, 8);
         assert!(cli.is_ok());
+    }
+
+    #[test]
+    fn redact_sensitive_text_covers_all_11_categories_and_urls() {
+        let samples = [
+            ("https://user:superpass@example.invalid/repo?secret=S1&sig=S2&auth=S3&token=S4", &["superpass", "S1", "S2", "S3", "S4"][..]),
+            ("api_key=AK123&api_hash=AH456&password=PW789&senha=SN012&cookie=CK345", &["AK123", "AH456", "PW789", "SN012", "CK345"][..]),
+            ("Authorization: Basic dXNlcjpwYXNz\nBearer myJwtToken.abc.def", &["dXNlcjpwYXNz", "myJwtToken.abc.def"][..]),
+            ("{\"secret\":\"SECVAL\",\"token\":\"TOKVAL\"}", &["SECVAL", "TOKVAL"][..]),
+        ];
+        for (input, forbidden) in samples {
+            let out = redact_sensitive_text(input);
+            for f in forbidden {
+                assert!(!out.contains(f), "sensitive value '{f}' leaked in: {out}");
+            }
+            assert!(out.contains("[redacted]"), "expected [redacted] marker in: {out}");
+        }
+        // Non-sensitive words containing substring 'auth' or 'key' remain intact
+        let benign = "author=Machado&monkey=happy&status=ok";
+        assert_eq!(redact_sensitive_text(benign), benign);
     }
 }
