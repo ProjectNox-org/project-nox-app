@@ -41,7 +41,11 @@ class ExternalEcosystemManager(
         .followRedirects(true)
         .followSslRedirects(false)
         .addNetworkInterceptor { chain ->
-            ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+            try {
+                ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+            } catch (e: IllegalArgumentException) {
+                throw java.io.IOException(e.message ?: "Redirect URL rejected", e)
+            }
             chain.proceed(chain.request())
         }
         .build(),

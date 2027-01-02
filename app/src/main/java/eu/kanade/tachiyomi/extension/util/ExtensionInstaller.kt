@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
@@ -60,8 +61,8 @@ internal class ExtensionInstaller(
             .callTimeout(60, TimeUnit.SECONDS)
             .followSslRedirects(false)
             .addNetworkInterceptor { chain ->
-                require(isAllowedDownloadUrl(chain.request().url.toString())) {
-                    "Redirect URL não permitida (somente HTTPS)"
+                if (!isAllowedDownloadUrl(chain.request().url.toString())) {
+                    throw java.io.IOException("Redirect URL não permitida (somente HTTPS, sem credenciais)")
                 }
                 chain.proceed(chain.request())
             }
@@ -278,12 +279,20 @@ internal class ExtensionInstaller(
         private val SOURCE_SUFFIX_REGEX = Regex("""--?\d+$""")
 
         fun isAllowedDownloadUrl(raw: String): Boolean {
-            val uri = runCatching { java.net.URI.create(raw.trim()) }.getOrNull() ?: return false
-            val scheme = uri.scheme?.lowercase().orEmpty()
-            val host = uri.host?.lowercase().orEmpty()
-            if (host.isBlank()) return false
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return false
+            if (trimmed.any { ch -> ch.isWhitespace() || ch.code < 0x20 || ch.code == 0x7F }) return false
+            val schemeEnd = trimmed.indexOf("://")
+            if (schemeEnd <= 0) return false
+            val scheme = trimmed.substring(0, schemeEnd).lowercase()
+            if (scheme != "https" && scheme != "http") return false
+            val parsed = trimmed.toHttpUrlOrNull() ?: return false
+            if (parsed.host.isBlank()) return false
+            if (parsed.port !in 1..65535) return false
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+            val host = parsed.host.lowercase()
             val loopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
-            return scheme == "https" || (scheme == "http" && loopback)
+            return parsed.isHttps || (!parsed.isHttps && loopback)
         }
 
         fun hasZipMagic(file: File): Boolean {

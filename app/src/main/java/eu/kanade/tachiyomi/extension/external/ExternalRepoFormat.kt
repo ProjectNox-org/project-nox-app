@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.external
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
@@ -48,17 +49,30 @@ object ExternalUrlGuard {
     fun normalizeAndValidate(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         require(trimmed.isNotBlank()) { "Repository or add-on URL must not be empty" }
+        require(trimmed.none { ch -> ch.isWhitespace() || ch.code < 0x20 || ch.code == 0x7F }) {
+            "Repository or add-on URL must not contain whitespace or control characters"
+        }
         val normalized = if (trimmed.startsWith("stremio://", ignoreCase = true)) {
             "https://" + trimmed.substring("stremio://".length)
         } else {
             trimmed
         }
-        val uri = java.net.URI.create(normalized)
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.lowercase().orEmpty()
-        require(host.isNotBlank()) { "Invalid URL host: $normalized" }
+        val schemeEnd = normalized.indexOf("://")
+        require(schemeEnd > 0) { "Invalid URL scheme" }
+        val rawScheme = normalized.substring(0, schemeEnd).lowercase()
+        require(rawScheme == "https" || rawScheme == "http") {
+            "Only HTTPS URLs are permitted (HTTP allowed only for localhost tests)"
+        }
+        val parsed = normalized.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid URL format")
+        val host = parsed.host.lowercase()
+        require(host.isNotBlank()) { "Invalid URL host" }
+        require(parsed.port in 1..65535) { "Invalid URL port" }
+        require(parsed.username.isEmpty() && parsed.password.isEmpty()) {
+            "Embedded URL credentials are not permitted"
+        }
         val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
-        require(scheme == "https" || (scheme == "http" && isLoopback)) {
+        require(parsed.isHttps || (!parsed.isHttps && isLoopback)) {
             "Only HTTPS URLs are permitted (HTTP allowed only for localhost tests)"
         }
         return normalized
