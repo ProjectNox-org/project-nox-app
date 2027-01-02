@@ -79,6 +79,9 @@ test('global scroll tokens and LibraryCard light offline badge meet WCAG AA', ()
 test('MangaReader and NovelReader preserve R21.1 scroll invariants', () => {
   const manga = readFileSync(resolve(desktopRoot, 'src/components/MangaReader.svelte'), 'utf8');
   assert.ok(!/\bonwheel=\{onWheel\}/.test(manga), 'permanent template onwheel must be removed');
+  assert.match(manga, /root\.addEventListener\('wheel',\s*onWheel,\s*\{\s*passive:\s*false\s*\}\)/, 'trackpad pinch-to-zoom requires direct passive:false wheel listener on reader root');
+  assert.ok(!/onModDown/.test(manga), 'wheel listener must not be gated behind keydown (breaks trackpad pinch)');
+  assert.match(manga, /if\s*\(!e\.ctrlKey\s*&&\s*!e\.metaKey\)\s*return;/, 'onWheel must fast-return when no zoom modifier is active');
   assert.ok(!/decodedUrls\.clear\(\)/.test(manga), 'must use bounded LRU decodedImages map instead of clearing all');
   assert.match(manga, /const decodedImages = new Map<string, HTMLImageElement>\(\)/);
   assert.match(manga, /flushTelemetry/);

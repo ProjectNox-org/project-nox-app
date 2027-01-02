@@ -39,6 +39,12 @@ class UpdateErrorPreferences(
         replace(all().filterNot { it.mangaId == mangaId })
     }
 
+    fun removeAll(mangaIds: Collection<Long>) {
+        if (mangaIds.isEmpty()) return
+        val idSet = mangaIds.toHashSet()
+        replace(all().filterNot { it.mangaId in idSet })
+    }
+
     fun clear() {
         raw.delete()
     }

@@ -1974,6 +1974,12 @@
     <string name="pref_update_errors">更新错误</string>
     <string name="pref_update_errors_summary">上次书库更新期间失败的条目</string>
     <string name="pref_update_errors_empty">没有失败记录。</string>
+    <string name="update_errors_clear_title">清除更新错误？</string>
+    <string name="update_errors_clear_message">此列表中显示的所有条目都将被移除。</string>
+    <string name="action_retry_all">全部重试</string>
+    <string name="update_errors_retrying_single">正在重试更新“%1$s”。</string>
+    <string name="update_errors_already_running">书库更新已在运行中。</string>
+    <string name="update_errors_retry_all_started">已开始更新 %1$d 个项目。</string>
     <string name="pref_auto_webtoon">自动以条漫模式打开</string>
     <string name="pref_auto_webtoon_summary">根据标签和图源名称自动检测韩漫/国漫/条漫</string>
     <string name="saved_search_save">保存搜索</string>

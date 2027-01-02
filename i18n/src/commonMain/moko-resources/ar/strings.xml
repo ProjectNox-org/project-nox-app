@@ -1961,6 +1961,12 @@
     <string name="pref_update_errors">أخطاء التحديث</string>
     <string name="pref_update_errors_summary">العناصر التي فشل تحديثها خلال آخر تحديث للمكتبة</string>
     <string name="pref_update_errors_empty">لم يتم تسجيل أي إخفاقات.</string>
+    <string name="update_errors_clear_title">مسح أخطاء التحديث؟</string>
+    <string name="update_errors_clear_message">ستتم إزالة جميع السجلات المعروضة من هذه القائمة.</string>
+    <string name="action_retry_all">إعادة محاولة الكل</string>
+    <string name="update_errors_retrying_single">إعادة محاولة تحديث \"%1$s\".</string>
+    <string name="update_errors_already_running">تحديث المكتبة قيد التشغيل بالفعل.</string>
+    <string name="update_errors_retry_all_started">بدأ التحديث لـ %1$d عنصر.</string>
     <string name="pref_auto_webtoon">فتح الويبتون تلقائياً</string>
     <string name="pref_auto_webtoon_summary">يكتشف المانهوا والمانها والويبتون حسب الوسوم واسم المصدر</string>
     <string name="saved_search_save">حفظ البحث</string>

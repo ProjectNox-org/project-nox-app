@@ -1028,16 +1028,16 @@
         </div>
       {/if}
     {:else}
-      <div class="ext-grid" data-testid="streaming-sources-grid" style="grid-template-columns:repeat(auto-fill,minmax(380px,1fr))">
+      <div class="ext-grid" data-testid="streaming-sources-grid">
         {#each activeProviders as prov (prov.id)}
           {@const pinned = pinnedIds.includes(prov.id)}
-          <div class="surface-card" style="display:flex;align-items:center;gap:14px;padding:14px 16px" data-testid={`streaming-source-card-${prov.name}`}>
+          <div class="surface-card" style="display:flex;align-items:center;gap:10px;padding:12px 14px" data-testid={`streaming-source-card-${prov.name}`}>
             <button
               type="button"
-              style="display:flex;align-items:center;gap:14px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
+              style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
               onclick={() => void openProvider(prov.id)}
             >
-              <div class="ext-icon-box" style="width:52px;height:52px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+              <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
                 {#if getStreamingImg(prov.iconUrl, '', true)}
                   <img src={getStreamingImg(prov.iconUrl, '', true)} alt={prov.name} style="width:100%;height:100%;object-fit:cover" loading="lazy" onerror={() => markStreamingImgFailed(prov.iconUrl, '', true)} />
                 {:else}

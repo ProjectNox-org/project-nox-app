@@ -58,14 +58,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.action_clear
 import tachiyomi.i18n.action_copy_to_clipboard
 import tachiyomi.i18n.action_retry
+import tachiyomi.i18n.action_retry_all
 import tachiyomi.i18n.copied_to_clipboard_plain
 import tachiyomi.i18n.pref_update_errors
 import tachiyomi.i18n.pref_update_errors_empty
+import tachiyomi.i18n.update_errors_already_running
+import tachiyomi.i18n.update_errors_clear_message
+import tachiyomi.i18n.update_errors_clear_title
+import tachiyomi.i18n.update_errors_retry_all_started
+import tachiyomi.i18n.update_errors_retrying_single
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -96,8 +103,8 @@ class UpdateErrorsScreen : Screen() {
         if (showClearDialog) {
             AlertDialog(
                 onDismissRequest = { showClearDialog = false },
-                title = { Text("Limpar erros de atualização?") },
-                text = { Text("Todos os registros exibidos serão removidos desta lista.") },
+                title = { Text(stringResource(MR.strings.update_errors_clear_title)) },
+                text = { Text(stringResource(MR.strings.update_errors_clear_message)) },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -126,7 +133,7 @@ class UpdateErrorsScreen : Screen() {
                     actions = {
                         if (entries.isNotEmpty()) {
                             TextButton(onClick = viewModel::retryAll) {
-                                Text("Tentar todos")
+                                Text(stringResource(MR.strings.action_retry_all))
                             }
                             IconButton(onClick = { showClearDialog = true }) {
                                 Icon(
@@ -258,9 +265,9 @@ class UpdateErrorsViewModel : ViewModel() {
             }
             if (started) {
                 withContext(Dispatchers.IO) { preferences.remove(entry.mangaId) }
-                _messages.tryEmit("Tentando atualizar \"${entry.title}\" novamente.")
+                _messages.tryEmit(context.ctxStringResource(MR.strings.update_errors_retrying_single, entry.title))
             } else {
-                _messages.tryEmit("Uma atualização da biblioteca já está em andamento.")
+                _messages.tryEmit(context.ctxStringResource(MR.strings.update_errors_already_running))
             }
         }
     }
@@ -268,15 +275,16 @@ class UpdateErrorsViewModel : ViewModel() {
     fun retryAll() {
         val current = entries.value
         if (current.isEmpty()) return
+        val ids = current.map { it.mangaId }
         viewModelScope.launch {
             val started = withContext(Dispatchers.IO) {
-                LibraryUpdateJob.startNow(context, mangaIds = current.map { it.mangaId })
+                LibraryUpdateJob.startNow(context, mangaIds = ids)
             }
             if (started) {
-                withContext(Dispatchers.IO) { preferences.clear() }
-                _messages.tryEmit("Atualização iniciada para ${current.size} obra(s).")
+                withContext(Dispatchers.IO) { preferences.removeAll(ids) }
+                _messages.tryEmit(context.ctxStringResource(MR.strings.update_errors_retry_all_started, ids.size))
             } else {
-                _messages.tryEmit("Uma atualização da biblioteca já está em andamento.")
+                _messages.tryEmit(context.ctxStringResource(MR.strings.update_errors_already_running))
             }
         }
     }

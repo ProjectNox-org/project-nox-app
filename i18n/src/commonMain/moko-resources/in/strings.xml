@@ -1970,6 +1970,12 @@
     <string name="pref_update_errors">Galat pembaruan</string>
     <string name="pref_update_errors_summary">Entri yang gagal saat pembaruan pustaka terakhir</string>
     <string name="pref_update_errors_empty">Tidak ada kegagalan yang tercatat.</string>
+    <string name="update_errors_clear_title">Hapus kesalahan pembaruan?</string>
+    <string name="update_errors_clear_message">Semua entri yang ditampilkan akan dihapus dari daftar ini.</string>
+    <string name="action_retry_all">Coba lagi semua</string>
+    <string name="update_errors_retrying_single">Mencoba memperbarui \"%1$s\" lagi.</string>
+    <string name="update_errors_already_running">Pembaruan perpustakaan sedang berlangsung.</string>
+    <string name="update_errors_retry_all_started">Pembaruan dimulai untuk %1$d item.</string>
     <string name="pref_auto_webtoon">Buka webtoon secara otomatis</string>
     <string name="pref_auto_webtoon_summary">Mendeteksi manhwa/manhua/webtoon berdasarkan tag dan nama sumber</string>
     <string name="saved_search_save">Simpan pencarian</string>

@@ -1960,6 +1960,12 @@
     <string name="pref_update_errors">更新エラー</string>
     <string name="pref_update_errors_summary">前回のライブラリ更新で失敗したエントリ</string>
     <string name="pref_update_errors_empty">失敗は記録されていません。</string>
+    <string name="update_errors_clear_title">更新エラーを消去しますか？</string>
+    <string name="update_errors_clear_message">表示されているすべての項目がこのリストから削除されます。</string>
+    <string name="action_retry_all">すべて再試行</string>
+    <string name="update_errors_retrying_single">「%1$s」の更新を再試行しています。</string>
+    <string name="update_errors_already_running">ライブラリの更新はすでに実行中です。</string>
+    <string name="update_errors_retry_all_started">%1$d 件の更新を開始しました。</string>
     <string name="pref_auto_webtoon">ウェブトゥーンを自動で開く</string>
     <string name="pref_auto_webtoon_summary">タグやソース名からマンファ・満華・ウェブトゥーンを自動判別します</string>
     <string name="saved_search_save">検索を保存</string>

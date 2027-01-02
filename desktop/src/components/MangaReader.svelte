@@ -1164,12 +1164,11 @@
   }
 
   function onWheel(e: WheelEvent) {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      zoom = Math.max(0.5, Math.min(4.0, +(zoom * factor).toFixed(2)));
-      if (zoom === 1) { panX = 0; panY = 0; }
-    }
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    zoom = Math.max(0.5, Math.min(4.0, +(zoom * factor).toFixed(2)));
+    if (zoom === 1) { panX = 0; panY = 0; }
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -1421,32 +1420,11 @@
   $effect(() => {
     const root = readerRootEl;
     if (!root) return;
-    let wheelAttached = false;
-    const attach = () => {
-      if (wheelAttached) return;
-      wheelAttached = true;
-      root.addEventListener('wheel', onWheel, { passive: false });
-    };
-    const detach = () => {
-      if (!wheelAttached) return;
-      wheelAttached = false;
-      root.removeEventListener('wheel', onWheel);
-    };
-    const onModDown = (e: KeyboardEvent) => {
-      if (e.key === 'Control' || e.key === 'Meta' || e.ctrlKey || e.metaKey) attach();
-    };
-    const onModUp = (e: KeyboardEvent) => {
-      if (!e.ctrlKey && !e.metaKey) detach();
-    };
-    const onWinBlur = () => detach();
-    window.addEventListener('keydown', onModDown);
-    window.addEventListener('keyup', onModUp);
-    window.addEventListener('blur', onWinBlur);
+    // Bind directly with passive:false so trackpad pinch-to-zoom (ctrlKey without keydown) works;
+    // onWheel returns immediately when neither Ctrl nor Meta is active.
+    root.addEventListener('wheel', onWheel, { passive: false });
     return () => {
-      detach();
-      window.removeEventListener('keydown', onModDown);
-      window.removeEventListener('keyup', onModUp);
-      window.removeEventListener('blur', onWinBlur);
+      root.removeEventListener('wheel', onWheel);
     };
   });
 

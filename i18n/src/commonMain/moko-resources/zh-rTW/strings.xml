@@ -1966,6 +1966,12 @@
     <string name="pref_update_errors">更新錯誤</string>
     <string name="pref_update_errors_summary">上次書庫更新期間失敗的項目</string>
     <string name="pref_update_errors_empty">沒有失敗紀錄。</string>
+    <string name="update_errors_clear_title">清除更新錯誤？</string>
+    <string name="update_errors_clear_message">此清單中顯示的所有項目都將被移除。</string>
+    <string name="action_retry_all">全部重試</string>
+    <string name="update_errors_retrying_single">正在重試更新「%1$s」。</string>
+    <string name="update_errors_already_running">書庫更新已在執行中。</string>
+    <string name="update_errors_retry_all_started">已開始更新 %1$d 個項目。</string>
     <string name="pref_auto_webtoon">自動以條漫模式開啟</string>
     <string name="pref_auto_webtoon_summary">依據標籤與圖源名稱自動偵測韓漫／國漫／條漫</string>
     <string name="saved_search_save">儲存搜尋</string>

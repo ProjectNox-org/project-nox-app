@@ -1967,6 +1967,12 @@
     <string name="pref_update_errors">Lỗi cập nhật</string>
     <string name="pref_update_errors_summary">Các bộ gặp lỗi trong lần cập nhật thư viện gần nhất</string>
     <string name="pref_update_errors_empty">Không ghi nhận lỗi nào.</string>
+    <string name="update_errors_clear_title">Xóa lỗi cập nhật?</string>
+    <string name="update_errors_clear_message">Tất cả các mục đang hiển thị sẽ bị xóa khỏi danh sách này.</string>
+    <string name="action_retry_all">Thử lại tất cả</string>
+    <string name="update_errors_retrying_single">Đang thử cập nhật lại \"%1$s\".</string>
+    <string name="update_errors_already_running">Thư viện đang được cập nhật.</string>
+    <string name="update_errors_retry_all_started">Đã bắt đầu cập nhật %1$d mục.</string>
     <string name="pref_auto_webtoon">Tự động mở dạng webtoon</string>
     <string name="pref_auto_webtoon_summary">Nhận diện manhwa/manhua/webtoon qua thẻ và tên nguồn</string>
     <string name="saved_search_save">Lưu tìm kiếm</string>
