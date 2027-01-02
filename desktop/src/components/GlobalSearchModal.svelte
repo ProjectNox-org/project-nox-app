@@ -2,6 +2,9 @@
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
   import { ensureStreamingImg, getStreamingImg, inferReferer } from '../lib/streamingImages.svelte';
+  import { langDisplayName } from '../lib/lang';
+  import { toFriendlyError } from '../lib/errors';
+  import { dedupeByKey, recordSearchHistoryEntry, type SearchHistoryMap } from '../lib/sourceSearch';
   import type { ExternalRepo, InstalledExt } from '../lib/types';
 
   interface SourceRow {
@@ -40,7 +43,11 @@
     pinnedIds = [],
     externalRepos = [],
     concurrency = 3,
+    defaultPinnedOnly = false,
+    defaultOnlyHasResults = false,
     installedExts = [],
+    searchHistory = {},
+    onUpdateSearchHistory,
     coverDisplaySrc,
     onRequestCover,
     onClose,
@@ -56,7 +63,11 @@
     pinnedIds?: string[];
     externalRepos?: ExternalRepo[];
     concurrency?: number;
+    defaultPinnedOnly?: boolean;
+    defaultOnlyHasResults?: boolean;
     installedExts?: InstalledExt[];
+    searchHistory?: SearchHistoryMap;
+    onUpdateSearchHistory?: (next: SearchHistoryMap) => void;
     coverDisplaySrc: (url: string, eager?: boolean) => string;
     onRequestCover?: (url: string, pkgName?: string, sourceId?: string) => void;
     onClose: () => void;
@@ -67,6 +78,7 @@
   } = $props();
 
   function loadStickySourceFilter(): 'all' | 'pinned' {
+    if (defaultPinnedOnly && pinnedIds.length > 0) return 'pinned';
     try {
       const saved = localStorage.getItem('nox.globalSearch.sourceFilter');
       if (saved === 'all') return 'all';
@@ -77,14 +89,27 @@
   function setStickySourceFilter(next: 'all' | 'pinned') {
     sourceFilter = next;
     try { localStorage.setItem('nox.globalSearch.sourceFilter', next); } catch {}
+    void invoke('set_app_setting', { key: 'browse.searchPinnedOnly', valueJson: JSON.stringify(next === 'pinned') }).catch(() => {});
   }
 
   let query = $state(initialQuery);
   let sourceFilter = $state<'all' | 'pinned'>(loadStickySourceFilter());
-  let onlyHasResults = $state(false);
+  let onlyHasResults = $state(Boolean(defaultOnlyHasResults));
   let hasSearched = $state(false);
   let isOffline = $state(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   let searchGen = 0;
+  let globalHistory = $derived(searchHistory?.[`global:${mediaTab}`] || []);
+
+  function cancelPendingGlobalSearch() {
+    ++searchGen;
+    const method = mediaTab === 'anime' ? 'anime_search' : mediaTab === 'novel' ? 'novel_search' : 'search_manga';
+    void invoke('cancel_bridge_request', { method }).catch(() => {});
+  }
+
+  function handleClose() {
+    cancelPendingGlobalSearch();
+    onClose();
+  }
 
   let providers = $state<ProviderEntry[]>([]);
   let nonSearchableProviders = $state<ProviderEntry[]>([]);
@@ -129,15 +154,7 @@
   );
 
   function langLabel(raw: string): string {
-    const c = (raw || 'all').trim().toLowerCase().replace('_', '-');
-    const map: Record<string, string> = {
-      'pt-br': 'Português (BR)', pt: 'Português', en: 'Inglês', es: 'Espanhol',
-      ja: 'Japonês', ko: 'Coreano', zh: 'Chinês', hi: 'Hindi', fr: 'Francês',
-      de: 'Alemão', it: 'Italiano', ru: 'Russo', pl: 'Polonês', tr: 'Turco',
-      id: 'Indonésio', ar: 'Árabe', vi: 'Vietnamita', th: 'Tailandês',
-      ta: 'Tâmil', te: 'Telugu', all: 'Multilíngue', multi: 'Multilíngue',
-    };
-    return map[c] || raw || 'Multilíngue';
+    return langDisplayName(raw || 'all');
   }
 
   function itemRawCover(item: any): string {
@@ -294,10 +311,11 @@
         items = Array.isArray(res?.items) ? res.items : [];
       }
       if (gen !== searchGen) return;
-      results = { ...results, [p.id]: { status: 'ok', items } };
+      const deduped = dedupeByKey(items, (it: any) => String(it?.url || it?.id || it?.title || ''));
+      results = { ...results, [p.id]: { status: 'ok', items: deduped } };
     } catch (e) {
       if (gen !== searchGen) return;
-      results = { ...results, [p.id]: { status: 'error', items: [], error: typeof e === 'string' ? e : 'Falha na consulta.' } };
+      results = { ...results, [p.id]: { status: 'error', items: [], error: toFriendlyError(e).message } };
     }
   }
 
@@ -305,6 +323,10 @@
     const q = normalizeQuery(query);
     if (!q) return;
     isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
+    if (!targets) {
+      cancelPendingGlobalSearch();
+      onUpdateSearchHistory?.(recordSearchHistoryEntry(searchHistory, `global:${mediaTab}`, q));
+    }
     const gen = ++searchGen;
 
     let runList: ProviderEntry[];
@@ -342,22 +364,43 @@
   <div class="modal-card" style="max-width:960px;width:96vw;max-height:90vh;display:flex;flex-direction:column;gap:12px">
     <div class="modal-head">
       <h2>Busca global — {catLabel}</h2>
-      <button type="button" class="icon-btn" aria-label="Fechar" onclick={onClose}><Icon name="close" /></button>
+      <button type="button" class="icon-btn" aria-label="Fechar" onclick={handleClose}><Icon name="close" /></button>
     </div>
 
     <div style="display:flex;gap:8px;align-items:center">
-      <input
-        class="nox-input"
-        style="flex:1"
-        data-testid="global-search-input"
-        bind:value={query}
-        placeholder="Pesquisar em todas as fontes de {catLabel}..."
-        onkeydown={(e) => { if (e.key === 'Enter') void executeSearch(); }}
-      />
+      <div style="position:relative;flex:1;display:flex;align-items:center">
+        <input
+          class="nox-input"
+          style="flex:1;padding-inline-end:36px"
+          data-testid="global-search-input"
+          bind:value={query}
+          placeholder="Pesquisar em todas as fontes de {catLabel}..."
+          onkeydown={(e) => { if (e.key === 'Enter') void executeSearch(); else if (e.key === 'Escape') handleClose(); }}
+        />
+        {#if query}
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Limpar busca"
+            style="position:absolute;inset-inline-end:4px;width:28px;height:28px"
+            onclick={() => { query = ''; cancelPendingGlobalSearch(); }}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        {/if}
+      </div>
       <button type="button" class="btn btn-primary" data-testid="global-search-submit" onclick={() => void executeSearch()}>
         Buscar
       </button>
     </div>
+    {#if !hasSearched && globalHistory.length > 0}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center" data-testid="global-search-history">
+        <span style="font-size:0.75rem;color:var(--text-dim)">Recentes:</span>
+        {#each globalHistory.slice(0, 6) as hq (hq)}
+          <button type="button" class="chip" onclick={() => { query = hq; void executeSearch(); }}>{hq}</button>
+        {/each}
+      </div>
+    {/if}
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       {#if mediaTab !== 'streaming'}
@@ -380,7 +423,10 @@
         <button
           type="button"
           class="btn btn-sm {onlyHasResults ? 'btn-accent' : 'btn-tonal'}"
-          onclick={() => (onlyHasResults = !onlyHasResults)}
+          onclick={() => {
+            onlyHasResults = !onlyHasResults;
+            void invoke('set_app_setting', { key: 'browse.globalSearchFilterState', valueJson: JSON.stringify(onlyHasResults) }).catch(() => {});
+          }}
         >
           Há resultados
         </button>

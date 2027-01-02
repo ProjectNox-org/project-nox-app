@@ -96,6 +96,7 @@ export function langBadge(code: string): string {
  * (never country codes like BR/JP/KR/UA). Deduplicates redundant 'pt' when 'pt-BR' is already selected.
  */
 export function formatSelectedLangsBadge(enabledLangs: string[]): string {
+  if (Array.isArray(enabledLangs) && enabledLangs.includes('*')) return 'TODOS';
   const normalized = Array.from(new Set(enabledLangs.map(canonicalizeLang).filter(Boolean)));
   if (normalized.length === 0) return 'MULTI';
   const hasPtBr = normalized.includes('pt-BR');
@@ -127,11 +128,13 @@ export function defaultEnabledExtLangs(appLocale: string): string[] {
  * Checks whether an extension language matches any enabled language filter (with PT-BR aliases).
  */
 export function extMatchesEnabledLangs(extLang: string, enabledLangs: string[]): boolean {
-  if (enabledLangs.length === 0) return true;
+  if (!Array.isArray(enabledLangs) || enabledLangs.length === 0) return true;
+  if (enabledLangs.includes('*')) return true;
   const norm = canonicalizeLang(extLang);
-  if (enabledLangs.includes(norm)) return true;
-  // Alias handling: pt-BR matches generic pt and all/multi when user explicitly enabled Brazilian Portuguese
-  if ((norm === 'pt' || norm === 'pt-BR') && (enabledLangs.includes('pt-BR') || enabledLangs.includes('pt'))) {
+  const canonEnabled = enabledLangs.map(canonicalizeLang);
+  if (canonEnabled.includes(norm)) return true;
+  // Alias handling: pt-BR matches generic pt when user enabled Brazilian Portuguese
+  if ((norm === 'pt' || norm === 'pt-BR') && (canonEnabled.includes('pt-BR') || canonEnabled.includes('pt'))) {
     return true;
   }
   return false;

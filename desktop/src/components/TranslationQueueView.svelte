@@ -33,7 +33,7 @@
     finishedAt: string;
   }
 
-  let { onNotify }: { onNotify?: (msg: string, kind?: 'ok' | 'err') => void } = $props();
+  let { t = {}, onNotify }: { t?: Record<string, string>; onNotify?: (msg: string, kind?: 'ok' | 'err') => void } = $props();
 
   let subTab = $state<'queue' | 'history'>('queue');
   let jobs = $state<TranslationJob[]>([]);
@@ -96,46 +96,46 @@
       if (msg) onNotify?.(msg, 'ok');
       await refresh();
     } catch (e) {
-      onNotify?.(typeof e === 'string' ? e : 'Erro na operação de tradução.', 'err');
+      onNotify?.(typeof e === 'string' ? e : (t.moreTrOpError || 'Translation operation error.'), 'err');
     }
   }
 </script>
 
-<div class="trq-root" data-testid="translation-queue-view" aria-label="Fila de traduções">
+<div class="trq-root" data-testid="translation-queue-view" aria-label={t.r25TranslationQueue || 'Translation queue'}>
   <div class="trq-header">
-    <div role="tablist" aria-label="Seções de tradução" class="trq-tabs">
+    <div role="tablist" aria-label={t.r25TranslationQueue || 'Translation queue'} class="trq-tabs">
       <button type="button" role="tab" class="chip" class:active={subTab === 'queue'} aria-selected={subTab === 'queue'} onclick={() => (subTab = 'queue')}>
-        Fila ({pendingCount})
+        {t.r25TranslationQueue || 'Queue'} ({pendingCount})
       </button>
       <button type="button" role="tab" class="chip" class:active={subTab === 'history'} aria-selected={subTab === 'history'} onclick={() => (subTab = 'history')}>
-        Histórico ({history.length})
+        {t.history || 'History'} ({history.length})
       </button>
     </div>
     {#if subTab === 'queue'}
       <div class="trq-actions">
-        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void act('translation_queue_pause_all', {}, 'Fila pausada.')}>Pausar todas</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick={() => void act('translation_queue_resume_all', {}, 'Fila retomada.')}>Retomar todas</button>
-        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void act('translation_queue_retry_failed', {}, 'Falhas recolocadas na fila.')}>Tentar falhas</button>
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => void act('translation_queue_clear_completed', {}, 'Concluídos removidos.')}>Limpar concluídos</button>
-        <button type="button" class="btn btn-danger btn-sm" onclick={() => (confirmCancelAll = true)}>Cancelar todas</button>
+        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void act('translation_queue_pause_all')}>{t.r25PauseAll || 'Pause all'}</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick={() => void act('translation_queue_resume_all')}>{t.r25ResumeAll || 'Resume all'}</button>
+        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void act('translation_queue_retry_failed')}>{t.r25Retry || 'Retry failed'}</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={() => void act('translation_queue_clear_completed')}>{t.r25DlClearDone || 'Clear done'}</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick={() => (confirmCancelAll = true)}>{t.r25CancelAll || 'Cancel all'}</button>
       </div>
     {:else if history.length > 0}
-      <button type="button" class="btn btn-danger btn-sm" onclick={() => (confirmClearHistory = true)}>Limpar histórico</button>
+      <button type="button" class="btn btn-danger btn-sm" onclick={() => (confirmClearHistory = true)}>{t.r25HistClearAll || 'Clear history'}</button>
     {/if}
   </div>
 
   {#if subTab === 'queue'}
     <div class="trq-summary surface-card">
-      <div><strong>{pendingCount}</strong><span>Pendentes</span></div>
-      <div><strong>{completedCount}</strong><span>Concluídos</span></div>
-      <div><strong>{failedCount}</strong><span>Falhas</span></div>
+      <div><strong>{pendingCount}</strong><span>{t.moreTrPending || 'Pending'}</span></div>
+      <div><strong>{completedCount}</strong><span>{t.r25DlDone || 'Completed'}</span></div>
+      <div><strong>{failedCount}</strong><span>{t.r25DlError || 'Failed'}</span></div>
     </div>
 
     {#if jobs.length === 0}
       <div class="empty-state">
         <div class="empty-icon-ring"><Icon name="translate" size={32} /></div>
-        <h3>Nenhuma tradução na fila.</h3>
-        <p>Enfileire capítulos pela tela de uma obra ou habilite a tradução automática após download.</p>
+        <h3>{t.moreTrEmpty || 'No translations in queue.'}</h3>
+        <p>{t.moreTrEmptySub || 'Queue chapters from a work screen or enable auto-translation after download.'}</p>
       </div>
     {:else}
       <div class="chapter-list">
@@ -152,25 +152,25 @@
                 <div class="trq-bar"><div style="width:{Math.min(100, Math.max(0, j.progressPct))}%"></div></div>
               {/if}
               {#if j.errorMsg}
-                <button type="button" class="btn btn-ghost btn-sm trq-err-btn" onclick={() => (errorDetail = j)}>Ver erro</button>
+                <button type="button" class="btn btn-ghost btn-sm trq-err-btn" onclick={() => (errorDetail = j)}>{t.moreTrViewErr || 'View error'}</button>
               {/if}
             </div>
             <div class="trq-row-actions">
               {#if idx > 0}
-                <button type="button" class="icon-btn" aria-label="Priorizar" onclick={() => void act('translation_queue_move_top', { id: j.id })}>
+                <button type="button" class="icon-btn" aria-label={t.moreTrPrioritize || 'Prioritize'} onclick={() => void act('translation_queue_move_top', { id: j.id })}>
                   <Icon name="arrowUp" size={16} />
                 </button>
-                <button type="button" class="btn btn-ghost btn-sm" aria-label="Mover para cima" onclick={() => void act('translation_queue_move', { id: j.id, delta: -1 })}>↑</button>
+                <button type="button" class="btn btn-ghost btn-sm" aria-label={t.moreTrMoveUp || 'Move up'} onclick={() => void act('translation_queue_move', { id: j.id, delta: -1 })}>↑</button>
               {/if}
               {#if idx < jobs.length - 1}
-                <button type="button" class="btn btn-ghost btn-sm" aria-label="Mover para baixo" onclick={() => void act('translation_queue_move', { id: j.id, delta: 1 })}>↓</button>
+                <button type="button" class="btn btn-ghost btn-sm" aria-label={t.moreTrMoveDown || 'Move down'} onclick={() => void act('translation_queue_move', { id: j.id, delta: 1 })}>↓</button>
               {/if}
               {#if ['PAUSED', 'FAILED', 'CANCELLED', 'PARTIALLY_COMPLETED'].includes(j.state)}
-                <button type="button" class="btn btn-primary btn-sm" onclick={() => void act('translation_queue_set_state', { id: j.id, nextState: 'PENDING', errorMsg: '' })}>Retomar</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick={() => void act('translation_queue_set_state', { id: j.id, nextState: 'PENDING', errorMsg: '' })}>{t.r25Resume || 'Resume'}</button>
               {:else if j.state !== 'COMPLETED'}
-                <button type="button" class="btn btn-tonal btn-sm" onclick={() => void act('translation_queue_set_state', { id: j.id, nextState: 'PAUSED' })}>Pausar</button>
+                <button type="button" class="btn btn-tonal btn-sm" onclick={() => void act('translation_queue_set_state', { id: j.id, nextState: 'PAUSED' })}>{t.r25Pause || 'Pause'}</button>
               {/if}
-              <button type="button" class="btn btn-danger btn-sm" onclick={() => void act('translation_queue_set_state', { id: j.id, nextState: 'CANCELLED' })}>Cancelar</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick={() => void act('translation_queue_set_state', { id: j.id, nextState: 'CANCELLED' })}>{t.moreTrCancelItem || 'Cancel'}</button>
             </div>
           </div>
         {/each}
@@ -180,7 +180,7 @@
     {#if history.length === 0}
       <div class="empty-state">
         <div class="empty-icon-ring"><Icon name="history" size={32} /></div>
-        <h3>Sem registros no histórico de traduções.</h3>
+        <h3>{t.moreTrHistEmpty || 'No translation history entries.'}</h3>
       </div>
     {:else}
       <div class="chapter-list">
@@ -189,13 +189,13 @@
             <div style="flex:1;min-width:0">
               <strong>{h.workTitle} — {h.chapterName}</strong>
               <div class="trq-sub">
-                {h.sourceLang} → {h.targetLang} · {h.result} · {h.pagesCompleted}/{h.totalPages} págs · {new Date(h.finishedAt).toLocaleString()}
+                {h.sourceLang} → {h.targetLang} · {h.result} · {h.pagesCompleted}/{h.totalPages} {t.r25PageShort || 'p.'} · {new Date(h.finishedAt).toLocaleString()}
               </div>
               {#if h.errorMsg}
                 <div style="font-size:11.5px;color:#fca5a5">{h.errorMsg}</div>
               {/if}
             </div>
-            <button type="button" class="btn btn-ghost btn-sm" aria-label="Remover registro" onclick={() => void act('translation_history_remove', { id: h.id })}>Remover</button>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label={t.remove || 'Remove'} onclick={() => void act('translation_history_remove', { id: h.id })}>{t.remove || 'Remove'}</button>
           </div>
         {/each}
       </div>
@@ -204,39 +204,39 @@
 </div>
 
 {#if confirmCancelAll}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Cancelar fila de traduções">
+  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label={t.r25CancelAll || 'Cancel all'}>
     <div class="modal-card" style="max-width:420px">
-      <h3>Cancelar toda a fila?</h3>
-      <p style="font-size:0.9rem;color:var(--text-dim)">Capítulos baixados e traduções completas já salvas serão preservados.</p>
+      <h3>{t.r25CancelAll || 'Cancel all'}</h3>
+      <p style="font-size:0.9rem;color:var(--text-dim)">{t.moreTrCancelAllBody || 'Downloaded chapters and completed translations already saved will be preserved.'}</p>
       <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmCancelAll = false)}>Voltar</button>
-        <button type="button" class="btn btn-danger btn-sm" onclick={() => { confirmCancelAll = false; void act('translation_queue_cancel_all', {}, 'Fila cancelada.'); }}>Cancelar todas</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmCancelAll = false)}>{t.cancel || 'Cancel'}</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick={() => { confirmCancelAll = false; void act('translation_queue_cancel_all'); }}>{t.r25CancelAll || 'Cancel all'}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if confirmClearHistory}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Limpar histórico de traduções">
+  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label={t.r25HistClearAll || 'Clear history'}>
     <div class="modal-card" style="max-width:420px">
-      <h3>Limpar histórico?</h3>
-      <p style="font-size:0.9rem;color:var(--text-dim)">Os arquivos traduzidos salvos no disco NÃO serão apagados.</p>
+      <h3>{t.r25HistClearAll || 'Clear history'}</h3>
+      <p style="font-size:0.9rem;color:var(--text-dim)">{t.moreTrHistClearBody || 'Translated files saved on disk will NOT be deleted.'}</p>
       <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClearHistory = false)}>Cancelar</button>
-        <button type="button" class="btn btn-danger btn-sm" onclick={() => { confirmClearHistory = false; void act('translation_history_clear', {}, 'Histórico limpo (arquivos preservados).'); }}>Limpar</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClearHistory = false)}>{t.cancel || 'Cancel'}</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick={() => { confirmClearHistory = false; void act('translation_history_clear'); }}>{t.r25HistClearAll || 'Clear history'}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if errorDetail}
-  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Detalhes do erro">
+  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label={t.moreTrErrDetails || 'Error details'}>
     <div class="modal-card" style="max-width:460px">
-      <h3>Detalhes do erro</h3>
+      <h3>{t.moreTrErrDetails || 'Error details'}</h3>
       <p style="font-size:0.88rem;color:var(--text-dim)"><strong>{errorDetail.workTitle} — {errorDetail.chapterName}</strong></p>
       <pre style="white-space:pre-wrap;font-size:0.8rem;background:rgba(0,0,0,0.3);padding:10px;border-radius:10px">{errorDetail.errorMsg}</pre>
       <div style="display:flex;justify-content:flex-end">
-        <button type="button" class="btn btn-primary btn-sm" onclick={() => (errorDetail = null)}>Fechar</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick={() => (errorDetail = null)}>{t.close || 'Close'}</button>
       </div>
     </div>
   </div>

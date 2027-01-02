@@ -145,4 +145,33 @@
         <item quantity="many">%d preferencias</item>
         <item quantity="other">%d preferencias</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="one">%1$d capítulo nuevo</item>
+        <item quantity="other">%1$d capítulos nuevos</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="one">%1$d obra · %2$s</item>
+        <item quantity="other">%1$d obras · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="one">%1$d capítulo</item>
+        <item quantity="other">%1$d capítulos</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="one">%1$d episodio</item>
+        <item quantity="other">%1$d episodios</item>
+    </plurals>
+
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d por idioma</item>
+        <item quantity="other">%d por idioma</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d desactivada</item>
+        <item quantity="other">%d desactivadas</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">Hay %1$d fuente instalada oculta por los filtros (%2$s).</item>
+        <item quantity="other">Hay %1$d fuentes instaladas ocultas por los filtros (%2$s).</item>
+    </plurals>
 </resources>

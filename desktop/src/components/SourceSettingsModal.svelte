@@ -619,7 +619,7 @@
       {/if}
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;border-top:1px solid var(--outline-variant)">
-      <span style="font-size:0.78rem;color:var(--text-dim);margin-right:auto;align-self:center">Alterações são salvas automaticamente ao digitar, sair do campo (Tab/clique) ou fechar.</span>
+      <span style="font-size:0.78rem;color:var(--text-dim);margin-inline-end:auto;align-self:center">Alterações são salvas automaticamente ao digitar, sair do campo (Tab/clique) ou fechar.</span>
       <button type="button" class="btn btn-primary btn-sm" onclick={handleSafeClose}>Concluir</button>
     </div>
   </div>
@@ -644,7 +644,7 @@
   .wv-info { display: flex; align-items: center; gap: 12px; color: var(--text); }
   .wv-sub { font-size: 0.84rem; color: var(--text-dim); margin-top: 2px; }
   .wv-actions, .wv-controls-row { display: flex; flex-wrap: wrap; gap: 8px; }
-  .prefs-body { overflow-y: auto; padding-right: 4px; }
+  .prefs-body { overflow-y: auto; padding-inline-end: 4px; }
   .prefs-list { display: flex; flex-direction: column; gap: 10px; }
   .pref-card { background: var(--surface-container); border: 1px solid var(--outline-variant); border-radius: 14px; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   .pref-meta { display: flex; flex-direction: column; gap: 3px; min-width: 180px; flex: 1; }

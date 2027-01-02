@@ -54,6 +54,7 @@ export type MoreSection =
   | 'translation'
   | 'backup'
   | 'settings'
+  | 'support'
   | 'about';
 
 export interface RepoSource {
@@ -61,6 +62,7 @@ export interface RepoSource {
   name: string;
   lang: string;
   baseUrl: string;
+  supportsLatest?: boolean;
 }
 
 export interface RepoExtension {
@@ -97,6 +99,7 @@ export interface ExtensionRepoMeta {
   mediaType: string;
   extensionCount: number;
   addedAt: string;
+  enabled?: boolean;
 }
 
 export interface InstalledExt {

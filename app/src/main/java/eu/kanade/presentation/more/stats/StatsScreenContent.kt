@@ -76,7 +76,7 @@ private fun LazyItemScope.OverviewSection(
 ) {
     val none = stringResource(MR.strings.none)
     val context = LocalContext.current
-    val readDurationString = remember(data.totalReadDuration) {
+    val readDurationString = remember(data.totalReadDuration, none, context) {
         data.totalReadDuration
             .toDuration(DurationUnit.MILLISECONDS)
             .toDurationString(context, fallback = none)
@@ -153,10 +153,9 @@ private fun LazyItemScope.TrackerStats(
     data: StatsData.Trackers,
 ) {
     val notApplicable = stringResource(MR.strings.not_applicable)
-    val meanScoreStr = remember(data.trackedTitleCount, data.meanScore) {
-        if (data.trackedTitleCount > 0 && !data.meanScore.isNaN()) {
-            // All other numbers are localized in English
-            "%.2f ★".format(Locale.ENGLISH, data.meanScore)
+    val meanScoreStr = remember(data.trackedTitleCount, data.meanScore, notApplicable) {
+        if (data.trackedTitleCount > 0 && data.meanScore.isFinite()) {
+            "%.2f ★".format(Locale.getDefault(), data.meanScore)
         } else {
             notApplicable
         }

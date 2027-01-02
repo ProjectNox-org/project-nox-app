@@ -77,6 +77,8 @@ import tachiyomi.i18n.obsolete_extension_message
 import tachiyomi.i18n.pref_clear_cookies
 import tachiyomi.i18n.pref_incognito_mode
 import tachiyomi.i18n.pref_incognito_mode_extension_summary
+import androidx.compose.ui.graphics.Color
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
@@ -108,6 +110,7 @@ fun ExtensionDetailsScreen(
     }
 
     Scaffold(
+        containerColor = if (LocalNoxBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = { scrollBehavior ->
             AppBar(
                 title = stringResource(MR.strings.label_extension_info),

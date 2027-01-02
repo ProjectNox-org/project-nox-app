@@ -47,13 +47,16 @@ import tachiyomi.presentation.core.i18n.stringResource
 data object RecentsTab : Tab {
 
     private var requestedSubTab: Int? = null
+    private var activeSubTabSnapshot: Int = 0
 
     fun selectUpdates() {
         requestedSubTab = 0
+        activeSubTabSnapshot = 0
     }
 
     fun selectHistory() {
         requestedSubTab = 1
+        activeSubTabSnapshot = 1
     }
 
     override val options: TabOptions
@@ -65,7 +68,7 @@ data object RecentsTab : Tab {
         )
 
     override suspend fun onReselect(navigator: Navigator) {
-        if (requestedSubTab == 1) {
+        if (activeSubTabSnapshot == 1) {
             HistoryTab.onReselect(navigator)
         } else {
             UpdatesTab.onReselect(navigator)
@@ -74,10 +77,13 @@ data object RecentsTab : Tab {
 
     @Composable
     override fun Content() {
-        var activeSubTab by rememberSaveable { mutableIntStateOf(requestedSubTab ?: 0) }
+        var activeSubTab by rememberSaveable { mutableIntStateOf(requestedSubTab ?: activeSubTabSnapshot) }
         requestedSubTab?.let { pending ->
             activeSubTab = pending
             requestedSubTab = null
+        }
+        androidx.compose.runtime.LaunchedEffect(activeSubTab) {
+            activeSubTabSnapshot = activeSubTab
         }
 
         androidx.activity.compose.BackHandler(enabled = activeSubTab != 0) {

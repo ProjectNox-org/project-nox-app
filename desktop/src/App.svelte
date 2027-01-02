@@ -44,9 +44,26 @@
     UiScaleMode,
   } from './lib/types';
   import { toFriendlyError, type FriendlyError } from './lib/errors';
+  import {
+    clearSearchHistoryScope,
+    dedupeByKey,
+    matchesSourceSearch,
+    recordSearchHistoryEntry,
+    removeSearchHistoryEntry,
+    type SearchHistoryMap,
+  } from './lib/sourceSearch';
+  import {
+    cloneFilters,
+    countActiveFilters,
+    countAvailableInteractiveFilters,
+    hasActiveFilterChanges,
+    type SourceFilterItem,
+  } from './lib/sourceFilters';
   import Icon from './components/Icon.svelte';
   import { applyFullThemeToDocument } from './lib/themes';
   import GlobalSearchModal from './components/GlobalSearchModal.svelte';
+  import SourceFilterPanel from './components/SourceFilterPanel.svelte';
+  import RepositoriesModal from './components/RepositoriesModal.svelte';
   import CosmicBackground from './components/CosmicBackground.svelte';
   import AmbientOverlay from './components/AmbientOverlay.svelte';
   import ExtensionCard from './components/ExtensionCard.svelte';
@@ -63,6 +80,14 @@
   import WorkDetail from './components/WorkDetail.svelte';
   import ProfileShowcaseView from './components/ProfileShowcaseView.svelte';
   import FeedView from './components/FeedView.svelte';
+  import MigrationView, { type MigrateTargetOption } from './components/MigrationView.svelte';
+  import HistoryView from './components/HistoryView.svelte';
+  import UpdatesView from './components/UpdatesView.svelte';
+  import StatsView from './components/StatsView.svelte';
+  import DownloadsQueueView from './components/DownloadsQueueView.svelte';
+  import CategoriesView from './components/CategoriesView.svelte';
+  import SupportPanel from './components/SupportPanel.svelte';
+  import AppUpdateDialog from './components/AppUpdateDialog.svelte';
   import AddonsStoreView from './components/AddonsStoreView.svelte';
   import StreamingView from './components/StreamingView.svelte';
   import GlobalDownloadBar from './components/GlobalDownloadBar.svelte';
@@ -228,6 +253,16 @@
       lastLibCatByMedia[mediaTab] = selectedLibCat;
     }
     mediaTab = safeNext;
+    const savedExtLangs = enabledExtLangsByMedia[safeNext];
+    if (Array.isArray(savedExtLangs) && savedExtLangs.length > 0) {
+      enabledExtLangs = savedExtLangs;
+    } else {
+      enabledExtLangs = defaultEnabledExtLangs('pt-BR');
+    }
+    extRepoFilter = '';
+    extGroupByRepo = false;
+    extVisibleLimit = 48;
+    sourceContextMenu = null;
     if (activeTab === 'updates') updatesMediaFilter = safeNext;
     if (activeTab === 'library') {
       selectedLibCat = lastLibCatByMedia[safeNext] || 'ALL';
@@ -306,6 +341,31 @@
   let navHistory: NavSnapshot[] = [];
   let navForward: NavSnapshot[] = [];
   let showShowcaseModal = $state(false);
+  let updateDialogOpen = $state(false);
+  let updateDialogChecking = $state(false);
+  let updateDialogHasUpdate = $state(false);
+  let updateDialogLatest = $state('');
+  let updateDialogChangelog = $state('');
+  let updateDialogReleaseUrl = $state('https://github.com/ProjectNox-org/project-nox-app/releases');
+  let updateDialogError = $state('');
+
+  async function runOfficialUpdateCheck() {
+    updateDialogOpen = true;
+    updateDialogChecking = true;
+    updateDialogError = '';
+    try {
+      const res = await invoke<any>('check_official_updates', { channel: 'stable' });
+      const latest = String(res?.latestVersion || res?.tagName || '');
+      updateDialogLatest = latest;
+      updateDialogHasUpdate = Boolean(res?.updateAvailable || res?.hasUpdate);
+      updateDialogChangelog = String(res?.notes || res?.changelog || res?.status || '');
+      if (res?.releaseUrl) updateDialogReleaseUrl = String(res.releaseUrl);
+    } catch (e) {
+      updateDialogError = typeof e === 'string' ? e : 'Failed to check updates.';
+    } finally {
+      updateDialogChecking = false;
+    }
+  }
   let showWorkDetail = $state(false);
   let accentPrimaryHex = $state('');
   let accentSecondaryHex = $state('');
@@ -519,9 +579,27 @@
   let srcStreamingFormats = $state<string[]>(['Stremio', 'CloudStream', 'Nuvio JS']);
   let showInstalledSourcesFilterModal = $state(false);
   let showGlobalSearchModal = $state(false);
+  let browseGlobalSearchOnlyHasResults = $state(false);
   let srcGlobalSearchQuery = $state('');
   let extSelectMode = $state(false);
   let extSelectedPkgs = $state<Record<string, boolean>>({});
+  let extRepoFilter = $state('');
+  let extGroupByRepo = $state(false);
+  let extVisibleLimit = $state(48);
+  let extBusyByPkg = $state<Record<string, 'installing' | 'updating' | 'removing'>>({});
+  let extErrorByPkg = $state<Record<string, string>>({});
+  let extPendingRemove = $state<RepoExtension | null>(null);
+  let extListSentinelEl: HTMLDivElement | undefined = $state();
+  let lastUsedSourceByMedia = $state<Record<string, string>>({});
+  let sourceSearchHistoryMap = $state<SearchHistoryMap>({});
+  let sourceSearchHistory = $state<string[]>([]);
+  let sourceContextMenu = $state<{
+    pkgName: string;
+    sourceId: string;
+    name: string;
+    baseUrl: string;
+    supportsLatest: boolean;
+  } | null>(null);
   let pinnedSourcesByMedia = $state<Record<string, string[]>>({});
   let globalSearchConcurrency = $state(3);
   let motionPaused = $state(false);
@@ -533,6 +611,8 @@
 
   // Source icons cache (persisted icons from installed extensions)
   let sourceIconCache = $state<Record<string, string>>({});
+  const iconFetchAttempted = new Set<string>();
+  let iconWorkerRunning = false;
   let settingsModalTarget = $state<{ pkgName: string; sourceId: string; name: string; baseUrl: string } | null>(null);
 
   // Loading & friendly error states (never show raw [BRIDGE_ERROR] or fake "0 chapters" on error!)
@@ -614,7 +694,8 @@
   let browseQuery = $state('');
   let sourceMode = $state<'popular' | 'latest' | 'search'>('popular');
   let sourceSupportsLatest = $state(false);
-  let sourceFilters = $state<any[]>([]);
+  let sourceFilters = $state<SourceFilterItem[]>([]);
+  let defaultSourceFilters = $state<SourceFilterItem[]>([]);
   let showSourceFilters = $state(false);
   let searchResults = $state.raw<any[]>([]);
   let searchPage = $state(1);
@@ -1929,27 +2010,48 @@
       });
   });
 
+  const availableReposForMedia = $derived.by(() => {
+    const map = new Map<string, { repoUrl: string; repoName: string; count: number }>();
+    for (const e of allExtensionsForMedia) {
+      if (!e.repoUrl) continue;
+      const cur = map.get(e.repoUrl);
+      if (cur) cur.count += 1;
+      else map.set(e.repoUrl, { repoUrl: e.repoUrl, repoName: e.repoName || e.repoUrl, count: 1 });
+    }
+    return Array.from(map.values()).sort((a, b) => a.repoName.localeCompare(b.repoName));
+  });
+
   // FIXED CRITICAL BUG: uses `e.isNsfw` (boolean) instead of nonexistent `e.nsfw === 0`!
   const filteredExtensions = $derived.by(() => {
-    const q = extSearch.trim().toLowerCase();
+    const q = extSearch.trim();
+    const activeLangs = enabledExtLangsByMedia[mediaTab] || enabledExtLangs;
     return allExtensionsForMedia.filter((e) => {
       if ((!showNsfw || extContentRating === 'safe') && e.isNsfw) return false;
-      const activeLangs = enabledExtLangsByMedia[mediaTab] || enabledExtLangs;
+      if (extRepoFilter && e.repoUrl !== extRepoFilter) return false;
       if (!extMatchesEnabledLangs(e.lang, activeLangs)) return false;
-      if (q && !e.name.toLowerCase().includes(q) && !e.pkgName.toLowerCase().includes(q)) return false;
+      if (q && !matchesSourceSearch(q, e.name, e.pkgName, e.lang, langDisplayName(e.lang), e.repoName || '')) return false;
       return true;
     });
   });
 
+  // R22: Keep ALL installed extensions visible regardless of language filter changes!
   const installedExtensionsFiltered = $derived.by(() => {
-    const q = extSearch.trim().toLowerCase();
-    const compatItems = filteredExtensions.filter((e) => isExtInstalledCompatible(e, installedByPkg.get(e.pkgName)));
+    const q = extSearch.trim();
+    const repoMatches = allExtensionsForMedia.filter((e) => {
+      if ((!showNsfw || extContentRating === 'safe') && e.isNsfw) return false;
+      if (extRepoFilter && e.repoUrl !== extRepoFilter) return false;
+      if (q && !matchesSourceSearch(q, e.name, e.pkgName, e.lang, langDisplayName(e.lang), e.repoName || '')) return false;
+      return true;
+    });
+    const compatItems = repoMatches.filter((e) => isExtInstalledCompatible(e, installedByPkg.get(e.pkgName)));
     const coveredPkgs = new Set(compatItems.map((e) => e.pkgName));
     const localOrDivergent = installedForMedia
       .filter((inst) => !coveredPkgs.has(inst.pkgName))
       .filter((inst) => {
         if ((!showNsfw || extContentRating === 'safe') && inst.isNsfw) return false;
-        if (q && !inst.name.toLowerCase().includes(q) && !inst.pkgName.toLowerCase().includes(q)) return false;
+        if (extRepoFilter && inst.repoUrl !== extRepoFilter) return false;
+        const langCode = inst.sources?.[0]?.lang || 'all';
+        if (q && !matchesSourceSearch(q, inst.name, inst.pkgName, langCode, langDisplayName(langCode), inst.repoUrl || '')) return false;
         return true;
       })
       .map((inst): RepoExtension => ({
@@ -1998,42 +2100,73 @@
     return availVc > instVc;
   }
 
-  const updatesExtensionsFiltered = $derived(
-    filteredExtensions.filter((e) => {
+  const updatesExtensionsFiltered = $derived.by(() => {
+    const q = extSearch.trim();
+    return allExtensionsForMedia.filter((e) => {
+      if ((!showNsfw || extContentRating === 'safe') && e.isNsfw) return false;
+      if (extRepoFilter && e.repoUrl !== extRepoFilter) return false;
+      if (q && !matchesSourceSearch(q, e.name, e.pkgName, e.lang, langDisplayName(e.lang), e.repoName || '')) return false;
       const inst = installedByPkg.get(e.pkgName);
       if (!isExtInstalledCompatible(e, inst) || !inst) return false;
       return isNewerExtensionVersion(inst.versionCode, inst.versionName, e.versionCode, e.versionName);
-    })
-  );
+    });
+  });
 
   // FIXED CRITICAL BUG (Sec. 8): NEVER slice before grouping by language!
   // ALL eligible extensions are grouped with TRUE total counts and remain reachable via normal scrolling.
   // Adendo 11: keep official catalog entry visible when only a debug/different-signature local build is installed!
   const availableExtensionsGrouped = $derived.by(() => {
     const avail = filteredExtensions.filter((e) => !isExtInstalledCompatible(e, installedByPkg.get(e.pkgName)));
-    const groups = new Map<string, RepoExtension[]>();
+    const groups = new Map<string, { label: string; items: RepoExtension[] }>();
     for (const e of avail) {
-      const k = canonicalizeLang(e.lang);
-      const arr = groups.get(k) ?? [];
-      arr.push(e);
-      groups.set(k, arr);
+      if (extGroupByRepo) {
+        const k = e.repoUrl || 'unknown';
+        const label = e.repoName || e.repoUrl || 'Repositório';
+        const cur = groups.get(k);
+        if (cur) cur.items.push(e);
+        else groups.set(k, { label, items: [e] });
+      } else {
+        const k = canonicalizeLang(e.lang);
+        const cur = groups.get(k);
+        if (cur) cur.items.push(e);
+        else groups.set(k, { label: langDisplayName(k), items: [e] });
+      }
     }
-    return Array.from(groups.entries())
-      .map(([lang, items]) => ({
-        lang,
-        label: langDisplayName(lang),
-        items,
-      }))
-      .sort((a, b) => {
-        if (a.lang === 'pt-BR') return -1;
-        if (b.lang === 'pt-BR') return 1;
-        if (a.lang === 'pt' || a.lang === 'pt-PT') return -1;
-        if (b.lang === 'pt' || b.lang === 'pt-PT') return 1;
-        if (a.lang === 'all') return -1;
-        if (b.lang === 'all') return 1;
-        return b.items.length - a.items.length;
-      });
+    const list = Array.from(groups.entries()).map(([key, val]) => ({
+      lang: key,
+      label: val.label,
+      items: val.items,
+    }));
+    if (extGroupByRepo) {
+      return list.sort((a, b) => a.label.localeCompare(b.label));
+    }
+    return list.sort((a, b) => {
+      if (a.lang === 'pt-BR') return -1;
+      if (b.lang === 'pt-BR') return 1;
+      if (a.lang === 'pt' || a.lang === 'pt-PT') return -1;
+      if (b.lang === 'pt' || b.lang === 'pt-PT') return 1;
+      if (a.lang === 'all') return -1;
+      if (b.lang === 'all') return 1;
+      return b.items.length - a.items.length;
+    });
   });
+
+  // Window rendered available items without imposing any artificial cap; section headers show true totals.
+  const windowedAvailableGroups = $derived.by(() => {
+    let remaining = extVisibleLimit;
+    const out: Array<{ lang: string; label: string; total: number; items: RepoExtension[] }> = [];
+    for (const g of availableExtensionsGrouped) {
+      if (remaining <= 0) break;
+      const slice = g.items.slice(0, remaining);
+      remaining -= slice.length;
+      out.push({ lang: g.lang, label: g.label, total: g.items.length, items: slice });
+    }
+    return out;
+  });
+
+  const renderedAvailableCount = $derived(
+    windowedAvailableGroups.reduce((acc, g) => acc + g.items.length, 0)
+  );
 
   const totalAvailableUninstalled = $derived(
     filteredExtensions.filter((e) => !isExtInstalledCompatible(e, installedByPkg.get(e.pkgName))).length
@@ -2140,7 +2273,7 @@
   const allowNsfwContent = $derived(showNsfw && extContentRating !== 'safe');
 
   const installedSourcesAllForMedia = $derived.by(() => {
-    const rows: { pkgName: string; sourceId: string; name: string; lang: string; baseUrl: string; iconUrl: string; mediaType: string; isNsfw: boolean }[] = [];
+    const rows: { pkgName: string; sourceId: string; name: string; lang: string; baseUrl: string; iconUrl: string; mediaType: string; isNsfw: boolean; supportsLatest: boolean }[] = [];
     for (const ex of installedForMedia) {
       for (const s of ex.sources) {
         rows.push({
@@ -2152,6 +2285,7 @@
           iconUrl: ex.iconUrl || '',
           mediaType: ex.mediaType || mediaTab,
           isNsfw: Boolean(ex.isNsfw),
+          supportsLatest: (s as any).supportsLatest !== false,
         });
       }
     }
@@ -2184,19 +2318,64 @@
   });
 
   const installedSourcesList = $derived.by(() => {
-    const q = srcSearch.trim().toLowerCase();
+    const q = srcSearch.trim();
     const langs = srcFilterLangsByMedia[mediaTab] || defaultEnabledExtLangs('pt-BR');
     const hidden = new Set(srcHiddenByMedia[mediaTab] || []);
     const sortMode = srcSortByMedia[mediaTab] || 'name_asc';
     const rows = installedSourcesAllowedForMedia.filter((s) => {
       if (hidden.has(s.sourceId)) return false;
       if (!srcMatchesLangFilter(s.lang, langs)) return false;
-      if (q && !s.name.toLowerCase().includes(q) && !s.pkgName.toLowerCase().includes(q)) return false;
+      if (q && !matchesSourceSearch(q, s.name, s.pkgName, s.lang, langDisplayName(s.lang))) return false;
       return true;
     });
     if (sortMode === 'name_desc') return [...rows].sort((a, b) => b.name.localeCompare(a.name));
     if (sortMode === 'lang_asc') return [...rows].sort((a, b) => canonicalizeLang(a.lang).localeCompare(canonicalizeLang(b.lang)) || a.name.localeCompare(b.name));
     return [...rows].sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  // R22: Grouped view sections (Última usada, Fixadas, remaining by language or flat)
+  const sourcesDisplaySections = $derived.by(() => {
+    const rows = installedSourcesList;
+    if (rows.length === 0) return [];
+    const lastId = lastUsedSourceByMedia[mediaTab] || '';
+    const pinnedSet = new Set(pinnedSourcesByMedia[mediaTab] || []);
+    const sortMode = srcSortByMedia[mediaTab] || 'name_asc';
+    const sections: Array<{ key: string; label: string; items: typeof rows }> = [];
+    const lastItem = lastId ? rows.find((r) => r.sourceId === lastId) : undefined;
+    if (lastItem) {
+      sections.push({ key: 'last', label: 'Última usada', items: [lastItem] });
+    }
+    const pinnedItems = rows.filter((r) => pinnedSet.has(r.sourceId) && r.sourceId !== lastItem?.sourceId);
+    if (pinnedItems.length > 0) {
+      sections.push({ key: 'pinned', label: 'Fixadas', items: pinnedItems });
+    }
+    const rest = rows.filter((r) => !pinnedSet.has(r.sourceId) && r.sourceId !== lastItem?.sourceId);
+    if (rest.length > 0) {
+      if (sortMode === 'name_desc') {
+        sections.push({ key: 'all', label: 'Fontes', items: rest });
+      } else {
+        const byLang = new Map<string, typeof rows>();
+        for (const r of rest) {
+          const code = canonicalizeLang(r.lang || 'all');
+          const arr = byLang.get(code) ?? [];
+          arr.push(r);
+          byLang.set(code, arr);
+        }
+        const sortedLangs = Array.from(byLang.entries()).sort(([a], [b]) => {
+          if (a === 'pt-BR') return -1;
+          if (b === 'pt-BR') return 1;
+          if (a === 'pt' || a === 'pt-PT') return -1;
+          if (b === 'pt' || b === 'pt-PT') return 1;
+          if (a === 'all') return -1;
+          if (b === 'all') return 1;
+          return langDisplayName(a).localeCompare(langDisplayName(b));
+        });
+        for (const [code, items] of sortedLangs) {
+          sections.push({ key: `lang:${code}`, label: langDisplayName(code), items });
+        }
+      }
+    }
+    return sections;
   });
 
   const hiddenSourcesByRatingCount = $derived.by(() => {
@@ -2230,18 +2409,38 @@
     return hiddenN + (sortMode !== 'name_asc' ? 1 : 0) + fmtChanged + (langChanged ? 1 : 0);
   });
 
-  // Load real persisted icons for all installed extensions so Fontes never falls back to a generic book icon!
+  // R22: O(N) batched icon loader with concurrency 6 (avoids O(N²) effect storm on 50-100+ extensions!)
   $effect(() => {
-    for (const ex of installed) {
-      if (sourceIconCache[ex.pkgName]) continue;
-      invoke<string>('get_installed_extension_icon', { pkgName: ex.pkgName })
-        .then((dataUrl) => {
-          if (dataUrl) {
-            sourceIconCache = { ...sourceIconCache, [ex.pkgName]: dataUrl };
-          }
-        })
-        .catch(() => {});
-    }
+    const pending = installed
+      .map((ex) => ex.pkgName)
+      .filter((pkg) => pkg && !iconFetchAttempted.has(pkg) && !sourceIconCache[pkg]);
+    if (pending.length === 0 || iconWorkerRunning) return;
+    iconWorkerRunning = true;
+    const queue = [...pending];
+    for (const pkg of queue) iconFetchAttempted.add(pkg);
+    const batch: Record<string, string> = {};
+    let cursor = 0;
+    const flushBatch = () => {
+      const keys = Object.keys(batch);
+      if (keys.length === 0) return;
+      sourceIconCache = { ...sourceIconCache, ...batch };
+      for (const k of keys) delete batch[k];
+    };
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const pkgName = queue[cursor++];
+        if (!pkgName) continue;
+        try {
+          const dataUrl = await invoke<string>('get_installed_extension_icon', { pkgName });
+          if (dataUrl) batch[pkgName] = dataUrl;
+        } catch {}
+        if (Object.keys(batch).length >= 8) flushBatch();
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(6, queue.length) }, () => worker())).finally(() => {
+      flushBatch();
+      iconWorkerRunning = false;
+    });
   });
 
   // Visibility & reduced-motion guard
@@ -2386,6 +2585,8 @@
     // Priority 1: popovers / dropdown menus / context menus / child dialogs
     if (showExtMenu) { showExtMenu = false; return true; }
     if (showYokaiOverflow) { showYokaiOverflow = false; return true; }
+    if (sourceContextMenu) { sourceContextMenu = null; return true; }
+    if (extPendingRemove) { extPendingRemove = null; return true; }
     if (showSourceFilters) { showSourceFilters = false; return true; }
     if (historyCtxItem) { historyCtxItem = null; return true; }
     if (libShowBatchMoveModal) { libShowBatchMoveModal = false; return true; }
@@ -2719,6 +2920,11 @@
         const mv = get(`ext.enabledLangs.${mt}`);
         if (Array.isArray(mv) && mv.length > 0) enabledExtLangsByMedia = { ...enabledExtLangsByMedia, [mt]: mv };
       }
+      if (Array.isArray(enabledExtLangsByMedia[mediaTab]) && enabledExtLangsByMedia[mediaTab].length > 0) {
+        enabledExtLangs = enabledExtLangsByMedia[mediaTab];
+      } else if (mediaTab !== 'streaming') {
+        enabledExtLangsByMedia = { ...enabledExtLangsByMedia, [mediaTab]: enabledExtLangs };
+      }
       for (const mt of ['manga', 'anime', 'novel', 'streaming']) {
         const fl = get(`src.filter.langs.${mt}`);
         if (Array.isArray(fl)) srcFilterLangsByMedia = { ...srcFilterLangsByMedia, [mt]: fl };
@@ -2728,7 +2934,22 @@
         if (typeof sm === 'string' && sm) srcSortByMedia = { ...srcSortByMedia, [mt]: sm };
         const pn = get(`src.pinned.${mt}`);
         if (Array.isArray(pn)) pinnedSourcesByMedia = { ...pinnedSourcesByMedia, [mt]: pn.map(String) };
+        const ls = get(`browse.lastUsedSource.${mt}`);
+        if (typeof ls === 'string' && ls) lastUsedSourceByMedia = { ...lastUsedSourceByMedia, [mt]: ls };
       }
+      const vGsState = get('browse.globalSearchFilterState');
+      if (vGsState && typeof vGsState === 'object' && typeof (vGsState as any).onlyHasResults === 'boolean') {
+        browseGlobalSearchOnlyHasResults = Boolean((vGsState as any).onlyHasResults);
+      }
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const rawHist = localStorage.getItem('nox.sourceSearchHistory.v1');
+          if (rawHist) {
+            const parsed = JSON.parse(rawHist);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) sourceSearchHistoryMap = parsed;
+          }
+        }
+      } catch {}
       const vGsc = get('browse.globalSearchConcurrency');
       if (typeof vGsc === 'number' && vGsc >= 1 && vGsc <= 6) globalSearchConcurrency = vGsc;
       const stFmts = get('src.filter.formats.streaming');
@@ -3052,10 +3273,14 @@
       const { key, value } = (e as CustomEvent).detail || {};
       if (key === 'ext.showNsfw') showNsfw = Boolean(value);
       else if (key === 'ext.contentRating') extContentRating = String(value || 'all');
-      else if (key === 'ext.enabledLangs' && Array.isArray(value)) enabledExtLangs = value;
+      else if (key === 'ext.enabledLangs' && Array.isArray(value)) {
+        if (mediaTab === 'manga') enabledExtLangs = value;
+        if (!enabledExtLangsByMedia.manga) enabledExtLangsByMedia = { ...enabledExtLangsByMedia, manga: value };
+      }
       else if ((key === 'ext.enabledLangs.manga' || key === 'ext.enabledLangs.anime' || key === 'ext.enabledLangs.novel') && Array.isArray(value)) {
         const mt = key.slice('ext.enabledLangs.'.length);
         enabledExtLangsByMedia = { ...enabledExtLangsByMedia, [mt]: value };
+        if (mt === mediaTab) enabledExtLangs = value;
       }
       else if (key === 'ext.autoCheckUpdates') autoCheckExtUpdates = Boolean(value);
     };
@@ -3155,6 +3380,21 @@
       else if (key === 'browse.searchPinnedOnly') browseSearchPinnedOnly = Boolean(value);
       else if (key === 'browse.showRepoBadges') browseShowRepoBadges = Boolean(value);
       else if (key === 'browse.sourceDisplayMode') sourceDisplayMode = String(value || 'compact_grid') as LibraryDisplayMode;
+      else if (key === 'browse.globalSearchConcurrency') {
+        const n = Number(value);
+        if (Number.isFinite(n) && n >= 1 && n <= 6) globalSearchConcurrency = Math.round(n);
+      } else if (key === 'browse.pinnedSources' && value && typeof value === 'object') {
+        pinnedSourcesByMedia = { ...pinnedSourcesByMedia, ...(value as Record<string, string[]>) };
+      } else if (key === 'browse.disabledSources' && value && typeof value === 'object') {
+        srcHiddenByMedia = { ...srcHiddenByMedia, ...(value as Record<string, string[]>) };
+      } else if (typeof key === 'string' && key.startsWith('browse.lastUsedSource.') && typeof value === 'string') {
+        const mt = key.slice('browse.lastUsedSource.'.length);
+        lastUsedSourceByMedia = { ...lastUsedSourceByMedia, [mt]: value };
+      } else if (key === 'browse.globalSearchFilterState' && value && typeof value === 'object') {
+        if (typeof (value as any).onlyHasResults === 'boolean') {
+          browseGlobalSearchOnlyHasResults = Boolean((value as any).onlyHasResults);
+        }
+      }
     };
     window.addEventListener('nox-library-pref-changed', onLibPref);
     window.addEventListener('nox-ext-prefs-changed', onExtPref);
@@ -4142,8 +4382,56 @@
     }
   }
 
+  async function refreshReposAndCatalogs() {
+    const [repos, cats] = await Promise.all([
+      invoke<ExtensionRepoMeta[]>('list_extension_repos', { mediaType: null }).catch(() => savedRepos),
+      invoke<RepoCatalog[]>('get_cached_repo_catalogs', { mediaType: null }).catch(() => cachedCatalogs),
+    ]);
+    if (Array.isArray(repos)) savedRepos = repos;
+    if (Array.isArray(cats)) cachedCatalogs = cats;
+    extUpdatesList = await invoke<ExtensionUpdateDto[]>('check_extension_updates', { refreshRepos: false }).catch(() => extUpdatesList);
+  }
+
+  async function addExternalRepoFromUrl(rawUrl: string) {
+    const url = rawUrl.trim();
+    if (!url) return;
+    try {
+      const added = await invoke<ExternalRepo>('add_external_repo', {
+        url,
+        forcedFormat: null,
+      });
+      externalRepos = await invoke<ExternalRepo[]>('list_external_repos');
+      notify(`${added.format}: ${added.name}`);
+    } catch (e) {
+      notify(toFriendlyError(e).message, 'err');
+    }
+  }
+
+  function clearExtOpState(pkgName: string) {
+    if (pkgName in extBusyByPkg) {
+      const next = { ...extBusyByPkg };
+      delete next[pkgName];
+      extBusyByPkg = next;
+    }
+  }
+
+  function clearExtError(pkgName: string) {
+    if (pkgName in extErrorByPkg) {
+      const next = { ...extErrorByPkg };
+      delete next[pkgName];
+      extErrorByPkg = next;
+    }
+  }
+
+  function cancelExtensionOp(pkgName: string) {
+    clearExtOpState(pkgName);
+    extInstallTasks = extInstallTasks.filter((d) => d.id !== `ext:${pkgName}` && d.id !== `ext-upd:${pkgName}`);
+    void invoke('cancel_bridge_request', { method: null, tag: 'ext' }).catch(() => {});
+  }
+
   async function updateSingleExtensionSafe(ext: RepoExtension) {
-    busy = true;
+    extBusyByPkg = { ...extBusyByPkg, [ext.pkgName]: 'updating' };
+    clearExtError(ext.pkgName);
     const taskId = `ext-upd:${ext.pkgName}`;
     extInstallTasks = [
       { id: taskId, title: `Atualizar ${ext.name}`, subtitle: `v${ext.versionName}`, progress: 30, status: 'running' },
@@ -4159,11 +4447,12 @@
       extInstallTasks = extInstallTasks.filter((d) => d.id !== taskId);
       notify(`${ext.name} atualizada para v${ext.versionName} (preferências preservadas)!`);
     } catch (e) {
-      const msg = typeof e === 'string' ? e : 'Falha ao atualizar extensão (versão anterior mantida).';
+      const msg = toFriendlyError(e).message;
+      extErrorByPkg = { ...extErrorByPkg, [ext.pkgName]: msg };
       extInstallTasks = extInstallTasks.map((d) => (d.id === taskId ? { ...d, status: 'error', error: msg } : d));
       notify(msg, 'err');
     } finally {
-      busy = false;
+      clearExtOpState(ext.pkgName);
     }
   }
 
@@ -4175,14 +4464,15 @@
       extUpdatesList = await invoke<ExtensionUpdateDto[]>('check_extension_updates', { refreshRepos: false }).catch(() => []);
       notify(`Atualização em lote: ${res.updated.length} atualizada(s), ${res.failed.length} falha(s).`, res.failed.length > 0 ? 'err' : 'ok');
     } catch (e) {
-      notify(typeof e === 'string' ? e : 'Erro na atualização em lote.', 'err');
+      notify(toFriendlyError(e).message, 'err');
     } finally {
       busy = false;
     }
   }
 
   async function installSingleExtension(ext: RepoExtension) {
-    busy = true;
+    extBusyByPkg = { ...extBusyByPkg, [ext.pkgName]: 'installing' };
+    clearExtError(ext.pkgName);
     const taskId = `ext:${ext.pkgName}`;
     extInstallTasks = [
       { id: taskId, title: ext.name, subtitle: `v${ext.versionName}`, progress: 30, status: 'running' },
@@ -4197,16 +4487,18 @@
       extInstallTasks = extInstallTasks.filter((d) => d.id !== taskId);
       notify(`${ext.name} instalada.`);
     } catch (e) {
-      const msg = typeof e === 'string' ? e : 'Falha ao instalar extensão.';
-      if (msg.startsWith('SIGNATURE_CONFLICT::')) {
-        signatureConflictMsg = msg.replace('SIGNATURE_CONFLICT::', '');
+      const raw = typeof e === 'string' ? e : '';
+      if (raw.startsWith('SIGNATURE_CONFLICT::')) {
+        signatureConflictMsg = raw.replace('SIGNATURE_CONFLICT::', '');
         extInstallTasks = extInstallTasks.filter((d) => d.id !== taskId);
       } else {
+        const msg = toFriendlyError(e).message;
+        extErrorByPkg = { ...extErrorByPkg, [ext.pkgName]: msg };
         extInstallTasks = extInstallTasks.map((d) => (d.id === taskId ? { ...d, status: 'error', error: msg } : d));
         notify(msg, 'err');
       }
     } finally {
-      busy = false;
+      clearExtOpState(ext.pkgName);
     }
   }
 
@@ -4233,12 +4525,20 @@
   }
 
   async function removeSingleExtension(pkgName: string) {
+    extBusyByPkg = { ...extBusyByPkg, [pkgName]: 'removing' };
+    clearExtError(pkgName);
     try {
       await invoke('remove_extension', { pkgName });
       installed = await invoke<InstalledExt[]>('list_installed_extensions');
+      extUpdatesList = await invoke<ExtensionUpdateDto[]>('check_extension_updates', { refreshRepos: false }).catch(() => extUpdatesList);
+      iconFetchAttempted.delete(pkgName);
       notify('Extensão removida.');
     } catch (e) {
-      notify(typeof e === 'string' ? e : 'Falha ao remover.', 'err');
+      const msg = toFriendlyError(e).message;
+      extErrorByPkg = { ...extErrorByPkg, [pkgName]: msg };
+      notify(msg, 'err');
+    } finally {
+      clearExtOpState(pkgName);
     }
   }
 
@@ -4290,43 +4590,95 @@
   }
 
   function toggleEnabledLang(code: string) {
-    if (enabledExtLangs.includes(code)) {
+    let next: string[];
+    if (code === '*') {
+      next = enabledExtLangs.includes('*') ? defaultEnabledExtLangs('pt-BR') : ['*'];
+    } else if (enabledExtLangs.includes('*')) {
+      next = [code];
+    } else if (enabledExtLangs.includes(code)) {
       if (enabledExtLangs.length === 1) return;
-      enabledExtLangs = enabledExtLangs.filter((l) => l !== code);
+      next = enabledExtLangs.filter((l) => l !== code);
     } else {
-      enabledExtLangs = [...enabledExtLangs, code];
+      next = [...enabledExtLangs, code];
     }
-    enabledExtLangsByMedia = { ...enabledExtLangsByMedia, [mediaTab]: enabledExtLangs };
-    saveSetting('ext.enabledLangs', enabledExtLangs);
-    saveSetting(`ext.enabledLangs.${mediaTab}`, enabledExtLangs);
+    enabledExtLangs = next;
+    enabledExtLangsByMedia = { ...enabledExtLangsByMedia, [mediaTab]: next };
+    extVisibleLimit = 48;
+    saveSetting(`ext.enabledLangs.${mediaTab}`, next);
+    if (mediaTab === 'manga') saveSetting('ext.enabledLangs', next);
   }
 
-  async function openSource(pkgName: string, sourceId: string, name: string) {
+  function persistSearchHistoryMap(map: SearchHistoryMap) {
+    sourceSearchHistoryMap = map;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('nox.sourceSearchHistory.v1', JSON.stringify(map));
+      }
+    } catch {}
+  }
+
+  async function openSource(pkgName: string, sourceId: string, name: string, initialMode: 'popular' | 'latest' = 'popular') {
     pushNavHistory();
     activeExtPkg = pkgName;
     activeSourceId = sourceId;
     activeSourceName = name;
+    lastUsedSourceByMedia = { ...lastUsedSourceByMedia, [mediaTab]: sourceId };
+    saveSetting(`browse.lastUsedSource.${mediaTab}`, sourceId);
     selectedWork = null;
     showWorkDetail = false;
     workChapters = [];
     searchResults = [];
     browseQuery = '';
-    sourceMode = 'popular';
+    sourceMode = initialMode;
     sourceFilters = [];
+    defaultSourceFilters = [];
     showSourceFilters = false;
+    sourceSearchHistory = sourceSearchHistoryMap[`${mediaTab}:${sourceId}`] || [];
     const extObj = installed.find((e) => e.pkgName === pkgName);
     const srcMeta = extObj?.sources?.find((s) => String(s.id) === String(sourceId)) as any;
     sourceSupportsLatest = Boolean(srcMeta?.supportsLatest ?? true);
-    if (mediaTab !== 'novel' && extObj?.extClass !== 'novel-js') {
+    const isNovel = mediaTab === 'novel' || extObj?.extClass === 'novel-js';
+    if (isNovel) {
+      const pluginUrl = extObj?.repoUrl || '';
+      const jsPath = extObj?.jarPath || '';
+      const baseSite = extObj?.sources?.[0]?.baseUrl || '';
+      invoke<any>('novel_filters', { pluginUrl, jsPath, pkgName, site: baseSite })
+        .then((res) => {
+          if (activeSourceId !== sourceId) return;
+          if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
+          if (Array.isArray(res?.filters)) {
+            defaultSourceFilters = cloneFilters(res.filters);
+            sourceFilters = cloneFilters(res.filters);
+          }
+        })
+        .catch(() => {});
+    } else {
       invoke<any>('get_source_filters', { pkgName, sourceId, mediaType: mediaTab })
         .then((res) => {
           if (activeSourceId !== sourceId) return;
           if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
-          if (Array.isArray(res?.filters)) sourceFilters = res.filters;
+          if (Array.isArray(res?.filters)) {
+            defaultSourceFilters = cloneFilters(res.filters);
+            sourceFilters = cloneFilters(res.filters);
+          }
         })
         .catch(() => {});
     }
-    await runSourceSearch('popular');
+    const snapKey = `${mediaTab}::${pkgName}::${sourceId}::${initialMode}::`;
+    const cachedSnap = catalogSnapshots.get(snapKey);
+    if (cachedSnap && cachedSnap.results.length > 0) {
+      searchResults = cachedSnap.results;
+      searchPage = cachedSnap.page;
+      searchHasNextPage = cachedSnap.hasNextPage;
+      if (Array.isArray(cachedSnap.filters) && cachedSnap.filters.length > 0) {
+        sourceFilters = cloneFilters(cachedSnap.filters);
+      }
+      requestAnimationFrame(() => {
+        if (scrollEl && cachedSnap.scrollTop > 0) scrollEl.scrollTop = cachedSnap.scrollTop;
+      });
+      return;
+    }
+    await runSourceSearch(initialMode);
   }
 
   function rewriteThumbToCover(url: string): string {
@@ -4490,11 +4842,18 @@
     coverFailed.set(cacheId, true);
   }
 
-  async function runSourceSearch(modeOverride?: 'popular' | 'latest' | 'search') {
+  async function runSourceSearch(modeOverride?: 'popular' | 'latest' | 'search', opts?: { forceRefresh?: boolean }) {
     if (!activeExtPkg || !activeSourceId) return;
     const mode = modeOverride ?? (browseQuery.trim() ? 'search' : sourceMode);
     sourceMode = mode;
     const gen = ++searchGen;
+    void invoke('cancel_bridge_request', { method: null, tag: 'browse' }).catch(() => {});
+    if (browseQuery.trim()) {
+      const scope = `${mediaTab}:${activeSourceId}`;
+      const nextMap = recordSearchHistoryEntry(sourceSearchHistoryMap, scope, browseQuery);
+      persistSearchHistoryMap(nextMap);
+      sourceSearchHistory = nextMap[scope] || [];
+    }
     busy = true;
     searchLoading = true;
     searchError = null;
@@ -4502,7 +4861,7 @@
     try {
       const extObj = installed.find((e) => e.pkgName === activeExtPkg);
       const isNovel = mediaTab === 'novel' || extObj?.extClass === 'novel-js';
-      const activeFilters = sourceFilters.length > 0 ? sourceFilters : null;
+      const activeFilters = hasActiveFilterChanges(sourceFilters, defaultSourceFilters) ? sourceFilters : null;
       let nextResults: any[] = [];
       let nextHasMore = false;
       let nextRt = '';
@@ -4511,9 +4870,12 @@
         const jsPath = extObj?.jarPath || '';
         const pkgName = extObj?.pkgName || '';
         const baseSite = extObj?.sources?.[0]?.baseUrl || '';
-        const res: any = mode === 'search' && browseQuery.trim()
-          ? await invoke('novel_search', { pluginUrl, jsPath, pkgName, site: baseSite, query: browseQuery, page: 1 })
-          : await invoke('novel_popular', { pluginUrl, jsPath, pkgName, site: baseSite, page: 1 });
+        const res: any = mode === 'latest'
+          ? await invoke('novel_latest', { pluginUrl, jsPath, pkgName, site: baseSite, page: 1, filters: activeFilters })
+          : mode === 'search' && browseQuery.trim()
+            ? await invoke('novel_search', { pluginUrl, jsPath, pkgName, site: baseSite, query: browseQuery, page: 1, filters: activeFilters })
+            : await invoke('novel_popular', { pluginUrl, jsPath, pkgName, site: baseSite, page: 1, filters: activeFilters });
+        if (typeof res?.supportsLatest === 'boolean') sourceSupportsLatest = res.supportsLatest;
         nextResults = res?.novels ?? [];
         nextHasMore = Boolean(res?.hasNextPage ?? nextResults.length >= 12);
         nextRt = res?.runtime || '';
@@ -4535,22 +4897,26 @@
         nextHasMore = Boolean(res?.hasNextPage);
       }
       if (gen !== searchGen) return; // drop stale response!
-      searchResults = nextResults;
+      const deduped = dedupeByKey(nextResults, (x) => String(x?.url || ''));
+      searchResults = deduped;
       searchPage = 1;
-      searchHasNextPage = nextHasMore && nextResults.length > 0;
+      searchHasNextPage = nextHasMore && deduped.length > 0;
       loadMoreError = '';
+      if (opts?.forceRefresh || scrollEl) {
+        if (opts?.forceRefresh && scrollEl) scrollEl.scrollTop = 0;
+      }
       catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${mode}::${browseQuery}`, {
-        results: nextResults,
+        results: deduped,
         page: 1,
         hasNextPage: searchHasNextPage,
-        filters: activeFilters ? JSON.parse(JSON.stringify(activeFilters)) : [],
+        filters: cloneFilters(sourceFilters),
         scrollTop: 0,
       });
       if (nextRt) novelRuntimeLabel = nextRt;
       // Prioritized sliding worker pool (concurrency 6, visible rows first, canceled on gen change)
       const pkgSnap = activeExtPkg;
       const sidSnap = activeSourceId;
-      const rawUrls = searchResults.map((m) => m.thumbnailUrl).filter((u) => u && !coverCache.has(`t:${u}`));
+      const rawUrls = deduped.map((m) => m.thumbnailUrl).filter((u) => u && !coverCache.has(`t:${u}`));
       const uniqueUrls = Array.from(new Set<string>(rawUrls));
       const prioritized = uniqueUrls.slice(0, 18).concat(uniqueUrls.slice(18));
       if (prioritized.length > 0) {
@@ -4567,7 +4933,13 @@
         void Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
       }
     } catch (e) {
-      if (gen === searchGen) searchError = toFriendlyError(e);
+      if (gen === searchGen) {
+        const fe = toFriendlyError(e);
+        if (fe.kind === 'unsupported_latest' || mode === 'latest' && String(e || '').includes('LATEST_NOT_SUPPORTED')) {
+          sourceSupportsLatest = false;
+        }
+        searchError = fe;
+      }
     } finally {
       if (gen === searchGen) {
         searchLoading = false;
@@ -4585,7 +4957,7 @@
     try {
       const extObj = installed.find((e) => e.pkgName === activeExtPkg);
       const isNovel = mediaTab === 'novel' || extObj?.extClass === 'novel-js';
-      const activeFilters = sourceFilters.length > 0 ? sourceFilters : null;
+      const activeFilters = hasActiveFilterChanges(sourceFilters, defaultSourceFilters) ? sourceFilters : null;
       let batch: any[] = [];
       let more = false;
       if (isNovel) {
@@ -4593,9 +4965,11 @@
         const jsPath = extObj?.jarPath || '';
         const pkgName = extObj?.pkgName || '';
         const baseSite = extObj?.sources?.[0]?.baseUrl || '';
-        const res: any = sourceMode === 'search' && browseQuery.trim()
-          ? await invoke('novel_search', { pluginUrl, jsPath, pkgName, site: baseSite, query: browseQuery, page: nextPage })
-          : await invoke('novel_popular', { pluginUrl, jsPath, pkgName, site: baseSite, page: nextPage });
+        const res: any = sourceMode === 'latest'
+          ? await invoke('novel_latest', { pluginUrl, jsPath, pkgName, site: baseSite, page: nextPage, filters: activeFilters })
+          : sourceMode === 'search' && browseQuery.trim()
+            ? await invoke('novel_search', { pluginUrl, jsPath, pkgName, site: baseSite, query: browseQuery, page: nextPage, filters: activeFilters })
+            : await invoke('novel_popular', { pluginUrl, jsPath, pkgName, site: baseSite, page: nextPage, filters: activeFilters });
         batch = res?.novels ?? [];
         more = Boolean(res?.hasNextPage ?? batch.length >= 12);
       } else if (mediaTab === 'anime') {
@@ -4616,20 +4990,21 @@
         more = Boolean(res?.hasNextPage);
       }
       if (gen !== searchGen) return;
-      const seen = new Set(searchResults.map((x) => x.url));
-      const added = batch.filter((x) => x?.url && !seen.has(x.url));
-      if (added.length === 0) {
+      const merged = dedupeByKey([...searchResults, ...batch], (x) => String(x?.url || ''));
+      const addedCount = merged.length - searchResults.length;
+      if (addedCount <= 0) {
         searchHasNextPage = false;
         return;
       }
-      searchResults = [...searchResults, ...added];
+      const added = merged.slice(searchResults.length);
+      searchResults = merged;
       searchPage = nextPage;
       searchHasNextPage = more;
       catalogSnapshots.set(`${mediaTab}::${activeExtPkg}::${activeSourceId}::${sourceMode}::${browseQuery}`, {
         results: searchResults,
         page: searchPage,
         hasNextPage: searchHasNextPage,
-        filters: activeFilters ? JSON.parse(JSON.stringify(activeFilters)) : [],
+        filters: cloneFilters(sourceFilters),
         scrollTop: scrollEl?.scrollTop ?? 0,
       });
       const pkgSnap = activeExtPkg;
@@ -4648,11 +5023,31 @@
         void Promise.all(Array.from({ length: Math.min(4, uniqueUrls.length) }, () => worker()));
       }
     } catch (e) {
-      if (gen === searchGen) loadMoreError = typeof e === 'string' ? e : 'Erro carregando próxima página.';
+      if (gen === searchGen) {
+        const fe = toFriendlyError(e);
+        if (fe.kind === 'unsupported_latest') sourceSupportsLatest = false;
+        loadMoreError = fe.message;
+      }
     } finally {
       if (gen === searchGen) loadingMoreSearch = false;
     }
   }
+
+  $effect(() => {
+    const sentinel = extListSentinelEl;
+    const root = scrollEl;
+    if (!sentinel || !root || activeTab !== 'browse' || browseTab !== 'extensions' || activeSourceId) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && renderedAvailableCount < totalAvailableUninstalled) {
+          extVisibleLimit += 48;
+        }
+      },
+      { root, rootMargin: '500px 0px' }
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  });
 
   $effect(() => {
     const sentinel = searchSentinelEl;
@@ -5714,6 +6109,10 @@
         })
         .catch(() => {});
       await openChapter({ url: h.chapterUrl, name: h.chapterName }, 0, h.positionSec || 0);
+    } else if (targetMedia === 'streaming') {
+      pushNavHistory();
+      workOriginTab = 'history';
+      await openWorkDetails(selectedWork, false, true);
     } else if (targetMedia === 'novel') {
       await openChapter({ url: h.chapterUrl, name: h.chapterName }, 0, h.positionSec || 0);
     } else {
@@ -5962,6 +6361,7 @@
     if (moreSection === 'translation') return t.translation;
     if (moreSection === 'backup') return t.backup;
     if (moreSection === 'settings') return t.settings;
+    if (moreSection === 'support') return t.support;
     if (moreSection === 'about') return t.about;
     return t.more;
   });
@@ -6041,6 +6441,7 @@
     {/if}
     <GlobalDownloadBar
       hidden={Boolean(activeChapter || novelReaderOpen || playerModalOpen || playerOpenUrl)}
+      {t}
       onOpenQueue={() => openMoreSection('downloads')}
     />
     {#if globalTrActiveCount > 0 && !(activeTab === 'more' && moreSection === 'translation') && !activeChapter && !novelReaderOpen && !playerModalOpen && !playerOpenUrl}
@@ -6559,125 +6960,51 @@
 
       <!-- === UPDATES (or Recents in Yōkai) === -->
       {:else if activeTab === 'updates'}
-        {#if updatesErrorsRaw.trim()}
-          <div class="surface-card" style="max-width:var(--page-reading-max-w);margin:0 auto 12px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;border-color:rgba(248,113,113,0.4)">
-            <div style="font-size:12.5px;color:#fca5a5;word-break:break-word"><strong>Erros da última atualização:</strong> {updatesErrorsRaw}</div>
-            <button type="button" class="btn btn-ghost btn-sm" onclick={() => { updatesErrorsRaw = ''; saveSetting('updates.errorsRaw', ''); }}>Limpar</button>
-          </div>
-        {/if}
-        {#if layout === 'Yōkai' && historyItems.length > 0}
-          {@const visibleUpdatesHistory = historyItems.filter((h) => isMediaVisible(h.contentType, visFlags) && (updatesMediaFilter === 'all' || normalizeContentType(h.contentType) === updatesMediaFilter))}
-          <div class="chapter-list">
-            {#each visibleUpdatesHistory as h}
-              <div class="chapter-row">
-                <div>
-                  <strong>{h.mangaTitle}</strong>
-                  <div style="font-size:12px;color:var(--text-dim)">{h.chapterName}</div>
-                </div>
-                <span style="font-size:12px;color:var(--text-dim)">{formatNoxDate(h.readAt, { ...datePrefs, locale })}</span>
-              </div>
-            {/each}
-          </div>
-        {:else}
-          <div class="empty-state">
-            <div class="empty-icon-ring"><Icon name="updates" size={34} /></div>
-            <h3>{t.noUpdatesTitle}</h3>
-            <p>Quando seus favoritos receberem novos capítulos ou episódios, eles aparecerão aqui.</p>
-            <button type="button" class="btn btn-primary" disabled={libRefreshing} onclick={() => refreshLibrary(false)} style="margin-top:8px">
-              <Icon name="refresh" size={16} /> <span>{libRefreshing ? 'Verificando...' : 'Verificar atualizações agora'}</span>
-            </button>
-          </div>
-        {/if}
+        <UpdatesView
+          {t}
+          {locale}
+          {datePrefs}
+          mediaFilter={updatesMediaFilter}
+          errorsRaw={updatesErrorsRaw}
+          refreshing={libRefreshing}
+          groupByTitle={true}
+          isMediaVisible={(ct) => isMediaVisible(ct, visFlags)}
+          {normalizeContentType}
+          {coverDisplaySrc}
+          onRefreshLibrary={() => refreshLibrary(false)}
+          onClearErrors={() => { updatesErrorsRaw = ''; saveSetting('updates.errorsRaw', ''); }}
+          onOpenUpdate={(u) => {
+            pushNavHistory();
+            workOriginTab = 'updates';
+            mediaTab = normalizeContentType(u.contentType) as MediaTab;
+            activeSourceId = String(u.sourceId);
+            activeSourceName = u.sourceName || resolveSourceName(u.sourceId, u.contentType);
+            openWorkDetails({ url: u.workUrl, title: u.workTitle, thumbnailUrl: u.coverUrl || '', coverUrl: u.coverUrl || '' }, false, true);
+          }}
+          onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
+        />
 
       <!-- === HISTORY (respects global visibility flags + Todos aggregation!) === -->
       {:else if activeTab === 'history'}
-        {@const isolatedHistory = historyItems.filter((h) => isMediaVisible(h.contentType, visFlags) && (historyAllMedia || normalizeContentType(h.contentType) === mediaTab) && (!historySearch.trim() || h.mangaTitle.toLowerCase().includes(historySearch.trim().toLowerCase()) || h.chapterName.toLowerCase().includes(historySearch.trim().toLowerCase())))}
-        <div class="toolbar-row" style="max-width:100%;margin:0 auto 14px">
-          <div class="search-box" style="flex:1;min-width:220px">
-            <Icon name="search" size={18} />
-            <input type="text" placeholder="Pesquisar no histórico..." bind:value={historySearch} />
-          </div>
-        </div>
-        {#if isolatedHistory.length === 0}
-          <div class="empty-state">
-            <div class="empty-icon-ring"><Icon name="history" size={34} /></div>
-            <h3>{t.noHistoryTitle}</h3>
-            <p>{mediaTab === 'anime' ? 'Seus episódios assistidos aparecerão aqui.' : mediaTab === 'novel' ? 'Suas leituras de light novel aparecerão aqui.' : mediaTab === 'streaming' ? 'Seus filmes e séries assistidos aparecerão aqui.' : 'Seus capítulos lidos de mangá aparecerão aqui.'}</p>
-          </div>
-        {:else}
-          {@const nowMs = Date.now()}
-          {@const dayMs = 86400000}
-          {@const groupedHistory = [
-            { label: 'Hoje', items: isolatedHistory.filter((h) => nowMs - new Date(h.readAt).getTime() < dayMs) },
-            { label: 'Ontem', items: isolatedHistory.filter((h) => { const d = nowMs - new Date(h.readAt).getTime(); return d >= dayMs && d < 2 * dayMs; }) },
-            { label: 'Esta semana', items: isolatedHistory.filter((h) => { const d = nowMs - new Date(h.readAt).getTime(); return d >= 2 * dayMs && d < 7 * dayMs; }) },
-            { label: 'Anterior', items: isolatedHistory.filter((h) => nowMs - new Date(h.readAt).getTime() >= 7 * dayMs) },
-          ].filter((g) => g.items.length > 0)}
-          <div class="chapter-list" style="width:100%;margin:0 auto">
-            {#each groupedHistory as group}
-              <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent);padding:12px 4px 4px">{group.label}</div>
-              {#each group.items as h (`${h.contentType}:${h.sourcePkg}:${h.mangaUrl}`)}
-                <div
-                  class="chapter-row history-clickable"
-                  role="button"
-                  tabindex="0"
-                  title="Clique para continuar {mediaTab === 'anime' ? 'assistindo' : 'lendo'}"
-                  onclick={() => resumeHistoryEntry(h, false)}
-                  onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resumeHistoryEntry(h, false); } }}
-                  oncontextmenu={(e) => { e.preventDefault(); historyCtxItem = h; }}
-                  style="gap:12px;align-items:center;cursor:pointer"
-                >
-                  <button
-                    type="button"
-                    aria-label="Abrir detalhes de {h.mangaTitle}"
-                    title="Abrir detalhes da obra"
-                    onclick={(e) => { e.stopPropagation(); resumeHistoryEntry(h, true); }}
-                    style="all:unset;cursor:pointer;width:46px;height:64px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center"
-                  >
-                    {#if h.coverUrl && coverDisplaySrc(h.coverUrl, true)}
-                      <img src={coverDisplaySrc(h.coverUrl, true)} alt={h.mangaTitle} style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy" decoding="async" onerror={() => handleCoverError(h.coverUrl, h.sourcePkg, h.sourceId, true)} />
-                    {:else}
-                      <Icon name={h.contentType === 'anime' ? 'anime' : h.contentType === 'novel' ? 'novel' : 'manga'} size={18} />
-                    {/if}
-                  </button>
-                  <div style="flex:1;min-width:0">
-                    <strong style="font-size:14.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{h.mangaTitle}</strong>
-                    <div style="font-size:12.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                      {h.chapterName}{h.contentType === 'manga' && h.pageIndex > 0 ? ` · pág. ${h.pageIndex + 1}` : ''}{h.contentType === 'anime' && (h.positionSec || 0) > 5 ? ` · ${Math.floor((h.positionSec || 0) / 60)}:${String(Math.floor((h.positionSec || 0) % 60)).padStart(2, '0')}` : ''}{h.contentType === 'novel' && (h.positionSec || 0) > 0.01 ? ` · ${Math.round((h.positionSec || 0) * 100)}%` : ''}
-                    </div>
-                  </div>
-                  <span style="font-size:12px;color:var(--text-dim);white-space:nowrap">{new Date(h.readAt).toLocaleTimeString(locale === 'pt-BR' ? 'pt-BR' : locale, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
-                  <button type="button" class="icon-btn" title="Detalhes da obra" aria-label="Detalhes da obra" onclick={(e) => { e.stopPropagation(); resumeHistoryEntry(h, true); }}>
-                    <Icon name="info" size={16} />
-                  </button>
-                  <button type="button" class="icon-btn" title="Remover do histórico" aria-label="Remover do histórico" onclick={(e) => { e.stopPropagation(); deleteHistoryRow(h); }}>
-                    <Icon name="close" size={16} />
-                  </button>
-                </div>
-              {/each}
-            {/each}
-          </div>
-        {/if}
-
-        {#if historyCtxItem}
-          <div class="modal-backdrop" role="dialog" aria-modal="true" onclick={() => (historyCtxItem = null)}>
-            <div class="modal-card" style="max-width:340px" onclick={(e) => e.stopPropagation()}>
-              <div class="modal-head">
-                <h3 style="margin:0;font-size:1rem">{historyCtxItem.mangaTitle}</h3>
-                <button type="button" class="icon-btn" onclick={() => (historyCtxItem = null)}><Icon name="close" size={16} /></button>
-              </div>
-              <button type="button" class="btn btn-primary" onclick={() => { const it = historyCtxItem!; historyCtxItem = null; resumeHistoryEntry(it, false); }}>
-                Continuar {historyCtxItem.contentType === 'anime' ? 'assistindo' : 'lendo'}
-              </button>
-              <button type="button" class="btn btn-tonal" onclick={() => { const it = historyCtxItem!; historyCtxItem = null; resumeHistoryEntry(it, true); }}>
-                Abrir detalhes da obra
-              </button>
-              <button type="button" class="btn btn-danger" onclick={() => deleteHistoryRow(historyCtxItem!)}>
-                Remover do histórico
-              </button>
-            </div>
-          </div>
-        {/if}
+        <HistoryView
+          {t}
+          items={historyItems}
+          {locale}
+          {datePrefs}
+          {mediaTab}
+          {historyAllMedia}
+          isMediaVisible={(ct) => isMediaVisible(ct, visFlags)}
+          {normalizeContentType}
+          {coverDisplaySrc}
+          onCoverError={handleCoverError}
+          onResume={(h, detailsOnly) => void resumeHistoryEntry(h, detailsOnly)}
+          onDeleteOne={(h) => deleteHistoryRow(h)}
+          onClearAll={async () => {
+            await invoke('clear_history', { contentType: historyAllMedia ? null : mediaTab }).catch(() => {});
+            historyItems = await invoke<HistoryEntry[]>('list_reading_history', { contentType: null }).catch(() => []);
+            notify(t.r25HistClearAll || 'History cleared.', 'ok');
+          }}
+        />
 
       <!-- === BROWSE === -->
       {:else if activeTab === 'browse'}
@@ -6716,6 +7043,11 @@
 
         {#if activeSourceId}
           <!-- Source search results -->
+          {@const savedCount = savedSearches.filter((s) => s.mediaType === mediaTab).length}
+          {@const activeFilterCount = countActiveFilters(sourceFilters, defaultSourceFilters)}
+          {@const totalInteractiveFilters = countAvailableInteractiveFilters(sourceFilters)}
+          {@const displayedResults = browseHideInLibrary ? searchResults.filter((m) => !libraryUrlsSet.has(String(m?.url || ''))) : searchResults}
+          {@const hiddenInLibCount = searchResults.length - displayedResults.length}
           <div class="toolbar-row">
             <button class="btn btn-ghost btn-sm" onclick={navigateBackContextual}>
               <Icon name="back" size={18} /> <span>{activeSourceName}</span>
@@ -6725,13 +7057,51 @@
               <input
                 type="text"
                 placeholder={t.search}
+                data-testid="source-catalog-search-input"
                 bind:value={browseQuery}
-                onkeydown={(e) => e.key === 'Enter' && runSourceSearch()}
+                onkeydown={(e) => e.key === 'Enter' && runSourceSearch(browseQuery.trim() ? 'search' : sourceMode)}
               />
+              {#if browseQuery}
+                <button
+                  type="button"
+                  class="icon-btn"
+                  style="width:26px;height:26px"
+                  aria-label="Limpar busca"
+                  onclick={() => { browseQuery = ''; void runSourceSearch(sourceMode === 'search' ? 'popular' : sourceMode); }}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              {/if}
             </div>
-            <button class="btn btn-primary" onclick={runSourceSearch} disabled={busy}>
+            <button class="btn btn-primary" onclick={() => void runSourceSearch(browseQuery.trim() ? 'search' : sourceMode)} disabled={searchLoading}>
               <Icon name="search" size={16} /> <span>{t.search}</span>
             </button>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Atualizar catálogo"
+              aria-label="Atualizar catálogo"
+              disabled={searchLoading}
+              onclick={() => void runSourceSearch(sourceMode, { forceRefresh: true })}
+            >
+              <Icon name="refresh" size={18} />
+            </button>
+            <NoxSelect
+              compact={true}
+              minWidth="128px"
+              ariaLabel="Modo de exibição do catálogo"
+              value={sourceDisplayMode}
+              options={[
+                { value: 'compact_grid', label: 'Grade compacta' },
+                { value: 'comfortable_grid', label: 'Grade ampla' },
+                { value: 'cover_only_grid', label: 'Apenas capas' },
+                { value: 'list', label: 'Lista' },
+              ]}
+              onchange={(v) => {
+                sourceDisplayMode = String(v) as LibraryDisplayMode;
+                saveSetting('browse.sourceDisplayMode', sourceDisplayMode);
+              }}
+            />
             <button class="icon-btn" title="Configurações da fonte e WebView" onclick={() => {
               const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
               settingsModalTarget = { pkgName: activeExtPkg, sourceId: activeSourceId, name: activeSourceName, baseUrl: s?.baseUrl || '' };
@@ -6739,9 +7109,44 @@
               <Icon name="settings" size={20} />
             </button>
           </div>
-          {@const savedCount = savedSearches.filter((s) => s.mediaType === mediaTab).length}
+          {#if sourceSearchHistory.length > 0}
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px" data-testid="source-search-history">
+              <span style="font-size:0.76rem;color:var(--text-dim)">Recentes:</span>
+              {#each sourceSearchHistory.slice(0, 8) as qItem (`sh:${qItem}`)}
+                <span class="chip" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;font-size:0.76rem">
+                  <button
+                    type="button"
+                    style="border:none;background:transparent;color:inherit;padding:0;cursor:pointer"
+                    onclick={() => { browseQuery = qItem; void runSourceSearch('search'); }}
+                  >{qItem}</button>
+                  <button
+                    type="button"
+                    aria-label={`Remover ${qItem}`}
+                    style="border:none;background:transparent;color:var(--text-dim);padding:0;cursor:pointer;line-height:1"
+                    onclick={() => {
+                      const scope = `${mediaTab}:${activeSourceId}`;
+                      const nextMap = removeSearchHistoryEntry(sourceSearchHistoryMap, scope, qItem);
+                      persistSearchHistoryMap(nextMap);
+                      sourceSearchHistory = nextMap[scope] || [];
+                    }}
+                  >×</button>
+                </span>
+              {/each}
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                style="font-size:0.74rem;padding:2px 6px"
+                onclick={() => {
+                  const scope = `${mediaTab}:${activeSourceId}`;
+                  const nextMap = clearSearchHistoryScope(sourceSearchHistoryMap, scope);
+                  persistSearchHistoryMap(nextMap);
+                  sourceSearchHistory = [];
+                }}
+              >Limpar</button>
+            </div>
+          {/if}
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;margin-bottom:12px">
-            <button type="button" class="chip" class:active={sourceMode === 'popular'} onclick={() => { browseQuery = ''; runSourceSearch('popular'); }}>
+            <button type="button" class="chip" class:active={sourceMode === 'popular'} onclick={() => { browseQuery = ''; void runSourceSearch('popular'); }}>
               Popular
             </button>
             <button
@@ -6751,20 +7156,20 @@
               disabled={!sourceSupportsLatest}
               title={!sourceSupportsLatest ? 'Esta fonte não suporta lista de recentes' : 'Obras recentes'}
               style={!sourceSupportsLatest ? 'opacity:0.45;cursor:not-allowed' : ''}
-              onclick={() => { if (sourceSupportsLatest) { browseQuery = ''; runSourceSearch('latest'); } }}
+              onclick={() => { if (sourceSupportsLatest) { browseQuery = ''; void runSourceSearch('latest'); } }}
             >
               Recentes
             </button>
             <button
               type="button"
               class="chip"
-              class:active={showSourceFilters}
-              disabled={sourceFilters.length === 0}
-              title={sourceFilters.length === 0 ? 'Nenhum filtro disponível nesta fonte' : 'Filtrar resultados'}
-              style={sourceFilters.length === 0 ? 'opacity:0.45;cursor:not-allowed' : ''}
-              onclick={() => { if (sourceFilters.length > 0) showSourceFilters = !showSourceFilters; }}
+              class:active={showSourceFilters || activeFilterCount > 0}
+              disabled={totalInteractiveFilters === 0}
+              title={totalInteractiveFilters === 0 ? 'Nenhum filtro disponível nesta fonte' : 'Filtrar resultados'}
+              style={totalInteractiveFilters === 0 ? 'opacity:0.45;cursor:not-allowed' : ''}
+              onclick={() => { if (totalInteractiveFilters > 0) showSourceFilters = !showSourceFilters; }}
             >
-              <Icon name="filterList" size={14} /> Filtrar{#if sourceFilters.length > 0} ({sourceFilters.length}){/if}
+              <Icon name="filterList" size={14} /> Filtrar{#if activeFilterCount > 0} ({activeFilterCount}){:else if totalInteractiveFilters > 0} ({totalInteractiveFilters}){/if}
             </button>
             <button
               type="button"
@@ -6774,49 +7179,45 @@
             >
               <Icon name="label" size={14} /> Pesquisas salvas{#if savedCount > 0} ({savedCount}){/if}
             </button>
+            {#if hiddenInLibCount > 0}
+              <span class="count-pill" title="Ocultas por já estarem na biblioteca">{hiddenInLibCount} na biblioteca</span>
+            {/if}
           </div>
-          {#if showSourceFilters && sourceFilters.length > 0}
-            <div class="surface-card" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px;margin-bottom:12px">
-              {#each sourceFilters as flt, idx (idx)}
-                {#if flt.type === 'checkbox'}
-                  <label style="display:flex;align-items:center;gap:6px;font-size:13px">
-                    <input type="checkbox" checked={Boolean(flt.state)} onchange={(e) => { sourceFilters[idx] = { ...flt, state: (e.currentTarget as HTMLInputElement).checked }; }} />
-                    <span>{flt.name}</span>
-                  </label>
-                {:else if flt.type === 'text'}
-                  <label style="display:flex;align-items:center;gap:6px;font-size:13px">
-                    <span>{flt.name}</span>
-                    <input class="nox-input" style="height:28px;width:140px" value={flt.state || ''} onchange={(e) => { sourceFilters[idx] = { ...flt, state: (e.currentTarget as HTMLInputElement).value }; }} />
-                  </label>
-                {:else if flt.type === 'select' && Array.isArray(flt.values)}
-                  <div style="display:flex;align-items:center;gap:6px;font-size:13px">
-                    <span>{flt.name}</span>
-                    <NoxSelect
-                      compact={true}
-                      minWidth="140px"
-                      ariaLabel={flt.name}
-                      value={flt.state ?? 0}
-                      options={flt.values.map((opt: string, oi: number) => ({ value: oi, label: opt }))}
-                      onchange={(v) => { sourceFilters[idx] = { ...flt, state: Number(v) }; }}
-                    />
-                  </div>
-                {/if}
-              {/each}
-              <button type="button" class="btn btn-primary btn-sm" onclick={() => { showSourceFilters = false; runSourceSearch('search'); }}>Aplicar</button>
-            </div>
-          {/if}
+          <SourceFilterPanel
+            open={showSourceFilters && sourceFilters.length > 0}
+            filters={sourceFilters}
+            defaultFilters={defaultSourceFilters}
+            onApply={(next) => {
+              sourceFilters = next;
+              showSourceFilters = false;
+              void runSourceSearch(hasActiveFilterChanges(next, defaultSourceFilters) || browseQuery.trim() ? 'search' : 'popular');
+            }}
+            onCancel={() => { showSourceFilters = false; }}
+            onSaveFilter={(draft) => {
+              sourceFilters = draft;
+              ssNewQuery = browseQuery;
+              ssNewName = browseQuery;
+              showSourceFilters = false;
+              showSavedSearchesModal = true;
+            }}
+          />
           {#if searchLoading}
             <StatusState
               mode="loading"
               title={`Pesquisando em ${activeSourceName}...`}
               cancelLabel="Cancelar pesquisa"
-              onCancel={() => { ++searchGen; searchLoading = false; busy = false; }}
+              onCancel={() => {
+                ++searchGen;
+                searchLoading = false;
+                busy = false;
+                void invoke('cancel_bridge_request', { method: null, tag: 'browse' }).catch(() => {});
+              }}
             />
           {:else if searchError}
             <StatusState
               mode="error"
               error={searchError}
-              onRetry={runSourceSearch}
+              onRetry={() => void runSourceSearch(sourceMode, { forceRefresh: true })}
               onOpenWebView={() => {
                 const s = installedSourcesList.find((x) => x.sourceId === activeSourceId);
                 settingsModalTarget = { pkgName: activeExtPkg, sourceId: activeSourceId, name: activeSourceName, baseUrl: s?.baseUrl || '' };
@@ -6826,28 +7227,102 @@
                 settingsModalTarget = { pkgName: activeExtPkg, sourceId: activeSourceId, name: activeSourceName, baseUrl: s?.baseUrl || '' };
               }}
             />
-          {:else if searchResults.length === 0}
-            <StatusState mode="empty" icon="search" title="Nenhum resultado encontrado" message="Tente outro termo de pesquisa ou verifique a sessão na WebView." onRetry={runSourceSearch} />
+          {:else if displayedResults.length === 0}
+            <StatusState
+              mode="empty"
+              icon="search"
+              title={hiddenInLibCount > 0 ? 'Todas as obras já estão na biblioteca' : 'Nenhum resultado encontrado'}
+              message={hiddenInLibCount > 0 ? 'Desative "Ocultar obras já na biblioteca" nas configurações para exibi-las.' : 'Tente outro termo de pesquisa ou verifique a sessão na WebView.'}
+              onRetry={() => void runSourceSearch(sourceMode, { forceRefresh: true })}
+            />
           {:else}
-            <VirtualGrid
-              items={searchResults}
-              minItemWidth={168}
-              itemHeight={254}
-              gap={14}
-              {scrollEl}
-              overscanRows={2}
-              className="media-grid"
-              getKey={(m) => m.url}
-            >
-              {#snippet children(m)}
-                <MediaCard
-                  title={m.title}
-                  coverSrc={coverDisplaySrc(m.thumbnailUrl, true)}
-                  onClick={() => openWorkDetails(m)}
-                  onCoverError={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)}
-                />
-              {/snippet}
-            </VirtualGrid>
+            {#if sourceDisplayMode === 'list'}
+              <div class="chapter-list" data-testid="source-catalog-list">
+                {#each displayedResults as m (m.url)}
+                  <button type="button" class="chapter-row history-clickable" onclick={() => openWorkDetails(m)}>
+                    <div style="width:44px;height:62px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center">
+                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {:else}
+                        {String(m.title || '?').slice(0, 1).toUpperCase()}
+                      {/if}
+                    </div>
+                    <div style="flex:1;min-width:0;text-align:start">
+                      <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{m.title}</strong>
+                      {#if m.author}<div style="font-size:0.8rem;color:var(--text-dim)">{m.author}</div>{/if}
+                    </div>
+                    <Icon name="forward" size={16} />
+                  </button>
+                {/each}
+              </div>
+            {:else if sourceDisplayMode === 'comfortable_grid'}
+              <VirtualGrid
+                items={displayedResults}
+                minItemWidth={168}
+                itemHeight={292}
+                gap={14}
+                {scrollEl}
+                overscanRows={2}
+                className="media-grid"
+                getKey={(m) => m.url}
+              >
+                {#snippet children(m)}
+                  <button type="button" class="media-card" style="display:flex;flex-direction:column;gap:6px;text-align:start" onclick={() => openWorkDetails(m)}>
+                    <div class="cover-wrap" style="width:100%;aspect-ratio:2/3">
+                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {:else}
+                        <div class="cover-fallback">{String(m.title || '?').slice(0, 1).toUpperCase()}</div>
+                      {/if}
+                    </div>
+                    <span class="cover-title-below" style="font-size:0.84rem;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{m.title}</span>
+                  </button>
+                {/snippet}
+              </VirtualGrid>
+            {:else if sourceDisplayMode === 'cover_only_grid'}
+              <VirtualGrid
+                items={displayedResults}
+                minItemWidth={168}
+                itemHeight={254}
+                gap={14}
+                {scrollEl}
+                overscanRows={2}
+                className="media-grid"
+                getKey={(m) => m.url}
+              >
+                {#snippet children(m)}
+                  <button type="button" class="media-card" aria-label={m.title} title={m.title} onclick={() => openWorkDetails(m)}>
+                    <div class="cover-wrap">
+                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {:else}
+                        <div class="cover-fallback">{String(m.title || '?').slice(0, 1).toUpperCase()}</div>
+                      {/if}
+                    </div>
+                  </button>
+                {/snippet}
+              </VirtualGrid>
+            {:else}
+              <VirtualGrid
+                items={displayedResults}
+                minItemWidth={168}
+                itemHeight={254}
+                gap={14}
+                {scrollEl}
+                overscanRows={2}
+                className="media-grid"
+                getKey={(m) => m.url}
+              >
+                {#snippet children(m)}
+                  <MediaCard
+                    title={m.title}
+                    coverSrc={coverDisplaySrc(m.thumbnailUrl, true)}
+                    onClick={() => openWorkDetails(m)}
+                    onCoverError={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)}
+                  />
+                {/snippet}
+              </VirtualGrid>
+            {/if}
             <div bind:this={searchSentinelEl} style="height:2px;width:100%" aria-hidden="true"></div>
             {#if loadingMoreSearch}
               <div style="text-align:center;margin:16px 0;color:var(--text-dim);font-size:0.86rem">
@@ -6858,9 +7333,9 @@
                 <span style="font-size:0.84rem;color:#fca5a5">{loadMoreError}</span>
                 <button type="button" class="btn btn-tonal btn-sm" onclick={() => void loadNextSourcePage()}>Tentar novamente</button>
               </div>
-            {:else if !searchHasNextPage && searchResults.length > 0}
+            {:else if !searchHasNextPage && displayedResults.length > 0}
               <div style="text-align:center;margin:16px 0;color:var(--text-dim);font-size:0.8rem">
-                Fim dos resultados ({searchResults.length} itens carregados)
+                Fim dos resultados ({displayedResults.length} itens carregados)
               </div>
             {/if}
           {/if}
@@ -6937,6 +7412,11 @@
             <div class="search-box nox-browse-search-box">
               <Icon name="search" size={18} />
               <input type="text" placeholder={t.searchSources} bind:value={srcSearch} />
+              {#if srcSearch}
+                <button type="button" class="icon-btn" style="width:28px;height:28px" aria-label="Limpar pesquisa de fontes" onclick={() => (srcSearch = '')}>
+                  <Icon name="close" size={15} />
+                </button>
+              {/if}
             </div>
           </div>
 
@@ -6947,8 +7427,8 @@
               </div>
               <div style="flex:1;min-width:0">
                 <div style="font-weight:650;font-size:0.98rem">{t.localFolder}</div>
-                <div style="font-size:0.8rem;color:var(--text-dim)">
-                  {mediaTab === 'anime' ? 'Animes locais offline' : mediaTab === 'novel' ? 'Light Novels locais (.epub, .mobi, .azw3, .pdf)' : 'Mangás locais offline'}
+                <div style="font-size:0.8rem;color:var(--text-dim)" dir="auto">
+                  {mediaTab === 'anime' ? t.localAnimeDesc : mediaTab === 'novel' ? t.localNovelDesc : t.localMangaDesc}
                 </div>
               </div>
               <Icon name="forward" size={18} />
@@ -6959,7 +7439,7 @@
               </div>
               <div style="flex:1;min-width:0">
                 <div style="font-weight:650;font-size:0.98rem">Telegram Cloud</div>
-                <div style="font-size:0.8rem;color:var(--text-dim)">{telegramInfo?.authorized ? 'Arquivos salvos na nuvem' : 'Conectar conta'}</div>
+                <div style="font-size:0.8rem;color:var(--text-dim)">{telegramInfo?.authorized ? t.cloudFilesSaved : t.connectAccount}</div>
               </div>
               <Icon name="forward" size={18} />
             </button>
@@ -7026,50 +7506,90 @@
           {:else if installedSourcesList.length === 0 && !srcSearch.trim()}
             <div class="empty-state" style="min-height:240px;margin-bottom:108px">
               <div class="empty-icon-ring"><Icon name="globe" size={34} /></div>
-              <h3>Nenhuma extensão online instalada</h3>
-              <p>Use a Pasta local ou o Telegram Cloud acima, ou instale fontes na aba Extensões.</p>
+              <h3>{t.noOnlineExtTitle}</h3>
+              <p dir="auto">{t.noOnlineExtDesc}</p>
               <button class="btn btn-primary" onclick={() => (browseTab = 'extensions')}>
                 <Icon name="ext" size={16} /> <span>{t.extensions}</span>
               </button>
             </div>
           {:else}
-            <div class="ext-grid">
-              {#each installedSourcesList as src (`${src.pkgName}:${src.sourceId}`)}
-                <div class="surface-card" style="display:flex;align-items:center;gap:14px;padding:14px 16px">
-                  <button
-                    style="display:flex;align-items:center;gap:14px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit"
-                    onclick={() => openSource(src.pkgName, src.sourceId, src.name)}
+            {#each sourcesDisplaySections as sec (sec.key)}
+              <div class="section-heading" data-testid={`sources-section-${sec.key}`}>
+                <span>{sec.label} ({sec.items.length})</span>
+              </div>
+              <div class="ext-grid">
+                {#each sec.items as src (`${sec.key}:${src.pkgName}:${src.sourceId}`)}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="surface-card"
+                    style="display:flex;align-items:center;gap:10px;padding:12px 14px"
+                    oncontextmenu={(e) => {
+                      e.preventDefault();
+                      sourceContextMenu = {
+                        pkgName: src.pkgName,
+                        sourceId: src.sourceId,
+                        name: src.name,
+                        baseUrl: src.baseUrl,
+                        supportsLatest: src.supportsLatest,
+                      };
+                    }}
                   >
-                    <div class="ext-icon-box" style="width:52px;height:52px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
-                      {#if sourceIconCache[src.pkgName]}
-                        <img src={sourceIconCache[src.pkgName]} alt={src.name} style="width:100%;height:100%;object-fit:cover" />
-                      {:else}
-                        <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
-                      {/if}
-                    </div>
-                    <div style="flex:1;min-width:0">
-                      <div style="font-weight:650;font-size:1.02rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
-                      <div style="font-size:0.84rem;color:var(--text-dim)">{langDisplayName(src.lang)}</div>
-                    </div>
-                  </button>
-                  <button
-                    class="icon-btn"
-                    title={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'Desafixar fonte' : 'Fixar fonte'}
-                    style={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'color:var(--accent)' : ''}
-                    onclick={() => togglePinSource(src.sourceId)}
-                  >
-                    <Icon name="bookmark" size={18} />
-                  </button>
-                  <button
-                    class="icon-btn"
-                    title="Configurações da fonte e WebView"
-                    onclick={() => (settingsModalTarget = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl })}
-                  >
-                    <Icon name="settings" size={20} />
-                  </button>
-                </div>
-              {/each}
-            </div>
+                    <button
+                      style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
+                      onclick={() => void openSource(src.pkgName, src.sourceId, src.name, 'popular')}
+                    >
+                      <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+                        {#if sourceIconCache[src.pkgName]}
+                          <img src={sourceIconCache[src.pkgName]} alt={src.name} style="width:100%;height:100%;object-fit:cover" />
+                        {:else}
+                          <Icon name={mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'novel' : 'manga'} size={24} />
+                        {/if}
+                      </div>
+                      <div style="flex:1;min-width:0">
+                        <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{src.name}</div>
+                        <div style="font-size:0.82rem;color:var(--text-dim)">{langDisplayName(src.lang)}</div>
+                      </div>
+                    </button>
+                    {#if src.supportsLatest}
+                      <button
+                        type="button"
+                        class="btn btn-tonal btn-sm"
+                        style="padding:4px 10px;font-size:0.78rem"
+                        title="Abrir recentes"
+                        onclick={() => void openSource(src.pkgName, src.sourceId, src.name, 'latest')}
+                      >
+                        Recentes
+                      </button>
+                    {/if}
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'Desafixar fonte' : 'Fixar fonte'}
+                      style={(pinnedSourcesByMedia[mediaTab] || []).includes(src.sourceId) ? 'color:var(--accent)' : ''}
+                      onclick={() => togglePinSource(src.sourceId)}
+                    >
+                      <Icon name="bookmark" size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title="Configurações da fonte e WebView"
+                      onclick={() => (settingsModalTarget = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl })}
+                    >
+                      <Icon name="settings" size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      aria-label={`Mais ações de ${src.name}`}
+                      onclick={() => (sourceContextMenu = { pkgName: src.pkgName, sourceId: src.sourceId, name: src.name, baseUrl: src.baseUrl, supportsLatest: src.supportsLatest })}
+                    >
+                      <Icon name="more" size={18} />
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/each}
           {/if}
 
         {:else if browseTab === 'extensions'}
@@ -7088,9 +7608,47 @@
           <div style="display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px" data-testid="extensions-centered-controls">
             <button class="btn btn-tonal btn-sm" data-testid="ext-lang-badge-btn" onclick={() => (showLangFilterModal = true)} title={t.selectedLanguages} aria-label={t.selectedLanguages}>
               <Icon name="globe" size={15} />
-              <span>{formatSelectedLangsBadge(enabledExtLangs)}</span>
+              <span>{enabledExtLangs.includes('*') ? t.allLanguagesBadge : formatSelectedLangsBadge(enabledExtLangs)}</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm {extGroupByRepo ? 'btn-primary' : 'btn-tonal'}"
+              data-testid="ext-group-repo-toggle"
+              onclick={() => { extGroupByRepo = !extGroupByRepo; extVisibleLimit = 48; }}
+            >
+              <Icon name="layers" size={14} /> <span>{t.groupByRepo}</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              data-testid="ext-manage-repos-btn"
+              onclick={() => (showRepoModal = true)}
+            >
+              <Icon name="folder" size={14} /> <span>{t.reposShort}</span>
             </button>
           </div>
+          {#if availableReposForMedia.length > 1}
+            <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-bottom:10px" data-testid="ext-repo-filter-bar">
+              <button
+                type="button"
+                class="chip"
+                class:active={!extRepoFilter}
+                onclick={() => { extRepoFilter = ''; extVisibleLimit = 48; }}
+              >
+                {t.allLabel} ({allExtensionsForMedia.length})
+              </button>
+              {#each availableReposForMedia as r (r.repoUrl)}
+                <button
+                  type="button"
+                  class="chip"
+                  class:active={extRepoFilter === r.repoUrl}
+                  onclick={() => { extRepoFilter = extRepoFilter === r.repoUrl ? '' : r.repoUrl; extVisibleLimit = 48; }}
+                >
+                  {r.repoName} ({r.count})
+                </button>
+              {/each}
+            </div>
+          {/if}
           {#if batchUninstallProgress}
             <div class="surface-card" data-testid="batch-uninstall-progress" style="padding:10px 14px;display:flex;align-items:center;gap:12px;margin-bottom:10px">
               <div style="flex:1;min-width:0">
@@ -7129,11 +7687,14 @@
 
           <!-- External audiovisual addons now live in the independent Explorar -> Addons e Plugins store (Adendo 12). -->
 
-          {#if allExtensionsForMedia.length === 0 && installed.length === 0}
+          {#if allExtensionsForMedia.length === 0 && installedForMedia.length === 0}
             <div class="empty-state">
               <div class="empty-icon-ring"><Icon name="ext" size={34} /></div>
               <h3>{t.noReposTitle}</h3>
               <p>{t.noReposDesc}</p>
+              <button type="button" class="btn btn-primary" onclick={() => (showRepoModal = true)}>
+                <Icon name="plus" size={16} /> <span>{t.manageRepos || 'Gerenciar repositórios'}</span>
+              </button>
             </div>
           {:else}
             {@const updatePkgsSet = new Set(updatesExtensionsFiltered.map((u) => u.pkgName))}
@@ -7158,12 +7719,27 @@
                         isInstalled={true}
                         installedIcon={sourceIconCache[ext.pkgName] || ''}
                         hasUpdate={true}
-                        {busy}
+                        itemState={extErrorByPkg[ext.pkgName] ? 'error' : (extBusyByPkg[ext.pkgName] || 'idle')}
+                        itemError={extErrorByPkg[ext.pkgName] || ''}
+                        showRepoBadge={browseShowRepoBadges}
+                        mediaType={mediaTab}
+                        busy={false}
                         installLabel={t.install}
                         updateLabel={t.update}
                         removeLabel={t.uninstall}
                         onInstall={updateSingleExtensionSafe}
-                        onRemove={removeSingleExtension}
+                        onRemove={() => (extPendingRemove = ext)}
+                        onCancel={cancelExtensionOp}
+                        onRetry={updateSingleExtensionSafe}
+                        onSettings={(e) => {
+                          const s = e.sources?.[0];
+                          settingsModalTarget = {
+                            pkgName: e.pkgName,
+                            sourceId: s?.id || '',
+                            name: e.name,
+                            baseUrl: s?.baseUrl || '',
+                          };
+                        }}
                       />
                     </div>
                   </div>
@@ -7186,12 +7762,18 @@
                         isInstalled={true}
                         installedIcon={sourceIconCache[ext.pkgName] || ''}
                         originBadge={installedOriginBadge(installedByPkg.get(ext.pkgName))}
-                        {busy}
+                        itemState={extErrorByPkg[ext.pkgName] ? 'error' : (extBusyByPkg[ext.pkgName] || 'idle')}
+                        itemError={extErrorByPkg[ext.pkgName] || ''}
+                        showRepoBadge={browseShowRepoBadges}
+                        mediaType={mediaTab}
+                        busy={false}
                         installLabel={t.install}
                         updateLabel={t.update}
                         removeLabel={t.uninstall}
                         onInstall={installSingleExtension}
-                        onRemove={removeSingleExtension}
+                        onRemove={() => (extPendingRemove = ext)}
+                        onCancel={cancelExtensionOp}
+                        onRetry={installSingleExtension}
                         onSettings={(e) => {
                           const s = e.sources?.[0];
                           settingsModalTarget = {
@@ -7208,7 +7790,7 @@
               </div>
             {/if}
 
-            <!-- AD04-03 Section 3: Disponíveis para instalação (grouped by language & A-Z) -->
+            <!-- AD04-03 Section 3: Disponíveis para instalação (grouped by language or repo; windowed without artificial cap) -->
             {#if availableExtensionsGrouped.length === 0 && installedUpToDate.length === 0 && updatesExtensionsFiltered.length === 0}
               <div class="empty-state">
                 <div class="empty-icon-ring"><Icon name="filter" size={30} /></div>
@@ -7217,10 +7799,10 @@
                   <Icon name="globe" size={16} /> <span>{t.selectedLanguages}</span>
                 </button>
               </div>
-            {:else if availableExtensionsGrouped.length > 0}
-              {#each availableExtensionsGrouped as group (group.lang)}
+            {:else if windowedAvailableGroups.length > 0}
+              {#each windowedAvailableGroups as group (group.lang)}
                 <div class="section-heading" data-testid="ext-section-available">
-                  <span>{group.label} ({group.items.length})</span>
+                  <span>{group.label} ({group.total})</span>
                 </div>
                 <div class="ext-grid">
                   {#each group.items as ext (ext.repoUrl + ext.pkgName)}
@@ -7232,18 +7814,44 @@
                         <ExtensionCard
                           {ext}
                           isInstalled={false}
-                          {busy}
+                          itemState={extErrorByPkg[ext.pkgName] ? 'error' : (extBusyByPkg[ext.pkgName] || 'idle')}
+                          itemError={extErrorByPkg[ext.pkgName] || ''}
+                          showRepoBadge={browseShowRepoBadges}
+                          mediaType={mediaTab}
+                          busy={false}
                           installLabel={t.install}
                           updateLabel={t.update}
                           removeLabel={t.uninstall}
                           onInstall={installSingleExtension}
-                          onRemove={removeSingleExtension}
+                          onRemove={() => (extPendingRemove = ext)}
+                          onCancel={cancelExtensionOp}
+                          onRetry={installSingleExtension}
                         />
                       </div>
                     </div>
                   {/each}
                 </div>
               {/each}
+              <div bind:this={extListSentinelEl} style="height:2px;width:100%" aria-hidden="true"></div>
+              {#if renderedAvailableCount < totalAvailableUninstalled}
+                <div style="display:flex;justify-content:center;gap:10px;margin:16px 0;flex-wrap:wrap">
+                  <button
+                    type="button"
+                    class="btn btn-tonal btn-sm"
+                    data-testid="ext-load-more-btn"
+                    onclick={() => { extVisibleLimit += 48; }}
+                  >
+                    Mostrar mais ({totalAvailableUninstalled - renderedAvailableCount} restantes)
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    onclick={() => { extVisibleLimit = totalAvailableUninstalled + 100; }}
+                  >
+                    Mostrar todas ({totalAvailableUninstalled})
+                  </button>
+                </div>
+              {/if}
               {#if hiddenNsfwCount > 0}
                 <div style="text-align:center;margin-top:20px;font-size:0.86rem;color:var(--text-dim)">
                   {selectPluralCategory(hiddenNsfwCount, locale) === 'one' ? `${hiddenNsfwCount} extensão +18 oculta pelo filtro de conteúdo adulto.` : `${hiddenNsfwCount} extensões +18 ocultas pelo filtro de conteúdo adulto.`}
@@ -7259,72 +7867,62 @@
           {/if}
 
         {:else if browseTab === 'migrate'}
-          {@const migrateWorks = libraryItems.filter((it) => it.contentType === mediaTab)}
-          {#if migrateWorks.length === 0}
-            <div class="empty-state">
-              <div class="empty-icon-ring"><Icon name="swap" size={32} /></div>
-              <h3>{t.migrate}</h3>
-              <p>Adicione obras de {mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'light novel' : mediaTab === 'streaming' ? 'streaming' : 'mangá'} à sua biblioteca para migrá-las entre fontes mantendo histórico e progresso.</p>
-            </div>
-          {:else if !migrateSourceWork}
-            <div style="display:flex;flex-direction:column;gap:12px">
-              <div class="setting-sub">Selecione uma obra de {mediaTab === 'anime' ? 'anime' : mediaTab === 'novel' ? 'light novel' : mediaTab === 'streaming' ? 'streaming' : 'mangá'} da sua biblioteca para buscar em outras fontes instaladas e migrar preservando histórico, progresso e categorias.</div>
-              <div class="chapter-list">
-                {#each migrateWorks as item (item.stableId)}
-                  <button type="button" class="chapter-row history-clickable" onclick={() => startMigrateForWork(item)}>
-                    <div style="width:42px;height:58px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center">
-                      {#if coverDisplaySrc(item.coverUrl, true)}
-                        <img src={coverDisplaySrc(item.coverUrl, true)} alt={item.title} style="width:100%;height:100%;object-fit:cover" />
-                      {:else}
-                        {item.title.slice(0, 1).toUpperCase()}
-                      {/if}
-                    </div>
-                    <div style="flex:1;min-width:0;text-align:start">
-                      <strong>{item.title}</strong>
-                      <div style="font-size:12px;color:var(--text-dim)">{resolveSourceName(item.sourceId, item.contentType)} · {item.contentType === 'anime' ? 'Anime' : item.contentType === 'novel' ? 'Light Novel' : item.contentType === 'streaming' ? 'Streaming' : 'Mangá'} · {(item.category || 'Default') === 'Default' ? 'Padrão' : item.category}</div>
-                    </div>
-                    <span class="btn btn-tonal btn-sm">Migrar</span>
-                  </button>
-                {/each}
-              </div>
-            </div>
-          {:else}
-            <div style="display:flex;flex-direction:column;gap:12px">
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <button type="button" class="btn btn-ghost btn-sm" onclick={() => { migrateSourceWork = null; migrateResults = []; }}>
-                  <Icon name="back" size={16} /> Trocar obra
-                </button>
-                <div style="font-weight:700">Migrando: {migrateSourceWork.title}</div>
-                <span class="setting-sub">({resolveSourceName(migrateSourceWork.sourceId, migrateSourceWork.contentType)})</span>
-              </div>
-              <div class="toolbar-row">
-                <div class="search-box">
-                  <Icon name="search" size={18} />
-                  <input type="text" placeholder="Termo de busca nas fontes destino..." bind:value={migrateQuery} onkeydown={(e) => e.key === 'Enter' && runMigrateSearch()} />
-                </div>
-                <button type="button" class="btn btn-primary" disabled={migrateLoading} onclick={runMigrateSearch}>
-                  {migrateLoading ? 'Buscando...' : 'Buscar nas fontes'}
-                </button>
-              </div>
-              {#if migrateLoading}
-                <StatusState mode="loading" title="Buscando alternativas..." message="Consultando fontes instaladas compatíveis." />
-              {:else if migrateResults.length === 0}
-                <StatusState mode="empty" icon="search" title="Nenhum resultado encontrado" message="Instale outra extensão compatível ou ajuste o termo de busca." onRetry={runMigrateSearch} />
-              {:else}
-                <div class="chapter-list">
-                  {#each migrateResults as mr (`${mr.sourceId}:${mr.item.url}`)}
-                    <button type="button" class="chapter-row history-clickable" onclick={() => (migrateTarget = mr)}>
-                      <div style="flex:1;min-width:0;text-align:start">
-                        <strong>{mr.item.title}</strong>
-                        <div style="font-size:12px;color:var(--text-dim)">{mr.sourceName}</div>
-                      </div>
-                      <span class="btn btn-primary btn-sm">Selecionar</span>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/if}
+          <MigrationView
+            {t}
+            {mediaTab}
+            works={libraryItems}
+            availableSources={mediaTab === 'streaming'
+              ? externalRepos.filter((r) => r.enabled).map((r) => ({ id: String(r.id), name: r.name, pkgName: r.id }))
+              : installed.filter((ex) => (ex.mediaType || 'manga') === mediaTab && ex.sources[0]).map((ex) => ({ id: String(ex.sources[0].id), name: ex.sources[0].name || ex.name, pkgName: ex.pkgName, lang: ex.sources[0].lang }))}
+            {coverDisplaySrc}
+            {resolveSourceName}
+            onSearchSources={async (q, selectedSrcIds, originWork) => {
+              migrateSourceWork = originWork;
+              migrateQuery = q;
+              await runMigrateSearch();
+              return (migrateResults || [])
+                .filter((r) => selectedSrcIds.length === 0 || selectedSrcIds.includes(String(r.sourceId)))
+                .map((r) => ({
+                  sourceId: String(r.sourceId),
+                  sourceName: r.sourceName,
+                  pkgName: r.extPkg,
+                  item: r.item,
+                })) as MigrateTargetOption[];
+            }}
+            onExecuteMigration={async (originWork, target, opts) => {
+              const mt = originWork.contentType || 'manga';
+              const newItem: LibraryItem = {
+                stableId: `${mt}:${target.sourceId}:${target.item.url}`,
+                contentType: mt,
+                sourceId: String(target.sourceId),
+                sourceIdStr: String(target.sourceId),
+                url: target.item.url,
+                title: target.item.title || originWork.title,
+                author: originWork.author || null,
+                coverUrl: target.item.thumbnailUrl || target.item.coverUrl || originWork.coverUrl || null,
+                category: opts.keepCategories ? (originWork.category || 'Default') : 'Default',
+                favorite: true,
+                chaptersRead: opts.keepChapters ? originWork.chaptersRead : 0,
+                chaptersTotal: opts.keepChapters ? originWork.chaptersTotal : 0,
+                updatedAt: new Date().toISOString(),
+              };
+              await invoke('migrate_library_work', {
+                oldStableId: originWork.stableId,
+                oldSourcePkg: resolveExtPkgForItem(originWork),
+                oldUrl: originWork.url,
+                newItem,
+                newSourcePkg: target.pkgName,
+                migrateProgress: opts.keepChapters,
+                migrateHistory: opts.keepChapters,
+                migrateCategory: opts.keepCategories,
+                migrateTrackers: opts.keepNotes,
+                keepOldCopy: opts.copyOnly,
+              });
+              libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null });
+              historyItems = await invoke<HistoryEntry[]>('list_reading_history', { contentType: null }).catch(() => historyItems);
+            }}
+            onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
+          />
 
         {:else if browseTab === 'addons' && mediaTab === 'streaming'}
           <AddonsStoreView
@@ -7399,7 +7997,7 @@
                   onclick={() => (showShowcaseModal = true)}
                 >
                   <Icon name="user" size={14} />
-                  <span>{t.setCatProfile || 'Perfil'} · Nível {profileLevel}</span>
+                  <span>{t.setCatProfile || 'Profile'} · {(t.moreProfileLevel || 'Level {n}').replace('{n}', String(profileLevel))}</span>
                 </button>
               </div>
             {/if}
@@ -7407,19 +8005,19 @@
             <div class="more-grid">
               <div class="more-col">
                 <!-- Group 1: Quick Modes (exact Android order) -->
-                <div class="more-group-title">{t.moreQuickModes || 'Modos rápidos'}</div>
+                <div class="more-group-title">{t.moreQuickModes || 'Quick modes'}</div>
                 <div class="more-group-card">
                   <div class="pref-row">
                     <span class="pref-icon"><Icon name="download" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Somente disponíveis offline</span>
-                      <span class="pref-sub">Filtra todos os itens em sua biblioteca</span>
+                      <span class="pref-title">{t.moreOfflineOnly || 'Downloaded only'}</span>
+                      <span class="pref-sub">{t.moreOfflineOnlySub || 'Filters all entries in your library'}</span>
                     </span>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={downloadedOnly}
-                      aria-label="Somente disponíveis offline"
+                      aria-label={t.moreOfflineOnly || 'Downloaded only'}
                       class="nox-switch"
                       class:on={downloadedOnly}
                       onclick={() => { downloadedOnly = !downloadedOnly; saveSetting('ui.downloadedOnly', downloadedOnly); }}
@@ -7428,14 +8026,14 @@
                   <div class="pref-row">
                     <span class="pref-icon"><Icon name="incognito" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Modo anônimo</span>
-                      <span class="pref-sub">Pausa o histórico de leitura e presença externa</span>
+                      <span class="pref-title">{t.moreIncognito || 'Incognito mode'}</span>
+                      <span class="pref-sub">{t.moreIncognitoSub || 'Pauses reading history and external presence'}</span>
                     </span>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={incognitoMode}
-                      aria-label="Modo anônimo"
+                      aria-label={t.moreIncognito || 'Incognito mode'}
                       class="nox-switch"
                       class:on={incognitoMode}
                       onclick={() => {
@@ -7448,23 +8046,23 @@
                 </div>
 
                 <!-- Group 3: Settings & Info (exact Android order) -->
-                <div class="more-group-title">{t.moreSettingsInfo || 'Configurações e informações'}</div>
+                <div class="more-group-title">{t.moreSettingsInfo || 'Settings & info'}</div>
                 <div class="more-group-card">
                   <button type="button" class="pref-row" onclick={() => openMoreSection('settings')}>
                     <span class="pref-icon"><Icon name="settings" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.settings}</span>
-                      <span class="pref-sub">Aparência, navegação, leitor, player e integrações</span>
+                      <span class="pref-sub">{t.moreSettingsSub || 'Appearance, navigation, reader, player, and integrations'}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
-                  <button type="button" class="pref-row highlight" onclick={openSupportLivePix}>
+                  <button type="button" class="pref-row highlight" onclick={() => openMoreSection('support')}>
                     <span class="pref-icon"><Icon name="support" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.support}</span>
                       <span class="pref-sub">{t.supportSubtitle}</span>
                     </span>
-                    <Icon name="external" size={18} />
+                    <Icon name="forward" size={18} />
                   </button>
                   <button type="button" class="pref-row" onclick={() => openMoreSection('about')}>
                     <span class="pref-icon"><Icon name="info" size={22} /></span>
@@ -7479,7 +8077,7 @@
 
               <div class="more-col">
                 <!-- Group 2: Management (EXACT Android order: Hist? -> Downloads -> Traduções -> Categorias -> Estatísticas -> Dados -> Nox Sync) -->
-                <div class="more-group-title">{t.moreManagement || 'Gerenciamento'}</div>
+                <div class="more-group-title">{t.moreManagement || 'Management'}</div>
                 <div class="more-group-card">
                   {#if moveHistoryToMore}
                     <button type="button" class="pref-row" onclick={() => { pushNavHistory(); activeTab = 'history'; }}>
@@ -7492,15 +8090,15 @@
                     <span class="pref-icon"><Icon name="download" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.downloads}</span>
-                      <span class="pref-sub">{downloadStore.all.length > 0 ? `${downloadStore.all.length} item(ns) na fila` : 'Nenhum download na fila'}</span>
+                      <span class="pref-sub" dir="auto">{downloadStore.all.length > 0 ? (t.moreQueueCount || '{n} item(s) in queue').replace('{n}', String(downloadStore.all.length)) : (t.moreQueueEmpty || 'No downloads in queue')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
                   <button type="button" class="pref-row" onclick={() => openMoreSection('translation')}>
                     <span class="pref-icon"><Icon name="translate" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Fila de traduções</span>
-                      <span class="pref-sub">{globalTrActiveCount > 0 ? `${globalTrActiveCount} em andamento` : 'Traduções, OCR e histórico'}</span>
+                      <span class="pref-title">{t.r25TranslationQueue || 'Translation queue'}</span>
+                      <span class="pref-sub" dir="auto">{globalTrActiveCount > 0 ? `${globalTrActiveCount}` : (t.translation || 'OCR')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
@@ -7517,8 +8115,8 @@
                   <button type="button" class="pref-row" onclick={() => { openMoreSection('settings'); settingsCategory = 'data'; }}>
                     <span class="pref-icon"><Icon name="storage" size={22} /></span>
                     <span class="pref-copy">
-                      <span class="pref-title">Dados e armazenamento</span>
-                      <span class="pref-sub">Pasta local, backup e restauração</span>
+                      <span class="pref-title">{t.moreDataStorage || 'Data and storage'}</span>
+                      <span class="pref-sub">{t.moreDataStorageSub || 'Local folder, backup, and restore'}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
@@ -7526,7 +8124,7 @@
                     <span class="pref-icon"><Icon name="sync" size={22} /></span>
                     <span class="pref-copy">
                       <span class="pref-title">{t.syncTitle}</span>
-                      <span class="pref-sub">{syncInfo?.trustedPeers?.length ? `${syncInfo.trustedPeers.length} aparelho(s) pareado(s)` : 'Sync local na rede (Nox Sync)'}</span>
+                      <span class="pref-sub">{syncInfo?.trustedPeers?.length ? `${syncInfo.trustedPeers.length}` : (t.moreSyncSub || 'Local network sync (Nox Sync)')}</span>
                     </span>
                     <Icon name="forward" size={18} />
                   </button>
@@ -7544,169 +8142,45 @@
             />
 
           {:else if moreSection === 'downloads'}
-            {@const queueRows = downloadStore.all}
-            {#if queueRows.length === 0}
-              <div class="empty-state">
-                <div class="empty-icon-ring"><Icon name="download" size={32} /></div>
-                <h3>Nenhum download na fila.</h3>
-                <p>Capítulos, episódios, light novels e streams em download aparecerão aqui com progresso em tempo real.</p>
-              </div>
-            {:else}
-              {@const activeCnt = queueRows.filter((d) => d.status === 'downloading' || d.status === 'preparing' || d.status === 'queued').length}
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-                <span class="count-pill">{activeCnt} ativo(s)/na fila • {queueRows.length} total</span>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.pauseAll()}>Pausar todos</button>
-                  <button type="button" class="btn btn-primary btn-sm" onclick={() => void downloadStore.resumeAll()}>Retomar todos</button>
-                  <button id="dl-clear-done" type="button" class="btn btn-ghost btn-sm" onclick={() => void downloadStore.clearDone()}>Limpar concluídos</button>
-                </div>
-              </div>
-              <div class="chapter-list">
-                {#each queueRows as d (d.id)}
-                  <div class="chapter-row" data-dl-status={d.status} style="gap:10px;align-items:center">
-                    <div style="flex:1;min-width:0">
-                      <strong>{d.workTitle} — {d.itemName}</strong>
-                      <div style="font-size:12px;color:{d.status === 'error' ? 'var(--danger, #f87171)' : 'var(--text-dim)'};word-break:break-word">
-                        {d.error || `${d.mediaType.toUpperCase()} • ${d.sourceName}${d.totalUnits ? ` • ${d.unitsDone}/${d.totalUnits}` : ''}`}
-                      </div>
-                    </div>
-                    <span class="count-pill">
-                      {#if d.status === 'done'}Concluído
-                      {:else if d.status === 'error'}Erro
-                      {:else if d.status === 'paused'}Pausado
-                      {:else if d.status === 'canceled'}Cancelado
-                      {:else if d.status === 'queued'}Na fila
-                      {:else if d.status === 'preparing'}Preparando
-                      {:else if typeof d.progressPct === 'number'}{Math.round(d.progressPct)}%
-                      {:else}Baixando...{/if}
-                    </span>
-                    <div style="display:flex;gap:6px;flex-shrink:0">
-                      {#if d.status === 'downloading' || d.status === 'preparing'}
-                        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.pause(d.id)}>Pausar</button>
-                      {/if}
-                      {#if d.status === 'paused'}
-                        <button type="button" class="btn btn-primary btn-sm" onclick={() => void downloadStore.resume(d.id)}>Retomar</button>
-                      {/if}
-                      {#if d.status === 'error' || d.status === 'canceled'}
-                        <button type="button" class="btn btn-tonal btn-sm" onclick={() => void downloadStore.retry(d.id)}>Tentar novamente</button>
-                      {/if}
-                      {#if d.status === 'queued' || d.status === 'preparing' || d.status === 'downloading' || d.status === 'paused'}
-                        <button type="button" class="btn btn-danger btn-sm" onclick={() => void downloadStore.cancel(d.id)}>Cancelar</button>
-                      {:else}
-                        <button type="button" class="btn btn-ghost btn-sm" onclick={() => void downloadStore.removeTask(d.id)}>Remover</button>
-                      {/if}
-                    </div>
-                  </div>
-                {/each}
-              </div>
-            {/if}
+            <DownloadsQueueView {t} onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')} />
 
           {:else if moreSection === 'categories'}
-            <div class="surface-card" style="display:flex;flex-direction:column;gap:12px;padding:18px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-                <h3 style="margin:0">{t.categories} ({libCategories.length})</h3>
-                <div style="display:flex;gap:8px">
-                  <input class="nox-input" style="height:36px;min-width:190px" placeholder="Nova categoria..." bind:value={newCatName} onkeydown={(e) => {
-                    if (e.key === 'Enter' && newCatName.trim()) {
-                      const clean = newCatName.trim();
-                      if (clean.toLowerCase() === 'default' || clean.toLowerCase() === 'padrão' || libCategories.includes(clean)) return;
-                      const next = [...libCategories, clean];
-                      libCategories = next;
-                      libCategoriesCustomized = true;
-                      saveSetting('library.categoriesCustomized', true);
-                      saveSetting('library.categories', next);
-                      newCatName = '';
-                    }
-                  }} />
-                  <button type="button" class="btn btn-primary btn-sm" onclick={() => {
-                    const clean = newCatName.trim();
-                    if (!clean || clean.toLowerCase() === 'default' || clean.toLowerCase() === 'padrão' || libCategories.includes(clean)) return;
-                    const next = [...libCategories, clean];
-                    libCategories = next;
-                    libCategoriesCustomized = true;
-                    saveSetting('library.categoriesCustomized', true);
-                    saveSetting('library.categories', next);
-                    newCatName = '';
-                    notify(`Categoria "${clean}" criada.`);
-                  }}>Adicionar</button>
-                </div>
-              </div>
-              <div class="chapter-list">
-                {#each libCategories as cat, idx (cat)}
-                  {@const catCount = libraryItems.filter((it) => (it.category || 'Default') === cat).length}
-                  <div class="chapter-row" style="gap:10px;align-items:center">
-                    {#if editingCatOld === cat}
-                      <input class="nox-input" style="flex:1;height:34px" bind:value={editingCatNew} />
-                      <button type="button" class="btn btn-primary btn-sm" onclick={() => {
-                        const clean = editingCatNew.trim();
-                        if (clean && !libCategories.includes(clean) && clean.toLowerCase() !== 'default' && clean.toLowerCase() !== 'padrão') {
-                          const next = libCategories.map((c) => (c === cat ? clean : c));
-                          libCategories = next;
-                          libCategoriesCustomized = true;
-                          saveSetting('library.categoriesCustomized', true);
-                          saveSetting('library.categories', next);
-                        }
-                        editingCatOld = '';
-                      }}>Salvar</button>
-                    {:else}
-                      <span style="flex:1;font-weight:600">{cat}</span>
-                      <span class="count-pill">{catCount}</span>
-                      <button type="button" class="icon-btn" title="Mover acima" disabled={idx === 0} onclick={() => {
-                        const next = [...libCategories];
-                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                        libCategories = next;
-                        libCategoriesCustomized = true;
-                        saveSetting('library.categoriesCustomized', true);
-                        saveSetting('library.categories', next);
-                      }}>↑</button>
-                      <button type="button" class="icon-btn" title="Mover abaixo" disabled={idx === libCategories.length - 1} onclick={() => {
-                        const next = [...libCategories];
-                        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-                        libCategories = next;
-                        libCategoriesCustomized = true;
-                        saveSetting('library.categoriesCustomized', true);
-                        saveSetting('library.categories', next);
-                      }}>↓</button>
-                      {#if cat !== 'Default'}
-                        <button type="button" class="btn btn-ghost btn-sm" onclick={() => { editingCatOld = cat; editingCatNew = cat; }}>Renomear</button>
-                        <button type="button" class="icon-btn" title="Remover" onclick={() => {
-                          const next = libCategories.filter((c) => c !== cat);
-                          libCategories = next;
-                          libCategoriesCustomized = true;
-                          saveSetting('library.categoriesCustomized', true);
-                          saveSetting('library.categories', next);
-                        }}><Icon name="close" size={16} /></button>
-                      {:else}
-                        <span style="min-width:128px;text-align:center;font-size:11.5px;color:var(--text-dim);font-weight:600">Padrão</span>
-                      {/if}
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </div>
+            <CategoriesView
+              {t}
+              categories={libCategories}
+              {libraryItems}
+              onUpdateCategories={(next) => {
+                libCategories = next;
+                libCategoriesCustomized = true;
+                saveSetting('library.categoriesCustomized', true);
+                saveSetting('library.categories', next);
+              }}
+              onRefreshLibrary={async () => {
+                libraryItems = await invoke<LibraryItem[]>('list_library', { contentType: null }).catch(() => libraryItems);
+              }}
+              onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
+            />
 
           {:else if moreSection === 'stats'}
-            <div style="display:flex;flex-direction:column;gap:14px">
-              <div class="ext-grid">
-                {#if !hideMangas}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Mangás na biblioteca</div><div style="font-size:28px;font-weight:800;color:var(--accent)">{statsData?.db?.library?.manga ?? libraryItems.filter((x) => x.contentType === 'manga').length}</div></div>
-                {/if}
-                {#if !hideAnimes}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Animes na biblioteca</div><div style="font-size:28px;font-weight:800;color:var(--primary)">{statsData?.db?.library?.anime ?? libraryItems.filter((x) => x.contentType === 'anime').length}</div></div>
-                {/if}
-                {#if !hideNovels}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Light Novels</div><div style="font-size:28px;font-weight:800">{statsData?.db?.library?.novel ?? libraryItems.filter((x) => x.contentType === 'novel').length}</div></div>
-                {/if}
-                {#if !hideStreaming}
-                  <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Streaming</div><div style="font-size:28px;font-weight:800;color:var(--secondary)">{statsData?.db?.library?.streaming ?? libraryItems.filter((x) => x.contentType === 'streaming').length}</div></div>
-                {/if}
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Capítulos/Ep. concluídos</div><div style="font-size:28px;font-weight:800;color:var(--ok)">{statsData?.db?.chaptersCompleted ?? 0}</div><div style="font-size:11px;color:var(--text-dim)">de {statsData?.db?.chaptersProgressTotal ?? 0} registrados</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo assistido (Anime/Streaming)</div><div style="font-size:28px;font-weight:800">{Math.floor((statsData?.db?.animeWatchSeconds ?? 0) / 3600)}h {Math.floor(((statsData?.db?.animeWatchSeconds ?? 0) % 3600) / 60)}m</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Extensões instaladas</div><div style="font-size:28px;font-weight:800">{statsData?.db?.extensions?.total ?? installed.length}</div><div style="font-size:11px;color:var(--text-dim)">{statsData?.db?.reposCount ?? savedRepos.length} repositório(s) • {statsData?.db?.trackedWorks ?? 0} obras rastreadas</div></div>
-                <div class="surface-card" style="padding:16px" data-testid="stats-streak-card"><div style="font-size:12px;color:var(--text-dim)">Sequência de leitura</div><div style="font-size:28px;font-weight:800;color:var(--accent)">{advancedStats.streakDays} dia(s)</div><div style="font-size:11px;color:var(--text-dim)">Em progresso: {advancedStats.inProgressCount} • Concluídas: {advancedStats.completedCount}</div></div>
-                <div class="surface-card" style="padding:16px"><div style="font-size:12px;color:var(--text-dim)">Tempo estimado total</div><div style="font-size:28px;font-weight:800">{advancedStats.estimatedHours}h</div><div style="font-size:11px;color:var(--text-dim)">Paradas +30d: {advancedStats.abandonedCount} • Ritmo: {readingTelemetry.mangaSecPerPage.toFixed(1)}s/pág</div></div>
-              </div>
-            </div>
+            <StatsView
+              {t}
+              {locale}
+              {hideMangas}
+              {hideAnimes}
+              {hideNovels}
+              {hideStreaming}
+              {statsData}
+              {advancedStats}
+              libraryCounts={{
+                manga: libraryItems.filter((x) => x.contentType === 'manga').length,
+                anime: libraryItems.filter((x) => x.contentType === 'anime').length,
+                novel: libraryItems.filter((x) => x.contentType === 'novel').length,
+                streaming: libraryItems.filter((x) => x.contentType === 'streaming').length,
+              }}
+              extensionsCount={installed.length}
+              reposCount={savedRepos.length}
+              mangaSecPerPage={readingTelemetry.mangaSecPerPage}
+            />
 
           {:else if moreSection === 'local'}
             <StoragePanel
@@ -7804,7 +8278,7 @@
             />
 
           {:else if moreSection === 'translation'}
-            <TranslationQueueView onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')} />
+            <TranslationQueueView {t} onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')} />
 
           {:else if moreSection === 'backup'}
             <div class="surface-card" style="display:flex;flex-direction:column;gap:12px;padding:18px">
@@ -8005,16 +8479,16 @@
               onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
             />
 
+          {:else if moreSection === 'support'}
+            <SupportPanel {t} onOpenLivePix={openSupportLivePix} onBack={() => (moreSection = 'root')} />
+
           {:else if moreSection === 'about'}
             <AboutPanel
               {t}
               {appInfo}
               supportLabel={t.support}
-              onOpenSupport={openSupportLivePix}
-              onCheckUpdates={async () => {
-                const res = await invoke<any>('check_official_updates', { channel: 'stable' });
-                notify(res?.status || 'Verificação concluída.', 'ok');
-              }}
+              onOpenSupport={() => openMoreSection('support')}
+              onCheckUpdates={runOfficialUpdateCheck}
               onNotify={(m, k) => notify(m, k === 'err' ? 'err' : 'ok')}
             />
           {/if}
@@ -8297,6 +8771,7 @@
       <div class="modal-card" style="width:min(1160px,96%);max-height:92%;padding:0;overflow:hidden;border-radius:22px;background:var(--surface-container);border:1px solid var(--outline-variant);display:flex;flex-direction:column">
         <div style="overflow-y:auto;margin:10px 6px 10px 0;padding:10px 16px 10px 22px;flex:1;min-height:0">
           <ProfileShowcaseView
+            {t}
             {locale}
             {hideMangas}
             {hideAnimes}
@@ -8312,6 +8787,23 @@
       </div>
     </div>
   {/if}
+
+  <AppUpdateDialog
+    open={updateDialogOpen}
+    {t}
+    currentVersion={appInfo?.version || '0.4.1'}
+    latestVersion={updateDialogLatest}
+    changelog={updateDialogChangelog}
+    releaseUrl={updateDialogReleaseUrl}
+    hasUpdate={updateDialogHasUpdate}
+    checking={updateDialogChecking}
+    error={updateDialogError}
+    onClose={() => (updateDialogOpen = false)}
+    onCheckAgain={runOfficialUpdateCheck}
+    onOpenRelease={async (url) => {
+      await invoke('open_external_url', { url }).catch(() => window.open(url, '_blank', 'noopener,noreferrer'));
+    }}
+  />
 
   {#if libCtxItem}
     <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={() => (libCtxItem = null)} onkeydown={(e) => { if (e.key === 'Escape') libCtxItem = null; }}>
@@ -8527,50 +9019,93 @@
     </div>
   {/if}
 
-  <!-- Modal: Manage Repositories -->
-  {#if showRepoModal}
-    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showRepoModal = false; }}>
-      <div class="modal-card">
+  <!-- Modal: Manage Repositories (R22) -->
+  <RepositoriesModal
+    open={showRepoModal}
+    {mediaTab}
+    repos={savedRepos}
+    {t}
+    onClose={() => (showRepoModal = false)}
+    onChanged={refreshReposAndCatalogs}
+    onAddExternalRepo={mediaTab === 'anime' ? addExternalRepoFromUrl : undefined}
+    onNotify={notify}
+  />
+
+  <!-- Modal: Confirm single extension removal (R22) -->
+  {#if extPendingRemove}
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) extPendingRemove = null; }}>
+      <div class="modal-card" style="max-width:440px">
         <div class="modal-head">
-          <h2>{t.manageRepos}</h2>
-          <button class="icon-btn" aria-label="Fechar" onclick={() => (showRepoModal = false)}><Icon name="close" /></button>
+          <h2>Desinstalar extensão</h2>
+          <button class="icon-btn" aria-label={t.close} onclick={() => (extPendingRemove = null)}><Icon name="close" /></button>
         </div>
-        <div style="display:flex;gap:8px">
-          <input
-            class="nox-input"
-            placeholder="https://.../index.pb ou index.min.json"
-            bind:value={newRepoUrl}
-            onkeydown={(e) => e.key === 'Enter' && addRepository()}
-          />
-          <button class="btn btn-primary" onclick={addRepository} disabled={busy || !newRepoUrl.trim()}>
-            <Icon name="plus" size={16} /> <span>{t.addRepo}</span>
-          </button>
+        <p style="margin:6px 0;color:var(--text-dim);font-size:0.9rem">
+          Deseja desinstalar <strong>{extPendingRemove.name}</strong> ({extPendingRemove.pkgName})?
+        </p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+          <button type="button" class="btn btn-ghost" onclick={() => (extPendingRemove = null)}>{t.cancel}</button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            onclick={() => {
+              const pkg = extPendingRemove?.pkgName;
+              extPendingRemove = null;
+              if (pkg) void removeSingleExtension(pkg);
+            }}
+          >{t.uninstall}</button>
         </div>
+      </div>
+    </div>
+  {/if}
 
-        {#if mediaTab === 'anime'}
-          <div style="border-top:1px solid var(--outline-variant);padding-top:12px;display:flex;flex-direction:column;gap:8px">
-            <div style="font-size:13px;font-weight:600;color:var(--accent)">{t.externalReposTitle}</div>
-            <div style="display:flex;gap:8px">
-              <input class="nox-input" placeholder={t.externalReposHint} bind:value={externalUrl} />
-              <button class="btn btn-tonal" onclick={addExternalRepo} disabled={busy || !externalUrl.trim()}>{t.addRepo}</button>
-            </div>
-          </div>
-        {/if}
-
+  <!-- Modal: Source context menu (R22) -->
+  {#if sourceContextMenu}
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) sourceContextMenu = null; }}>
+      <div class="modal-card" style="max-width:380px" data-testid="source-context-menu">
+        <div class="modal-head">
+          <h2>{sourceContextMenu.name}</h2>
+          <button class="icon-btn" aria-label={t.close} onclick={() => (sourceContextMenu = null)}><Icon name="close" /></button>
+        </div>
         <div style="display:flex;flex-direction:column;gap:6px">
-          {#if savedRepos.length === 0}
-            <p style="margin:6px 0;color:var(--text-dim);font-size:13px">{t.noReposTitle}</p>
-          {:else}
-            {#each savedRepos as repo}
-              <div class="chapter-row">
-                <div style="min-width:0;flex:1">
-                  <div style="font-weight:600;font-size:14px">{repo.name}</div>
-                  <div style="font-size:11.5px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{repo.extensionCount} {t.extensionsCount} • {repo.url}</div>
-                </div>
-                <button class="btn btn-danger btn-sm" onclick={() => removeRepository(repo.url)}>{t.remove}</button>
-              </div>
-            {/each}
+          <button type="button" class="chapter-row history-clickable" onclick={() => {
+            const s = sourceContextMenu;
+            sourceContextMenu = null;
+            if (s) void openSource(s.pkgName, s.sourceId, s.name, 'popular');
+          }}>
+            <Icon name="heart" size={18} /> <span>Abrir Populares</span>
+          </button>
+          {#if sourceContextMenu.supportsLatest}
+            <button type="button" class="chapter-row history-clickable" onclick={() => {
+              const s = sourceContextMenu;
+              sourceContextMenu = null;
+              if (s) void openSource(s.pkgName, s.sourceId, s.name, 'latest');
+            }}>
+              <Icon name="clock" size={18} /> <span>Abrir Recentes</span>
+            </button>
           {/if}
+          <button type="button" class="chapter-row history-clickable" onclick={() => {
+            const s = sourceContextMenu;
+            sourceContextMenu = null;
+            if (s) togglePinSource(s.sourceId);
+          }}>
+            <Icon name="bookmark" size={18} /> <span>{(pinnedSourcesByMedia[mediaTab] || []).includes(sourceContextMenu.sourceId) ? 'Desafixar fonte' : 'Fixar fonte'}</span>
+          </button>
+          <button type="button" class="chapter-row history-clickable" onclick={() => {
+            const s = sourceContextMenu;
+            sourceContextMenu = null;
+            if (s) toggleSrcHidden(s.sourceId);
+          }}>
+            <Icon name="eyeOff" size={18} /> <span>Ocultar fonte</span>
+          </button>
+          <button type="button" class="chapter-row history-clickable" onclick={() => {
+            const s = sourceContextMenu;
+            sourceContextMenu = null;
+            if (s) settingsModalTarget = { pkgName: s.pkgName, sourceId: s.sourceId, name: s.name, baseUrl: s.baseUrl };
+          }}>
+            <Icon name="settings" size={18} /> <span>Configurações da fonte</span>
+          </button>
         </div>
       </div>
     </div>
@@ -8722,6 +9257,8 @@
       allSourcesForMedia={installedSourcesAllowedForMedia}
       visibleSourcesForMedia={installedSourcesList}
       pinnedIds={pinnedSourcesByMedia[mediaTab] || []}
+      defaultPinnedOnly={browseSearchPinnedOnly}
+      defaultOnlyHasResults={browseGlobalSearchOnlyHasResults}
       {externalRepos}
       concurrency={globalSearchConcurrency}
       installedExts={installed}
@@ -8757,23 +9294,35 @@
 
   <!-- Modal: Language Filter -->
   {#if showLangFilterModal}
-    <div class="modal-backdrop" role="dialog" aria-modal="true">
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+    <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showLangFilterModal = false; }}>
       <div class="modal-card">
         <div class="modal-head">
           <h2>{t.selectedLanguages}</h2>
-          <button class="icon-btn" onclick={() => (showLangFilterModal = false)}><Icon name="close" /></button>
+          <button class="icon-btn" aria-label={t.close} onclick={() => (showLangFilterModal = false)}><Icon name="close" /></button>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 2px">
           <span style="font-size:14px">{t.showNsfw}</span>
           <button type="button" role="switch" aria-checked={showNsfw} aria-label={t.showNsfw} class="nox-switch" class:on={showNsfw} onclick={() => { showNsfw = !showNsfw; saveSetting('ext.showNsfw', showNsfw); }}></button>
         </div>
+        <label class="chapter-row" style="cursor:pointer;border:1px solid var(--outline-variant)">
+          <span style="display:flex;align-items:center;gap:10px;font-weight:600">
+            <input
+              type="checkbox"
+              checked={enabledExtLangs.includes('*')}
+              onchange={() => toggleEnabledLang('*')}
+            />
+            <span>Todos os idiomas</span>
+          </span>
+          <span class="count-pill">{allExtensionsForMedia.length}</span>
+        </label>
         <div style="display:flex;flex-direction:column;gap:4px;max-height:360px;overflow-y:auto">
           {#each availableExtLangs as opt}
             <label class="chapter-row" style="cursor:pointer">
               <span style="display:flex;align-items:center;gap:10px">
                 <input
                   type="checkbox"
-                  checked={enabledExtLangs.includes(opt.code)}
+                  checked={enabledExtLangs.includes('*') || enabledExtLangs.includes(opt.code)}
                   onchange={() => toggleEnabledLang(opt.code)}
                 />
                 <span>{opt.label}</span>
@@ -8918,7 +9467,7 @@
           <span class="pref-icon"><Icon name="download" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.downloads}</span></span>
         </button>
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('translation'); }}>
-          <span class="pref-icon"><Icon name="translate" size={20} /></span><span class="pref-copy"><span class="pref-title">Fila de traduções</span></span>
+          <span class="pref-icon"><Icon name="translate" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.r25TranslationQueue || 'Fila de traduções'}</span></span>
         </button>
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('categories'); }}>
           <span class="pref-icon"><Icon name="label" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.categories}</span></span>
@@ -8936,7 +9485,7 @@
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('settings'); }}>
           <span class="pref-icon"><Icon name="settings" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.settings}</span></span>
         </button>
-        <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openSupportLivePix(); }}>
+        <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('support'); }}>
           <span class="pref-icon"><Icon name="support" size={20} /></span><span class="pref-copy"><span class="pref-title">{t.support}</span></span>
         </button>
         <button type="button" class="pref-row" onclick={() => { showYokaiOverflow = false; openMoreSection('about'); }}>
@@ -9305,7 +9854,7 @@
     gap: 8px;
   }
   :global(.main-col.compact-ui .ext-grid) {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr));
   }
   :global(.main-col.compact-ui .media-grid) {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 124px), 1fr));
@@ -9319,7 +9868,7 @@
       padding-right: 14px;
     }
     :global(.ext-grid) {
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr));
     }
     :global(.media-grid) {
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 124px), 1fr));

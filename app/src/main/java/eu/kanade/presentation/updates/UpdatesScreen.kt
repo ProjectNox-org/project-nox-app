@@ -111,8 +111,8 @@ fun UpdateScreen(
     snackbarHostState: SnackbarHostState,
     lastUpdated: Long,
     onClickCover: (UpdatesItem) -> Unit,
-    onSelectAll: (Boolean) -> Unit,
-    onInvertSelection: () -> Unit,
+    onSelectAll: (Boolean, Set<Long>?) -> Unit,
+    onInvertSelection: (Set<Long>?) -> Unit,
     onCalendarClicked: () -> Unit,
     onUpdateLibrary: () -> Boolean,
     onDownloadChapter: (List<UpdatesItem>, ChapterDownloadAction) -> Unit,
@@ -125,7 +125,7 @@ fun UpdateScreen(
     hasActiveFilters: Boolean,
 ) {
     BackHandler(enabled = state.selectionMode) {
-        onSelectAll(false)
+        onSelectAll(false, null)
     }
 
     var selectedMediaFilter by rememberSaveable { mutableStateOf("ALL") }
@@ -137,7 +137,8 @@ fun UpdateScreen(
     val groupUpdatesByTitle by uiPreferences.groupUpdatesByTitle.collectAsState()
     var expandedGroupKeys by rememberSaveable { mutableStateOf(setOf<String>()) }
 
-    val entryMediaTypes by produceState<Map<Long, ContentType>>(initialValue = emptyMap(), state.items.size) {
+    val updateMangaIds = remember(state.items) { state.items.mapTo(HashSet()) { it.update.mangaId } }
+    val entryMediaTypes by produceState<Map<Long, ContentType>>(initialValue = emptyMap(), updateMangaIds) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { entryMediaTypeRepository.all() }.getOrDefault(emptyMap())
         }
@@ -171,14 +172,8 @@ fun UpdateScreen(
         }
     }
 
-    val preparedDayGroups = remember(
-        visibilityFilteredItems,
-        selectedMediaFilter,
-        selectedSourceId,
-        groupUpdatesByTitle,
-        entryMediaTypes,
-    ) {
-        val byMedia = if (selectedMediaFilter == "ALL") {
+    val mediaFilteredItems = remember(visibilityFilteredItems, selectedMediaFilter, entryMediaTypes) {
+        if (selectedMediaFilter == "ALL") {
             visibilityFilteredItems
         } else {
             visibilityFilteredItems.filter { item ->
@@ -190,7 +185,14 @@ fun UpdateScreen(
                 mediaType == selectedMediaFilter
             }
         }
-        val filtered = byMedia.filter { selectedSourceId == null || it.update.sourceId == selectedSourceId }
+    }
+
+    val preparedDayGroups = remember(
+        mediaFilteredItems,
+        selectedSourceId,
+        groupUpdatesByTitle,
+    ) {
+        val filtered = mediaFilteredItems.filter { selectedSourceId == null || it.update.sourceId == selectedSourceId }
 
         val itemsByDate = filtered.groupBy { it.update.dateFetch.toLocalDate() }
         itemsByDate.map { (date, dateItems) ->
@@ -200,6 +202,15 @@ fun UpdateScreen(
                 }
             Triple(date, "${date}_header", itemsByManga)
         }
+    }
+
+    val displayedUpdates = remember(preparedDayGroups) {
+        preparedDayGroups.flatMap { (_, _, mangaGroups) ->
+            mangaGroups.flatMap { it.second }
+        }
+    }
+    val displayedChapterIds = remember(displayedUpdates) {
+        displayedUpdates.mapTo(HashSet()) { it.update.chapterId }
     }
 
     val filteredUiModels = remember(preparedDayGroups, groupUpdatesByTitle, expandedGroupKeys) {
@@ -254,20 +265,20 @@ fun UpdateScreen(
             MaterialTheme.colorScheme.background
         },
         topBar = { scrollBehavior ->
-            val unreadCount = visibilityFilteredItems.count { !it.update.read }
+            val unreadCount = displayedUpdates.count { !it.update.read }
             UpdatesAppBar(
                 unreadCount = unreadCount,
                 onMarkAllRead = {
-                    onMultiMarkAsReadClicked(visibilityFilteredItems.filter { !it.update.read }, true)
+                    onMultiMarkAsReadClicked(displayedUpdates.filter { !it.update.read }, true)
                 },
                 onCalendarClicked = { onCalendarClicked() },
                 onUpdateLibrary = { onUpdateLibrary() },
                 onFilterClicked = { onFilterClicked() },
                 hasFilters = hasActiveFilters,
                 actionModeCounter = state.selected.size,
-                onSelectAll = { onSelectAll(true) },
-                onInvertSelection = { onInvertSelection() },
-                onCancelActionMode = { onSelectAll(false) },
+                onSelectAll = { onSelectAll(true, displayedChapterIds) },
+                onInvertSelection = { onInvertSelection(displayedChapterIds) },
+                onCancelActionMode = { onSelectAll(false, null) },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -307,7 +318,7 @@ fun UpdateScreen(
             bottom = if (state.selectionMode) {
                 contentPadding.calculateBottomPadding()
             } else {
-                maxOf(contentPadding.calculateBottomPadding(), homeBottomBarPadding)
+                maxOf(contentPadding.calculateBottomPadding(), homeBottomBarPadding) + 24.dp
             },
         )
         Column(
@@ -322,7 +333,10 @@ fun UpdateScreen(
             if (state.selected.isEmpty()) {
                 MediaFilterChips(
                     selectedMedia = selectedMediaFilter,
-                    onSelectMedia = { selectedMediaFilter = it },
+                    onSelectMedia = {
+                        selectedMediaFilter = it
+                        selectedSourceId = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     visibility = mediaVisibility,
                 )
@@ -336,6 +350,7 @@ fun UpdateScreen(
                     state.isLoading -> UpdatesSkeleton(listContentPadding)
                     visibilityFilteredItems.isEmpty() -> EmptyScreen(
                         stringRes = MR.strings.information_no_recent,
+                        modifier = Modifier.padding(listContentPadding),
                         actions = listOf(
                             EmptyScreenAction(
                                 stringRes = MR.strings.action_update_library,
@@ -346,19 +361,15 @@ fun UpdateScreen(
                     )
                     filteredUiModels.isEmpty() -> EmptyScreen(
                         stringRes = MR.strings.no_results_found,
+                        modifier = Modifier.padding(listContentPadding),
                     )
                     else -> {
                         val scope = rememberCoroutineScope()
                         var isRefreshing by remember { mutableStateOf(false) }
-                        val sourceOptions = remember(visibilityFilteredItems) {
-                            visibilityFilteredItems.map { it.update.sourceId }.distinct().map { id ->
-                                id to runCatching { sourceManager.getOrStub(id).name }.getOrDefault("Fonte $id")
+                        val sourceOptions = remember(mediaFilteredItems) {
+                            mediaFilteredItems.map { it.update.sourceId }.distinct().map { id ->
+                                id to runCatching { sourceManager.getOrStub(id).name }.getOrDefault("#$id")
                             }.sortedBy { it.second.lowercase() }
-                        }
-                        val displayedUpdates = remember(preparedDayGroups) {
-                            preparedDayGroups.flatMap { (_, _, mangaGroups) ->
-                                mangaGroups.flatMap { it.second }
-                            }
                         }
 
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -398,10 +409,12 @@ fun UpdateScreen(
                                     updatesUiItems(
                                         uiModels = filteredUiModels,
                                         selectionMode = state.selectionMode,
+                                        entryMediaTypes = entryMediaTypes,
                                         onUpdateSelected = onUpdateSelected,
                                         onClickCover = onClickCover,
                                         onClickUpdate = onOpenChapter,
                                         onDownloadChapter = onDownloadChapter,
+                                        onDeleteChapter = onMultiDeleteClicked,
                                         onToggleRead = { item ->
                                             onMultiMarkAsReadClicked(listOf(item), !item.update.read)
                                         },
@@ -636,14 +649,18 @@ sealed interface UpdatesUiModel {
     ) : UpdatesUiModel
 }
 
+private val EXPLICIT_CHAPTER_NUMBER_REGEX =
+    Regex("(?i)(?:ch(?:ap(?:ter)?)?|cap(?:[ií]tulo)?|ep(?:is[oó]dio)?)\\.?\\s*(\\d+(?:\\.\\d+)?)")
 private val CHAPTER_NUMBER_REGEX = Regex("\\d+(?:\\.\\d+)?")
 
 private fun sortSameDayMangaChapters(items: List<UpdatesItem>): List<UpdatesItem> {
     if (items.size <= 1) return items
     return items.sortedWith(
         Comparator { a, b ->
-            val numA = CHAPTER_NUMBER_REGEX.find(a.update.chapterName)?.value?.toDoubleOrNull()
-            val numB = CHAPTER_NUMBER_REGEX.find(b.update.chapterName)?.value?.toDoubleOrNull()
+            val numA = EXPLICIT_CHAPTER_NUMBER_REGEX.find(a.update.chapterName)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                ?: CHAPTER_NUMBER_REGEX.findAll(a.update.chapterName).lastOrNull()?.value?.toDoubleOrNull()
+            val numB = EXPLICIT_CHAPTER_NUMBER_REGEX.find(b.update.chapterName)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                ?: CHAPTER_NUMBER_REGEX.findAll(b.update.chapterName).lastOrNull()?.value?.toDoubleOrNull()
             when {
                 numA != null && numB != null && numA != numB -> numA.compareTo(numB)
                 numA != null && numB == null -> -1

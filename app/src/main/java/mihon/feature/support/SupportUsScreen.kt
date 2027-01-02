@@ -128,7 +128,7 @@ class SupportUsScreen : Screen() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
-                                .clickable { uriHandler.openUri(Constants.URL_DONATE_LIVEPIX) },
+                                .clickable { runCatching { uriHandler.openUri(Constants.URL_DONATE_LIVEPIX) } },
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
                             border = BorderStroke(

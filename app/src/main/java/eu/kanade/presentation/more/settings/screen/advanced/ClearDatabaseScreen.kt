@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastMap
@@ -37,6 +38,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
@@ -146,7 +148,9 @@ class ClearDatabaseScreen : Screen() {
                     )
                 }
 
+                val bgActive = LocalNoxBackgroundActive.current
                 Scaffold(
+                    containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
                     topBar = { scrollBehavior ->
                         AppBar(
                             title = stringResource(MR.strings.pref_clear_database),
@@ -170,6 +174,7 @@ class ClearDatabaseScreen : Screen() {
                                 }
                             },
                             scrollBehavior = scrollBehavior,
+                            backgroundColor = if (bgActive) Color.Transparent else null,
                         )
                     },
                 ) { contentPadding ->
@@ -245,9 +250,13 @@ class ClearDatabaseViewModel : StateViewModel<ClearDatabaseViewModel.State>(Stat
                 .collectLatest { list ->
                     mutableState.update { old ->
                         val items = list.sortedBy { it.name }
+                        val validIds = items.mapTo(HashSet()) { it.id }
                         when (old) {
                             State.Loading -> State.Ready(items)
-                            is State.Ready -> old.copy(items = items)
+                            is State.Ready -> old.copy(
+                                items = items,
+                                selection = old.selection.filter { it in validIds },
+                            )
                         }
                     }
                 }
@@ -255,9 +264,14 @@ class ClearDatabaseViewModel : StateViewModel<ClearDatabaseViewModel.State>(Stat
     }
 
     suspend fun removeMangaBySourceId(keepReadManga: Boolean) = withNonCancellableContext {
-        val state = state.value as? State.Ready ?: return@withNonCancellableContext
-        database.mangasQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
-        database.historyQueries.removeResettedHistory()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val state = state.value as? State.Ready ?: return@withContext
+            if (state.selection.isEmpty()) return@withContext
+            database.mangasQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
+            if (!keepReadManga) {
+                database.historyQueries.removeResettedHistory()
+            }
+        }
     }
 
     fun toggleSelection(source: Source) = mutableState.update { state ->

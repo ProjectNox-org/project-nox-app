@@ -342,7 +342,8 @@ impl AppDb {
                 signing_key TEXT NOT NULL,
                 media_type TEXT NOT NULL DEFAULT 'manga',
                 extension_count INTEGER NOT NULL DEFAULT 0,
-                added_at TEXT NOT NULL
+                added_at TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS repo_catalog_cache (
                 repo_url TEXT PRIMARY KEY,
@@ -567,7 +568,23 @@ impl AppDb {
                 error_msg TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_tg_cloud_queue_status ON telegram_cloud_queue(status, updated_at DESC);",
+            CREATE INDEX IF NOT EXISTS idx_tg_cloud_queue_status ON telegram_cloud_queue(status, updated_at DESC);
+            CREATE TABLE IF NOT EXISTS library_updates (
+                id TEXT PRIMARY KEY,
+                content_type TEXT NOT NULL,
+                source_id INTEGER NOT NULL,
+                source_name TEXT NOT NULL DEFAULT '',
+                work_url TEXT NOT NULL,
+                work_title TEXT NOT NULL,
+                chapter_url TEXT NOT NULL,
+                chapter_name TEXT NOT NULL,
+                cover_url TEXT,
+                fetched_at TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                is_bookmarked INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_library_updates_fetched ON library_updates(fetched_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_library_updates_media_source ON library_updates(content_type, source_id, fetched_at DESC);",
         )
         .map_err(|e| format!("Erro criando schema SQLite: {e}"))?;
         // Gate legacy ALTER TABLE / full-table UPDATE migrations behind PRAGMA user_version.
@@ -678,6 +695,11 @@ impl AppDb {
             );
             let _ = conn.execute_batch(&format!("PRAGMA user_version = {DB_SCHEMA_VERSION};"));
         }
+        // R22: idempotent migration for repo enable/disable toggle without bumping DB_SCHEMA_VERSION
+        let _ = conn.execute(
+            "ALTER TABLE extension_repos ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
@@ -725,23 +747,75 @@ impl AppDb {
                 media_type: r.get(4)?,
                 extension_count: r.get(5)?,
                 added_at: r.get(6)?,
+                enabled: r.get::<_, i64>(7).unwrap_or(1) != 0,
             })
         };
         let mut out = Vec::new();
         if let Some(mt) = media_type {
             let mut stmt = conn
-                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at FROM extension_repos WHERE media_type=?1 ORDER BY name ASC")
+                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at, COALESCE(enabled, 1) FROM extension_repos WHERE media_type=?1 ORDER BY name ASC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map(params![mt], mapper).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
         } else {
             let mut stmt = conn
-                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at FROM extension_repos ORDER BY name ASC")
+                .prepare("SELECT url, name, format, signing_key, media_type, extension_count, added_at, COALESCE(enabled, 1) FROM extension_repos ORDER BY name ASC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map([], mapper).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
         }
         Ok(out)
+    }
+
+    pub fn toggle_repo(&self, url: &str, enabled: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.execute(
+            "UPDATE extension_repos SET enabled=?1 WHERE url=?2",
+            params![if enabled { 1i64 } else { 0i64 }, url],
+        )
+        .map_err(|e| format!("Erro atualizando status do repositório: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_repo_meta(
+        &self,
+        old_url: &str,
+        new_url: &str,
+        new_name: &str,
+        media_type: &str,
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if old_url != new_url {
+            let exists: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM extension_repos WHERE url=?1",
+                    params![new_url],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if exists > 0 {
+                return Err("Já existe um repositório cadastrado com esta URL.".to_string());
+            }
+            tx.execute(
+                "UPDATE extension_repos SET url=?1, name=?2, media_type=?3 WHERE url=?4",
+                params![new_url, new_name, media_type, old_url],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE repo_catalog_cache SET repo_url=?1, media_type=?2 WHERE repo_url=?3",
+                params![new_url, media_type, old_url],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            tx.execute(
+                "UPDATE extension_repos SET name=?1, media_type=?2 WHERE url=?3",
+                params![new_name, media_type, old_url],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn remove_repo(&self, url: &str) -> Result<(), String> {
@@ -769,13 +843,13 @@ impl AppDb {
         let mut out = Vec::new();
         if let Some(mt) = media_type {
             let mut stmt = conn
-                .prepare("SELECT catalog_json FROM repo_catalog_cache WHERE media_type=?1 ORDER BY updated_at DESC")
+                .prepare("SELECT c.catalog_json FROM repo_catalog_cache c LEFT JOIN extension_repos r ON r.url = c.repo_url WHERE c.media_type=?1 AND COALESCE(r.enabled, 1) != 0 ORDER BY c.updated_at DESC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map(params![mt], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
         } else {
             let mut stmt = conn
-                .prepare("SELECT catalog_json FROM repo_catalog_cache ORDER BY updated_at DESC")
+                .prepare("SELECT c.catalog_json FROM repo_catalog_cache c LEFT JOIN extension_repos r ON r.url = c.repo_url WHERE COALESCE(r.enabled, 1) != 0 ORDER BY c.updated_at DESC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             for r in rows { out.push(r.map_err(|e| e.to_string())?); }
@@ -897,6 +971,312 @@ impl AppDb {
     /// Complete, untruncated history listing for backup export, import preview, sync, and profile stats.
     pub fn list_all_history(&self, content_type: Option<&str>) -> Result<Vec<HistoryEntryDto>, String> {
         self.list_history_internal(content_type, None)
+    }
+
+    pub fn list_history_paged(
+        &self,
+        content_type: Option<&str>,
+        query: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<HistoryPageDto, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let lim = limit.clamp(1, 1000);
+        let off = offset.max(0);
+        let q_trim = query.unwrap_or("").trim().to_lowercase();
+        let ct_trim = content_type.unwrap_or("").trim().to_lowercase();
+        let mut clauses = vec!["trim(manga_title) != ''".to_string()];
+        let mut binds: Vec<rusqlite::types::Value> = Vec::new();
+        if !ct_trim.is_empty() && ct_trim != "all" {
+            clauses.push(format!("content_type = ?{}", binds.len() + 1));
+            binds.push(rusqlite::types::Value::Text(ct_trim));
+        }
+        if !q_trim.is_empty() {
+            let p = format!("%{q_trim}%");
+            clauses.push(format!("(lower(manga_title) LIKE ?{} OR lower(chapter_name) LIKE ?{})", binds.len() + 1, binds.len() + 2));
+            binds.push(rusqlite::types::Value::Text(p.clone()));
+            binds.push(rusqlite::types::Value::Text(p));
+        }
+        let where_sql = clauses.join(" AND ");
+        let count_sql = format!("SELECT COUNT(*) FROM reading_history WHERE {where_sql}");
+        let total: i64 = conn
+            .query_row(&count_sql, rusqlite::params_from_iter(binds.iter()), |r| r.get(0))
+            .unwrap_or(0);
+        let mut page_binds = binds;
+        page_binds.push(rusqlite::types::Value::Integer(lim));
+        page_binds.push(rusqlite::types::Value::Integer(off));
+        let sql = format!(
+            "SELECT content_type, manga_title, manga_url, chapter_name, chapter_url,
+                    source_pkg, source_id, cover_url, page_index, position_sec, duration_sec, read_at
+             FROM reading_history WHERE {where_sql}
+             ORDER BY read_at DESC LIMIT ?{} OFFSET ?{}",
+            page_binds.len() - 1,
+            page_binds.len()
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(page_binds.iter()), |r| {
+                Ok(HistoryEntryDto {
+                    content_type: r.get(0)?,
+                    manga_title: r.get(1)?,
+                    manga_url: r.get(2)?,
+                    chapter_name: r.get(3)?,
+                    chapter_url: r.get(4)?,
+                    source_pkg: r.get(5)?,
+                    source_id: r.get(6)?,
+                    cover_url: r.get(7)?,
+                    page_index: r.get(8)?,
+                    position_sec: r.get::<_, f64>(9).unwrap_or(0.0),
+                    duration_sec: r.get::<_, f64>(10).unwrap_or(0.0),
+                    read_at: r.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        for r in rows {
+            items.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(HistoryPageDto { items, total, limit: lim, offset: off })
+    }
+
+    pub fn delete_history_item_all(&self, content_type: &str, source_pkg: &str, manga_url: &str) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let n = conn
+            .execute(
+                "DELETE FROM reading_history WHERE content_type=?1 AND source_pkg=?2 AND manga_url=?3",
+                params![content_type, source_pkg, manga_url],
+            )
+            .map_err(|e| e.to_string())?;
+        let _ = conn.execute(
+            "UPDATE chapter_progress SET read_at='' WHERE content_type=?1 AND source_pkg=?2 AND manga_url=?3",
+            params![content_type, source_pkg, manga_url],
+        );
+        Ok(n)
+    }
+
+    pub fn list_library_updates(
+        &self,
+        content_type: Option<&str>,
+        source_id: Option<i64>,
+        unread_only: bool,
+        bookmarked_only: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<LibraryUpdateDto>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let lim = limit.clamp(1, 1000);
+        let off = offset.max(0);
+        let mut clauses: Vec<String> = vec!["1=1".into()];
+        let mut binds: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(ct) = content_type.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty() && s != "all") {
+            clauses.push(format!("content_type = ?{}", binds.len() + 1));
+            binds.push(rusqlite::types::Value::Text(ct));
+        }
+        if let Some(sid) = source_id {
+            clauses.push(format!("source_id = ?{}", binds.len() + 1));
+            binds.push(rusqlite::types::Value::Integer(sid));
+        }
+        if unread_only {
+            clauses.push("is_read = 0".into());
+        }
+        if bookmarked_only {
+            clauses.push("is_bookmarked = 1".into());
+        }
+        binds.push(rusqlite::types::Value::Integer(lim));
+        binds.push(rusqlite::types::Value::Integer(off));
+        let sql = format!(
+            "SELECT id, content_type, source_id, source_name, work_url, work_title,
+                    chapter_url, chapter_name, cover_url, fetched_at, is_read, is_bookmarked
+             FROM library_updates WHERE {}
+             ORDER BY fetched_at DESC LIMIT ?{} OFFSET ?{}",
+            clauses.join(" AND "),
+            binds.len() - 1,
+            binds.len()
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(binds.iter()), |r| {
+                Ok(LibraryUpdateDto {
+                    id: r.get(0)?,
+                    content_type: r.get(1)?,
+                    source_id: r.get(2)?,
+                    source_name: r.get(3)?,
+                    work_url: r.get(4)?,
+                    work_title: r.get(5)?,
+                    chapter_url: r.get(6)?,
+                    chapter_name: r.get(7)?,
+                    cover_url: r.get(8)?,
+                    fetched_at: r.get(9)?,
+                    is_read: r.get::<_, i64>(10).unwrap_or(0) != 0,
+                    is_bookmarked: r.get::<_, i64>(11).unwrap_or(0) != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_library_updates(&self, items: &[LibraryUpdateDto]) -> Result<usize, String> {
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut count = 0usize;
+        for it in items {
+            let ct = if it.content_type.trim().is_empty() { "manga".into() } else { it.content_type.trim().to_lowercase() };
+            let id = if it.id.trim().is_empty() {
+                format!("{ct}:{}:{}", it.source_id, it.chapter_url.trim())
+            } else {
+                it.id.trim().to_string()
+            };
+            tx.execute(
+                "INSERT INTO library_updates (
+                    id, content_type, source_id, source_name, work_url, work_title,
+                    chapter_url, chapter_name, cover_url, fetched_at, is_read, is_bookmarked
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                ON CONFLICT(id) DO UPDATE SET
+                    source_name = excluded.source_name,
+                    work_title = excluded.work_title,
+                    chapter_name = excluded.chapter_name,
+                    cover_url = COALESCE(NULLIF(excluded.cover_url, ''), library_updates.cover_url),
+                    fetched_at = excluded.fetched_at",
+                params![
+                    id,
+                    ct,
+                    it.source_id,
+                    it.source_name,
+                    it.work_url,
+                    it.work_title,
+                    it.chapter_url,
+                    it.chapter_name,
+                    it.cover_url,
+                    it.fetched_at,
+                    if it.is_read { 1i64 } else { 0i64 },
+                    if it.is_bookmarked { 1i64 } else { 0i64 },
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            count += 1;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    pub fn set_updates_read(&self, ids: &[String], read: bool) -> Result<usize, String> {
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let flag = if read { 1i64 } else { 0i64 };
+        let mut updated = 0usize;
+        for id in ids {
+            updated += tx
+                .execute("UPDATE library_updates SET is_read = ?1 WHERE id = ?2", params![flag, id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
+    pub fn set_updates_bookmarked(&self, ids: &[String], bookmarked: bool) -> Result<usize, String> {
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let flag = if bookmarked { 1i64 } else { 0i64 };
+        let mut updated = 0usize;
+        for id in ids {
+            updated += tx
+                .execute("UPDATE library_updates SET is_bookmarked = ?1 WHERE id = ?2", params![flag, id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
+    pub fn clear_library_updates(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        conn.execute("DELETE FROM library_updates", []).map_err(|e| e.to_string())
+    }
+
+    pub fn rename_library_category(&self, old_name: &str, new_name: &str) -> Result<usize, String> {
+        let old_t = old_name.trim();
+        let new_t = new_name.trim();
+        if old_t.is_empty() || new_t.is_empty() {
+            return Err("Category name cannot be empty.".into());
+        }
+        let low_old = old_t.to_lowercase();
+        let low_new = new_t.to_lowercase();
+        if low_old == "default" || low_old == "padrão" || low_old == "padrao" {
+            return Err("Default category cannot be renamed.".into());
+        }
+        if low_new == "default" || low_new == "padrão" || low_new == "padrao" {
+            return Err("Reserved category name.".into());
+        }
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let updated = tx
+            .execute(
+                "UPDATE library_items SET category = ?1 WHERE lower(trim(category)) = lower(trim(?2))",
+                params![new_t, old_t],
+            )
+            .map_err(|e| e.to_string())?;
+        if let Ok(raw) = tx.query_row(
+            "SELECT value_json FROM app_settings WHERE key = 'library.categories'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if let Ok(mut list) = serde_json::from_str::<Vec<String>>(&raw) {
+                for c in &mut list {
+                    if c.trim().eq_ignore_ascii_case(old_t) {
+                        *c = new_t.to_string();
+                    }
+                }
+                let mut seen = HashSet::new();
+                list.retain(|c| seen.insert(c.trim().to_lowercase()));
+                if let Ok(json) = serde_json::to_string(&list) {
+                    let _ = tx.execute(
+                        "INSERT OR REPLACE INTO app_settings(key, value_json) VALUES ('library.categories', ?1)",
+                        params![json],
+                    );
+                }
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
+    pub fn delete_library_category(&self, name: &str) -> Result<usize, String> {
+        let target = name.trim();
+        let low = target.to_lowercase();
+        if target.is_empty() || low == "default" || low == "padrão" || low == "padrao" {
+            return Err("Default category cannot be deleted.".into());
+        }
+        let mut conn = self.conn.lock().map_err(|_| "DB lock poisoned")?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let reassigned = tx
+            .execute(
+                "UPDATE library_items SET category = 'Default' WHERE lower(trim(category)) = lower(trim(?1))",
+                params![target],
+            )
+            .map_err(|e| e.to_string())?;
+        if let Ok(raw) = tx.query_row(
+            "SELECT value_json FROM app_settings WHERE key = 'library.categories'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if let Ok(mut list) = serde_json::from_str::<Vec<String>>(&raw) {
+                list.retain(|c| !c.trim().eq_ignore_ascii_case(target));
+                if !list.iter().any(|c| c.trim().eq_ignore_ascii_case("default")) {
+                    list.insert(0, "Default".into());
+                }
+                if let Ok(json) = serde_json::to_string(&list) {
+                    let _ = tx.execute(
+                        "INSERT OR REPLACE INTO app_settings(key, value_json) VALUES ('library.categories', ?1)",
+                        params![json],
+                    );
+                }
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(reassigned)
     }
 
     pub fn delete_history_item(&self, content_type: &str, source_pkg: &str, manga_url: &str) -> Result<(), String> {
@@ -3534,6 +3914,8 @@ pub struct ExtensionRepoMeta {
     pub media_type: String,
     pub extension_count: i64,
     pub added_at: String,
+    #[serde(default = "default_true_bool")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4025,6 +4407,7 @@ mod tests {
                 name: "Tomato".into(),
                 lang: "pt-BR".into(),
                 base_url: "https://prod-api.tomatoanimes.com".into(),
+                supports_latest: None,
             }],
             installed_at: "2026-12-25T00:00:00Z".into(),
             icon_url: String::new(),
@@ -4052,6 +4435,7 @@ mod tests {
                 name: "Tomato".into(),
                 lang: "pt-BR".into(),
                 base_url: "https://prod-api.tomatoanimes.com".into(),
+                supports_latest: None,
             }],
             installed_at: "2026-12-25T00:00:01Z".into(),
             icon_url: String::new(),
@@ -4200,6 +4584,7 @@ mod tests {
                     name: pkg.into(),
                     lang: "pt-BR".into(),
                     base_url: "https://example.invalid".into(),
+                    supports_latest: None,
                 }],
                 installed_at: "2026-12-29T00:00:00Z".into(),
                 icon_url: String::new(),
@@ -4921,6 +5306,7 @@ mod tests {
                     name: "Muito Hentai".into(),
                     lang: "pt-BR".into(),
                     base_url: "https://www.muitohentai.com".into(),
+                    supports_latest: None,
                 }],
                 installed_at: "2026-12-28T00:00:00Z".into(),
             };
@@ -4948,6 +5334,7 @@ mod tests {
                     name: "Muito Hentai".into(),
                     lang: "pt-BR".into(),
                     base_url: "https://www.muitohentai.com".into(),
+                    supports_latest: None,
                 }],
                 installed_at: "2026-12-28T00:00:00Z".into(),
             };
@@ -5254,4 +5641,111 @@ mod tests {
         assert_eq!(preview_same["history"]["new"].as_u64(), Some(0));
         assert_eq!(preview_same["history"]["unchanged"].as_u64(), Some(2));
     }
+
+    #[test]
+    fn r25_history_paging_updates_and_atomic_categories_preserve_streaming_and_covers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = AppDb::open(&dir.path().join("r25.db")).unwrap();
+
+        // Seed streaming item with original_cover_url and custom category
+        db.set_setting("library.categories", r#"["Default","Watchlist"]"#).unwrap();
+        let item = LibraryItemDto {
+            stable_id: "streaming:7:/s/arcane".into(),
+            content_type: "streaming".into(),
+            source_id: 7,
+            url: "/s/arcane".into(),
+            title: "Arcane".into(),
+            author: Some("Fortiche".into()),
+            cover_url: Some("https://cdn.example/custom.jpg".into()),
+            original_cover_url: Some("https://cdn.example/orig.jpg".into()),
+            category: "Watchlist".into(),
+            favorite: true,
+            chapters_read: 3,
+            chapters_total: 9,
+            updated_at: "2026-12-30T10:00:00Z".into(),
+        };
+        db.upsert_library_item(&item).unwrap();
+
+        // Atomic rename & delete category preserve original_cover_url & streaming content_type
+        assert_eq!(db.rename_library_category("Watchlist", "Maratona").unwrap(), 1);
+        let after_rename = db.list_library_items(Some("streaming")).unwrap();
+        assert_eq!(after_rename[0].category, "Maratona");
+        assert_eq!(after_rename[0].original_cover_url.as_deref(), Some("https://cdn.example/orig.jpg"));
+        assert_eq!(db.delete_library_category("Maratona").unwrap(), 1);
+        let after_del = db.list_library_items(Some("streaming")).unwrap();
+        assert_eq!(after_del[0].category, "Default");
+        assert_eq!(after_del[0].original_cover_url.as_deref(), Some("https://cdn.example/orig.jpg"));
+
+        // Library updates CRUD
+        let upd = LibraryUpdateDto {
+            id: "streaming:7:/s/arcane/e4".into(),
+            content_type: "streaming".into(),
+            source_id: 7,
+            source_name: "LabStream".into(),
+            work_url: "/s/arcane".into(),
+            work_title: "Arcane".into(),
+            chapter_url: "/s/arcane/e4".into(),
+            chapter_name: "Ep 4".into(),
+            cover_url: Some("https://cdn.example/orig.jpg".into()),
+            fetched_at: "2026-12-31T12:00:00Z".into(),
+            is_read: false,
+            is_bookmarked: false,
+        };
+        assert_eq!(db.upsert_library_updates(&[upd.clone()]).unwrap(), 1);
+        assert_eq!(db.set_updates_read(&[upd.id.clone()], true).unwrap(), 1);
+        assert_eq!(db.set_updates_bookmarked(&[upd.id.clone()], true).unwrap(), 1);
+        let listed = db.list_library_updates(Some("streaming"), Some(7), false, true, 50, 0).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].is_read && listed[0].is_bookmarked);
+        assert_eq!(db.clear_library_updates().unwrap(), 1);
+
+        // History pagination on 250 synthetic rows
+        {
+            let conn = db.conn.lock().unwrap();
+            for i in 0..250 {
+                conn.execute(
+                    "INSERT INTO reading_history(content_type,manga_title,manga_url,chapter_name,chapter_url,source_pkg,source_id,cover_url,page_index,position_sec,duration_sec,read_at)
+                     VALUES ('manga', ?1, ?2, 'Ch 1', ?3, 'pkg.m', '1', '', 1, 0, 0, ?4)",
+                    params![format!("Work {i}"), format!("/w/{i}"), format!("/w/{i}/1"), format!("2026-12-01T00:{:02}:00Z", i % 60)],
+                ).unwrap();
+            }
+        }
+        let p1 = db.list_history_paged(Some("manga"), None, 50, 0).unwrap();
+        assert_eq!(p1.total, 250);
+        assert_eq!(p1.items.len(), 50);
+        let p_search = db.list_history_paged(Some("manga"), Some("Work 24"), 50, 0).unwrap();
+        assert!(p_search.total >= 11);
+        let removed = db.delete_history_item_all("manga", "pkg.m", "/w/0").unwrap();
+        assert_eq!(removed, 1);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPageDto {
+    pub items: Vec<HistoryEntryDto>,
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryUpdateDto {
+    pub id: String,
+    pub content_type: String,
+    pub source_id: i64,
+    #[serde(default)]
+    pub source_name: String,
+    pub work_url: String,
+    pub work_title: String,
+    pub chapter_url: String,
+    pub chapter_name: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    pub fetched_at: String,
+    #[serde(default)]
+    pub is_read: bool,
+    #[serde(default)]
+    pub is_bookmarked: bool,
 }

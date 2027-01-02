@@ -14,10 +14,12 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -25,6 +27,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.relativeDateText
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.util.isTabletUi
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -36,12 +39,15 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_filter
 import tachiyomi.i18n.label_upcoming
+import tachiyomi.i18n.no_results_found
 import tachiyomi.i18n.upcoming_guide
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.TwoPanelBox
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.EmptyScreen
+import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.theme.active
 
 @Composable
@@ -62,15 +68,22 @@ fun UpcomingScreenContent(
             }
         }
     }
+    val bgActive = LocalNoxBackgroundActive.current
     Scaffold(
-        topBar = {
+        containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
+        topBar = { scrollBehavior ->
             UpcomingToolbar(
                 hasFilters = hasActiveFilters,
                 onClickFilter = onClickFilter,
+                scrollBehavior = scrollBehavior,
             )
         },
         modifier = modifier,
     ) { paddingValues ->
+        if (state.isLoading) {
+            LoadingScreen(modifier = Modifier.padding(paddingValues))
+            return@Scaffold
+        }
         if (isTabletUi()) {
             UpcomingScreenLargeImpl(
                 listState = listState,
@@ -101,13 +114,17 @@ fun UpcomingScreenContent(
 private fun UpcomingToolbar(
     hasFilters: Boolean,
     onClickFilter: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
 ) {
     val navigator = LocalNavigator.currentOrThrow
     val uriHandler = LocalUriHandler.current
 
+    val bgActive = LocalNoxBackgroundActive.current
     AppBar(
         title = stringResource(MR.strings.label_upcoming),
         navigateUp = navigator::pop,
+        scrollBehavior = scrollBehavior,
+        backgroundColor = if (bgActive) Color.Transparent else null,
         actions = {
             AppBarActions(
                 listOf(
@@ -178,9 +195,22 @@ private fun UpcomingScreenSmallImpl(
                 onClickDay = onClickDay,
             )
         }
+        if (items.isEmpty()) {
+            item(key = "upcoming-empty") {
+                EmptyScreen(
+                    stringRes = MR.strings.no_results_found,
+                    modifier = Modifier.fillParentMaxHeight(0.5f),
+                )
+            }
+        }
         items(
             items = items,
-            key = { "upcoming-${it.hashCode()}" },
+            key = {
+                when (it) {
+                    is UpcomingUIModel.Header -> "upcoming-header-${it.date}"
+                    is UpcomingUIModel.Item -> "upcoming-item-${it.manga.id}"
+                }
+            },
             contentType = {
                 when (it) {
                     is UpcomingUIModel.Header -> "header"
@@ -229,30 +259,42 @@ private fun UpcomingScreenLargeImpl(
             )
         },
         endContent = {
-            FastScrollLazyColumn(state = listState) {
-                items(
-                    items = items,
-                    key = { "upcoming-${it.hashCode()}" },
-                    contentType = {
-                        when (it) {
-                            is UpcomingUIModel.Header -> "header"
-                            is UpcomingUIModel.Item -> "item"
-                        }
-                    },
-                ) { item ->
-                    when (item) {
-                        is UpcomingUIModel.Item -> {
-                            UpcomingItem(
-                                upcoming = item.manga,
-                                onClick = { onClickUpcoming(item.manga) },
-                            )
-                        }
+            if (items.isEmpty()) {
+                EmptyScreen(stringRes = MR.strings.no_results_found)
+            } else {
+                FastScrollLazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = paddingValues.calculateBottomPadding()),
+                ) {
+                    items(
+                        items = items,
+                        key = {
+                            when (it) {
+                                is UpcomingUIModel.Header -> "upcoming-header-${it.date}"
+                                is UpcomingUIModel.Item -> "upcoming-item-${it.manga.id}"
+                            }
+                        },
+                        contentType = {
+                            when (it) {
+                                is UpcomingUIModel.Header -> "header"
+                                is UpcomingUIModel.Item -> "item"
+                            }
+                        },
+                    ) { item ->
+                        when (item) {
+                            is UpcomingUIModel.Item -> {
+                                UpcomingItem(
+                                    upcoming = item.manga,
+                                    onClick = { onClickUpcoming(item.manga) },
+                                )
+                            }
 
-                        is UpcomingUIModel.Header -> {
-                            DateHeading(
-                                date = item.date,
-                                mangaCount = item.mangaCount,
-                            )
+                            is UpcomingUIModel.Header -> {
+                                DateHeading(
+                                    date = item.date,
+                                    mangaCount = item.mangaCount,
+                                )
+                            }
                         }
                     }
                 }

@@ -43,10 +43,13 @@ fun ExtensionStoreCreateDialog(
     errorMessage: String?,
 ) {
     val state = rememberTextFieldState()
-    val storeAlreadyExists by remember(storeIndexUrls) {
+    val normalizedExisting = remember(storeIndexUrls) {
+        storeIndexUrls.map { it.trim().trimEnd('/') }.toSet()
+    }
+    val storeAlreadyExists by remember(normalizedExisting) {
         derivedStateOf {
-            val indexUrl = state.text.toString()
-            storeIndexUrls.contains(indexUrl)
+            val indexUrl = state.text.toString().trim().trimEnd('/')
+            indexUrl.isNotEmpty() && normalizedExisting.contains(indexUrl)
         }
     }
 
@@ -81,8 +84,8 @@ fun ExtensionStoreCreateDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onCreate(state.text.toString()) },
-                enabled = !processing && state.text.isNotEmpty() && !storeAlreadyExists,
+                onClick = { onCreate(state.text.toString().trim()) },
+                enabled = !processing && state.text.toString().isNotBlank() && !storeAlreadyExists,
             ) {
                 Text(
                     text = stringResource(

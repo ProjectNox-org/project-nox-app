@@ -3,10 +3,11 @@
 
   interface Props {
     hidden?: boolean;
+    t?: Record<string, string>;
     onOpenQueue: () => void;
   }
 
-  let { hidden = false, onOpenQueue }: Props = $props();
+  let { hidden = false, t = {}, onOpenQueue }: Props = $props();
 
   const summary = $derived(downloadStore.summary);
   const visible = $derived(!hidden && (summary.active > 0 || summary.queued > 0));
@@ -20,12 +21,12 @@
 
   const tooltip = $derived.by(() => {
     const parts: string[] = [];
-    parts.push(`${summary.active} ativo(s)`);
-    if (summary.queued > 0) parts.push(`${summary.queued} na fila`);
+    parts.push(`${summary.active} ${t.r25DlActive || 'active'}`);
+    if (summary.queued > 0) parts.push(`${summary.queued} ${t.r25DlQueued || 'queued'}`);
     if (summary.overallPct !== null) parts.push(`${Math.round(summary.overallPct)}%`);
     if (summary.speedBps > 0) parts.push(`${fmtBytes(summary.speedBps)}/s`);
-    if (summary.remainingBytes > 0) parts.push(`${fmtBytes(summary.remainingBytes)} restante(s)`);
-    return `${parts.join(' • ')} — clique para abrir a fila`;
+    if (summary.remainingBytes > 0) parts.push(`${fmtBytes(summary.remainingBytes)}`);
+    return `${parts.join(' • ')}`;
   });
 </script>
 

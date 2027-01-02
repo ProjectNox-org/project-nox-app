@@ -87,4 +87,29 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">%d 项偏好设置</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="other">%1$d 个新章节</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="other">%1$d 部作品 · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="other">%1$d 章</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="other">%1$d 集</item>
+    </plurals>
+
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d 个因语言隐藏</item>
+        <item quantity="other">%d 个因语言隐藏</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d 个已停用</item>
+        <item quantity="other">%d 个已停用</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d 个已安装图源被筛选隐藏（%2$s）。</item>
+        <item quantity="other">%1$d 个已安装图源被筛选隐藏（%2$s）。</item>
+    </plurals>
 </resources>

@@ -116,4 +116,33 @@
         <item quantity="one">%d Einstellung</item>
         <item quantity="other">%d Einstellungen</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="one">%1$d neues Kapitel</item>
+        <item quantity="other">%1$d neue Kapitel</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="one">%1$d Titel · %2$s</item>
+        <item quantity="other">%1$d Titel · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="one">%1$d Kapitel</item>
+        <item quantity="other">%1$d Kapitel</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="one">%1$d Folge</item>
+        <item quantity="other">%1$d Folgen</item>
+    </plurals>
+
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d nach Sprache</item>
+        <item quantity="other">%d nach Sprache</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d deaktiviert</item>
+        <item quantity="other">%d deaktiviert</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d installierte Quelle ist durch Filter ausgeblendet (%2$s).</item>
+        <item quantity="other">%1$d installierte Quellen sind durch Filter ausgeblendet (%2$s).</item>
+    </plurals>
 </resources>

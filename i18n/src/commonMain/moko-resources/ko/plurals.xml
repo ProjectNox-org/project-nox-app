@@ -87,4 +87,29 @@
     <plurals name="backup_summary_preferences">
         <item quantity="other">설정 %d개</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="other">새 챕터 %1$d개</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="other">%1$d개 작품 · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="other">챕터 %1$d개</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="other">에피소드 %1$d화</item>
+    </plurals>
+
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">언어 필터로 %d개</item>
+        <item quantity="other">언어 필터로 %d개</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">비활성 %d개</item>
+        <item quantity="other">비활성 %d개</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">필터로 인해 %1$d개 소스가 숨겨져 있습니다 (%2$s).</item>
+        <item quantity="other">필터로 인해 %1$d개 소스가 숨겨져 있습니다 (%2$s).</item>
+    </plurals>
 </resources>

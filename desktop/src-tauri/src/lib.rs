@@ -287,6 +287,153 @@ fn remove_extension_repo(state: State<'_, AppState>, url: String) -> Result<(), 
 }
 
 #[tauri::command]
+fn toggle_extension_repo(state: State<'_, AppState>, url: String, enabled: bool) -> Result<(), String> {
+    state.db.toggle_repo(&url, enabled)
+}
+
+#[tauri::command]
+async fn edit_extension_repo(
+    state: State<'_, AppState>,
+    old_url: String,
+    new_url: String,
+    custom_name: Option<String>,
+    media_type: Option<String>,
+) -> Result<ExtensionRepoMeta, String> {
+    let trimmed_old = old_url.trim().to_string();
+    let trimmed_new = new_url.trim().to_string();
+    let parsed_new = crate::repo::validate_repo_url(&trimmed_new)?;
+    let normalized_new = parsed_new.to_string();
+    let mt = media_type.unwrap_or_else(|| "manga".to_string());
+    let existing = state
+        .db
+        .list_repos(None)?
+        .into_iter()
+        .find(|r| r.url == trimmed_old)
+        .ok_or_else(|| "Repositório não encontrado.".to_string())?;
+    let mut final_name = custom_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| existing.name.clone());
+    if trimmed_old.trim_end_matches('/') != normalized_new.trim_end_matches('/') {
+        let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(25);
+        let mut catalog = fetch_catalog_for_media(&normalized_new, &mt, timeout).await?;
+        if custom_name_is_nonempty(&final_name, &existing.name) {
+            catalog.name = final_name.clone();
+        } else {
+            final_name = catalog.name.clone();
+        }
+        state.db.update_repo_meta(&trimmed_old, &catalog.repo_url, &final_name, &mt)?;
+        state.db.upsert_repo_full(
+            &catalog.repo_url,
+            &final_name,
+            &catalog.format,
+            &catalog.signing_key,
+            &mt,
+            catalog.extension_count,
+        )?;
+        if let Ok(json_str) = serde_json::to_string(&catalog) {
+            let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+        }
+    } else {
+        state.db.update_repo_meta(&trimmed_old, &existing.url, &final_name, &mt)?;
+    }
+    state
+        .db
+        .list_repos(None)?
+        .into_iter()
+        .find(|r| r.url == normalized_new || r.url == trimmed_old)
+        .ok_or_else(|| "Erro lendo repositório atualizado.".to_string())
+}
+
+fn custom_name_is_nonempty(final_name: &str, old_name: &str) -> bool {
+    !final_name.trim().is_empty() && final_name.trim() != old_name.trim()
+}
+
+#[tauri::command]
+async fn refresh_extension_repo(
+    state: State<'_, AppState>,
+    url: String,
+    media_type: Option<String>,
+) -> Result<RepoCatalog, String> {
+    let mt = media_type.unwrap_or_else(|| "manga".to_string());
+    let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(25);
+    let catalog = fetch_catalog_for_media(&url, &mt, timeout).await?;
+    state.db.upsert_repo_full(
+        &catalog.repo_url,
+        &catalog.name,
+        &catalog.format,
+        &catalog.signing_key,
+        &mt,
+        catalog.extension_count,
+    )?;
+    if let Ok(json_str) = serde_json::to_string(&catalog) {
+        let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+    }
+    Ok(catalog)
+}
+
+#[tauri::command]
+async fn import_extension_repos(
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+    media_type: Option<String>,
+) -> Result<Value, String> {
+    let mt = media_type.unwrap_or_else(|| "manga".to_string());
+    let timeout = std::env::var("NOX_HTTP_TIMEOUT_SEC")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(25);
+    let existing_urls: std::collections::HashSet<String> = state
+        .db
+        .list_repos(None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.url.trim().trim_end_matches('/').to_string())
+        .collect();
+    let mut seen: std::collections::HashSet<String> = existing_urls;
+    let mut added: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    for raw in urls {
+        let trimmed = raw.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.trim_end_matches('/').to_string();
+        if !seen.insert(key) {
+            skipped.push(trimmed);
+            continue;
+        }
+        match fetch_catalog_for_media(&trimmed, &mt, timeout).await {
+            Ok(catalog) => {
+                let _ = state.db.upsert_repo_full(
+                    &catalog.repo_url,
+                    &catalog.name,
+                    &catalog.format,
+                    &catalog.signing_key,
+                    &mt,
+                    catalog.extension_count,
+                );
+                if let Ok(json_str) = serde_json::to_string(&catalog) {
+                    let _ = state.db.save_repo_catalog_cache(&catalog.repo_url, &mt, &json_str);
+                }
+                added.push(catalog.name);
+            }
+            Err(err) => {
+                failed.push(json!({ "url": trimmed.split('?').next().unwrap_or(&trimmed), "error": err }));
+            }
+        }
+    }
+    Ok(json!({ "added": added, "skipped": skipped, "failed": failed }))
+}
+
+#[tauri::command]
 fn get_cached_repo_catalogs(
     state: State<'_, AppState>,
     media_type: Option<String>,
@@ -994,6 +1141,108 @@ fn delete_history_item(
 }
 
 #[tauri::command]
+fn list_reading_history_paged(
+    state: State<'_, AppState>,
+    content_type: Option<String>,
+    query: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<db::HistoryPageDto, String> {
+    let mut page = state.db.list_history_paged(
+        content_type.as_deref(),
+        query.as_deref(),
+        limit.unwrap_or(100),
+        offset.unwrap_or(0),
+    )?;
+    for it in &mut page.items {
+        it.cover_url = hydrate_cover_for_ui(it.cover_url.take(), true);
+    }
+    Ok(page)
+}
+
+#[tauri::command]
+fn delete_history_item_all(
+    state: State<'_, AppState>,
+    content_type: String,
+    source_pkg: String,
+    manga_url: String,
+) -> Result<usize, String> {
+    state.db.delete_history_item_all(&content_type, &source_pkg, &manga_url)
+}
+
+#[tauri::command]
+fn list_library_updates(
+    state: State<'_, AppState>,
+    content_type: Option<String>,
+    source_id: Option<i64>,
+    unread_only: Option<bool>,
+    bookmarked_only: Option<bool>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<db::LibraryUpdateDto>, String> {
+    let mut rows = state.db.list_library_updates(
+        content_type.as_deref(),
+        source_id,
+        unread_only.unwrap_or(false),
+        bookmarked_only.unwrap_or(false),
+        limit.unwrap_or(200),
+        offset.unwrap_or(0),
+    )?;
+    for r in &mut rows {
+        r.cover_url = hydrate_cover_for_ui(r.cover_url.take(), true);
+    }
+    Ok(rows)
+}
+
+#[tauri::command]
+fn upsert_library_updates(
+    state: State<'_, AppState>,
+    items: Vec<db::LibraryUpdateDto>,
+) -> Result<usize, String> {
+    state.db.upsert_library_updates(&items)
+}
+
+#[tauri::command]
+fn set_updates_read(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    read: bool,
+) -> Result<usize, String> {
+    state.db.set_updates_read(&ids, read)
+}
+
+#[tauri::command]
+fn set_updates_bookmarked(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    bookmarked: bool,
+) -> Result<usize, String> {
+    state.db.set_updates_bookmarked(&ids, bookmarked)
+}
+
+#[tauri::command]
+fn clear_library_updates(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.clear_library_updates()
+}
+
+#[tauri::command]
+fn rename_library_category(
+    state: State<'_, AppState>,
+    old_name: String,
+    new_name: String,
+) -> Result<usize, String> {
+    state.db.rename_library_category(&old_name, &new_name)
+}
+
+#[tauri::command]
+fn delete_library_category(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<usize, String> {
+    state.db.delete_library_category(&name)
+}
+
+#[tauri::command]
 fn clear_history(state: State<'_, AppState>, content_type: Option<String>) -> Result<usize, String> {
     state.db.clear_history(content_type.as_deref())
 }
@@ -1184,11 +1433,13 @@ async fn fetch_sources_from_bridge(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
+                        let supports_latest = s.get("supportsLatest").and_then(|v| v.as_bool());
                         Some(RepoSource {
                             id,
                             name,
                             lang,
                             base_url,
+                            supports_latest,
                         })
                     })
                     .collect::<Vec<_>>()
@@ -1613,6 +1864,7 @@ async fn import_local_extension(
                 name: ext_name,
                 lang: ext_lang,
                 base_url: ext_site,
+                supports_latest: Some(true),
             }],
             installed_at: chrono::Utc::now().to_rfc3339(),
         };
@@ -3137,6 +3389,13 @@ fn showcase_save_profile(
 }
 
 #[tauri::command]
+fn showcase_reset_profile(
+    state: State<'_, AppState>,
+) -> Result<profile::ShowcaseProfile, String> {
+    profile::reset_profile(&state.db)
+}
+
+#[tauri::command]
 fn showcase_record_event(app: tauri::AppHandle, state: State<'_, AppState>, event_id: String) -> Result<(), String> {
     // R10-AD2-14: Suspend XP/achievement tracking while Incognito Mode is active.
     if is_incognito_setting_on(&state.db) {
@@ -3597,6 +3856,7 @@ async fn novel_popular(
     pkg_name: Option<String>,
     site: Option<String>,
     page: Option<i32>,
+    filters: Option<Value>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
@@ -3608,22 +3868,100 @@ async fn novel_popular(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let mut params = json!({
+        "jsPath": resolved_js,
+        "pluginUrl": purl,
+        "site": site_str,
+        "page": page.unwrap_or(1)
+    });
+    if let Some(f) = filters.filter(|v| v.is_array()) {
+        params["filters"] = f;
+    }
     let res = state
         .bridge
         .call_rpc_with_timeout(
             "__novel_rhino__",
             "novel_popular",
-            json!({
-                "jsPath": resolved_js,
-                "pluginUrl": purl,
-                "site": site_str,
-                "page": page.unwrap_or(1)
-            }),
+            params,
             feed_timeout_ms_to_bridge_sec(timeout_ms),
         )
         .await?;
     state.cache.record_category_event("catalog_lists", false, true, res.to_string().len() as u64);
     Ok(res)
+}
+
+#[tauri::command]
+async fn novel_latest(
+    state: State<'_, AppState>,
+    plugin_url: Option<String>,
+    js_path: Option<String>,
+    pkg_name: Option<String>,
+    site: Option<String>,
+    page: Option<i32>,
+    filters: Option<Value>,
+    timeout_ms: Option<u64>,
+) -> Result<Value, String> {
+    let purl = plugin_url.unwrap_or_default();
+    let site_str = site.unwrap_or_default();
+    let resolved_js = resolve_novel_js_path(
+        &state.db,
+        js_path.as_deref(),
+        Some(&purl),
+        pkg_name.as_deref(),
+        Some(&site_str),
+    );
+    let mut params = json!({
+        "jsPath": resolved_js,
+        "pluginUrl": purl,
+        "site": site_str,
+        "page": page.unwrap_or(1)
+    });
+    if let Some(f) = filters.filter(|v| v.is_array()) {
+        params["filters"] = f;
+    }
+    let res = state
+        .bridge
+        .call_rpc_with_timeout(
+            "__novel_rhino__",
+            "novel_latest",
+            params,
+            feed_timeout_ms_to_bridge_sec(timeout_ms),
+        )
+        .await?;
+    state.cache.record_category_event("catalog_lists", false, true, res.to_string().len() as u64);
+    Ok(res)
+}
+
+#[tauri::command]
+async fn novel_filters(
+    state: State<'_, AppState>,
+    plugin_url: Option<String>,
+    js_path: Option<String>,
+    pkg_name: Option<String>,
+    site: Option<String>,
+) -> Result<Value, String> {
+    let purl = plugin_url.unwrap_or_default();
+    let site_str = site.unwrap_or_default();
+    let resolved_js = resolve_novel_js_path(
+        &state.db,
+        js_path.as_deref(),
+        Some(&purl),
+        pkg_name.as_deref(),
+        Some(&site_str),
+    );
+    state
+        .bridge
+        .call_rpc_with_timeout(
+            "__novel_rhino__",
+            "novel_filters",
+            json!({
+                "jsPath": resolved_js,
+                "pluginUrl": purl,
+                "site": site_str,
+            }),
+            Some(15),
+        )
+        .await
 }
 
 #[tauri::command]
@@ -3635,6 +3973,7 @@ async fn novel_search(
     site: Option<String>,
     query: String,
     page: Option<i32>,
+    filters: Option<Value>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
     let purl = plugin_url.unwrap_or_default();
@@ -3646,18 +3985,22 @@ async fn novel_search(
         pkg_name.as_deref(),
         Some(&site_str),
     );
+    let mut params = json!({
+        "jsPath": resolved_js,
+        "pluginUrl": purl,
+        "site": site_str,
+        "query": query,
+        "page": page.unwrap_or(1)
+    });
+    if let Some(f) = filters.filter(|v| v.is_array()) {
+        params["filters"] = f;
+    }
     let res = state
         .bridge
         .call_rpc_with_timeout(
             "__novel_rhino__",
             "novel_search",
-            json!({
-                "jsPath": resolved_js,
-                "pluginUrl": purl,
-                "site": site_str,
-                "query": query,
-                "page": page.unwrap_or(1)
-            }),
+            params,
             feed_timeout_ms_to_bridge_sec(timeout_ms),
         )
         .await?;
@@ -7997,6 +8340,16 @@ async fn download_cancel(state: State<'_, AppState>, id: String) -> Result<(), S
 }
 
 #[tauri::command]
+async fn download_cancel_all(state: State<'_, AppState>) -> Result<usize, String> {
+    Ok(state.downloads.cancel_all().await)
+}
+
+#[tauri::command]
+async fn download_reorder(state: State<'_, AppState>, ids: Vec<String>) -> Result<Vec<downloads::DownloadEventPayload>, String> {
+    Ok(state.downloads.reorder(ids).await)
+}
+
+#[tauri::command]
 async fn download_retry(state: State<'_, AppState>, id: String) -> Result<(), String> {
     state.downloads.retry(&id).await
 }
@@ -9024,6 +9377,10 @@ pub fn run() {
             add_or_fetch_repo,
             list_extension_repos,
             remove_extension_repo,
+            toggle_extension_repo,
+            edit_extension_repo,
+            refresh_extension_repo,
+            import_extension_repos,
             get_cached_repo_catalogs,
             fetch_extension_icon,
             get_installed_extension_icon,
@@ -9089,7 +9446,16 @@ pub fn run() {
             migrate_library_work,
             record_reading_history,
             list_reading_history,
+            list_reading_history_paged,
             delete_history_item,
+            delete_history_item_all,
+            list_library_updates,
+            upsert_library_updates,
+            set_updates_read,
+            set_updates_bookmarked,
+            clear_library_updates,
+            rename_library_category,
+            delete_library_category,
             clear_history,
             get_chapter_progress,
             upsert_chapter_progress,
@@ -9276,6 +9642,8 @@ pub fn run() {
             download_pause_all,
             download_resume_all,
             download_cancel,
+            download_cancel_all,
+            download_reorder,
             download_retry,
             download_clear_done,
             download_remove_task,
@@ -9293,6 +9661,7 @@ pub fn run() {
             open_external_url,
             showcase_get_snapshot,
             showcase_save_profile,
+            showcase_reset_profile,
             showcase_record_event,
             showcase_record_metric,
             save_local_perf_diagnostic,
@@ -9309,6 +9678,8 @@ pub fn run() {
             manga_latest,
             get_source_filters,
             novel_popular,
+            novel_latest,
+            novel_filters,
             novel_search,
             novel_details,
             novel_chapter_content,

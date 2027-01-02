@@ -2,7 +2,9 @@
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
   import { getAchievementText, getCategoryLabel, getRarityLabel } from '../lib/achievementsI18n';
+  import { firstGraphemeInitial, takeCodePoints } from '../lib/r25InternalHelpers';
   interface Props {
+    t?: Record<string, string>;
     locale?: string;
     hideMangas?: boolean;
     hideAnimes?: boolean;
@@ -13,6 +15,7 @@
   }
 
   let {
+    t = {},
     locale = 'pt-BR',
     hideMangas = false,
     hideAnimes = false,
@@ -40,6 +43,7 @@
   let achTab = $state<'all' | 'manga' | 'anime' | 'novel' | 'streaming' | 'translation' | 'downloads' | 'exploration' | 'sync' | 'general' | 'secret'>('all');
   let showEdit = $state(false);
   let showPrivacy = $state(false);
+  let showResetConfirm = $state(false);
   let xpClicks = $state(0);
   let draftName = $state('');
   let draftBio = $state('');
@@ -131,8 +135,8 @@
       await invoke('showcase_save_profile', {
         profileData: {
           ...snap.profile,
-          displayName: draftName.trim() || 'Leitor Nox',
-          bio: draftBio,
+          displayName: takeCodePoints(draftName.trim(), 40) || 'Leitor Nox',
+          bio: takeCodePoints(draftBio, 120),
           avatarPath: draftAvatar,
           bannerPath: draftBanner,
         },
@@ -179,24 +183,44 @@
     return list.filter((a) => a.category === achTab);
   });
 
+  async function resetProfileConfirmed() {
+    try {
+      await invoke('showcase_reset_profile');
+      showResetConfirm = false;
+      showEdit = false;
+      await loadSnapshot();
+      window.dispatchEvent(new CustomEvent('nox-profile-updated'));
+      onNotify(t.r25ProfResetDone || 'Profile restored to defaults.', 'info');
+    } catch (e) {
+      onNotify(String(e), 'err');
+    }
+  }
+
+  const isMaxLevel = $derived(Boolean(snap && snap.level >= 200));
   const xpPct = $derived(
-    snap && snap.nextLevelXp > 0
-      ? Math.min(100, Math.round((snap.currentLevelXp / snap.nextLevelXp) * 100))
+    snap
+      ? isMaxLevel
+        ? 100
+        : snap.nextLevelXp > 0
+          ? Math.min(100, Math.max(0, Math.round((snap.currentLevelXp / snap.nextLevelXp) * 100)))
+          : 0
       : 0
   );
 </script>
 
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape') { if (showResetConfirm) showResetConfirm = false; else if (showEdit) showEdit = false; else if (showPrivacy) showPrivacy = false; } }} />
+
 <div class="showcase-wrap">
   <div class="showcase-topbar">
     <button class="btn btn-ghost btn-sm" onclick={onBack}>
-      <Icon name="back" size={18} /> <span>Voltar</span>
+      <Icon name="back" size={18} /> <span>{t.close || 'Back'}</span>
     </button>
-    <h2 style="margin:0;font-size:1.25rem;flex:1">Perfil</h2>
+    <h2 style="margin:0;font-size:1.25rem;flex:1">{t.setCatProfile || 'Profile'}</h2>
     <button class="btn btn-ghost btn-sm" onclick={() => (showPrivacy = true)}>
-      <Icon name="lock" size={16} /> <span>Privacidade</span>
+      <Icon name="lock" size={16} /> <span>{t.r25ProfPrivacy || 'Privacy'}</span>
     </button>
     <button class="btn btn-tonal btn-sm" onclick={openEdit}>
-      <Icon name="edit" size={16} /> <span>Editar perfil</span>
+      <Icon name="edit" size={16} /> <span>{t.r25ProfEdit || 'Edit profile'}</span>
     </button>
   </div>
 
@@ -205,12 +229,12 @@
   {:else}
     <!-- Hero Banner + Avatar -->
     <div class="hero-card">
-      <div
-        class="hero-banner"
-        style={bannerData ? `background-image:url(${bannerData})` : 'background:linear-gradient(135deg,var(--surface-container-high) 0%,rgba(var(--primary-rgb,147,51,234),0.34) 55%,var(--bg) 100%)'}
-      >
-        <button class="banner-edit-btn" onclick={openEdit} title="Alterar banner">
-          <Icon name="edit" size={15} /> Alterar banner
+      <div class="hero-banner">
+        {#if bannerData}
+          <img class="banner-img" src={bannerData} alt="" aria-hidden="true" />
+        {/if}
+        <button class="banner-edit-btn" onclick={openEdit} title={t.r25ProfChangeBanner || 'Change banner'}>
+          <Icon name="edit" size={15} /> {t.r25ProfChangeBanner || 'Change banner'}
         </button>
       </div>
       <div class="hero-body">
@@ -219,22 +243,22 @@
             {#if avatarData}
               <img src={avatarData} alt="Avatar" />
             {:else}
-              <span>{(snap.profile.displayName || 'N').slice(0, 1).toUpperCase()}</span>
+              <span>{firstGraphemeInitial(snap.profile.displayName || 'N')}</span>
             {/if}
           </div>
         {/if}
         <div class="hero-id">
           {#if snap.profile.showName}
-            <div class="hero-name">{snap.profile.displayName}</div>
+            <div class="hero-name" dir="auto">{snap.profile.displayName}</div>
           {/if}
           {#if snap.profile.showBio && snap.profile.bio}
-            <div class="hero-bio">{snap.profile.bio}</div>
+            <div class="hero-bio" dir="auto">{snap.profile.bio}</div>
           {:else if snap.profile.showBio}
-            <div class="hero-bio dim">Adicione uma biografia em Editar perfil.</div>
+            <div class="hero-bio dim">{t.r25ProfBioEmpty || 'Add a bio in Edit profile.'}</div>
           {/if}
         </div>
         {#if snap.profile.showLevelXp}
-          <button class="rank-pill" onclick={onXpCardClick} title="Nível e classificação">
+          <button class="rank-pill" onclick={onXpCardClick} title="Level">
             <span class="rank-lv">Nv. {snap.level}</span>
             <span class="rank-title">{snap.rank}</span>
           </button>
@@ -244,8 +268,8 @@
       {#if snap.profile.showLevelXp}
         <div class="xp-row">
           <div class="xp-meta">
-            <span>Experiência total: <strong>{snap.totalXp} XP</strong></span>
-            <span>{snap.currentLevelXp} / {snap.nextLevelXp} XP ({xpPct}%)</span>
+            <span><strong>{snap.totalXp.toLocaleString(locale || undefined)} XP</strong></span>
+            <span>{isMaxLevel ? 'MAX' : `${snap.currentLevelXp} / ${snap.nextLevelXp} XP (${xpPct}%)`}</span>
           </div>
           <div class="xp-track">
             <div class="xp-fill" style={`width:${xpPct}%`}></div>
@@ -277,9 +301,10 @@
       <div class="stats-grid">
         <div class="stat-tile"><div class="stat-val">{snap.stats.libraryTotal}</div><div class="stat-lbl">Na biblioteca</div></div>
         <div class="stat-tile"><div class="stat-val">{snap.stats.completedTotal}</div><div class="stat-lbl">Concluídas</div></div>
-        <div class="stat-tile"><div class="stat-val">{snap.stats.chaptersRead}</div><div class="stat-lbl">Cap. mangá</div></div>
-        <div class="stat-tile"><div class="stat-val">{snap.stats.episodesWatched}</div><div class="stat-lbl">Episódios</div></div>
-        <div class="stat-tile"><div class="stat-val">{snap.stats.novelChaptersRead}</div><div class="stat-lbl">Cap. novel</div></div>
+        {#if !hideMangas}<div class="stat-tile"><div class="stat-val">{snap.stats.chaptersRead}</div><div class="stat-lbl">{t.manga || 'Manga'}</div></div>{/if}
+        {#if !hideAnimes}<div class="stat-tile"><div class="stat-val">{snap.stats.episodesWatched}</div><div class="stat-lbl">{t.episodes || 'Episodes'}</div></div>{/if}
+        {#if !hideNovels}<div class="stat-tile"><div class="stat-val">{snap.stats.novelChaptersRead}</div><div class="stat-lbl">{t.novel || 'Light Novel'}</div></div>{/if}
+        {#if !hideStreaming}<div class="stat-tile"><div class="stat-val">{snap.stats.streamingWatched ?? 0}</div><div class="stat-lbl">{t.streaming || 'Streaming'}</div></div>{/if}
         <div class="stat-tile"><div class="stat-val">{snap.stats.unlockedCount}/{snap.stats.totalAchievements}</div><div class="stat-lbl">Conquistas</div></div>
       </div>
     {/if}
@@ -339,9 +364,29 @@
         <span>Biografia (máx. 120 caracteres)</span>
         <textarea class="nox-input" rows="3" maxlength="120" bind:value={draftBio}></textarea>
       </label>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-danger btn-sm" onclick={() => (showResetConfirm = true)}>{t.r25ProfReset || 'Reset profile'}</button>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-ghost" onclick={() => (showEdit = false)}>{t.cancel || 'Cancel'}</button>
+          <button class="btn btn-primary" onclick={saveEdit}>{t.save || 'Save'}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if showResetConfirm}
+  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+  <div class="modal-backdrop" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => { if (e.target === e.currentTarget) showResetConfirm = false; }}>
+    <div class="modal-card" style="width:min(420px,94vw);display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">{t.r25ProfReset || 'Reset profile'}</h3>
+        <button class="icon-btn" aria-label={t.close || 'Close'} onclick={() => (showResetConfirm = false)}><Icon name="close" size={18} /></button>
+      </div>
+      <p style="margin:0;color:var(--text-dim);font-size:0.9rem">{t.r25ProfResetConfirm || 'Restore display name, bio, avatar, and banner to defaults? Achievements and XP are kept.'}</p>
       <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button class="btn btn-ghost" onclick={() => (showEdit = false)}>Cancelar</button>
-        <button class="btn btn-primary" onclick={saveEdit}>Salvar perfil</button>
+        <button class="btn btn-ghost btn-sm" onclick={() => (showResetConfirm = false)}>{t.cancel || 'Cancel'}</button>
+        <button class="btn btn-danger btn-sm" onclick={() => void resetProfileConfirmed()}>{t.r25ProfReset || 'Reset profile'}</button>
       </div>
     </div>
   </div>
@@ -378,7 +423,8 @@
   .showcase-topbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   /* Adapted selectively from Yōmotsu v0.24.0 (Apache-2.0): profile effects & rarity glass cards */
   .hero-card { border-radius: 22px; overflow: visible; border: 1px solid var(--glass-border, var(--outline-variant)); background: var(--glass-bg, var(--surface-glass)); background-image: var(--glass-sheen, none); backdrop-filter: blur(var(--glass-blur, 16px)); -webkit-backdrop-filter: blur(var(--glass-blur, 16px)); }
-  .hero-banner { height: 180px; border-radius: 21px 21px 0 0; background-size: cover; background-position: center; position: relative; z-index: 1; transition: background-position 260ms ease; }
+  .hero-banner { height: 180px; border-radius: 21px 21px 0 0; background: linear-gradient(135deg, #2e1065 0%, #4c1d95 55%, #1e1038 100%); position: relative; overflow: hidden; z-index: 1; transition: background-position 260ms ease; }
+  .banner-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .hero-card:hover .hero-banner { background-position: center 44%; }
   .banner-edit-btn { position: absolute; right: 14px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.22); background: rgba(0,0,0,0.62); color: #fff; font-size: 0.82rem; font-weight: 600; cursor: pointer; backdrop-filter: blur(8px); }
   .hero-body { display: flex; align-items: center; gap: 18px; padding: 18px 22px 10px; flex-wrap: wrap; position: relative; z-index: 2; }

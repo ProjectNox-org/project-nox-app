@@ -174,4 +174,41 @@
         <item quantity="many">%d ustawień</item>
         <item quantity="other">%d ustawienia</item>
     </plurals>
+    <plurals name="updates_summary_chapters_plural">
+        <item quantity="one">%1$d nowy rozdział</item>
+        <item quantity="few">%1$d nowe rozdziały</item>
+        <item quantity="many">%1$d nowych rozdziałów</item>
+        <item quantity="other">%1$d nowego rozdziału</item>
+    </plurals>
+    <plurals name="updates_summary_series_plural">
+        <item quantity="one">%1$d tytuł · %2$s</item>
+        <item quantity="few">%1$d tytuły · %2$s</item>
+        <item quantity="many">%1$d tytułów · %2$s</item>
+        <item quantity="other">%1$d tytułu · %2$s</item>
+    </plurals>
+    <plurals name="updates_group_chapters_plural">
+        <item quantity="one">%1$d rozdział</item>
+        <item quantity="few">%1$d rozdziały</item>
+        <item quantity="many">%1$d rozdziałów</item>
+        <item quantity="other">%1$d rozdziału</item>
+    </plurals>
+    <plurals name="updates_group_episodes_plural">
+        <item quantity="one">%1$d odcinek</item>
+        <item quantity="few">%1$d odcinki</item>
+        <item quantity="many">%1$d odcinków</item>
+        <item quantity="other">%1$d odcinka</item>
+    </plurals>
+
+    <plurals name="browse_hidden_by_lang">
+        <item quantity="one">%d wg języka</item>
+        <item quantity="other">%d wg języka</item>
+    </plurals>
+    <plurals name="browse_hidden_by_disabled">
+        <item quantity="one">%d wyłączone</item>
+        <item quantity="other">%d wyłączonych</item>
+    </plurals>
+    <plurals name="browse_hidden_by_filters_total">
+        <item quantity="one">%1$d zainstalowane źródło jest ukryte przez filtry (%2$s).</item>
+        <item quantity="other">%1$d zainstalowanych źródeł jest ukrytych przez filtry (%2$s).</item>
+    </plurals>
 </resources>

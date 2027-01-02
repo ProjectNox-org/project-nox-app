@@ -76,8 +76,8 @@ data object UpdatesTab : Tab {
             snackbarHostState = viewModel.snackbarHostState,
             lastUpdated = viewModel.lastUpdated,
             onClickCover = { item -> navigator.push(MangaScreen(item.update.mangaId)) },
-            onSelectAll = viewModel::toggleAllSelection,
-            onInvertSelection = viewModel::invertSelection,
+            onSelectAll = { selected, ids -> viewModel.toggleAllSelection(selected, ids) },
+            onInvertSelection = { ids -> viewModel.invertSelection(ids) },
             onUpdateLibrary = viewModel::updateLibrary,
             onDownloadChapter = viewModel::downloadChapters,
             onMultiBookmarkClicked = viewModel::bookmarkUpdates,
@@ -172,6 +172,7 @@ data object UpdatesTab : Tab {
 
             onDispose {
                 viewModel.resetNewUpdatesCount()
+                HomeScreen.showBottomNav(true)
             }
         }
     }
