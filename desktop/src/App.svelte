@@ -134,7 +134,9 @@
   } from './lib/libraryViewModel';
   import {
     resolveNextCoverFallback,
+    selectWorkDetailCoverSource,
     shouldUseFullResCover,
+    stripCoverQuery,
     type CoverFallbackState,
   } from './lib/coverPipeline';
   import LibrarySettingsSheet, {
@@ -159,8 +161,9 @@
   let autoScaleFactor = $state(1);
   let downloadedOnly = $state(false);
   let incognitoMode = $state(false);
-  let isScrolling = $state(false);
+  let scrollingNow = false;
   let scrollIdleTimer: number | null = null;
+  let libHydrateTimer: number | null = null;
   let scrollRafPending = false;
   let discordNsfwOverrides = $state<Record<string, boolean>>({});
   const hydratedCovers = new Set<string>();
@@ -443,12 +446,13 @@
   let libShowBatchRemoveModal = $state(false);
   let libShowCustomCoverModal = $state<LibraryItem | null>(null);
   let libCustomCoverPath = $state('');
-  let libVisibleRange = $state<{ startIdx: number; endIdx: number; cols: number; cellWidth: number }>({
+  let libVisibleRange = {
     startIdx: 0,
     endIdx: 60,
     cols: 5,
     cellWidth: 180,
-  });
+  };
+  let libCellWidth = $state(180);
   const coverFallbackStates = new Map<string, CoverFallbackState>();
   let libShowCategoryTabs = $state(true);
   let libHideMissingChapters = $state(false);
@@ -741,7 +745,10 @@
 
   $effect(() => {
     void refreshGlobalTrBanner();
-    const timer = window.setInterval(() => void refreshGlobalTrBanner(), 3500);
+    const timer = window.setInterval(() => {
+      if (document.hidden || scrollingNow || Boolean(activeChapter) || novelReaderOpen) return;
+      void refreshGlobalTrBanner();
+    }, 3500);
     return () => window.clearInterval(timer);
   });
   let batchTranslateCancel = false;
@@ -1342,14 +1349,50 @@
     return () => window.removeEventListener('resize', upd);
   });
 
+  function scheduleLibraryCoverHydration() {
+    if (searchLoading || scrollingNow) return;
+    if (libHydrateTimer !== null) clearTimeout(libHydrateTimer);
+    libHydrateTimer = window.setTimeout(() => {
+      libHydrateTimer = null;
+      if (searchLoading || scrollingNow) return;
+      const start = Math.max(0, libVisibleRange.startIdx - 12);
+      const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
+      const wantFull = libPreferFullCovers;
+      const modeTag = wantFull ? 'f' : 't';
+      const libBatch = filteredLibrary
+        .slice(start, end)
+        .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
+      for (const it of libBatch.slice(0, 60)) {
+        if (!it.coverUrl) continue;
+        hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
+        const sid = it.sourceIdStr || String(it.sourceId || 'local');
+        const meta = sourceMetaById.get(sid);
+        fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
+      }
+      const histBatch = historyItems
+        .slice(0, visibleHistCount)
+        .filter((h) => h.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|\/|[A-Za-z]:[\\/])/i.test(h.coverUrl) && !hydratedCovers.has(`t:${h.coverUrl}`));
+      for (const h of histBatch.slice(0, 24)) {
+        if (!h.coverUrl) continue;
+        hydratedCovers.add(`t:${h.coverUrl}`);
+        fetchCoverLazy(h.coverUrl, h.sourcePkg || findPkgForSourceId(h.sourceId), h.sourceId, true);
+      }
+    }, 120);
+  }
+
   function handleContentScroll() {
     if (!scrollEl) return;
-    if (!isScrolling) isScrolling = true;
+    if (!scrollingNow) {
+      scrollingNow = true;
+      window.dispatchEvent(new CustomEvent('nox-scroll-active', { detail: true }));
+    }
     if (scrollIdleTimer !== null) clearTimeout(scrollIdleTimer);
     scrollIdleTimer = window.setTimeout(() => {
-      isScrolling = false;
+      scrollingNow = false;
       scrollIdleTimer = null;
-    }, 160);
+      window.dispatchEvent(new CustomEvent('nox-scroll-active', { detail: false }));
+      scheduleLibraryCoverHydration();
+    }, 180);
     if (scrollRafPending) return;
     scrollRafPending = true;
     requestAnimationFrame(() => {
@@ -1522,8 +1565,16 @@
       selectedCategory: selectedLibCat,
     })
   );
-  const libPreferFullCovers = $derived(
-    shouldUseFullResCover(libVisibleRange.cellWidth, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, effectiveUiScale)
+  let lastLibPreferFull = false;
+  const libPreferFullCovers = $derived.by(() => {
+    const estH = Math.round(libCellWidth * (libDisplayMode === 'yokai_grid' ? 1.5 : 1.45));
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const next = shouldUseFullResCover(libCellWidth, dpr, effectiveUiScale, estH, lastLibPreferFull);
+    lastLibPreferFull = next;
+    return next;
+  });
+  const catalogPreferFullCovers = $derived(
+    shouldUseFullResCover(220, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, effectiveUiScale)
   );
 
   function toggleLibSelectItem(item: LibraryItem, idx: number, shiftKey = false) {
@@ -1615,6 +1666,9 @@
     try {
       const updated = await invoke<LibraryItem>('set_library_custom_cover', { stableId: item.stableId, filePath: chosen });
       libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      if (selectedWork && selectedWork.url === updated.url && (selectedWork.contentType || mediaTab) === updated.contentType) {
+        selectedWork = { ...selectedWork, coverUrl: updated.coverUrl, thumbnailUrl: updated.coverUrl, originalCoverUrl: updated.originalCoverUrl, hasCustomCover: true };
+      }
       libShowCustomCoverModal = null;
       libCustomCoverPath = '';
       notify('Capa personalizada aplicada!', 'ok');
@@ -1627,6 +1681,9 @@
     try {
       const updated = await invoke<LibraryItem>('reset_library_custom_cover', { stableId: item.stableId });
       libraryItems = libraryItems.map((x) => (x.stableId === updated.stableId ? updated : x));
+      if (selectedWork && selectedWork.url === updated.url && (selectedWork.contentType || mediaTab) === updated.contentType) {
+        selectedWork = { ...selectedWork, coverUrl: updated.coverUrl, thumbnailUrl: updated.coverUrl, originalCoverUrl: updated.originalCoverUrl, hasCustomCover: false };
+      }
       notify('Capa original restaurada!', 'ok');
     } catch (e) {
       notify(typeof e === 'string' ? e : 'Esta obra não possui capa original para restaurar.', 'err');
@@ -3250,6 +3307,9 @@
         if (get(migKey) !== true) saveSetting(migKey, true);
       }
     };
+    const w = window as any;
+    if (!w.__noxStartupTimings) w.__noxStartupTimings = { domMountMs: Math.round(performance.now()) };
+    const bootT0 = performance.now();
     const bootstrapPromise = invoke<{
       settings?: Record<string, string>;
       library?: LibraryItem[];
@@ -3257,10 +3317,16 @@
       repos?: ExtensionRepoMeta[];
     }>('bootstrap_app_state')
       .then((boot) => {
+        w.__noxStartupTimings.bootstrapIpcMs = Math.round(performance.now() - bootT0);
         if (boot?.settings) applySettings(boot.settings);
         if (Array.isArray(boot?.library)) libraryItems = boot.library;
         if (Array.isArray(boot?.extensions)) installed = boot.extensions;
         if (Array.isArray(boot?.repos)) savedRepos = boot.repos;
+        requestAnimationFrame(() => {
+          if (w.__noxStartupTimings.firstLibraryPaintMs === undefined) {
+            w.__noxStartupTimings.firstLibraryPaintMs = Math.round(performance.now());
+          }
+        });
       })
       .catch(async () => {
         await invoke<Record<string, string>>('get_all_app_settings').then(applySettings).catch(() => {});
@@ -5653,9 +5719,9 @@
     if (isAnime) {
       invoke('mpv_prewarm').catch(() => {});
     }
-    const coverCandidate = work.originalCoverUrl || work.thumbnailUrl || work.coverUrl;
+    const coverCandidate = selectWorkDetailCoverSource(work);
     if (coverCandidate && !isLocalEbook) {
-      void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, false);
+      void fetchCoverLazy(coverCandidate, pkgSnap, sidSnap, false, Boolean(forceRefresh));
     }
     try {
       if (isLocalEbook) {
@@ -5697,8 +5763,31 @@
           selectedWork = { ...selectedWork, ...det, thumbnailUrl: det.thumbnailUrl || selectedWork?.thumbnailUrl || work.thumbnailUrl };
           workChapters = Array.isArray(det.chapters) ? det.chapters : workChapters;
           novelRuntimeLabel = det.runtime || '';
-          const detCover = selectedWork.thumbnailUrl || selectedWork.coverUrl;
-          if (detCover) void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true);
+          const detCover = selectWorkDetailCoverSource({ ...selectedWork, thumbnailUrl: det.thumbnailUrl || selectedWork?.thumbnailUrl });
+          if (detCover && !selectedWork?.hasCustomCover) {
+            const matchLib = libraryItems.find(
+              (it) => it.contentType === (selectedWork?.contentType || 'novel') && (it.sourceIdStr || String(it.sourceId)) === sidSnap && it.url === work.url
+            );
+            invoke<any>('upgrade_work_cover_if_better', {
+              stableId: matchLib?.stableId || null,
+              pkgName: pkgSnap,
+              sourceId: sidSnap,
+              currentCoverUrl: coverCandidate || null,
+              candidateCoverUrl: detCover,
+              referer: null,
+            })
+              .then((res) => {
+                if (gen !== detailsGen || !res?.coverUrl) return;
+                if (res.upgraded) {
+                  coverCache.set(`f:${detCover}`, res.coverUrl);
+                  selectedWork = { ...selectedWork, thumbnailUrl: detCover, coverUrl: res.coverUrl };
+                  if (res.updatedItem?.stableId) {
+                    libraryItems = libraryItems.map((it) => (it.stableId === res.updatedItem.stableId ? res.updatedItem : it));
+                  }
+                }
+              })
+              .catch(() => { void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true); });
+          }
         }
         return;
       }
@@ -5754,9 +5843,31 @@
               }
             }
             selectedWork = merged;
-            const detCover = merged.originalCoverUrl || merged.thumbnailUrl || merged.coverUrl;
-            if (detCover && detCover !== coverCandidate) {
-              void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true);
+            const detCover = selectWorkDetailCoverSource(merged);
+            const matchLib = libraryItems.find(
+              (it) => it.contentType === (merged.contentType || mediaTab) && (it.sourceIdStr || String(it.sourceId)) === sidSnap && it.url === work.url
+            );
+            const isCustom = Boolean(matchLib?.hasCustomCover || merged.hasCustomCover);
+            if (detCover && detCover !== coverCandidate && !isCustom) {
+              invoke<any>('upgrade_work_cover_if_better', {
+                stableId: matchLib?.stableId || null,
+                pkgName: pkgSnap,
+                sourceId: sidSnap,
+                currentCoverUrl: coverCandidate || null,
+                candidateCoverUrl: detCover,
+                referer: null,
+              })
+                .then((res) => {
+                  if (gen !== detailsGen || !res?.coverUrl) return;
+                  if (res.upgraded) {
+                    coverCache.set(`f:${detCover}`, res.coverUrl);
+                    selectedWork = { ...selectedWork, thumbnailUrl: detCover, coverUrl: res.coverUrl };
+                    if (res.updatedItem?.stableId) {
+                      libraryItems = libraryItems.map((it) => (it.stableId === res.updatedItem.stableId ? res.updatedItem : it));
+                    }
+                  }
+                })
+                .catch(() => { void fetchCoverLazy(detCover, pkgSnap, sidSnap, false, true); });
             }
           })
           .catch(() => {})
@@ -5868,6 +5979,7 @@
       }
       const chosenCat = categoryOverride || (defaultLibCategory && defaultLibCategory !== '__ask__' ? defaultLibCategory : 'Default');
       const stableId = `${ct}:${sid}:${work.url}`;
+      const bestCover = selectWorkDetailCoverSource(work);
       const item: LibraryItem = {
         stableId,
         contentType: ct,
@@ -5876,7 +5988,9 @@
         url: work.url,
         title: work.title || 'Sem título',
         author: work.author || null,
-        coverUrl: coverRefForDb(work.originalCoverUrl || work.thumbnailUrl || work.coverUrl),
+        coverUrl: coverRefForDb(bestCover),
+        originalCoverUrl: /^https?:\/\//i.test(bestCover) ? bestCover : (work.originalCoverUrl || null),
+        hasCustomCover: Boolean(work.hasCustomCover),
         category: chosenCat,
         favorite: true,
         chaptersRead: workChapters.reduce((acc, c) => acc + (c?.read ? 1 : 0), 0),
@@ -5909,37 +6023,26 @@
     if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
     const cached = coverCache.get(`f:${rawUrl}`) || coverCache.get(`t:${rawUrl}`);
     if (cached && (cached.startsWith('noxcover://') || cached.startsWith('noxthumb://') || cached.includes('noxcover.localhost') || cached.includes('noxthumb.localhost'))) {
-      const key = cached.split('/').pop() || '';
+      const cleanCached = stripCoverQuery(cached);
+      const key = cleanCached.split('/').pop() || '';
       if (key) return `noxcover://${key}`;
     }
     return rawUrl.startsWith('data:') ? null : rawUrl;
   }
 
   $effect(() => {
-    if (searchLoading || isScrolling) return; // P0-07 / AD2-01: never compete with active source search or scroll
-    // Hydrate visible viewport range of Library (+ small overscan) with O(1) source lookup and dynamic DPR resolution
-    const start = Math.max(0, libVisibleRange.startIdx - 12);
-    const end = Math.min(filteredLibrary.length, Math.max(start + 60, libVisibleRange.endIdx + 12));
-    const wantFull = libPreferFullCovers;
-    const modeTag = wantFull ? 'f' : 't';
-    const libBatch = filteredLibrary
-      .slice(start, end)
-      .filter((x) => x.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|data:image\/|\/|[A-Za-z]:[\\/])/i.test(x.coverUrl) && !hydratedCovers.has(`${modeTag}:${x.coverUrl}`));
-    for (const it of libBatch.slice(0, 60)) {
-      if (!it.coverUrl) continue;
-      hydratedCovers.add(`${modeTag}:${it.coverUrl}`);
-      const sid = it.sourceIdStr || String(it.sourceId || 'local');
-      const meta = sourceMetaById.get(sid);
-      fetchCoverLazy(it.coverUrl, meta?.pkgName || findPkgForSourceId(sid), sid, !wantFull);
-    }
-    const histBatch = historyItems
-      .slice(0, visibleHistCount)
-      .filter((h) => h.coverUrl && /^(?:https?:\/\/|noxcover:\/\/|noxthumb:\/\/|\/|[A-Za-z]:[\\/])/i.test(h.coverUrl) && !hydratedCovers.has(`t:${h.coverUrl}`));
-    for (const h of histBatch.slice(0, 24)) {
-      if (!h.coverUrl) continue;
-      hydratedCovers.add(`t:${h.coverUrl}`);
-      fetchCoverLazy(h.coverUrl, h.sourcePkg || findPkgForSourceId(h.sourceId), h.sourceId, true);
-    }
+    void searchLoading;
+    void libPreferFullCovers;
+    void filteredLibrary.length;
+    void historyItems.length;
+    void visibleHistCount;
+    scheduleLibraryCoverHydration();
+    return () => {
+      if (libHydrateTimer !== null) {
+        clearTimeout(libHydrateTimer);
+        libHydrateTimer = null;
+      }
+    };
   });
 
   function cancelActiveChapterOpen(method?: string) {
@@ -6689,7 +6792,7 @@
   });
 </script>
 
-<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} class:scrolling={isScrolling} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
+<div class="app theme-{theme} layout-{layout === 'Yōkai' ? 'yokai' : layout.toLowerCase()} navpos-{navPosition}" class:nav-visible={showNavigationBar} class:nav-hidden={!showNavigationBar} class:short-viewport={isShortViewport} class:ultra-short-viewport={isUltraShortViewport} class:big-picture-mode={bigPictureMode} class:reduce-motion={perfReduceMotion} data-glass-enabled={glassEnabled ? 'true' : 'false'} data-profile-effects={profileEffects ? 'true' : 'false'} data-reduce-motion={perfReduceMotion ? 'true' : 'false'} data-display-profile={displayProfile} data-big-picture={bigPictureMode ? 'true' : 'false'} data-feed-sections-len={feedRawSections.length} dir={isRtl ? 'rtl' : 'ltr'}>
   <CosmicBackground {theme} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
   <AmbientOverlay effectId={ambientEffect} intensity={ambientIntensity} paused={(perfPauseMinimized && motionPaused) || perfReduceMotion || Boolean(activeChapter) || ((playerModalOpen || Boolean(playerOpenUrl)) && !playerMinimized) || novelReaderOpen} />
 
@@ -7007,7 +7110,7 @@
       </div>
     </header>
 
-    <div class="content-scroll" bind:this={scrollEl} onscroll={handleContentScroll}>
+    <div class="content-scroll" class:reader-occluded={Boolean(activeChapter) || novelReaderOpen} bind:this={scrollEl} onscroll={handleContentScroll}>
       <div class="nox-page-shell" class:narrow={activeTab === 'history' || activeTab === 'more' || Boolean(selectedWork)}>
       <!-- === CONTEXTUAL WORK DETAIL (preserves origin tab, category, filters & scroll) === -->
       {#if showWorkDetail && selectedWork && activeTab !== 'more'}
@@ -7016,6 +7119,9 @@
         {@const matchingLibItem = libraryItems.find(
           (it) => it.contentType === wdCt && (it.sourceIdStr || String(it.sourceId)) === wdSid && it.url === selectedWork.url
         ) || null}
+        {@const wdHasCustom = Boolean(matchingLibItem?.hasCustomCover || selectedWork?.hasCustomCover)}
+        {@const wdCoverCandidate = selectWorkDetailCoverSource({ ...selectedWork, hasCustomCover: wdHasCustom, coverUrl: wdHasCustom ? (matchingLibItem?.coverUrl || selectedWork?.coverUrl) : selectedWork?.coverUrl })}
+        {@const wdOrigCover = String(matchingLibItem?.originalCoverUrl || selectedWork?.originalCoverUrl || '')}
         <WorkDetail
           bind:this={workDetailRef}
           work={selectedWork}
@@ -7025,7 +7131,10 @@
           sourceName={activeSourceName}
           sourceBaseUrl={installedSourcesList.find((x) => x.sourceId === activeSourceId)?.baseUrl || ''}
           sourceLang={installedSourcesList.find((x) => x.sourceId === activeSourceId)?.lang || ''}
-          coverSrc={coverDisplaySrc(selectedWork.originalCoverUrl || selectedWork.thumbnailUrl || selectedWork.coverUrl, false)}
+          coverSrc={coverDisplaySrc(wdCoverCandidate, false)}
+          originalCoverUrl={wdOrigCover}
+          hasCustomCover={wdHasCustom}
+          onCoverError={() => handleCoverError(wdCoverCandidate, activeExtPkg, activeSourceId, false, wdOrigCover)}
           inLibrary={isInLibrary(selectedWork)}
           stableId={matchingLibItem?.stableId || ''}
           categories={visibleLibCategories}
@@ -7073,9 +7182,26 @@
             browseQuery = author;
             showGlobalSearchModal = true;
           }}
-          onCoverChanged={(newUrl) => {
-            if (newUrl && selectedWork) {
-              selectedWork = { ...selectedWork, coverUrl: newUrl, thumbnailUrl: newUrl };
+          onCoverChanged={(payload) => {
+            if (!selectedWork || !payload) return;
+            if (typeof payload === 'object' && payload.stableId) {
+              const updated = payload as LibraryItem;
+              libraryItems = libraryItems.map((it) => (it.stableId === updated.stableId ? updated : it));
+              const nextUrl = String(updated.coverUrl || updated.originalCoverUrl || '');
+              const fullNext = nextUrl ? coverDisplaySrc(nextUrl, false) || nextUrl : '';
+              if (fullNext) {
+                coverCache.set(`f:${nextUrl}`, fullNext);
+                if (updated.coverUrl) coverCache.set(`f:${updated.coverUrl}`, fullNext);
+              }
+              selectedWork = {
+                ...selectedWork,
+                coverUrl: updated.coverUrl,
+                thumbnailUrl: updated.coverUrl,
+                originalCoverUrl: updated.originalCoverUrl,
+                hasCustomCover: Boolean(updated.hasCustomCover),
+              };
+            } else if (typeof payload === 'string') {
+              selectedWork = { ...selectedWork, coverUrl: payload, thumbnailUrl: payload };
             }
           }}
           onEditMetadata={async (patch) => {
@@ -7282,7 +7408,11 @@
             scrollEl={scrollEl}
             columnsOverride={libEffectiveCols}
             getKey={(it) => it.stableId}
-            onVisibleRangeChange={(r) => { libVisibleRange = r; }}
+            onVisibleRangeChange={(r) => {
+              libVisibleRange = r;
+              if (Math.abs(r.cellWidth - libCellWidth) >= 2) libCellWidth = r.cellWidth;
+              if (!scrollingNow) scheduleLibraryCoverHydration();
+            }}
           >
             {#snippet children(item, itemIdx)}
               {@const sid = item.sourceIdStr || String(item.sourceId || 'local')}
@@ -7606,8 +7736,8 @@
                 {#each displayedResults as m (m.url)}
                   <button type="button" class="chapter-row history-clickable" onclick={() => openWorkDetails(m)}>
                     <div style="width:44px;height:62px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-high);display:flex;align-items:center;justify-content:center">
-                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
-                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {#if coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)} alt={m.title} loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)} />
                       {:else}
                         {String(m.title || '?').slice(0, 1).toUpperCase()}
                       {/if}
@@ -7634,8 +7764,8 @@
                 {#snippet children(m)}
                   <button type="button" class="media-card" style="display:flex;flex-direction:column;gap:6px;text-align:start" onclick={() => openWorkDetails(m)}>
                     <div class="cover-wrap" style="width:100%;aspect-ratio:2/3">
-                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
-                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {#if coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)} />
                       {:else}
                         <div class="cover-fallback">{String(m.title || '?').slice(0, 1).toUpperCase()}</div>
                       {/if}
@@ -7658,8 +7788,8 @@
                 {#snippet children(m)}
                   <button type="button" class="media-card" aria-label={m.title} title={m.title} onclick={() => openWorkDetails(m)}>
                     <div class="cover-wrap">
-                      {#if coverDisplaySrc(m.thumbnailUrl, true)}
-                        <img src={coverDisplaySrc(m.thumbnailUrl, true)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)} />
+                      {#if coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
+                        <img src={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)} alt={m.title} loading="lazy" decoding="async" onerror={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)} />
                       {:else}
                         <div class="cover-fallback">{String(m.title || '?').slice(0, 1).toUpperCase()}</div>
                       {/if}
@@ -7681,9 +7811,9 @@
                 {#snippet children(m)}
                   <MediaCard
                     title={m.title}
-                    coverSrc={coverDisplaySrc(m.thumbnailUrl, true)}
+                    coverSrc={coverDisplaySrc(m.thumbnailUrl, !catalogPreferFullCovers)}
                     onClick={() => openWorkDetails(m)}
-                    onCoverError={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, true)}
+                    onCoverError={() => handleCoverError(m.thumbnailUrl, activeExtPkg, activeSourceId, !catalogPreferFullCovers)}
                   />
                 {/snippet}
               </VirtualGrid>
@@ -9223,7 +9353,7 @@
           libShowBatchMoveModal = true;
         }}>Mover categoria</button>
         <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; void pickAndSetCustomCover(it); }}>Alterar capa personalizada</button>
-        {#if libCtxItem.originalCoverUrl && libCtxItem.originalCoverUrl !== libCtxItem.coverUrl}
+        {#if libCtxItem.hasCustomCover}
           <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; void resetCustomCoverFor(it); }}>Restaurar capa original</button>
         {/if}
         <button type="button" class="btn btn-tonal" onclick={() => { const it = libCtxItem!; libCtxItem = null; startMigrateForWork(it); }}>Migrar de fonte</button>

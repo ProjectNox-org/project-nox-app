@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { SvelteMap } from 'svelte/reactivity';
   import { DEFAULT_TELEMETRY, parseTelemetry, recordNovelReadingRate, estimateNovelRemainingMin } from '../lib/readingTelemetry';
   import Icon from './Icon.svelte';
   import NoxSelect from './ui/NoxSelect.svelte';
@@ -314,9 +315,15 @@
     }
   }
 
-  $effect(() => () => stopTts());
-  let imgDataUrls = $state<Record<string, string>>({});
+  $effect(() => () => {
+    stopTts();
+    if (scrollRafId) cancelAnimationFrame(scrollRafId);
+  });
+  const imgDataUrls = new SvelteMap<string, string>();
   const imgLoadingSet = new Set<string>();
+  const sanitizedHtmlCache = new Map<string, string>();
+  const MAX_SANITIZED_CACHE = 4000;
+  let scrollRafId = 0;
   let hudVisible = $state(true);
   let hideThreshold = $state<'HIGHEST' | 'HIGH' | 'LOW' | 'LOWEST'>('LOW');
   let scrollEl: HTMLElement | undefined = $state();
@@ -431,13 +438,24 @@
   $effect(() => {
     for (const p of sourceParagraphs) {
       const imgPath = isImageToken(p);
-      if (imgPath && !imgDataUrls[imgPath] && !imgLoadingSet.has(imgPath)) {
+      if (imgPath && !imgDataUrls.has(imgPath) && !imgLoadingSet.has(imgPath)) {
         imgLoadingSet.add(imgPath);
-        invoke<string>('load_local_image_data_url', { path: normalizeLocalImgPath(imgPath) })
-          .then((url) => {
-            if (url) imgDataUrls = { ...imgDataUrls, [imgPath]: url };
+        const normalized = normalizeLocalImgPath(imgPath);
+        invoke<string>('resolve_local_image_http', { path: normalized })
+          .catch(() => '')
+          .then((httpUrl) => {
+            if (httpUrl) {
+              imgDataUrls.set(imgPath, httpUrl);
+              return;
+            }
+            return invoke<string>('load_local_image_data_url', { path: normalized }).then((url) => {
+              if (url) imgDataUrls.set(imgPath, url);
+            });
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            imgLoadingSet.delete(imgPath);
+          });
       }
     }
   });
@@ -513,33 +531,46 @@
   }
 
   function sanitizeNovelParagraphHtml(raw: string): string {
+    const cached = sanitizedHtmlCache.get(raw);
+    if (cached !== undefined) return cached;
     const trimmed = raw.trim();
     const unwrapped = trimmed.replace(/^<p\b[^>]*>([\s\S]*)<\/p>$/i, '$1');
+    let result: string;
     if (typeof DOMParser === 'undefined') {
-      return escapeHtmlText(unwrapped.replace(/<[^>]+>/g, ''));
-    }
-    const doc = new DOMParser().parseFromString(`<div>${unwrapped}</div>`, 'text/html');
-    const container = doc.body.firstElementChild;
-    if (!container) return escapeHtmlText(unwrapped);
-    const serialize = (node: Node): string => {
-      if (node.nodeType === Node.TEXT_NODE) return escapeHtmlText(node.textContent || '');
-      if (node.nodeType !== Node.ELEMENT_NODE) return '';
-      const el = node as Element;
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object') return '';
-      const inner = Array.from(el.childNodes).map(serialize).join('');
-      if (tag === 'br') return '<br>';
-      if (tag === 'a') {
-        const href = (el.getAttribute('href') || '').trim();
-        if (href.startsWith('#')) {
-          return `<a href="${escapeHtmlText(href)}" class="nr-anchor">${inner}</a>`;
-        }
-        return inner;
+      result = escapeHtmlText(unwrapped.replace(/<[^>]+>/g, ''));
+    } else {
+      const doc = new DOMParser().parseFromString(`<div>${unwrapped}</div>`, 'text/html');
+      const container = doc.body.firstElementChild;
+      if (!container) {
+        result = escapeHtmlText(unwrapped);
+      } else {
+        const serialize = (node: Node): string => {
+          if (node.nodeType === Node.TEXT_NODE) return escapeHtmlText(node.textContent || '');
+          if (node.nodeType !== Node.ELEMENT_NODE) return '';
+          const el = node as Element;
+          const tag = el.tagName.toLowerCase();
+          if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object') return '';
+          const inner = Array.from(el.childNodes).map(serialize).join('');
+          if (tag === 'br') return '<br>';
+          if (tag === 'a') {
+            const href = (el.getAttribute('href') || '').trim();
+            if (href.startsWith('#')) {
+              return `<a href="${escapeHtmlText(href)}" class="nr-anchor">${inner}</a>`;
+            }
+            return inner;
+          }
+          if (!SAFE_NOVEL_TAGS.has(tag)) return inner;
+          return `<${tag}>${inner}</${tag}>`;
+        };
+        result = Array.from(container.childNodes).map(serialize).join('');
       }
-      if (!SAFE_NOVEL_TAGS.has(tag)) return inner;
-      return `<${tag}>${inner}</${tag}>`;
-    };
-    return Array.from(container.childNodes).map(serialize).join('');
+    }
+    if (sanitizedHtmlCache.size >= MAX_SANITIZED_CACHE) {
+      const oldest = sanitizedHtmlCache.keys().next().value;
+      if (oldest !== undefined) sanitizedHtmlCache.delete(oldest);
+    }
+    sanitizedHtmlCache.set(raw, result);
+    return result;
   }
 
   function parseGlossaryJson(raw: string): Record<string, string> {
@@ -823,7 +854,8 @@
     }
   });
 
-  function onScroll() {
+  function flushScrollFrame() {
+    scrollRafId = 0;
     if (!scrollEl) return;
     let ratio = 0;
     if (readMode === 'paged') {
@@ -851,7 +883,8 @@
       const maxS = Math.max(1, scrollEl.scrollHeight - scrollEl.clientHeight);
       ratio = Math.max(0, Math.min(1, curTop / maxS));
     }
-    progressPct = Math.round(ratio * 100);
+    const nextPct = Math.round(ratio * 100);
+    if (nextPct !== progressPct) progressPct = nextPct;
     const now = Date.now();
     if (now - lastSaved > 2000) {
       lastSaved = now;
@@ -864,6 +897,13 @@
           savePref('novel.telemetry.v1', nextTel);
         }
       }
+    }
+  }
+
+  function onScroll() {
+    if (!scrollEl) return;
+    if (!scrollRafId) {
+      scrollRafId = requestAnimationFrame(flushScrollFrame);
     }
   }
 
@@ -1028,6 +1068,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="nr-root nr-{readerTheme}" class:hud-hidden={(!hudVisible || focusMode) && !controlsOpen} role="region" aria-label="Leitor de Light Novel">
+  <div class="nr-chrome-top">
   <header class="nr-top">
     <button type="button" class="icon-btn" onclick={onBack} title="Voltar (Esc)">
       <Icon name="back" size={20} />
@@ -1215,6 +1256,40 @@
     </div>
   {/if}
 
+  {#if searchOpen}
+    <div class="nr-search-bar">
+      <input
+        type="search"
+        class="nr-search-input"
+        placeholder="Buscar texto no livro..."
+        bind:value={searchQuery}
+        onkeydown={(e) => { if (e.key === 'Enter') runBookSearch(); }}
+      />
+      <button type="button" class="btn btn-primary btn-sm" disabled={searchBusy} onclick={runBookSearch}>
+        {searchBusy ? 'Buscando...' : 'Buscar'}
+      </button>
+      <button type="button" class="icon-btn" onclick={() => (searchOpen = false)} aria-label="Fechar busca">×</button>
+    </div>
+    {#if searchHits.length > 0}
+      <div class="nr-search-results">
+        {#each searchHits as hit, hi (hi)}
+          <button
+            type="button"
+            class="nr-drawer-item"
+            onclick={() => {
+              searchOpen = false;
+              if (hit.chapterIndex !== currentChapterIndex) onSelectChapter?.(hit.chapterIndex, 0);
+            }}
+          >
+            <strong>{hit.chapterTitle} ({hit.matchCount}×)</strong>
+            <span class="nr-hit-snip">{hit.snippet}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+  {/if}
+  </div>
+
   {#if tocOpen}
     <aside class="nr-drawer" aria-label="Sumário, marcadores e notas">
       <div class="nr-drawer-tabs">
@@ -1279,39 +1354,6 @@
     </aside>
   {/if}
 
-  {#if searchOpen}
-    <div class="nr-search-bar">
-      <input
-        type="search"
-        class="nr-search-input"
-        placeholder="Buscar texto no livro..."
-        bind:value={searchQuery}
-        onkeydown={(e) => { if (e.key === 'Enter') runBookSearch(); }}
-      />
-      <button type="button" class="btn btn-primary btn-sm" disabled={searchBusy} onclick={runBookSearch}>
-        {searchBusy ? 'Buscando...' : 'Buscar'}
-      </button>
-      <button type="button" class="icon-btn" onclick={() => (searchOpen = false)} aria-label="Fechar busca">×</button>
-    </div>
-    {#if searchHits.length > 0}
-      <div class="nr-search-results">
-        {#each searchHits as hit, hi (hi)}
-          <button
-            type="button"
-            class="nr-drawer-item"
-            onclick={() => {
-              searchOpen = false;
-              if (hit.chapterIndex !== currentChapterIndex) onSelectChapter?.(hit.chapterIndex, 0);
-            }}
-          >
-            <strong>{hit.chapterTitle} ({hit.matchCount}×)</strong>
-            <span class="nr-hit-snip">{hit.snippet}</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
-  {/if}
-
   {#if selectedText}
     <div style="position:fixed;left:50%;bottom:54px;transform:translateX(-50%);z-index:2020;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;background:rgba(16,9,28,0.95);border:1px solid rgba(var(--accent-rgb,251,191,36),0.5);box-shadow:0 12px 28px rgba(0,0,0,0.6)">
       <button type="button" class="btn btn-accent btn-sm" onclick={saveAnnotation}>Anotar</button>
@@ -1370,8 +1412,9 @@
         {#each paragraphs as p, i (i)}
           {@const imgPath = isImageToken(p)}
           {#if imgPath}
-            {#if imgDataUrls[imgPath]}
-              <figure class="nr-figure"><img src={imgDataUrls[imgPath]} alt="Ilustração do livro" class="nr-img" loading="lazy" /></figure>
+            {@const imgSrc = imgDataUrls.get(imgPath)}
+            {#if imgSrc}
+              <figure class="nr-figure"><img src={imgSrc} alt="Ilustração do livro" class="nr-img" loading="lazy" decoding="async" /></figure>
             {/if}
           {:else if hasInlineNovelHtml(p)}
             <p class="nr-p" class:nr-tts-active={ttsActive && ttsParaIdx === i}>{@html sanitizeNovelParagraphHtml(p)}</p>
@@ -1392,7 +1435,7 @@
   </main>
 
   <footer class="nr-foot">
-    <div class="nr-bar"><div class="nr-bar-fill" style={`width:${progressPct}%`}></div></div>
+    <div class="nr-bar"><div class="nr-bar-fill" style={`transform:scaleX(${progressPct / 100})`}></div></div>
     <span>{readMode === 'paged' ? `Pág ${currentPage + 1}/${totalPages} · ` : ''}{progressPct}%</span>
   </footer>
 </div>
@@ -1410,9 +1453,20 @@
   .nr-sepia { background: #f4ecd8; color: #3a2d1d; }
   .nr-light { background: #ffffff; color: #1b1625; }
 
+  .nr-chrome-top {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    background: inherit;
+    transition: transform 200ms ease, opacity 200ms ease;
+    will-change: transform, opacity;
+  }
   .nr-top {
     position: relative;
-    z-index: 20;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1420,7 +1474,6 @@
     border-bottom: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.25);
     background: inherit;
     flex-shrink: 0;
-    transition: transform 200ms ease, opacity 200ms ease;
   }
   .nr-titles { flex: 1; min-width: 0; }
   .nr-work { font-size: 0.85rem; opacity: 0.72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1453,7 +1506,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 28px 28px 72px;
+    overscroll-behavior-y: contain;
+    padding: 80px 28px 72px;
     -webkit-overflow-scrolling: touch;
   }
   .nr-article { margin: 0 auto; }
@@ -1462,7 +1516,13 @@
   .font-mono { font-family: var(--font-mono); }
 
   .nr-h1 { font-size: 1.5em; margin: 0 0 1.2em; line-height: 1.25; }
-  .nr-p { margin: 0 0 1.05em; text-align: var(--nr-align, justify); hyphens: auto; }
+  .nr-p {
+    margin: 0 0 1.05em;
+    text-align: var(--nr-align, justify);
+    hyphens: auto;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 84px;
+  }
   .nr-figure { margin: 1.2em auto; text-align: center; }
   .nr-img { max-width: 100%; max-height: 75vh; border-radius: 8px; object-fit: contain; }
   :global(.nr-anchor) { color: var(--accent, #a855f7); text-decoration: underline; }
@@ -1507,8 +1567,11 @@
     border-top: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.25);
   }
   .nr-foot {
-    position: relative;
-    z-index: 20;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1519,11 +1582,12 @@
     border-top: 1px solid rgba(var(--primary-rgb, 147, 51, 234), 0.2);
     flex-shrink: 0;
     transition: transform 200ms ease, opacity 200ms ease;
+    will-change: transform, opacity;
   }
-  .nr-root.hud-hidden .nr-top { position: absolute; left: 0; right: 0; top: 0; transform: translateY(-100%); opacity: 0; pointer-events: none; }
-  .nr-root.hud-hidden .nr-foot { position: absolute; left: 0; right: 0; bottom: 0; transform: translateY(100%); opacity: 0; pointer-events: none; }
+  .nr-root.hud-hidden .nr-chrome-top { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+  .nr-root.hud-hidden .nr-foot { transform: translateY(100%); opacity: 0; pointer-events: none; }
   .nr-bar { flex: 1; height: 4px; border-radius: 99px; background: rgba(var(--primary-rgb, 147, 51, 234), 0.22); overflow: hidden; }
-  .nr-bar-fill { height: 100%; background: var(--accent); }
+  .nr-bar-fill { width: 100%; height: 100%; background: var(--accent); transform-origin: left center; will-change: transform; }
 
   .nr-tr-banner {
     position: relative;

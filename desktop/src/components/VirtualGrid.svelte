@@ -35,9 +35,11 @@
 
   let rootEl: HTMLDivElement | undefined = $state();
   let containerWidth = $state(0);
-  let scrollTop = $state(0);
-  let viewportHeight = $state(720);
-  let gridOffset = $state(0);
+  let rawScrollTop = 0;
+  let rawViewportH = 720;
+  let rawGridOffset = 0;
+  let renderedStartRow = $state(0);
+  let renderedEndRow = $state(0);
 
   const safeGap = $derived(Math.max(0, gap));
   const safeItemHeight = $derived(Math.max(32, itemHeight));
@@ -66,30 +68,44 @@
   const totalRows = $derived(Math.ceil(items.length / cols));
   const totalHeight = $derived(totalRows > 0 ? totalRows * rowStride - safeGap : 0);
 
-  const startRow = $derived.by(() => {
-    if (totalRows === 0) return 0;
-    const localTop = Math.max(0, scrollTop - gridOffset);
-    const raw = Math.floor(localTop / rowStride) - safeOverscan;
-    return Math.max(0, Math.min(totalRows - 1, raw));
-  });
+  function computeWindowRows(): [number, number] {
+    if (totalRows === 0) return [0, 0];
+    const localTop = Math.max(0, rawScrollTop - rawGridOffset);
+    const sRaw = Math.floor(localTop / rowStride) - safeOverscan;
+    const sRow = Math.max(0, Math.min(totalRows - 1, sRaw));
+    const localBottom = Math.max(0, rawScrollTop + rawViewportH - rawGridOffset);
+    const eRaw = Math.ceil(localBottom / rowStride) + safeOverscan;
+    const eRow = Math.max(sRow, Math.min(totalRows, eRaw));
+    return [sRow, eRow];
+  }
 
-  const endRow = $derived.by(() => {
-    if (totalRows === 0) return 0;
-    const localBottom = Math.max(0, scrollTop + viewportHeight - gridOffset);
-    const raw = Math.ceil(localBottom / rowStride) + safeOverscan;
-    return Math.max(startRow, Math.min(totalRows, raw));
-  });
+  function syncWindowRows() {
+    const [ns, ne] = computeWindowRows();
+    if (ns !== renderedStartRow) renderedStartRow = ns;
+    if (ne !== renderedEndRow) renderedEndRow = ne;
+  }
 
-  const startIdx = $derived(startRow * cols);
-  const endIdx = $derived(Math.min(items.length, endRow * cols));
-  const offsetY = $derived(startRow * rowStride);
+  const startIdx = $derived(renderedStartRow * cols);
+  const endIdx = $derived(Math.min(items.length, renderedEndRow * cols));
+  const offsetY = $derived(renderedStartRow * rowStride);
   const visibleItems = $derived.by(() => {
     if (items.length === 0) return [] as T[];
     return items.slice(startIdx, endIdx);
   });
 
+  let lastReportedRange = { startIdx: -1, endIdx: -1, cols: -1, cellW: -1 };
   $effect(() => {
     if (!onVisibleRangeChange) return;
+    const cw = Math.round(cellWidth);
+    if (
+      lastReportedRange.startIdx === startIdx &&
+      lastReportedRange.endIdx === endIdx &&
+      lastReportedRange.cols === cols &&
+      lastReportedRange.cellW === cw
+    ) {
+      return;
+    }
+    lastReportedRange = { startIdx, endIdx, cols, cellW: cw };
     onVisibleRangeChange({ startIdx, endIdx, cols, cellWidth });
   });
 
@@ -98,29 +114,24 @@
   function measureMetrics(target: HTMLElement | null, measureLayout = false) {
     if (!rootEl) return;
     if (target) {
-      const nextScroll = target.scrollTop;
-      if (Math.abs(nextScroll - scrollTop) >= 1) scrollTop = nextScroll;
+      rawScrollTop = target.scrollTop;
       if (measureLayout || !offsetMeasured) {
         const gridRect = rootEl.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
-        const nextViewport = target.clientHeight || window.innerHeight || 720;
-        const nextOffset = gridRect.top - targetRect.top + nextScroll;
-        if (Math.abs(nextViewport - viewportHeight) >= 1) viewportHeight = nextViewport;
-        if (Math.abs(nextOffset - gridOffset) >= 1) gridOffset = nextOffset;
+        rawViewportH = target.clientHeight || window.innerHeight || 720;
+        rawGridOffset = gridRect.top - targetRect.top + rawScrollTop;
         offsetMeasured = true;
       }
     } else {
-      const nextScroll = window.scrollY || 0;
-      if (Math.abs(nextScroll - scrollTop) >= 1) scrollTop = nextScroll;
+      rawScrollTop = window.scrollY || 0;
       if (measureLayout || !offsetMeasured) {
         const gridRect = rootEl.getBoundingClientRect();
-        const nextViewport = window.innerHeight || 720;
-        const nextOffset = gridRect.top + nextScroll;
-        if (Math.abs(nextViewport - viewportHeight) >= 1) viewportHeight = nextViewport;
-        if (Math.abs(nextOffset - gridOffset) >= 1) gridOffset = nextOffset;
+        rawViewportH = window.innerHeight || 720;
+        rawGridOffset = gridRect.top + rawScrollTop;
         offsetMeasured = true;
       }
     }
+    syncWindowRows();
   }
 
   function handleGridKeydown(e: KeyboardEvent) {
@@ -142,9 +153,9 @@
     if (nextPos === pos) return;
     e.preventDefault();
     const targetRow = Math.floor(nextPos / cols);
-    const desiredTop = gridOffset + targetRow * rowStride;
+    const desiredTop = rawGridOffset + targetRow * rowStride;
     if (scrollEl) {
-      if (desiredTop < scrollEl.scrollTop || desiredTop + effectiveItemHeight > scrollEl.scrollTop + viewportHeight) {
+      if (desiredTop < scrollEl.scrollTop || desiredTop + effectiveItemHeight > scrollEl.scrollTop + rawViewportH) {
         scrollEl.scrollTop = Math.max(0, desiredTop - 24);
       }
     }
@@ -180,6 +191,9 @@
 
   $effect(() => {
     void items.length;
+    void cols;
+    void rowStride;
+    void safeOverscan;
     measureMetrics(scrollEl, true);
   });
 
