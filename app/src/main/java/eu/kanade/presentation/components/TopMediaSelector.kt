@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -165,16 +163,20 @@ private fun NoxIntegratedMediaTabs(
             val contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp)
             val useFlowWrap = fontScale >= 1.15f || (items.size >= 4 && contentWidth < 300.dp)
             if (useFlowWrap) {
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = horizontalPadding),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    maxItemsInEachRow = if (items.size == 4) 2 else Int.MAX_VALUE,
+                val listState = rememberLazyListState()
+                LaunchedEffect(selectedIndex) {
+                    if (selectedIndex in items.indices) {
+                        listState.animateScrollToItem(selectedIndex)
+                    }
+                }
+                LazyRow(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items.forEach { item ->
+                    itemsIndexed(items, key = { _, item -> item.key }) { _, item ->
                         val isSelected = item.key == selectedMedia
                         val tint by animateColorAsState(
                             targetValue = if (isSelected) {
@@ -182,20 +184,25 @@ private fun NoxIntegratedMediaTabs(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            label = "mediaFlowTabTint",
+                            label = "mediaScrollTabTint",
                         )
-                        Column(
+                        val tabLabel = if (fontScale >= 1.2f && items.size >= 4 && maxWidth < 440.dp && item.key == "Novel") {
+                            "Novels"
+                        } else {
+                            item.labelText ?: stringResource(item.label)
+                        }
+                        Box(
                             modifier = Modifier
                                 .wrapContentWidth()
-                                .defaultMinSize(minHeight = 40.dp)
+                                .defaultMinSize(minHeight = 44.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .semantics { selected = isSelected }
                                 .clickable(role = Role.Tab, onClick = { onSelectMedia(item.key) })
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Row(
+                                modifier = Modifier.padding(bottom = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
@@ -203,21 +210,21 @@ private fun NoxIntegratedMediaTabs(
                                     imageVector = item.icon,
                                     contentDescription = null,
                                     tint = tint,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = item.labelText ?: stringResource(item.label),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = tabLabel,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = tint,
                                     maxLines = 1,
                                     softWrap = false,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
                             Box(
                                 modifier = Modifier
+                                    .align(Alignment.BottomCenter)
                                     .width(36.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))

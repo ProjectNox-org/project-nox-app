@@ -3178,4 +3178,5 @@
     <string name="pref_category_debrid">Debrid 服务</string>
     <string name="pref_debrid_summary">TorBox、Real-Debrid、AllDebrid、Premiumize 和 Debrid-Link</string>
     <string name="backup_summary_title">备份摘要</string>
+    <string name="action_display_source_icon_badge">来源图标</string>
 </resources>

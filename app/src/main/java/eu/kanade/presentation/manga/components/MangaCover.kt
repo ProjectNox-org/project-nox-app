@@ -53,8 +53,8 @@ enum class MangaCover(val ratio: Float) {
         val context = LocalContext.current
         val isPanorama = this == Panorama
         val isBook = this == Book
-        var srcAspect by remember { mutableStateOf<Float?>(null) }
-        var isLoading by remember(data) { mutableStateOf(data != null) }
+        var srcAspect by remember(data) { mutableStateOf<Float?>(null) }
+        var isLoading by remember(data) { mutableStateOf(false) }
         val shimmerProgress = if (isLoading) {
             val inf = rememberInfiniteTransition(label = "coverShimmer")
             inf.animateFloat(
