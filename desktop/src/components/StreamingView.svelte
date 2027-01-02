@@ -243,6 +243,19 @@
     return out;
   });
 
+  const builtinStreamingSources = $derived.by(() => {
+    const q = sourceSearch.trim().toLowerCase();
+    const list = [
+      { id: '__builtin_local_streaming__', name: t.localSource || 'Fonte local', lang: 'other', kind: 'local' as const },
+      { id: '__builtin_telegram_streaming__', name: 'Telegram', lang: 'other', kind: 'telegram' as const },
+    ];
+    const filtered = q
+      ? list.filter((b) => b.name.toLowerCase().includes(q) || 'outras'.includes(q) || b.kind.includes(q))
+      : list;
+    const isPinned = (id: string) => pinnedIds.includes(id);
+    return [...filtered].sort((a, b) => Number(isPinned(b.id)) - Number(isPinned(a.id)) || a.name.localeCompare(b.name));
+  });
+
   const emptyStateKind = $derived.by<'loading' | 'load_error' | 'ready' | 'no_addons' | 'repos_only' | 'all_disabled' | 'resolvers_only' | 'filtered_out' | 'search_empty'>(() => {
     if (loadingPlugins) return 'loading';
     if (pluginsLoadError && navigableProviders.length === 0) return 'load_error';
@@ -900,34 +913,59 @@
           </button>
         {/if}
       </div>
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:12px;margin-bottom:12px" data-testid="streaming-permanent-sources">
-        <button type="button" class="surface-card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:start;cursor:pointer" onclick={() => onOpenLocal?.()}>
-          <div class="empty-icon-ring" style="width:46px;height:46px;margin:0;flex-shrink:0">
-            <Icon name="folder" size={22} />
-          </div>
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:650;font-size:0.98rem">{t.localFolder || 'Pasta local'}</div>
-            <div style="font-size:0.8rem;color:var(--text-dim)" dir="auto">{t.r22LocalStreamingDesc || 'Vídeos e arquivos locais de Streaming'}</div>
-          </div>
-          <Icon name="forward" size={18} />
-        </button>
-        <button type="button" class="surface-card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:start;cursor:pointer" onclick={() => onOpenTelegram?.()}>
-          <div class="empty-icon-ring" style="width:46px;height:46px;margin:0;flex-shrink:0">
-            <Icon name="cloud" size={22} />
-          </div>
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:650;font-size:0.98rem">Telegram Cloud</div>
-            <div style="font-size:0.8rem;color:var(--text-dim)">{telegramConnected ? (t.cloudFilesSaved || 'Arquivos salvos na nuvem') : (t.connectAccount || 'Conectar conta')}</div>
-          </div>
-          <Icon name="forward" size={18} />
-        </button>
-      </div>
     {/if}
 
+    {#snippet builtinStreamingSection()}
+      {#if builtinStreamingSources.length > 0}
+        <div class="section-heading" style="margin:4px 0 0" data-testid="streaming-section-other">
+          <span>{t.otherLang || 'Outras'} ({builtinStreamingSources.length})</span>
+        </div>
+        <div class="ext-grid" data-testid="streaming-builtin-grid">
+          {#each builtinStreamingSources as b (b.id)}
+            {@const pinned = pinnedIds.includes(b.id)}
+            <div class="surface-card" style="display:flex;align-items:center;gap:10px;padding:12px 14px" data-testid={`streaming-source-card-${b.kind}`}>
+              <button
+                type="button"
+                style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:start;color:inherit;cursor:pointer"
+                onclick={() => (b.kind === 'local' ? onOpenLocal?.() : onOpenTelegram?.())}
+              >
+                <div class="ext-icon-box" style="width:48px;height:48px;border-radius:13px;overflow:hidden;flex-shrink:0;background:linear-gradient(145deg, rgba(var(--primary-rgb, 147, 51, 234),0.35), rgba(46,16,101,0.7));display:flex;align-items:center;justify-content:center">
+                  <Icon name={b.kind === 'local' ? 'folder' : 'cloud'} size={24} />
+                </div>
+                <div style="flex:1;min-width:0">
+                  <div style="font-weight:650;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{b.name}</div>
+                  <div style="font-size:0.82rem;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{t.otherLang || 'Outras'}</div>
+                </div>
+              </button>
+              {#if onTogglePin}
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title={pinned ? 'Desafixar fonte' : 'Fixar fonte'}
+                  style={pinned ? 'color:var(--accent)' : ''}
+                  onclick={() => onTogglePin(b.id)}
+                >
+                  <Icon name="bookmark" size={18} />
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="icon-btn"
+                title={b.kind === 'local' ? (t.localFolder || 'Pasta local') : 'Telegram Cloud'}
+                onclick={() => (b.kind === 'local' ? onOpenLocal?.() : onOpenTelegram?.())}
+              >
+                <Icon name="settings" size={20} />
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/snippet}
+
     {#if emptyStateKind !== 'ready'}
+      {#if !animeOnly}{@render builtinStreamingSection()}{/if}
       {#if !animeOnly}
-        <div class="empty-state" style="min-height:190px;padding:20px;margin-bottom:108px" data-state={emptyStateKind} data-testid="streaming-empty-state">
+        <div class="empty-state" style="min-height:160px;padding:14px 20px;margin-bottom:96px" data-state={emptyStateKind} data-testid="streaming-empty-state">
           <div class="empty-icon-ring">
             <Icon name={emptyStateKind === 'load_error' ? 'alert' : emptyStateKind === 'filtered_out' ? 'filter' : emptyStateKind === 'search_empty' ? 'search' : 'streaming'} size={32} />
           </div>
@@ -981,7 +1019,7 @@
             </button>
           {:else}
             <h3>{t.noOnlineExtTitle || 'Nenhuma extensão online instalada'}</h3>
-            <p style="max-width:460px" dir="auto">{t.noOnlineExtDesc || 'Use a Pasta local ou o Telegram Cloud acima, ou instale fontes na aba Extensões.'}</p>
+            <p style="max-width:460px" dir="auto">{'Acesse Fonte local ou Telegram na lista de fontes, ou instale extensões na aba Extensões.'}</p>
             <button type="button" class="btn btn-primary" onclick={onOpenAddonsStore}>
               <Icon name="ext" size={16} />
               <span>{t.extensions || 'Extensões'}</span>
@@ -1037,6 +1075,7 @@
           </div>
         {/each}
       </div>
+      {#if !animeOnly}{@render builtinStreamingSection()}{/if}
     {/if}
 
   {:else}
@@ -1396,11 +1435,11 @@
   .streaming-view {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     max-width: 1120px;
     margin: 0 auto;
     width: 100%;
-    padding-bottom: 168px;
+    padding-bottom: 108px;
   }
   .sd-search-row {
     display: grid;

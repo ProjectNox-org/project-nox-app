@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -62,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,9 +91,11 @@ import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.i18n.action_cancel
 import tachiyomi.i18n.action_filter
 import tachiyomi.i18n.action_global_search
+import tachiyomi.i18n.action_search_for_source
 import tachiyomi.i18n.ext_install_all_menu
 import tachiyomi.i18n.ext_uninstall_all_menu
 import tachiyomi.i18n.extensionStores
+import tachiyomi.i18n.local_source
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -1403,12 +1408,41 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
     var cs3SeasonFilter by remember { mutableStateOf<Int?>(null) }
     var cs3Links by remember { mutableStateOf<List<Cs3StreamLink>>(emptyList()) }
 
+    var sourceListSearch by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
     val hasAnyInstalled = allStremioAddons.isNotEmpty() || allPlugins.isNotEmpty()
     val hasAnySource = activeStremioAddons.isNotEmpty() || activePlugins.isNotEmpty()
+    val visibleStremioAddons = remember(activeStremioAddons, sourceListSearch) {
+        val q = sourceListSearch.trim()
+        if (q.isEmpty()) activeStremioAddons
+        else activeStremioAddons.filter {
+            eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher.matches(q, it.name, it.format, it.id)
+        }
+    }
+    val visiblePlugins = remember(activePlugins, sourceListSearch) {
+        val q = sourceListSearch.trim()
+        if (q.isEmpty()) activePlugins
+        else activePlugins.filter {
+            eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher.matches(q, it.name, it.language, it.format, it.id)
+        }
+    }
+    val localStreamingName = stringResource(MR.strings.local_source)
+    val othersHeaderLabel = LocaleHelper.getSourceDisplayName("other", context)
+    val builtinStreamingItems = remember(sourceListSearch, localStreamingName) {
+        val q = sourceListSearch.trim()
+        listOf(
+            Triple(tachiyomi.source.local.LocalAnimeSource.ID, localStreamingName, eu.kanade.tachiyomi.R.drawable.ic_source_local_nox),
+            Triple(eu.kanade.tachiyomi.source.TelegramSource.ID, "Telegram", eu.kanade.tachiyomi.R.drawable.ic_source_telegram),
+        ).filter { (id, name, _) ->
+            q.isEmpty() || eu.kanade.tachiyomi.ui.browse.source.SourceSearchMatcher.matches(q, name, "other", id.toString())
+        }
+    }
+    val pinnedStreamingSources by sourcePrefs.pinnedSources.changes().collectAsState(
+        initial = sourcePrefs.pinnedSources.get(),
+    )
 
     return TabContent(
         titleRes = MR.strings.label_extensions,
@@ -1551,72 +1585,94 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                     },
                 )
             }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 12.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 24.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            val layoutDirection = LocalLayoutDirection.current
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = contentPadding.calculateStartPadding(layoutDirection),
+                        top = contentPadding.calculateTopPadding(),
+                        end = contentPadding.calculateEndPadding(layoutDirection),
+                    ),
             ) {
-                if (!hasAnySource && hasAnyInstalled) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text("Nenhuma fonte visível com os filtros atuais", fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "Altere os idiomas, formatos ou visibilidade no botão de filtro acima ou restaure os padrões.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { showStreamingFilterDialog = true }) { Text("Abrir filtros") }
-                                    OutlinedButton(onClick = { sourcePrefs.resetInstalledSourceFilters(SourceFilterCategory.STREAMING) }) {
-                                        Text("Restaurar padrões")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (!hasAnySource) {
-                    item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text("Nenhuma fonte de Streaming ativa", fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "Adicione um repositório ou instale extensões na aba Extensões.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Button(onClick = onOpenAddonsStore) {
-                                        Text("Abrir Extensões")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
+                if (selectedManifest == null && selectedPlugin == null) {
+                    eu.kanade.presentation.components.SourcesSearchBox(
+                        searchQuery = sourceListSearch.ifEmpty { null },
+                        onChangeSearchQuery = { sourceListSearch = it.orEmpty() },
+                        placeholderText = stringResource(MR.strings.action_search_for_source),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     if (selectedManifest == null && selectedPlugin == null) {
-                        items(activeStremioAddons, key = { "card-st-${it.id}" }) { entry ->
+                        if (!hasAnySource && hasAnyInstalled) {
+                            item(key = "streaming-filtered-hint") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text("Nenhuma fonte online visível com os filtros atuais", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Altere os idiomas, formatos ou visibilidade no botão de filtro acima ou restaure os padrões.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { showStreamingFilterDialog = true }) { Text("Abrir filtros") }
+                                            OutlinedButton(onClick = { sourcePrefs.resetInstalledSourceFilters(SourceFilterCategory.STREAMING) }) {
+                                                Text("Restaurar padrões")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (!hasAnySource && sourceListSearch.isBlank()) {
+                            item(key = "streaming-empty-online") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text("Nenhuma fonte online de Streaming ativa", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Adicione um repositório ou instale extensões na aba Extensões.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Button(onClick = onOpenAddonsStore) {
+                                            Text("Abrir Extensões")
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (visibleStremioAddons.isEmpty() && visiblePlugins.isEmpty() && builtinStreamingItems.isEmpty() && sourceListSearch.isNotBlank()) {
+                            item(key = "streaming-search-empty") {
+                                Text(
+                                    text = "Nenhuma fonte encontrada",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 24.dp),
+                                )
+                            }
+                        }
+                        items(visibleStremioAddons, key = { "card-st-${it.id}" }) { entry ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1672,7 +1728,7 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                 }
                             }
                         }
-                        items(activePlugins, key = { "card-pl-${it.id}" }) { plugin ->
+                        items(visiblePlugins, key = { "card-pl-${it.id}" }) { plugin ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1733,6 +1789,71 @@ fun streamingSourcesTab(onOpenAddonsStore: () -> Unit): TabContent {
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                    }
+                                }
+                            }
+                        }
+                        if (builtinStreamingItems.isNotEmpty()) {
+                            item(key = "streaming-header-other") {
+                                Text(
+                                    text = othersHeaderLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                                )
+                            }
+                            items(builtinStreamingItems, key = { (id, _, _) -> "builtin-st-$id" }) { (sourceId, name, iconRes) ->
+                                val isPinned = sourceId.toString() in pinnedStreamingSources
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        navigator.push(
+                                            eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen(sourceId, ""),
+                                        )
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        androidx.compose.foundation.Image(
+                                            painter = androidx.compose.ui.res.painterResource(iconRes),
+                                            contentDescription = name,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(12.dp)),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                othersHeaderLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        androidx.compose.material3.IconButton(
+                                            onClick = {
+                                                val key = sourceId.toString()
+                                                val next = if (isPinned) pinnedStreamingSources - key else pinnedStreamingSources + key
+                                                sourcePrefs.pinnedSources.set(next)
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPinned) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                                contentDescription = if (isPinned) "Desafixar" else "Fixar",
+                                                tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.action_filter
 import tachiyomi.i18n.action_global_search
-import tachiyomi.i18n.browse_local_manga_subtitle
 import tachiyomi.i18n.internal_error
 import tachiyomi.i18n.label_sources
 import tachiyomi.presentation.core.i18n.stringResource
@@ -71,9 +70,6 @@ fun Screen.sourcesTab(
                 onChangeSearchQuery = viewModel::search,
                 onOpenFilters = { navigator.push(SourcesFilterScreen()) },
                 onOpenContentSettings = { navigator.push(SettingsScreen(SettingsScreen.Destination.Browse)) },
-                onOpenLocal = { navigator.push(SettingsScreen(SettingsScreen.Destination.DataAndStorage)) },
-                onOpenTelegram = { navigator.push(eu.kanade.presentation.more.settings.screen.TelegramExtensionScreen()) },
-                localSubtitle = stringResource(MR.strings.browse_local_manga_subtitle),
             )
 
             state.dialog?.let { dialog ->

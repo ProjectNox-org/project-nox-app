@@ -129,10 +129,14 @@ class GetEnabledAnimeSources(
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             else -> compareBy<Source, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
         }
+        val isBuiltIn: (Source) -> Boolean = {
+            it.id == tachiyomi.source.local.LocalAnimeSource.ID ||
+                it.id == eu.kanade.tachiyomi.source.TelegramSource.ID
+        }
         return sources
-            .filter { it.isAnime }
+            .filter { it.isAnime || isBuiltIn(it) }
             .filter { allowsNsfw || it.id !in nsfwSourceIds }
-            .filter { SourceLanguageMatcher.matchesInstalledSource(it.lang, enabledLanguages) }
+            .filter { isBuiltIn(it) || SourceLanguageMatcher.matchesInstalledSource(it.lang, enabledLanguages) }
             .filterNot { it.id.toString() in disabledSources }
             .distinctBy { it.id }
             .sortedWith(comparator)
