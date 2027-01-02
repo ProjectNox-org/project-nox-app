@@ -671,7 +671,7 @@ async fn perform_safe_novel_js_update(
         media_type: "novel".to_string(),
         is_nsfw: entry.is_nsfw,
         bridge_sha256: state.bridge.current_bridge_sha256(),
-        converter_version: 2,
+        converter_version: 3,
         signature_sha256: "NOVEL_REPO".to_string(),
         is_debuggable: false,
         install_origin: existing.as_ref().map(|e| e.install_origin.clone()).unwrap_or_else(|| "repo".into()),
@@ -951,7 +951,7 @@ async fn perform_safe_extension_update(
         } else {
             meta.bridge_sha256
         },
-        converter_version: meta.converter_version.max(2),
+        converter_version: meta.converter_version.max(3),
         signature_sha256: meta.signing_cert_sha256,
         is_debuggable: meta.is_debuggable,
         install_origin: "repo".into(),
@@ -1940,7 +1940,7 @@ async fn install_extension(
             media_type: "novel".to_string(),
             is_nsfw: entry.is_nsfw,
             bridge_sha256: state.bridge.current_bridge_sha256(),
-            converter_version: 2,
+            converter_version: 3,
             signature_sha256: "NOVEL_REPO".to_string(),
             is_debuggable: false,
             install_origin: "repo".into(),
@@ -2195,12 +2195,12 @@ async fn install_extension(
         icon_path: persisted_icon_path,
         media_type: resolved_media,
         is_nsfw: resolved_nsfw,
-        bridge_sha256: if !state.bridge.bridge_sha256.is_empty() {
-            state.bridge.bridge_sha256.clone()
+        bridge_sha256: if !state.bridge.current_bridge_sha256().is_empty() {
+            state.bridge.current_bridge_sha256()
         } else {
             meta.bridge_sha256
         },
-        converter_version: meta.converter_version.max(2),
+        converter_version: meta.converter_version.max(3),
         signature_sha256: meta.signing_cert_sha256,
         is_debuggable: meta.is_debuggable,
         install_origin: "repo".into(),
@@ -2343,7 +2343,7 @@ async fn import_local_extension(
             media_type: "novel".into(),
             is_nsfw: false,
             bridge_sha256: state.bridge.current_bridge_sha256(),
-            converter_version: 2,
+            converter_version: 3,
             signature_sha256: String::new(),
             is_debuggable: true,
             install_origin: "manual_local".into(),
@@ -2546,7 +2546,7 @@ async fn import_local_extension(
         media_type: resolved_media,
         is_nsfw: meta.nsfw != 0 || meta.content_warning >= 2,
         bridge_sha256: state.bridge.current_bridge_sha256(),
-        converter_version: meta.converter_version.max(2),
+        converter_version: meta.converter_version.max(3),
         signature_sha256: meta.signing_cert_sha256,
         is_debuggable: meta.is_debuggable,
         install_origin: "manual_local".into(),
@@ -2605,21 +2605,56 @@ async fn remove_extension(state: State<'_, AppState>, pkg_name: String) -> Resul
     state.db.remove_extension(&pkg_name)
 }
 
-async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExtension) -> InstalledExtension {
+fn reconvert_lock_for(pkg_name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    let map = LOCKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(pkg_name.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+fn error_suggests_reconvert(msg: &str) -> bool {
+    msg.contains("[SOURCE_INCOMPATIBLE_RUNTIME]")
+        || msg.contains("java.lang.VerifyError")
+        || msg.contains("VerifyError")
+        || msg.contains("java.lang.LinkageError")
+        || msg.contains("Bad <init> method call")
+}
+
+async fn maybe_auto_reconvert_extension(state: &AppState, ext: InstalledExtension) -> InstalledExtension {
+    maybe_auto_reconvert_extension_inner(state, ext, false).await.0
+}
+
+async fn maybe_auto_reconvert_extension_inner(
+    state: &AppState,
+    ext: InstalledExtension,
+    force: bool,
+) -> (InstalledExtension, bool) {
     let cur_sha = state.bridge.current_bridge_sha256();
     if cur_sha.is_empty() {
-        return ext;
+        return (ext, false);
     }
-    if ext.bridge_sha256 == cur_sha && ext.converter_version >= 2 {
-        return ext;
+    if !force && ext.bridge_sha256 == cur_sha && ext.converter_version >= 3 {
+        return (ext, false);
+    }
+    let pkg_lock = reconvert_lock_for(&ext.pkg_name);
+    let _guard = pkg_lock.lock().await;
+    // Double-check DB inside per-package lock so concurrent callers don't reconvert twice.
+    let mut ext = state.db.get_extension(&ext.pkg_name).unwrap_or(ext);
+    if !force && ext.bridge_sha256 == cur_sha && ext.converter_version >= 3 {
+        return (ext, false);
     }
     let Some(res) = state.bridge.current_resources() else {
-        return ext;
+        return (ext, false);
     };
     let res = &res;
     let jar_path = PathBuf::from(&ext.jar_path);
     let Some(ext_dir) = jar_path.parent() else {
-        return ext;
+        return (ext, false);
     };
     let safe_pkg: String = ext
         .pkg_name
@@ -2627,6 +2662,7 @@ async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExte
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
         .collect();
     let cached_apk = ext_dir.join(format!("{safe_pkg}.apk"));
+    let mut downloaded_fallback = false;
     let apk_to_use = if cached_apk.is_file() {
         Some(cached_apk.clone())
     } else {
@@ -2635,8 +2671,11 @@ async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExte
         let mut found_url = None;
         for raw in catalogs {
             if let Ok(cat) = serde_json::from_str::<RepoCatalog>(&raw) {
+                if !ext.repo_url.is_empty() && !cat.repo_url.is_empty() && cat.repo_url != ext.repo_url {
+                    continue;
+                }
                 if let Some(entry) = cat.extensions.into_iter().find(|e| e.pkg_name == ext.pkg_name) {
-                    if !entry.apk_url.is_empty() {
+                    if !entry.apk_url.is_empty() && crate::repo::validate_repo_url(&entry.apk_url).is_ok() {
                         found_url = Some(entry.apk_url);
                         break;
                     }
@@ -2649,6 +2688,7 @@ async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExte
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(30);
             if download_apk_to_file(&url, &cached_apk, timeout).await.is_ok() {
+                downloaded_fallback = true;
                 Some(cached_apk.clone())
             } else {
                 None
@@ -2658,7 +2698,7 @@ async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExte
         }
     };
     let Some(apk_path) = apk_to_use else {
-        return ext;
+        return (ext, false);
     };
     let staging_jar_name = format!("{safe_pkg}.reconv.jar");
     let staging_meta_name = format!("{safe_pkg}.reconv.meta.json");
@@ -2698,7 +2738,27 @@ async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExte
     if !conv_ok || !staging_jar.is_file() {
         let _ = std::fs::remove_file(&staging_jar);
         let _ = std::fs::remove_file(&staging_meta);
-        return ext;
+        if downloaded_fallback {
+            let _ = std::fs::remove_file(&cached_apk);
+        }
+        return (ext, false);
+    }
+    // Verify signing certificate matches previously installed extension before swapping JAR.
+    if !ext.signature_sha256.is_empty() && ext.signature_sha256 != "NOVEL_REPO" {
+        let cert_ok = std::fs::read_to_string(&staging_meta)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("signingCertSha256").and_then(|x| x.as_str()).map(str::to_string))
+            .map(|new_cert| new_cert.eq_ignore_ascii_case(&ext.signature_sha256))
+            .unwrap_or(false);
+        if !cert_ok {
+            let _ = std::fs::remove_file(&staging_jar);
+            let _ = std::fs::remove_file(&staging_meta);
+            if downloaded_fallback {
+                let _ = std::fs::remove_file(&cached_apk);
+            }
+            return (ext, false);
+        }
     }
     state.bridge.unload_worker(&ext.trust_origin).await;
     let final_jar = ext_dir.join(&final_jar_name);
@@ -2710,14 +2770,14 @@ async fn maybe_auto_reconvert_extension(state: &AppState, mut ext: InstalledExte
             let _ = std::fs::rename(&backup_jar, &final_jar);
         }
         let _ = std::fs::remove_file(&staging_meta);
-        return ext;
+        return (ext, false);
     }
     let _ = std::fs::rename(&staging_meta, ext_dir.join(&final_meta_name));
     let _ = std::fs::remove_file(&backup_jar);
     ext.bridge_sha256 = cur_sha.clone();
-    ext.converter_version = 2;
+    ext.converter_version = 3;
     let _ = state.db.upsert_extension(&ext);
-    ext
+    (ext, true)
 }
 
 async fn call_ext(
@@ -2803,7 +2863,7 @@ async fn call_ext_with_timeout(
                 .await;
         }
     }
-    state
+    let first_res = state
         .bridge
         .ensure_loaded_and_call_with_timeout(
             &ext.trust_origin,
@@ -2811,10 +2871,34 @@ async fn call_ext_with_timeout(
             &ext.pkg_name,
             &ext.ext_class,
             method,
-            params,
+            params.clone(),
             custom_timeout_sec,
         )
-        .await
+        .await;
+    match first_res {
+        Ok(v) => Ok(v),
+        Err(err) if error_suggests_reconvert(&err) => {
+            let (reconv_ext, did_reconvert) = maybe_auto_reconvert_extension_inner(state, ext, true).await;
+            if did_reconvert {
+                let new_jar_name = BridgeManager::jar_filename(std::path::Path::new(&reconv_ext.jar_path))?;
+                state
+                    .bridge
+                    .ensure_loaded_and_call_with_timeout(
+                        &reconv_ext.trust_origin,
+                        &new_jar_name,
+                        &reconv_ext.pkg_name,
+                        &reconv_ext.ext_class,
+                        method,
+                        params,
+                        custom_timeout_sec,
+                    )
+                    .await
+            } else {
+                Err(err)
+            }
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn feed_timeout_ms_to_bridge_sec(timeout_ms: Option<u64>) -> Option<u64> {
@@ -5133,7 +5217,7 @@ async fn clear_source_cookies(
     source_id: String,
     url: String,
 ) -> Result<Value, String> {
-    let _ = webview::clear_webview_profile(&app, &state.data_root, &source_id);
+    let _ = webview::clear_webview_profile_for_url(&app, &state.data_root, &source_id, Some(&url));
     call_ext(&state, &pkg_name, "clear_cookies", json!({ "url": url })).await
 }
 
@@ -8598,10 +8682,11 @@ fn mpv_diagnostics(state: State<'_, AppState>) -> Value {
 
 #[tauri::command]
 fn export_sanitized_diagnostics(state: State<'_, AppState>) -> Value {
+    let cur_sha = state.bridge.current_bridge_sha256();
     startup_guard::collect_sanitized_env_diagnostics(
         &state.data_root,
         env!("CARGO_PKG_VERSION"),
-        &state.bridge.bridge_sha256,
+        &cur_sha,
         state.mpv.diagnostics(),
         &state.bridge.sandbox.detail,
     )
