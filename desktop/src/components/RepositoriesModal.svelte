@@ -298,8 +298,8 @@
       {#if mediaTab === 'anime' && onAddExternalRepo}
         <div class="repo-ext-box">
           <div style="font-size:0.82rem;font-weight:650;color:var(--accent)">{t.externalReposTitle || 'Repositórios externos de streaming/anime'}</div>
-          <div style="display:flex;gap:8px">
-            <input class="nox-input" style="flex:1" placeholder={t.externalReposHint || 'URL Stremio / CloudStream / Nuvio'} bind:value={externalInput} />
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input class="nox-input" style="flex:1 1 240px;min-width:0" placeholder={t.externalReposHint || 'URL Stremio / CloudStream / Nuvio'} bind:value={externalInput} />
             <button
               class="btn btn-tonal"
               disabled={!externalInput.trim()}
@@ -308,7 +308,7 @@
                 await onAddExternalRepo?.(u);
                 externalInput = '';
               }}
-            >{t.addRepo || 'Adicionar'}</button>
+            ><Icon name="plus" size={16} /> <span>{t.addRepo || 'Adicionar'}</span></button>
           </div>
         </div>
       {/if}
@@ -341,8 +341,10 @@
                         <span class="repo-badge off">{t.r22RepoDisabledBadge || 'Desativado'}</span>
                       {/if}
                     </div>
-                    <div class="repo-item-url" title={redactRepoUrl(repo.url)}>
-                      {repo.extensionCount} {t.extensionsCount || 'extensões'} · <span dir="ltr">{redactRepoUrl(repo.url)}</span>
+                    <div class="repo-item-meta">
+                      <span class="repo-item-count">{repo.extensionCount} {t.extensionsCount || 'extensões'}</span>
+                      <span class="repo-item-sep" aria-hidden="true">·</span>
+                      <span class="repo-item-url" dir="ltr" title={redactRepoUrl(repo.url)}>{redactRepoUrl(repo.url)}</span>
                     </div>
                   </div>
                   <div class="repo-item-actions">
@@ -397,7 +399,11 @@
                   <div style="min-width:0;flex:1">
                     <strong dir="auto">{r.name}</strong>
                     <span class="repo-badge" style="margin-inline-start:6px">{categoryLabel(r.mediaType || 'manga')}</span>
-                    <div class="repo-item-url">{r.extensionCount} · <span dir="ltr">{redactRepoUrl(r.url)}</span></div>
+                    <div class="repo-item-meta">
+                      <span class="repo-item-count">{r.extensionCount}</span>
+                      <span class="repo-item-sep" aria-hidden="true">·</span>
+                      <span class="repo-item-url" dir="ltr" title={redactRepoUrl(r.url)}>{redactRepoUrl(r.url)}</span>
+                    </div>
                   </div>
                 </div>
               {/each}
@@ -422,6 +428,7 @@
 <style>
   .repo-modal-card {
     width: min(760px, 94vw);
+    max-width: min(760px, 94vw);
     max-height: 86vh;
     display: flex;
     flex-direction: column;
@@ -453,6 +460,9 @@
     flex-wrap: wrap;
   }
   @media (min-width: 720px) {
+    .repo-modal-head {
+      flex-wrap: nowrap;
+    }
     .repo-modal-title {
       white-space: nowrap;
     }
@@ -525,12 +535,28 @@
     flex-wrap: wrap;
     font-size: 0.94rem;
   }
-  .repo-item-url {
+  .repo-item-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-size: 0.76rem;
     color: var(--text-dim);
+    min-width: 0;
+  }
+  .repo-item-count,
+  .repo-item-sep {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .repo-item-url {
+    direction: ltr;
+    text-align: left;
+    unicode-bidi: isolate;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .repo-badge {
     font-size: 0.68rem;

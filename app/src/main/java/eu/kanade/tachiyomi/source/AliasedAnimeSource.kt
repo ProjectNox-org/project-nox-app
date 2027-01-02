@@ -111,13 +111,31 @@ internal fun resolveRegisteredSources(
     val aliasedNovelIds = HashSet<Long>()
 
     // 1. Register non-anime extension sources (Manga) first so existing Manga IDs stay untouched.
-    // Never drop distinct `source.id` entries (e.g. versionId bumps) to avoid stranding library works.
+    // R15 §11: Deduplicate identical (canonical name + lang + baseUrl) entries to prevent duplicate cards
+    // (e.g. KuroMangas), while keeping the duplicate source.id resolvable via legacyAliases so library works
+    // are never stranded across versionId bumps or duplicate mirrors.
     val seenMangaIds = HashSet<Long>()
+    val seenMangaBySig = HashMap<String, Source>()
     extensionsSources
         .filterNot { it is AnimeSource }
         .forEach { source ->
             if (!seenMangaIds.add(source.id)) {
                 return@forEach
+            }
+            val httpBase = (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl
+                ?.trim()?.lowercase()?.trimEnd('/').orEmpty()
+            val sig = if (httpBase.isNotEmpty()) {
+                "${source.name.trim().lowercase()}|${source.lang.trim().lowercase()}|$httpBase"
+            } else {
+                ""
+            }
+            val existingBySig = if (sig.isNotEmpty()) seenMangaBySig[sig] else null
+            if (existingBySig != null) {
+                legacyAliases.putIfAbsent(source.id, existingBySig)
+                return@forEach
+            }
+            if (sig.isNotEmpty()) {
+                seenMangaBySig[sig] = source
             }
             result[source.id] = source
         }

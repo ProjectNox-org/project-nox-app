@@ -50,7 +50,7 @@ object NuvioPluginSafety {
     )
 
     fun validateScriptSource(jsSource: String) {
-        require(jsSource.length <= 4 * 1024 * 1024) { "JS plugin exceeds 4 MiB safety limit" }
+        require(jsSource.toByteArray(StandardCharsets.UTF_8).size <= 4 * 1024 * 1024) { "JS plugin exceeds 4 MiB safety limit" }
         for (pat in FORBIDDEN_PATTERNS) {
             require(!pat.containsMatchIn(jsSource)) {
                 "Rejected JS plugin referencing forbidden host module (${pat.pattern})"
@@ -64,6 +64,11 @@ class NuvioRepoParser(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            ExternalUrlGuard.normalizeAndValidate(chain.request().url.toString())
+            chain.proceed(chain.request())
+        }
         .build(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -96,7 +101,7 @@ class NuvioRepoParser(
 
     fun parseRepository(repoUrl: String, body: String): NuvioRepoManifest {
         val baseUrl = repoUrl.substringBeforeLast('/', missingDelimiterValue = repoUrl)
-        val element = json.parseToJsonElement(body)
+        val element = json.parseToJsonElement(body.removePrefix("\uFEFF"))
         val repoName: String
         val description: String
         val rawPlugins: JsonArray
