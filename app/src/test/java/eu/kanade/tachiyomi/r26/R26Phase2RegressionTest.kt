@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.r26
 
 import eu.kanade.tachiyomi.extension.external.CloudStreamRepoParser
 import eu.kanade.tachiyomi.extension.external.Cs3ArchiveValidator
+import eu.kanade.tachiyomi.extension.external.NuvioPluginSafety
 import eu.kanade.tachiyomi.extension.external.NuvioRepoParser
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -107,5 +108,29 @@ class R26Phase2RegressionTest {
         assertEquals("Lab Nuvio", manifest.name)
         assertEquals(1, manifest.plugins.size)
         assertEquals("pt-BR", manifest.plugins[0].lang)
+    }
+
+    @Test
+    fun nuvioRepoParserStripsBomAndSafetyChecksUtf8ByteLimit() {
+        val parser = NuvioRepoParser()
+        val body = "\uFEFF" + """
+            {
+              "name": "BOM Nuvio",
+              "providers": [
+                {"id": "p_bom", "name": "Provider BOM", "version": "1.0.0", "lang": "pt-BR", "scriptUrl": "https://example.invalid/p_bom.js"}
+              ]
+            }
+        """.trimIndent()
+        val manifest = parser.parseRepository("https://example.invalid/manifest.json", body)
+        assertEquals("BOM Nuvio", manifest.name)
+        assertEquals(1, manifest.plugins.size)
+        assertEquals("p_bom", manifest.plugins[0].id)
+
+        // 2,100,000 2-byte UTF-8 chars (~4.2 MiB > 4 MiB byte limit, though char length < 4M)
+        val multiByteOverLimit = "é".repeat(2_100_000)
+        assertThrows(IllegalArgumentException::class.java) {
+            NuvioPluginSafety.validateScriptSource(multiByteOverLimit)
+        }
+        NuvioPluginSafety.validateScriptSource("const ok = 'é';")
     }
 }

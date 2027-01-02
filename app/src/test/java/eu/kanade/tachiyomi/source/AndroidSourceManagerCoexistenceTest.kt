@@ -167,5 +167,6 @@ class AndroidSourceManagerCoexistenceTest {
         val kuroB = makeHttp(2002L, "KuroMangas", "https://kuromangas.com/")
         val resolved = resolveRegisteredSources(listOf(kuroA, kuroB))
         assertEquals(1, resolved.sources.values.count { it.name == "KuroMangas" })
+        assertEquals(kuroA, resolved.legacyAliases[2002L])
     }
 }
