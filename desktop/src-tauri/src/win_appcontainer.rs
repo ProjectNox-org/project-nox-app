@@ -363,14 +363,23 @@ pub fn run_convert_in_appcontainer(
     out_meta_name: &str,
 ) -> Result<(), String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("Erro criando dir conversão: {e}"))?;
-    let staged_apk = out_dir.join("_input.apk");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staged_apk = out_dir.join(format!("_input_{}_{nonce}.apk", std::process::id()));
     std::fs::copy(apk_path, &staged_apk).map_err(|e| format!("Erro copiando APK para sandbox: {e}"))?;
     let out_jar = out_dir.join(out_jar_name);
     let out_meta = out_dir.join(out_meta_name);
     let tmp_arg = format!("-Djava.io.tmpdir={}", out_dir.display());
+    let xmx_arg = if cfg!(target_pointer_width = "64") {
+        "-Xmx1024m"
+    } else {
+        "-Xmx512m"
+    };
     let args = vec![
         "-Dfile.encoding=UTF-8".into(),
-        "-Xmx512m".into(),
+        xmx_arg.into(),
         tmp_arg,
         "-jar".into(),
         res.bridge_jar.to_string_lossy().into_owned(),

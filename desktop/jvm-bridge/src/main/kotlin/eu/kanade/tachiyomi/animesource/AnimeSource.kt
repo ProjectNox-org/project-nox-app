@@ -54,7 +54,29 @@ interface AnimeSourceFactory {
 interface ConfigurableAnimeSource : AnimeSource {
     fun getSourcePreferences(): android.content.SharedPreferences {
         val app = uy.kohesive.injekt.InjektRegistry.get<android.app.Application>(android.app.Application::class.java)
-        return app.getSharedPreferences("anime_source_$id", 0)
+        val canonicalName = "source_$id"
+        val legacyName = "anime_source_$id"
+        val canonical = app.getSharedPreferences(canonicalName, 0)
+        // One-time transparent migration from legacy Desktop `anime_source_$id` prefs into Aniyomi-standard `source_$id`.
+        if (canonical.all.isEmpty()) {
+            val legacy = app.getSharedPreferences(legacyName, 0)
+            val legacyAll = legacy.all
+            if (legacyAll.isNotEmpty()) {
+                val ed = canonical.edit()
+                for ((k, v) in legacyAll) {
+                    when (v) {
+                        is String -> ed.putString(k, v)
+                        is Int -> ed.putInt(k, v)
+                        is Long -> ed.putLong(k, v)
+                        is Float -> ed.putFloat(k, v)
+                        is Boolean -> ed.putBoolean(k, v)
+                        is Set<*> -> ed.putStringSet(k, v.filterNotNull().map { it.toString() }.toSet())
+                    }
+                }
+                ed.commit()
+            }
+        }
+        return canonical
     }
 
     fun setupPreferenceScreen(screen: PreferenceScreen)
