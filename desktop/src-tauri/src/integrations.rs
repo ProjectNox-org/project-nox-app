@@ -278,16 +278,51 @@ fn sanitize_custom_message(raw: Option<&str>) -> String {
     sanitize_text_field(&kept.join(" "), 128)
 }
 
+fn is_private_or_local_cover_url(lower: &str) -> bool {
+    if lower.starts_with("tg://")
+        || lower.starts_with("telegram://")
+        || lower.contains("tg_cloud")
+        || lower.contains("telegram_cache")
+        || lower.contains("api.telegram.org/file/bot")
+        || lower.starts_with("nox-cover:")
+        || lower.starts_with("asset:")
+        || lower.starts_with("file:")
+        || lower.starts_with("data:")
+        || lower.starts_with("javascript:")
+        || lower.starts_with("blob:")
+    {
+        return true;
+    }
+    if let Ok(parsed) = url::Url::parse(lower) {
+        if let Some(host) = parsed.host_str() {
+            let h = host.trim_start_matches('[').trim_end_matches(']');
+            if h == "localhost"
+                || h.ends_with(".localhost")
+                || h == "127.0.0.1"
+                || h == "::1"
+                || h == "0.0.0.0"
+                || h.starts_with("127.")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn sanitize_cover_url(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
-    if s.is_empty() || s.chars().count() > 256 || s.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if s.is_empty() || s.chars().count() > 512 || s.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;
     }
     let lower = s.to_ascii_lowercase();
+    if is_private_or_local_cover_url(&lower) {
+        return None;
+    }
     if lower.starts_with("https://") {
         return Some(s.to_string());
     }
-    if lower.contains("://") || lower.starts_with("javascript:") || lower.starts_with("data:") || s.contains("..") {
+    if lower.contains("://") || s.contains("..") {
         return None;
     }
     if s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
@@ -1031,8 +1066,21 @@ fn is_ipc_conn_alive(conn: &mut ActiveDiscordIpcConn) -> bool {
 }
 
 #[cfg(windows)]
-fn is_ipc_conn_alive(_conn: &mut ActiveDiscordIpcConn) -> bool {
-    true
+fn is_ipc_conn_alive(conn: &mut ActiveDiscordIpcConn) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    let handle = conn.stream.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
+    let mut avail: u32 = 0;
+    let ok = unsafe {
+        windows_sys::Win32::System::Pipes::PeekNamedPipe(
+            handle,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut avail,
+            std::ptr::null_mut(),
+        )
+    };
+    ok != 0
 }
 
 #[cfg(any(unix, windows))]
@@ -1621,19 +1669,47 @@ pub fn load_discord_connected_account(db: &crate::db::AppDb) -> Option<DiscordCo
     serde_json::from_str(&raw).ok()
 }
 
+pub const DISCORD_OAUTH_VAULT_KEY: &str = "discord_oauth_token_v1";
+
 pub fn clear_discord_oauth(db: &crate::db::AppDb) {
     let _ = db.set_setting(DISCORD_OAUTH_TOKEN_SETTING, "");
     let _ = db.set_setting(DISCORD_CONNECTED_ACCOUNT_SETTING, "");
 }
 
-pub async fn exchange_discord_oauth_code_and_save(
+pub fn clear_discord_oauth_with_vault(db: &crate::db::AppDb, vault_dir: &Path) {
+    clear_discord_oauth(db);
+    let _ = delete_local_secret(vault_dir, DISCORD_OAUTH_VAULT_KEY);
+}
+
+pub fn has_discord_oauth_token(db: &crate::db::AppDb, vault_dir: &Path) -> bool {
+    if load_local_secret(vault_dir, DISCORD_OAUTH_VAULT_KEY)
+        .ok()
+        .flatten()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return true;
+    }
+    // Seamless one-time migration for any legacy plaintext token left in SQLite.
+    if let Ok(Some(raw)) = db.get_setting(DISCORD_OAUTH_TOKEN_SETTING) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && trimmed != "__vault__" {
+            if save_local_secret(vault_dir, DISCORD_OAUTH_VAULT_KEY, trimmed).is_ok() {
+                let _ = db.set_setting(DISCORD_OAUTH_TOKEN_SETTING, "__vault__");
+                return true;
+            }
+            return true;
+        }
+    }
+    false
+}
+
+async fn fetch_discord_oauth_token_and_profile(
     client: &reqwest::Client,
-    db: &crate::db::AppDb,
     client_id: &str,
     redirect_uri: &str,
     code: &str,
     code_verifier: &str,
-) -> Result<DiscordConnectedAccount, String> {
+) -> Result<(DiscordConnectedAccount, String), String> {
     let eff_client_id = resolve_discord_app_id(client_id);
     // Official public PKCE token exchange — NO client secret embedded, NO token scraping.
     let token_resp = client
@@ -1704,8 +1780,6 @@ pub async fn exchange_discord_oauth_code_and_save(
         "scope": token_json.get("scope").and_then(|v| v.as_str()).unwrap_or("identify"),
         "savedAtEpochMs": chrono::Utc::now().timestamp_millis(),
     });
-    db.set_setting(DISCORD_OAUTH_TOKEN_SETTING, &secret_payload.to_string())?;
-
     let account = DiscordConnectedAccount {
         id,
         username,
@@ -1713,6 +1787,53 @@ pub async fn exchange_discord_oauth_code_and_save(
         avatar_url,
         connected_at_epoch_ms: chrono::Utc::now().timestamp_millis(),
     };
+    Ok((account, secret_payload.to_string()))
+}
+
+pub async fn exchange_discord_oauth_code_and_save_vault(
+    client: &reqwest::Client,
+    db: &crate::db::AppDb,
+    vault_dir: &Path,
+    client_id: &str,
+    redirect_uri: &str,
+    code: &str,
+    code_verifier: &str,
+) -> Result<DiscordConnectedAccount, String> {
+    let (account, secret_json) = fetch_discord_oauth_token_and_profile(
+        client,
+        client_id,
+        redirect_uri,
+        code,
+        code_verifier,
+    )
+    .await?;
+    // Write token EXCLUSIVELY to encrypted vault first — never hits SQLite plaintext/WAL.
+    save_local_secret(vault_dir, DISCORD_OAUTH_VAULT_KEY, &secret_json)?;
+    db.set_setting(DISCORD_OAUTH_TOKEN_SETTING, "__vault__")?;
+    db.set_setting(
+        DISCORD_CONNECTED_ACCOUNT_SETTING,
+        &serde_json::to_string(&account).map_err(|e| e.to_string())?,
+    )?;
+    Ok(account)
+}
+
+pub async fn exchange_discord_oauth_code_and_save(
+    client: &reqwest::Client,
+    db: &crate::db::AppDb,
+    client_id: &str,
+    redirect_uri: &str,
+    code: &str,
+    code_verifier: &str,
+) -> Result<DiscordConnectedAccount, String> {
+    let (account, secret_json) = fetch_discord_oauth_token_and_profile(
+        client,
+        client_id,
+        redirect_uri,
+        code,
+        code_verifier,
+    )
+    .await?;
+    db.set_setting(DISCORD_OAUTH_TOKEN_SETTING, &secret_json)?;
     db.set_setting(
         DISCORD_CONNECTED_ACCOUNT_SETTING,
         &serde_json::to_string(&account).map_err(|e| e.to_string())?,
@@ -2458,5 +2579,43 @@ mod tests {
         assert!(load_discord_connected_account(&db).is_none());
         let _ = srv.await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_cover_url_blocks_private_and_accepts_long_public_https() {
+        assert_eq!(sanitize_cover_url(Some("https://api.telegram.org/file/bot123/a.jpg")), None);
+        assert_eq!(sanitize_cover_url(Some("tg://resolve?domain=foo")), None);
+        assert_eq!(sanitize_cover_url(Some("http://127.0.0.1:8080/cover.png")), None);
+        assert_eq!(sanitize_cover_url(Some("https://localhost:3000/cover.png")), None);
+        assert_eq!(sanitize_cover_url(Some("nox-cover://abc123")), None);
+        assert_eq!(sanitize_cover_url(Some("file:///home/user/cover.png")), None);
+        assert_eq!(sanitize_cover_url(Some("https://user@localhost/cover.png")), None);
+        assert_eq!(sanitize_cover_url(Some("https://user:pass@127.0.0.1/cover.png")), None);
+        assert_eq!(sanitize_cover_url(Some("data:image/png;base64,AAA")), None);
+        let long_valid = format!("https://cdn.example.org/covers/{}.webp", "a".repeat(320));
+        assert_eq!(sanitize_cover_url(Some(&long_valid)), Some(long_valid));
+        let too_long = format!("https://cdn.example.org/covers/{}.webp", "a".repeat(600));
+        assert_eq!(sanitize_cover_url(Some(&too_long)), None);
+    }
+
+    #[test]
+    fn streaming_movie_sanitizes_cleanly_without_fake_episode() {
+        let safe = sanitize_discord_activity(&DiscordPresencePayload {
+            details: "Spirited Away".into(),
+            state: "Filme".into(),
+            media_verb: "Assistindo".into(),
+            activity_type: Some(3),
+            cover_url: Some("https://image.tmdb.org/t/p/original/sample.jpg".into()),
+            start_timestamp: Some(1_700_000_000),
+            end_timestamp: Some(1_700_007_200),
+            ..Default::default()
+        });
+        assert!(!safe.hidden);
+        assert_eq!(safe.activity_type, 3);
+        assert_eq!(safe.details, "Spirited Away");
+        assert_eq!(safe.state, "Filme");
+        assert_eq!(safe.start_timestamp, Some(1_700_000_000));
+        assert_eq!(safe.end_timestamp, Some(1_700_007_200));
+        assert_eq!(safe.large_image.as_deref(), Some("https://image.tmdb.org/t/p/original/sample.jpg"));
     }
 }

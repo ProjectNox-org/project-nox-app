@@ -282,24 +282,43 @@ object SettingsDiscordScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_category_discord),
                     subtitle = if (activeAccount != null) {
                         val gwLabel = when (liveRpc.gatewayStatus) {
-                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.READY -> "Gateway READY"
-                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.CONNECTING -> "Conectando ao Gateway..."
+                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.READY ->
+                                if (liveRpc.lastPublishedAtMs > 0L) "Atividade publicada" else "Conectado"
+                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.CONNECTING -> "Conectando..."
                             eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.RECONNECTING -> "Reconectando..."
-                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.AUTH_REJECTED -> "Sessão recusada (${liveRpc.lastError ?: "4004"})"
-                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.ERROR -> "Erro (${liveRpc.lastError ?: "?"})"
-                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.DISCONNECTED -> if (enabled) "Aguardando Gateway" else "Desativado"
+                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.AUTH_REJECTED -> "Erro de autenticação (${liveRpc.lastError ?: "4004"})"
+                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.ERROR -> "Discord indisponível (${liveRpc.lastError ?: "erro"})"
+                            eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.DISCONNECTED -> "Desconectado"
                         }
                         "${stringResource(MR.strings.discord_card_connected_subtitle, activeAccount.username)} · $gwLabel"
                     } else {
-                        stringResource(MR.strings.discord_card_disconnected_subtitle)
+                        val sdkStatus = eu.kanade.tachiyomi.data.discord.DiscordSocialSdkBridge.inspectStatus(
+                            context,
+                            eu.kanade.tachiyomi.data.discord.DiscordOAuthClient.resolveApplicationId(preferences.applicationId().get()),
+                        )
+                        val sdkHint = when (sdkStatus) {
+                            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkStatus.READY_WITH_OFFICIAL_APP_ID ->
+                                "Social SDK oficial pronto"
+                            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkStatus.READY_AWAITING_APP_ID ->
+                                "Aguardando app oficial do Discord"
+                            eu.kanade.tachiyomi.data.discord.DiscordSocialSdkStatus.NOT_LINKED ->
+                                "Social SDK oficial não vinculado nesta build"
+                        }
+                        "${stringResource(MR.strings.discord_card_disconnected_subtitle)} · $sdkHint"
                     },
                     badgeText = when {
                         enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.READY ->
-                            stringResource(MR.strings.discord_badge_active)
+                            if (liveRpc.lastPublishedAtMs > 0L) "PUBLICADA" else stringResource(MR.strings.discord_badge_active)
                         enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.AUTH_REJECTED ->
                             "RECONECTAR"
+                        enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.RECONNECTING ->
+                            "RECONECTANDO"
+                        enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.CONNECTING ->
+                            "CONECTANDO"
+                        enabled && activeAccount != null && liveRpc.gatewayStatus == eu.kanade.tachiyomi.data.discord.DiscordGatewayStatus.ERROR ->
+                            "INDISPONÍVEL"
                         enabled && activeAccount != null ->
-                            liveRpc.gatewayStatus.name
+                            "DESCONECTADO"
                         enabled -> stringResource(MR.strings.discord_badge_preview)
                         else -> stringResource(MR.strings.discord_badge_disabled)
                     },
@@ -471,6 +490,41 @@ object SettingsDiscordScreen : SearchableSettings {
                             DiscordCoverBackdropStyle.NEUTRAL_DARK.name to
                                 stringResource(ATMR.strings.pref_discord_cover_backdrop_dark),
                         ),
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(MR.strings.action_reset),
+                        subtitle = "Restaurar todas as preferências do Discord para o padrão",
+                        onClick = {
+                            preferences.enabled().delete()
+                            preferences.discordStatus().delete()
+                            preferences.discordCustomMessage().delete()
+                            preferences.useChapterTitles().delete()
+                            preferences.showManga().delete()
+                            preferences.showAnime().delete()
+                            preferences.showNovel().delete()
+                            preferences.showStreaming().delete()
+                            preferences.showAppNavigation().delete()
+                            preferences.showTitle().delete()
+                            preferences.showProgress().delete()
+                            preferences.showCover().delete()
+                            preferences.showTimestamp().delete()
+                            preferences.showButtons().delete()
+                            preferences.showSource().delete()
+                            preferences.hideNsfw().delete()
+                            preferences.nsfwProtectionMode().delete()
+                            preferences.nsfwWorkOverridesJson().delete()
+                            preferences.presenceStyle().delete()
+                            preferences.hideInIncognito().delete()
+                            preferences.freezeTimerOnPause().delete()
+                            preferences.coverBackdropStyle().delete()
+                            manager.clearPresence()
+                            DiscordRpcService.stop(context, delayMs = 0L)
+                            android.widget.Toast.makeText(
+                                context,
+                                "Configurações do Discord restauradas para o padrão.",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
                     ),
                 ),
             ),

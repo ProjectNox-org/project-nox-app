@@ -7524,12 +7524,8 @@ fn discord_clear_presence(state: State<'_, AppState>) -> Result<Value, String> {
 #[tauri::command]
 fn discord_oauth_status(state: State<'_, AppState>) -> Result<Value, String> {
     let account = crate::integrations::load_discord_connected_account(&state.db);
-    let has_token = state
-        .db
-        .get_setting(crate::integrations::DISCORD_OAUTH_TOKEN_SETTING)
-        .ok()
-        .flatten()
-        .is_some_and(|s| !s.trim().is_empty());
+    let vault_dir = state.data_root.join("vault");
+    let has_token = crate::integrations::has_discord_oauth_token(&state.db, &vault_dir);
     Ok(json!({
         "connected": account.is_some() && has_token,
         "account": account,
@@ -7546,7 +7542,8 @@ fn discord_oauth_cancel(state: State<'_, AppState>) -> Result<Value, String> {
 #[tauri::command]
 fn discord_oauth_disconnect(state: State<'_, AppState>) -> Result<Value, String> {
     state.discord_oauth_cancel.store(true, Ordering::SeqCst);
-    crate::integrations::clear_discord_oauth(&state.db);
+    let vault_dir = state.data_root.join("vault");
+    crate::integrations::clear_discord_oauth_with_vault(&state.db, &vault_dir);
     Ok(json!({ "ok": true, "connected": false }))
 }
 
@@ -7578,6 +7575,7 @@ async fn discord_oauth_start(
     let cancel_flag = state.discord_oauth_cancel.clone();
     let http = state.http_client.clone();
     let db = state.db.clone();
+    let vault_dir = state.data_root.join("vault");
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         let outcome = match crate::integrations::wait_for_discord_oauth_callback(
@@ -7588,9 +7586,10 @@ async fn discord_oauth_start(
         )
         .await
         {
-            Ok(code) => crate::integrations::exchange_discord_oauth_code_and_save(
+            Ok(code) => crate::integrations::exchange_discord_oauth_code_and_save_vault(
                 &http,
                 &db,
+                &vault_dir,
                 &eff_app_id,
                 crate::integrations::DISCORD_OAUTH_REDIRECT_URI,
                 &code,

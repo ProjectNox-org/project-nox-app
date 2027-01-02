@@ -764,18 +764,20 @@ class DiscordRichPresenceManager(
             activeAccount != null && appContext != null -> {
                 val live = DiscordRpcService.liveStatus.value
                 when (live.gatewayStatus) {
-                    DiscordGatewayStatus.READY ->
-                        appContext.ctxStringResource(MR.strings.discord_status_active_as, activeAccount.displayLabel) + " · Gateway READY"
+                    DiscordGatewayStatus.READY -> {
+                        val base = appContext.ctxStringResource(MR.strings.discord_status_active_as, activeAccount.displayLabel)
+                        if (live.lastPublishedAtMs > 0L) "$base · Atividade publicada" else "$base · Conectado"
+                    }
                     DiscordGatewayStatus.CONNECTING ->
                         "Conectando como ${activeAccount.displayLabel}..."
                     DiscordGatewayStatus.RECONNECTING ->
                         "Reconectando ao Discord (${live.lastError ?: "aguardando"})"
                     DiscordGatewayStatus.AUTH_REJECTED ->
-                        "Sessão Discord recusada (${live.lastError ?: "4004"}) — reconecte"
+                        "Erro de autenticação Discord (${live.lastError ?: "4004"}) — reconecte"
                     DiscordGatewayStatus.ERROR ->
-                        "Erro no Discord (${live.lastError ?: "desconhecido"})"
+                        "Discord indisponível (${live.lastError ?: "erro"})"
                     DiscordGatewayStatus.DISCONNECTED ->
-                        "Aguardando conexão ao Gateway (${activeAccount.displayLabel})"
+                        "Desconectado (${activeAccount.displayLabel})"
                 }
             }
             activeAccount != null -> appContext?.ctxStringResource(MR.strings.discord_status_active_as, activeAccount.displayLabel)

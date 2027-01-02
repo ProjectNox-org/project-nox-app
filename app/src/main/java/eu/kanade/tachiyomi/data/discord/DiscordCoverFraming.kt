@@ -61,6 +61,36 @@ object DiscordCoverFraming {
             clean.contains("api.telegram.org/file/bot")
     }
 
+    fun isPrivateOrLocalCoverUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty()) return true
+        val lower = clean.lowercase()
+        if (isTelegramPrivateUrl(clean) ||
+            lower.startsWith("nox-cover:") ||
+            lower.startsWith("file:") ||
+            lower.startsWith("content:") ||
+            lower.startsWith("asset:") ||
+            lower.startsWith("data:") ||
+            lower.startsWith("blob:") ||
+            lower.startsWith("javascript:")
+        ) {
+            return true
+        }
+        val host = runCatching { java.net.URI(clean).host?.lowercase()?.trim('[', ']') }.getOrNull()
+        if (host != null && (
+                host == "localhost" ||
+                    host.endsWith(".localhost") ||
+                    host == "127.0.0.1" ||
+                    host == "::1" ||
+                    host == "0.0.0.0" ||
+                    host.startsWith("127.")
+                )
+        ) {
+            return true
+        }
+        return false
+    }
+
     fun resolveCoverAsset(
         coverUrl: String?,
         showCover: Boolean,
@@ -78,8 +108,8 @@ object DiscordCoverFraming {
         if (isTelegramPrivateUrl(clean)) {
             return DiscordCoverDecision(DiscordCoverMode.NOX_LOGO_FALLBACK, NOX_LOGO_ASSET_KEY, "telegram_private_blocked")
         }
-        val isHttp = clean.startsWith("https://", ignoreCase = true) || clean.startsWith("http://", ignoreCase = true)
-        if (isLocalOrPrivate || !isHttp) {
+        val isHttps = clean.startsWith("https://", ignoreCase = true)
+        if (isLocalOrPrivate || !isHttps || isPrivateOrLocalCoverUrl(clean)) {
             return DiscordCoverDecision(DiscordCoverMode.NOX_LOGO_FALLBACK, NOX_LOGO_ASSET_KEY, "local_or_private")
         }
         return DiscordCoverDecision(DiscordCoverMode.REMOTE_COVER, framePublicCoverUrlToSquare(clean), "public_https_cover")
@@ -98,12 +128,17 @@ object DiscordCoverFraming {
             lower.contains("projectnox-org/project-nox-app") ||
             lower.contains("127.0.0.1") ||
             lower.contains("localhost") ||
+            lower.contains("[::1]") ||
+            lower.startsWith("nox-cover:") ||
+            lower.startsWith("file:") ||
+            lower.startsWith("content:") ||
+            lower.startsWith("data:") ||
             isTelegramPrivateUrl(clean)
         ) {
             return clean
         }
         val encoded = runCatching { URLEncoder.encode(clean, "UTF-8") }.getOrDefault(clean)
-        return "https://wsrv.nl/?url=$encoded&w=512&h=512&fit=contain&cbg=0F1117&output=webp"
+        return "https://wsrv.nl/?url=$encoded&w=$TARGET_SIZE&h=$TARGET_SIZE&fit=contain&cbg=0F1117&output=webp"
     }
 
     /**

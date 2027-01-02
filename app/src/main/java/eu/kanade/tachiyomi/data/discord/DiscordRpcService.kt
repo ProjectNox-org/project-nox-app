@@ -216,7 +216,18 @@ class DiscordRpcService : Service() {
         rpcClient = null
         old?.closeRPC()
         if (_liveStatus.value.gatewayStatus != DiscordGatewayStatus.AUTH_REJECTED) {
-            _liveStatus.value = _liveStatus.value.copy(gatewayStatus = DiscordGatewayStatus.DISCONNECTED)
+            _liveStatus.value = _liveStatus.value.copy(
+                gatewayStatus = DiscordGatewayStatus.DISCONNECTED,
+                lastPublishedDetails = "",
+                lastPublishedState = "",
+                lastPublishedAtMs = 0L,
+            )
+        } else {
+            _liveStatus.value = _liveStatus.value.copy(
+                lastPublishedDetails = "",
+                lastPublishedState = "",
+                lastPublishedAtMs = 0L,
+            )
         }
     }
 
@@ -325,6 +336,7 @@ class DiscordRpcService : Service() {
                 _liveStatus.value = _liveStatus.value.copy(
                     lastPublishedDetails = "",
                     lastPublishedState = "",
+                    lastPublishedAtMs = 0L,
                 )
             }
         }
@@ -457,12 +469,17 @@ class DiscordRpcService : Service() {
         private fun stopNow(context: Context) {
             statusObserverJob?.cancel()
             statusObserverJob = null
-            val currentRpc = rpcClient ?: return
+            val currentRpc = rpcClient
             rpcClient = null
             runCatching { context.stopService(Intent(context, DiscordRpcService::class.java)) }
-            currentRpc.closeRPC()
+            currentRpc?.closeRPC()
             if (_liveStatus.value.gatewayStatus != DiscordGatewayStatus.AUTH_REJECTED) {
-                _liveStatus.value = _liveStatus.value.copy(gatewayStatus = DiscordGatewayStatus.DISCONNECTED)
+                _liveStatus.value = _liveStatus.value.copy(
+                    gatewayStatus = DiscordGatewayStatus.DISCONNECTED,
+                    lastPublishedDetails = "",
+                    lastPublishedState = "",
+                    lastPublishedAtMs = 0L,
+                )
             }
         }
 
