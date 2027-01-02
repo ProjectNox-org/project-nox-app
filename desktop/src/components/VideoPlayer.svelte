@@ -37,6 +37,7 @@
     onPlaybackStarted?: (durSec: number) => void;
     onPauseChange?: (paused: boolean, posSec: number, durSec: number) => void;
     onProgress?: (posSec: number, durSec: number) => void;
+    onSeek?: (posSec: number, durSec: number, paused: boolean) => void;
     onPreResolveNext?: () => void;
   }
 
@@ -65,6 +66,7 @@
     onPlaybackStarted,
     onPauseChange,
     onProgress,
+    onSeek,
     onPreResolveNext,
   }: Props = $props();
 
@@ -968,10 +970,13 @@
   async function seekDelta(delta: number) {
     forceFrameOnce = true;
     if (useHtml5Fallback && videoEl) {
-      videoEl.currentTime = Math.max(0, videoEl.currentTime + delta);
+      const target = Math.max(0, videoEl.currentTime + delta);
+      videoEl.currentTime = target;
+      onSeek?.(target, videoEl.duration || safeDurationSec, Boolean(videoEl.paused));
       return;
     }
     status = await invoke<PlayerStatus>('mpv_command_action', { action: 'seek_relative', value: String(delta) });
+    onSeek?.(status.positionSec, status.durationSec || safeDurationSec, Boolean(status.paused));
   }
 
   async function seekTo(sec: number) {
@@ -980,10 +985,12 @@
     if (useHtml5Fallback && videoEl) {
       videoEl.currentTime = clamped;
       status = { ...status, positionSec: clamped, cacheDurationSec: getHtml5BufferedAheadSec(videoEl) };
+      onSeek?.(clamped, videoEl.duration || safeDurationSec, Boolean(videoEl.paused));
       return;
     }
     status = { ...status, positionSec: clamped };
     status = await invoke<PlayerStatus>('mpv_command_action', { action: 'seek_absolute', value: String(clamped) });
+    onSeek?.(status.positionSec, status.durationSec || safeDurationSec, Boolean(status.paused));
   }
 
   async function setSpeed(spd: number) {

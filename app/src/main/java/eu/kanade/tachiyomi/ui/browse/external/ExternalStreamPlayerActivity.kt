@@ -1285,6 +1285,7 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
                 durationMs = (durationSec * 1000.0).toLong().coerceAtLeast(0L),
                 isPaused = isPaused,
                 coverUrl = intent.getStringExtra(EXTRA_COVER_URL)?.takeIf { it.isNotBlank() },
+                sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME)?.takeIf { it.isNotBlank() },
                 isLocalOrPrivate = activeUrl.startsWith("file://") || activeUrl.startsWith("content://"),
                 isIncognito = isIncognito,
             )
@@ -1342,6 +1343,7 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
         private const val EXTRA_STREAMS_JSON = "extra_streams_json"
         private const val EXTRA_STREAM_KEY = "extra_stream_key"
         private const val EXTRA_COVER_URL = "extra_cover_url"
+        private const val EXTRA_SOURCE_NAME = "extra_source_name"
 
         fun newIntent(
             context: Context,
@@ -1352,6 +1354,7 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
             candidates: List<StreamCandidate> = emptyList(),
             streamKey: String = "",
             coverUrl: String? = null,
+            sourceName: String? = null,
         ): Intent = Intent(context, ExternalStreamPlayerActivity::class.java).apply {
             putExtra(EXTRA_URL, url)
             putExtra(EXTRA_TITLE, ExternalStreamPlayerPolicy.dedupePlayerTitle(title))
@@ -1360,6 +1363,7 @@ class ExternalStreamPlayerActivity : ComponentActivity(), MPV.EventObserver, MPV
             if (candidates.isNotEmpty()) putExtra(EXTRA_STREAMS_JSON, Json.encodeToString(candidates))
             if (streamKey.isNotBlank()) putExtra(EXTRA_STREAM_KEY, streamKey)
             if (!coverUrl.isNullOrBlank()) putExtra(EXTRA_COVER_URL, coverUrl)
+            if (!sourceName.isNullOrBlank()) putExtra(EXTRA_SOURCE_NAME, sourceName)
         }
     }
 }

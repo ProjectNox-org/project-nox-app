@@ -58,6 +58,7 @@
   });
 
   let ipcStatus = $state<'checking' | 'available' | 'connected' | 'unavailable' | 'error'>('checking');
+  let ipcReconnecting = $state(false);
   let ipcUser = $state('');
   let ipcError = $state('');
   let ipcAck = $state(false);
@@ -237,7 +238,7 @@
   async function startDiscordOAuth() {
     if (!hasCustomAppId) {
       oauthError = '';
-      onNotify('O Rich Presence via IPC local já funciona automaticamente sem OAuth2. Configure um Application ID próprio em Avançado apenas se desejar login OAuth2 pelo navegador.', 'info');
+      onNotify('O Rich Presence via IPC local já funciona automaticamente sem OAuth2. Configure um Application ID próprio em Avançado apenas se desejar login OAuth2 pelo navegador.', 'ok');
       return;
     }
     oauthError = '';
@@ -281,6 +282,19 @@
 
   onMount(() => {
     let unlistenOAuth: (() => void) | null = null;
+    const onDiscordStatus = (ev: Event) => {
+      const d = (ev as CustomEvent).detail || {};
+      ipcReconnecting = Boolean(d.reconnecting);
+      if (d.connected) {
+        ipcStatus = 'connected';
+        ipcAck = Boolean(d.ack);
+      } else if (d.reconnecting) {
+        ipcAck = false;
+      } else if (prefs['discord.enabled'] === false) {
+        ipcAck = false;
+      }
+    };
+    window.addEventListener('nox-discord-status', onDiscordStatus);
     listen<{ status: string; connected?: boolean; account?: any; error?: string }>('nox-discord-oauth', (ev) => {
       const p = ev.payload;
       oauthAwaiting = false;
@@ -340,9 +354,73 @@
     await Promise.all([probeDiscordIpc(false), loadOAuthStatus()]);
     })();
     return () => {
+      window.removeEventListener('nox-discord-status', onDiscordStatus);
       if (unlistenOAuth) unlistenOAuth();
     };
   });
+
+  const DEFAULT_DISCORD_PREFS: Record<string, any> = {
+    'discord.enabled': false,
+    'discord.presenceStyle': 'NOX_SIGNATURE',
+    'discord.coverBackdropStyle': 'AMBIENT_BLUR',
+    'discord.showManga': true,
+    'discord.showAnime': true,
+    'discord.showNovel': true,
+    'discord.showStreaming': true,
+    'discord.showAppNavigation': true,
+    'discord.showCover': true,
+    'discord.showProgress': true,
+    'discord.hideNsfw': true,
+    'discord.hideInIncognito': true,
+    'discord.freezeTimerOnPause': true,
+    'discord.nsfwProtectionMode': 'HIDE_COMPLETELY',
+    'discord.customMessage': '',
+    'discord.companionEndpointUrl': '',
+    'discord.nsfwWorkOverridesJson': '{}',
+    'discord.showTimestamp': true,
+    'discord.showButtons': true,
+    'discord.showSource': false,
+    'discord.idleText': 'Navegando no Project Nox',
+    'discord.useCustomAssets': false,
+    'discord.username': '',
+    'discord.status': 1,
+    'discord.useChapterTitles': false,
+    'discord.showTitle': true,
+  };
+
+  let resettingDefaults = $state(false);
+
+  const discordStatusBadge = $derived.by(() => {
+    if (oauthAwaiting) return { label: 'Aguardando autorização', tone: 'warn' };
+    if (ipcStatus === 'checking') return { label: 'Conectando', tone: 'warn' };
+    if (ipcStatus === 'connected' && ipcAck && prefs['discord.enabled']) return { label: 'Atividade publicada', tone: 'ok' };
+    if (ipcStatus === 'connected') return { label: 'Conectado', tone: 'ok' };
+    if (ipcReconnecting && prefs['discord.enabled']) return { label: 'Reconectando', tone: 'warn' };
+    if (oauthError) return { label: 'Erro de autenticação', tone: 'err' };
+    if (ipcStatus === 'unavailable' || ipcStatus === 'error') return { label: 'Discord indisponível', tone: 'muted' };
+    return { label: 'Desconectado', tone: 'muted' };
+  });
+
+  async function restoreDefaults() {
+    resettingDefaults = true;
+    try {
+      // Preserve OAuth account, applicationId, avatarUrl, and accountsJson (Android parity).
+      for (const [k, v] of Object.entries(DEFAULT_DISCORD_PREFS)) {
+        await save(k, v);
+      }
+      customMessageDraft = '';
+      idleTextDraft = 'Navegando no Project Nox';
+      usernameDraft = '';
+      companionUrlDraft = '';
+      companionUrlError = '';
+      nsfwOverrides = {};
+      ipcAck = false;
+      ipcReconnecting = false;
+      onNotify('Preferências do Discord restauradas (conta mantida).');
+    } finally {
+      resettingDefaults = false;
+    }
+  }
 
   async function save(key: string, val: any): Promise<boolean> {
     const prev = prefs[key];
@@ -431,6 +509,15 @@
 </script>
 
 <div class="surface-card settings-section-card">
+  <div class="discord-hero-head">
+    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+      <span class="discord-brand-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+      </span>
+      <span class="pref-title" style="font-size:1rem">Discord Rich Presence</span>
+    </div>
+    <span class="discord-status-pill tone-{discordStatusBadge.tone}" role="status" data-testid="discord-status-badge">{discordStatusBadge.label}</span>
+  </div>
   <!-- Conexão oficial OAuth2 + PKCE (sem client secret, sem raspagem de token) -->
   <div class="pref-row" style="gap:12px;flex-wrap:wrap" data-testid="discord-oauth-card">
     <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:220px">
@@ -728,9 +815,77 @@
       </label>
     </div>
   </details>
+
+  <div class="pref-divider"></div>
+
+  <div class="pref-row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div class="pref-copy">
+      <span class="pref-title">Restaurar padrões</span>
+      <span class="pref-sub">Volta todas as preferências do Discord para os valores originais</span>
+    </div>
+    <button
+      type="button"
+      class="btn btn-ghost btn-sm"
+      disabled={resettingDefaults}
+      onclick={restoreDefaults}
+      data-testid="discord-restore-defaults-btn"
+    >
+      {resettingDefaults ? 'Restaurando...' : 'Restaurar padrões'}
+    </button>
+  </div>
 </div>
 
 <style>
+  .discord-hero-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 0 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .discord-brand-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(88, 101, 242, 0.22);
+    color: #c7d2fe;
+    border: 1px solid rgba(88, 101, 242, 0.45);
+    flex-shrink: 0;
+  }
+  .discord-status-pill {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .discord-status-pill.tone-ok {
+    background: rgba(52, 211, 153, 0.16);
+    color: #6ee7b7;
+    border-color: rgba(52, 211, 153, 0.35);
+  }
+  .discord-status-pill.tone-warn {
+    background: rgba(251, 191, 36, 0.16);
+    color: #fde68a;
+    border-color: rgba(251, 191, 36, 0.35);
+  }
+  .discord-status-pill.tone-err {
+    background: rgba(248, 113, 113, 0.16);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.35);
+  }
+  .discord-status-pill.tone-muted {
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--text-dim);
+    border-color: rgba(148, 163, 184, 0.24);
+  }
   .discord-preview {
     display: flex;
     align-items: center;

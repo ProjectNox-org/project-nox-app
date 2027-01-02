@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import type { TrackerAccountDto } from '../../lib/types';
+  import { flushPendingTrackerQueue } from '../../lib/trackerQueue';
   import NoxSelect from '../ui/NoxSelect.svelte';
 
   interface CatalogItem {
@@ -23,6 +24,9 @@
     'mangabaka',
     'hikka',
   ]);
+  const WEBVIEW_OAUTH_SERVICES = new Set(['anilist', 'mal', 'comick', 'mangabaka']);
+  const DEVICE_FLOW_SERVICES = new Set(['trakt', 'simkl']);
+  const WEBVIEW_SESSION_SERVICES = new Set(['ranobedb', 'novellist', 'novelupdates']);
   const CREDENTIAL_SERVICES = new Set(['kitsu', 'mangaupdates']);
   const SESSION_URLS: Record<string, string> = {
     ranobedb: 'https://ranobedb.org/login',
@@ -30,15 +34,21 @@
     novelupdates: 'https://www.novelupdates.com/login/',
   };
   const SESSION_HINTS: Record<string, string> = {
-    ranobedb: 'Faça login no site e cole o valor do cookie auth_session (ou o header Cookie completo).',
-    novellist: 'Faça login no site e cole o token Bearer da sua sessão.',
-    novelupdates: 'Faça login no site e cole o header Cookie completo da sua sessão.',
+    ranobedb: 'Entre pelo WebView integrado. O cookie auth_session é capturado automaticamente.',
+    novellist: 'Entre pelo WebView integrado. O token Bearer é capturado automaticamente.',
+    novelupdates: 'Entre pelo WebView integrado. O cookie de sessão é capturado automaticamente.',
   };
   const SERVER_PLACEHOLDERS: Record<string, string> = {
     komga: 'http://localhost:25600',
     kavita: 'http://localhost:5000',
     suwayomi: 'http://localhost:4567',
   };
+  const SERVICE_GROUPS: Array<{ title: string; ids: string[] }> = [
+    { title: 'Mangás e Animes', ids: ['mal', 'anilist', 'kitsu', 'mangaupdates', 'shikimori', 'bangumi', 'comick', 'mangabaka', 'hikka'] },
+    { title: 'Light Novels', ids: ['ranobedb', 'novellist', 'novelupdates'] },
+    { title: 'Streaming (Filmes, Séries e Desenhos)', ids: ['trakt', 'simkl'] },
+    { title: 'Servidores Próprios (Enhanced)', ids: ['komga', 'kavita', 'suwayomi'] },
+  ];
 
   let {
     trackerAccounts,
@@ -69,6 +79,22 @@
     username: string;
     secret: string;
   } | null>(null);
+  let deviceModal = $state<{
+    id: string;
+    name: string;
+    clientId: string;
+    hasClientId: boolean;
+    userCode: string;
+    deviceCode: string;
+    verificationUrl: string;
+    polling: boolean;
+    statusText: string;
+    manualToken: string;
+  } | null>(null);
+  let devicePollTimer: ReturnType<typeof setTimeout> | null = null;
+  let devicePollGen = 0;
+  let verifyStatusMap = $state<Record<string, { valid: boolean; expired: boolean; avatarUrl: string; error: string }>>({});
+  let verifyingAll = $state(false);
   let busy = $state(false);
   let connectingId = $state<string | null>(null);
   let prefs = $state<Record<string, any>>({
@@ -126,18 +152,45 @@
     komga: { code: 'KG', color: '#22c55e' },
     kavita: { code: 'KV', color: '#06b6d4' },
     suwayomi: { code: 'SW', color: '#8b5cf6' },
+    trakt: { code: 'TK', color: '#ed1c24' },
+    simkl: { code: 'SK', color: '#00a8e8' },
   };
 
   function serviceBadge(id: string) {
     return SERVICE_BADGES[id] || { code: id.slice(0, 2).toUpperCase(), color: '#7e22ce' };
   }
 
+  function stopDevicePolling() {
+    devicePollGen++;
+    if (devicePollTimer) {
+      clearTimeout(devicePollTimer);
+      devicePollTimer = null;
+    }
+  }
+
   function closeAllModals() {
+    stopDevicePolling();
     oauthPending = null;
     credModal = null;
     sessionModal = null;
     serverModal = null;
+    deviceModal = null;
   }
+
+  const groupedServices = $derived.by(() => {
+    const map = new Map(displayServices.map((s) => [s.id, s]));
+    const used = new Set<string>();
+    const groups = SERVICE_GROUPS.map((g) => {
+      const items = g.ids.map((id) => map.get(id)).filter((x): x is CatalogItem => {
+        if (x) used.add(x.id);
+        return Boolean(x);
+      });
+      return { title: g.title, items };
+    }).filter((g) => g.items.length > 0);
+    const extras = displayServices.filter((s) => !used.has(s.id));
+    if (extras.length > 0) groups.push({ title: 'Outros', items: extras });
+    return groups;
+  });
 
   function normalizeNuMappingJson(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
     let parsed: unknown = raw;
@@ -199,14 +252,30 @@
       .catch(() => {});
 
     let unlisten: (() => void) | undefined;
+    let unlistenErr: (() => void) | undefined;
     listen<any>('tracker-auth-updated', async (ev) => {
       const a = ev.payload;
+      stopDevicePolling();
       oauthPending = null;
+      deviceModal = null;
+      connectingId = null;
       await onReloadTrackers();
+      flushPendingTrackerQueue().catch(() => {});
       onNotify(`${a?.serviceName || 'Rastreador'} conectado${a?.username ? ` como ${a.username}` : ''}!`, 'ok');
     }).then((fn) => (unlisten = fn)).catch(() => {});
 
-    return () => { unlisten?.(); };
+    listen<any>('tracker-auth-error', (ev) => {
+      const p = ev.payload;
+      connectingId = null;
+      busy = false;
+      onNotify(p?.error || `Falha autenticando ${p?.serviceId || 'rastreador'}.`, 'err');
+    }).then((fn) => (unlistenErr = fn)).catch(() => {});
+
+    return () => {
+      stopDevicePolling();
+      unlisten?.();
+      unlistenErr?.();
+    };
   });
 
   async function save(key: string, val: any): Promise<boolean> {
@@ -260,14 +329,177 @@
     }
   }
 
+  async function verifyAllConnected() {
+    const connected = trackerAccounts.filter((a) => a.connected);
+    if (connected.length === 0) {
+      onNotify('Nenhuma conta conectada para verificar.', 'ok');
+      return;
+    }
+    verifyingAll = true;
+    const next = { ...verifyStatusMap };
+    let expiredCount = 0;
+    for (const acc of connected) {
+      try {
+        const st = await invoke<any>('tracker_verify_account', { serviceId: acc.serviceId });
+        next[acc.serviceId] = {
+          valid: Boolean(st?.valid),
+          expired: Boolean(st?.expired),
+          avatarUrl: String(st?.avatarUrl || ''),
+          error: String(st?.error || ''),
+        };
+        if (st?.expired) expiredCount++;
+      } catch (e) {
+        next[acc.serviceId] = { valid: false, expired: false, avatarUrl: '', error: String(e) };
+      }
+    }
+    verifyStatusMap = next;
+    verifyingAll = false;
+    await onReloadTrackers();
+    onNotify(
+      expiredCount > 0
+        ? `Verificação concluída: ${expiredCount} sessão(ões) expirada(s). Reconecte-as.`
+        : 'Todas as sessões verificadas com sucesso!',
+      expiredCount > 0 ? 'err' : 'ok'
+    );
+  }
+
+  async function startDeviceFlow() {
+    if (!deviceModal) return;
+    busy = true;
+    try {
+      const res = await invoke<any>('tracker_device_start', {
+        serviceId: deviceModal.id,
+        clientId: deviceModal.clientId.trim() || null,
+      });
+      deviceModal = {
+        ...deviceModal,
+        hasClientId: true,
+        userCode: res.userCode,
+        deviceCode: res.deviceCode,
+        verificationUrl: res.verificationUrl,
+        polling: true,
+        statusText: `Digite o código ${res.userCode} na página aberta e autorize.`,
+      };
+      stopDevicePolling();
+      const myGen = devicePollGen;
+      const targetId = deviceModal.id;
+      const targetCode = res.deviceCode;
+      let intervalMs = Math.max(3000, Number(res.intervalSec || 5) * 1000);
+      const schedulePoll = () => {
+        if (myGen !== devicePollGen) return;
+        devicePollTimer = setTimeout(async () => {
+          if (myGen !== devicePollGen) return;
+          try {
+            const poll = await invoke<any>('tracker_device_poll', {
+              serviceId: targetId,
+              deviceCode: targetCode,
+            });
+            if (myGen !== devicePollGen) return;
+            if (poll?.status === 'authorized') {
+              stopDevicePolling();
+              deviceModal = null;
+              await onReloadTrackers();
+              return;
+            }
+            if (poll?.status === 'slow_down') {
+              intervalMs = Math.min(intervalMs + 5000, 30000);
+            } else if (poll?.status === 'expired' || poll?.status === 'error') {
+              stopDevicePolling();
+              if (deviceModal) {
+                deviceModal = { ...deviceModal, polling: false, statusText: poll?.error || 'Falha na autorização.' };
+              }
+              return;
+            }
+            schedulePoll();
+          } catch (e) {
+            if (myGen !== devicePollGen) return;
+            stopDevicePolling();
+            if (deviceModal) {
+              deviceModal = { ...deviceModal, polling: false, statusText: String(e) };
+            }
+          }
+        }, intervalMs);
+      };
+      schedulePoll();
+    } catch (e) {
+      const msg = typeof e === 'string' ? e : 'Falha iniciando fluxo de dispositivo.';
+      if (deviceModal) {
+        deviceModal = { ...deviceModal, polling: false, statusText: msg.replace(/^APP_NAO_REGISTRADO:\s*/i, '') };
+      }
+      onNotify(msg.replace(/^APP_NAO_REGISTRADO:\s*/i, ''), 'err');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function submitDeviceManualToken() {
+    if (!deviceModal || !deviceModal.manualToken.trim()) return;
+    busy = true;
+    try {
+      const res = await invoke<any>('tracker_complete_token', {
+        serviceId: deviceModal.id,
+        serviceName: deviceModal.name,
+        rawInput: deviceModal.manualToken.trim(),
+        usernameHint: 'Token avançado',
+      });
+      onNotify(`${res.serviceName} salvo com sucesso!`, 'ok');
+      deviceModal = null;
+      await onReloadTrackers();
+    } catch (e) {
+      onNotify(typeof e === 'string' ? e : 'Credencial inválida.', 'err');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function startConnect(svc: CatalogItem) {
     closeAllModals();
+
+    if (DEVICE_FLOW_SERVICES.has(svc.id) || svc.authKind === 'oauth_device') {
+      let hasCid = false;
+      try {
+        hasCid = await invoke<boolean>('tracker_has_public_client_id', { serviceId: svc.id });
+      } catch {}
+      deviceModal = {
+        id: svc.id,
+        name: svc.name,
+        clientId: '',
+        hasClientId: hasCid,
+        userCode: '',
+        deviceCode: '',
+        verificationUrl: svc.id === 'trakt' ? 'https://trakt.tv/activate' : 'https://simkl.com/pin',
+        polling: false,
+        statusText: hasCid
+          ? `Clique em "Gerar código" para conectar ${svc.name} sem precisar de Client Secret.`
+          : `Nenhum Client ID público oficial está embutido para ${svc.name} ainda. Informe um Client ID público em "Configuração avançada" ou aguarde o registro oficial do Project Nox.`,
+        manualToken: '',
+      };
+      if (hasCid) {
+        await startDeviceFlow();
+      }
+      return;
+    }
+
+    if (WEBVIEW_SESSION_SERVICES.has(svc.id)) {
+      busy = true;
+      connectingId = svc.id;
+      try {
+        await invoke<any>('tracker_start_webview_session_login', { serviceId: svc.id });
+        onNotify(`Janela de login de ${svc.name} aberta. Entre na sua conta para capturar a sessão automaticamente.`, 'ok');
+      } catch {
+        sessionModal = { id: svc.id, name: svc.name, username: '', token: '' };
+      } finally {
+        busy = false;
+        connectingId = null;
+      }
+      return;
+    }
 
     if (isOAuthService(svc)) {
       busy = true;
       connectingId = svc.id;
       try {
-        if (svc.id === 'anilist' || svc.id === 'mal') {
+        if (WEBVIEW_OAUTH_SERVICES.has(svc.id)) {
           try {
             await invoke<any>('tracker_start_webview_oauth', { serviceId: svc.id });
             onNotify(`Janela de login de ${svc.name} aberta. Ao autorizar, a conexão será concluída automaticamente.`, 'ok');
@@ -323,6 +555,9 @@
     busy = true;
     try {
       await invoke('disconnect_tracker_account', { serviceId: svc.id });
+      const nextMap = { ...verifyStatusMap };
+      delete nextMap[svc.id];
+      verifyStatusMap = nextMap;
       await onReloadTrackers();
       onNotify(`${svc.name} desconectado.`, 'ok');
     } catch (e) {
@@ -455,62 +690,123 @@
   </div>
 
   <div class="pref-divider"></div>
-  <p class="setting-sub" style="margin:0">
-    Conecte suas contas ({displayServices.length} serviços disponíveis). Tokens, cookies e credenciais ficam cifrados apenas neste dispositivo.
-  </p>
-
-  <div class="tracker-list">
-    {#each displayServices as svc (svc.id)}
-      {@const acc = trackerFor(svc.id)}
-      {@const connected = Boolean(acc?.connected)}
-      {@const badge = serviceBadge(svc.id)}
-      <div class="tracker-row" class:is-connected={connected}>
-        <div class="tracker-badge" style={`background:${badge.color}`}>{badge.code}</div>
-        <div class="tracker-row-info">
-          <div class="tracker-row-head">
-            <strong>{svc.name}</strong>
-            <span class="status-pill" class:ok={connected}>
-              {connected ? 'Conectado' : 'Não conectado'}
-            </span>
-          </div>
-          <div class="setting-sub">
-            {svc.desc}{svc.oauthHint ? ` • ${svc.oauthHint}` : ''}{connected && acc?.username ? ` • ${acc.username}` : ''}
-          </div>
-        </div>
-        <div class="tracker-row-actions">
-          {#if connected}
-            <button
-              type="button"
-              class="btn btn-tonal btn-sm"
-              disabled={busy}
-              onclick={() => startConnect(svc)}
-            >Reconectar</button>
-            <button
-              type="button"
-              class="btn btn-danger btn-sm"
-              disabled={busy}
-              onclick={() => disconnect(svc)}
-            >Desconectar</button>
-          {:else}
-            <button
-              type="button"
-              class="btn btn-primary btn-sm"
-              disabled={busy}
-              onclick={() => startConnect(svc)}
-            >
-              {#if connectingId === svc.id}
-                Abrindo...
-              {:else if isOAuthService(svc)}
-                Conectar pelo navegador
-              {:else}
-                Conectar
-              {/if}
-            </button>
-          {/if}
-        </div>
-      </div>
-    {/each}
+  <div class="pref-row" style="flex-wrap:wrap;gap:8px;padding:4px 0">
+    <p class="setting-sub" style="margin:0;flex:1;min-width:200px">
+      Conecte suas contas ({displayServices.length} serviços disponíveis). Tokens, cookies e credenciais ficam cifrados apenas neste dispositivo.
+    </p>
+    <button
+      type="button"
+      class="btn btn-tonal btn-sm"
+      disabled={verifyingAll}
+      onclick={verifyAllConnected}
+    >{verifyingAll ? 'Verificando...' : 'Verificar sessões'}</button>
   </div>
+
+  {#each groupedServices as group (group.title)}
+    <div style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-dim);margin-top:6px">
+      {group.title}
+    </div>
+    <div class="tracker-list">
+      {#each group.items as svc (svc.id)}
+        {@const acc = trackerFor(svc.id)}
+        {@const connected = Boolean(acc?.connected)}
+        {@const badge = serviceBadge(svc.id)}
+        {@const vstat = verifyStatusMap[svc.id]}
+        <div class="tracker-row" class:is-connected={connected}>
+          {#if vstat?.avatarUrl}
+            <img src={vstat.avatarUrl} alt={acc?.username || svc.name} class="tracker-badge" style="object-fit:cover" />
+          {:else}
+            <div class="tracker-badge" style={`background:${badge.color}`}>{badge.code}</div>
+          {/if}
+          <div class="tracker-row-info">
+            <div class="tracker-row-head">
+              <strong>{svc.name}</strong>
+              <span class="status-pill" class:ok={connected && !vstat?.expired && vstat?.valid !== false} class:warn={connected && Boolean(vstat?.expired)}>
+                {#if !connected}
+                  Não conectado
+                {:else if vstat?.expired}
+                  Sessão expirada
+                {:else if vstat && !vstat.valid}
+                  Salvo (não verificável)
+                {:else}
+                  Conectado
+                {/if}
+              </span>
+            </div>
+            <div class="setting-sub">
+              {svc.desc}{svc.oauthHint ? ` • ${svc.oauthHint}` : ''}{connected && acc?.username ? ` • ${acc.username}` : ''}{vstat && !vstat.valid && vstat.error ? ` • ${vstat.error}` : ''}
+            </div>
+          </div>
+          <div class="tracker-row-actions">
+            {#if connected}
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                disabled={busy}
+                onclick={() => startConnect(svc)}
+              >Reconectar</button>
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                disabled={busy}
+                onclick={() => disconnect(svc)}
+              >Desconectar</button>
+            {:else}
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                disabled={busy}
+                onclick={() => startConnect(svc)}
+              >
+                {#if connectingId === svc.id}
+                  Abrindo...
+                {:else if DEVICE_FLOW_SERVICES.has(svc.id)}
+                  Entrar com código
+                {:else if isOAuthService(svc) || WEBVIEW_SESSION_SERVICES.has(svc.id)}
+                  Entrar
+                {:else}
+                  Conectar
+                {/if}
+              </button>
+            {/if}
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/each}
+
+  {#if deviceModal}
+    <div class="tracker-panel">
+      <div class="tracker-panel-head">
+        <strong>Conectar {deviceModal.name} (Código de Dispositivo)</strong>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={closeAllModals}>Fechar</button>
+      </div>
+      <div class="setting-sub">{deviceModal.statusText}</div>
+      {#if deviceModal.userCode}
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:rgba(255,255,255,0.05)">
+          <strong style="font-size:1.35rem;letter-spacing:0.12em">{deviceModal.userCode}</strong>
+          <button type="button" class="btn btn-tonal btn-sm" onclick={() => { navigator.clipboard?.writeText(deviceModal!.userCode); onNotify('Código copiado!', 'ok'); }}>Copiar código</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick={() => openExternal(deviceModal!.verificationUrl, deviceModal!.name)}>Abrir {deviceModal.name}</button>
+        </div>
+      {:else}
+        <div class="tracker-btn-row">
+          <button type="button" class="btn btn-primary btn-sm" disabled={busy || (!deviceModal.hasClientId && !deviceModal.clientId.trim())} onclick={startDeviceFlow}>
+            {busy ? 'Iniciando...' : 'Gerar código de autorização'}
+          </button>
+        </div>
+      {/if}
+      <details style="margin-top:4px">
+        <summary class="setting-sub" style="cursor:pointer">Configuração avançada (Client ID ou token manual)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <input class="nox-input" placeholder={`Client ID público do ${deviceModal.name} (sem Client Secret)`} bind:value={deviceModal.clientId} />
+          <input class="nox-input" type="password" placeholder="Ou cole client_id:access_token (opcional)" bind:value={deviceModal.manualToken} />
+          <div class="tracker-btn-row">
+            <button type="button" class="btn btn-tonal btn-sm" disabled={busy || !deviceModal.manualToken.trim()} onclick={submitDeviceManualToken}>Salvar token manual</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  {/if}
 
   {#if oauthPending}
     <div class="tracker-panel">
@@ -788,6 +1084,11 @@
     background: var(--ok-container, rgba(6, 78, 59, 0.55));
     color: var(--ok, #34d399);
     border-color: rgba(52, 211, 153, 0.42);
+  }
+  .status-pill.warn {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.42);
   }
   .tracker-row-actions {
     display: flex;

@@ -8,6 +8,7 @@
   import SyncPanel from './components/SyncPanel.svelte';
   import StreamingFeedView from './components/StreamingFeedView.svelte';
   import { LOCALES, LOCALE_LIST } from './lib/i18n';
+  import { enqueuePendingTrackerPush, flushPendingTrackerQueue, parseProgressAndSeason } from './lib/trackerQueue';
   import { formatCount, selectPluralCategory } from './lib/pluralize';
   import {
     canonicalizeLang,
@@ -520,8 +521,12 @@
   let discordFreezeTimerOnPause = $state(true);
   let playerIsStreaming = $state(false);
   let discordSessionKey = '';
+  let discordDetailKey = '';
   let discordSessionStartSec = 0;
   let lastDiscordMediaPushMs = 0;
+  let discordTrailingTimer: number | null = null;
+  let discordReconnectTimer: number | null = null;
+  let discordIpcAlive = false;
   let lastDiscordPresenceArgs: {
     kind: 'nav' | 'manga' | 'anime' | 'novel' | 'streaming';
     title: string;
@@ -3714,6 +3719,16 @@
         }
       }
       if (key === 'discord.enabled' && !Boolean(value)) {
+        if (discordTrailingTimer !== null) {
+          clearTimeout(discordTrailingTimer);
+          discordTrailingTimer = null;
+        }
+        if (discordReconnectTimer !== null) {
+          clearTimeout(discordReconnectTimer);
+          discordReconnectTimer = null;
+        }
+        discordIpcAlive = false;
+        window.dispatchEvent(new CustomEvent('nox-discord-status', { detail: { connected: false, ack: false, reconnecting: false } }));
         invoke('discord_clear_presence').catch(() => {});
       } else if (String(key || '').startsWith('discord.') && discordEnabled) {
         syncDiscordPresence(
@@ -3891,6 +3906,14 @@
       window.removeEventListener('nox-downloads-pref-changed', onDlPref);
       window.removeEventListener('nox-tracking-pref-changed', onTrackPref);
       window.removeEventListener('nox-discord-pref-changed', onDiscordPref);
+      if (discordTrailingTimer !== null) {
+        clearTimeout(discordTrailingTimer);
+        discordTrailingTimer = null;
+      }
+      if (discordReconnectTimer !== null) {
+        clearTimeout(discordReconnectTimer);
+        discordReconnectTimer = null;
+      }
       window.removeEventListener('nox-appearance-pref-changed', onAppearancePref);
       window.removeEventListener('nox-bg-changed', onBgChanged);
       window.removeEventListener('nox-open-duplicates', onOpenDuplicates);
@@ -4025,7 +4048,7 @@
         activeSourceId = '0';
       }
       syncDiscordPresence('novel', saveWorkTitle, novelChapterTitle, false, {
-        coverUrl: selectedWork?.coverUrl || selectedWork?.thumbnailUrl || '',
+        coverUrl: pickPublicDiscordCover(contextOverride?.work || selectedWork) || '',
         sourceName: saveSrcName,
         forceImmediate: true,
       });
@@ -4180,7 +4203,7 @@
         readerPages.length > 0 ? `${item.chapterName || 'Capítulo'} · Pág. ${readerPageIdx + 1}/${readerPages.length}` : (item.chapterName || ''),
         false,
         {
-          coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '',
+          coverUrl: pickPublicDiscordCover(selectedWork) || '',
           sourceName: activeSourceName || 'Offline',
           forceImmediate: true,
         },
@@ -6084,10 +6107,13 @@
       .map((x) => ({ url: x.url, quality: x.title || x.name || undefined, headers: x.headers || {} }));
     playerEpisodes = buildStreamingPlayerEpisodes();
     playerIsStreaming = true;
-    playerCoverUrl = String(selectedWork?.coverUrl || selectedWork?.thumbnailUrl || '');
+    playerCoverUrl = pickPublicDiscordCover(selectedWork) || '';
     playerWorkUrl = String(selectedWork?.url || '');
     playerEpisodeUrl = videoId;
-    playerEpisodeName = epLabel;
+    playerEpisodeName =
+      selectedWork?.title && epLabel.toLowerCase() === String(selectedWork.title).toLowerCase()
+        ? 'Filme'
+        : epLabel;
     playerSourcePkg = `streaming.${info.provId}`;
     playerSourceId = info.provId;
     let startSec = 0;
@@ -6814,7 +6840,7 @@
           novelChapterText = '';
           novelRuntimeLabel = 'PDF integrado';
           syncDiscordPresence('novel', selectedWork?.title || activeSourceName, ch.name || '', false, {
-            coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '',
+            coverUrl: pickPublicDiscordCover(selectedWork) || '',
             sourceName: activeSourceName || '',
             forceImmediate: true,
           });
@@ -6845,7 +6871,7 @@
         novelDocumentFilename = res?.documentFilename || '';
         novelRuntimeLabel = res?.runtime || '';
         syncDiscordPresence('novel', selectedWork?.title || activeSourceName, ch.name || '', false, {
-          coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '',
+          coverUrl: pickPublicDiscordCover(selectedWork) || '',
           sourceName: activeSourceName || '',
           forceImmediate: true,
         });
@@ -6901,7 +6927,7 @@
         playerWorkUrl = selectedWork?.url || '';
         playerSourcePkg = activeExtPkg;
         playerSourceId = activeSourceId;
-        playerCoverUrl = coverRefForDb(selectedWork?.thumbnailUrl || selectedWork?.coverUrl) || '';
+        playerCoverUrl = pickPublicDiscordCover(selectedWork) || '';
         playerStartSec = resumePosSec;
         playerHeaders = {};
         playerSubtitlePaths = offline.subtitlePaths || [];
@@ -6926,7 +6952,7 @@
       playerWorkUrl = workUrlSnap;
       playerSourcePkg = pkgSnap;
       playerSourceId = sidSnap;
-      playerCoverUrl = coverRefForDb(selectedWork?.thumbnailUrl || selectedWork?.coverUrl) || '';
+      playerCoverUrl = pickPublicDiscordCover(selectedWork) || '';
       playerStartSec = resumePosSec;
       playerHeaders = {};
       playerSubtitlePaths = [];
@@ -7155,7 +7181,7 @@
         readerPages.length > 0 ? `${ch.name || 'Capítulo'} · Pág. ${initPage + 1}/${readerPages.length}` : (ch.name || ''),
         Boolean(installed.find((e) => e.pkgName === activeExtPkg)?.isNsfw),
         {
-          coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '',
+          coverUrl: pickPublicDiscordCover(selectedWork) || '',
           sourceName: activeSourceName || '',
           forceImmediate: true,
         },
@@ -7319,11 +7345,69 @@
 
   function resolvePublicDiscordCover(raw?: string): string | null {
     const s = String(raw || '').trim();
-    if (!s) return null;
-    if (/^https:\/\//i.test(s) && !s.includes('127.0.0.1') && !s.includes('localhost') && !s.includes('api.telegram.org/file/bot')) {
-      return s;
+    if (!s || s.length > 512) return null;
+    const lower = s.toLowerCase();
+    if (
+      lower.startsWith('tg://') ||
+      lower.startsWith('telegram://') ||
+      lower.includes('tg_cloud') ||
+      lower.includes('telegram_cache') ||
+      lower.includes('api.telegram.org/file/bot') ||
+      lower.startsWith('nox-cover:') ||
+      lower.startsWith('asset:') ||
+      lower.startsWith('file:') ||
+      lower.startsWith('data:')
+    ) {
+      return null;
     }
-    return null;
+    try {
+      const parsed = new URL(s);
+      if (parsed.protocol !== 'https:') return null;
+      const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      if (
+        h === 'localhost' ||
+        h.endsWith('.localhost') ||
+        h === '127.0.0.1' ||
+        h === '::1' ||
+        h === '0.0.0.0' ||
+        h.startsWith('127.')
+      ) {
+        return null;
+      }
+      return s;
+    } catch {
+      return null;
+    }
+  }
+
+  function pickPublicDiscordCover(work: any): string | null {
+    if (!work) return null;
+    return (
+      resolvePublicDiscordCover(work.originalCoverUrl) ||
+      resolvePublicDiscordCover(work.poster) ||
+      resolvePublicDiscordCover(work.coverUrl) ||
+      resolvePublicDiscordCover(work.thumbnailUrl) ||
+      null
+    );
+  }
+
+  function scheduleDiscordReconnect() {
+    if (discordReconnectTimer !== null || !discordEnabled) return;
+    discordReconnectTimer = window.setTimeout(() => {
+      discordReconnectTimer = null;
+      if (!discordEnabled || discordIpcAlive) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        scheduleDiscordReconnect();
+        return;
+      }
+      syncDiscordPresence(
+        lastDiscordPresenceArgs.kind,
+        lastDiscordPresenceArgs.title,
+        lastDiscordPresenceArgs.detail,
+        lastDiscordPresenceArgs.isNsfw,
+        { ...(lastDiscordPresenceArgs.extra || {}), forceImmediate: true },
+      );
+    }, 20_000);
   }
 
   function syncDiscordPresence(
@@ -7337,6 +7421,10 @@
     if (!discordEnabled) return;
     const effectiveAppId = discordAppId || DEFAULT_DISCORD_APP_ID;
     const sendClear = () => {
+      if (discordTrailingTimer !== null) {
+        clearTimeout(discordTrailingTimer);
+        discordTrailingTimer = null;
+      }
       invoke('discord_update_presence', {
         appId: effectiveAppId,
         payload: {
@@ -7360,15 +7448,42 @@
     if (kind === 'nav' && !discordShowNav) { sendClear(); return; }
 
     const nowMs = Date.now();
-    if (!extra.forceImmediate && (kind === 'manga' || kind === 'novel') && nowMs - lastDiscordMediaPushMs < 15000 && discordSessionKey === `${kind}:${title}`) {
+    const sessionKey = `${kind}:${title}`;
+    const detailBase = String(detail || '').replace(/\s*·\s*(?:Pág\.?\s*\d+(?:\/\d+)?|\d+(?:\.\d+)?%)\s*$/i, '').trim();
+    const chapterChanged = discordSessionKey === sessionKey && discordDetailKey !== detailBase;
+    if (
+      !extra.forceImmediate &&
+      !chapterChanged &&
+      (kind === 'manga' || kind === 'novel') &&
+      discordSessionKey === sessionKey &&
+      nowMs - lastDiscordMediaPushMs < 15000
+    ) {
+      const waitMs = Math.max(250, 15000 - (nowMs - lastDiscordMediaPushMs));
+      if (discordTrailingTimer === null) {
+        discordTrailingTimer = window.setTimeout(() => {
+          discordTrailingTimer = null;
+          if (!discordEnabled) return;
+          syncDiscordPresence(
+            lastDiscordPresenceArgs.kind,
+            lastDiscordPresenceArgs.title,
+            lastDiscordPresenceArgs.detail,
+            lastDiscordPresenceArgs.isNsfw,
+            { ...(lastDiscordPresenceArgs.extra || {}), forceImmediate: true },
+          );
+        }, waitMs);
+      }
       return;
     }
+    if (discordTrailingTimer !== null) {
+      clearTimeout(discordTrailingTimer);
+      discordTrailingTimer = null;
+    }
 
-    const sessionKey = `${kind}:${title}`;
     if (discordSessionKey !== sessionKey || discordSessionStartSec <= 0) {
       discordSessionKey = sessionKey;
       discordSessionStartSec = Math.floor(nowMs / 1000);
     }
+    discordDetailKey = detailBase;
     if (kind === 'manga' || kind === 'novel') {
       lastDiscordMediaPushMs = nowMs;
     }
@@ -7403,7 +7518,6 @@
     let displayDetail = detail;
     if (isVideo) {
       const base = detail || (kind === 'streaming' ? 'Streaming' : 'Episódio');
-      // When Discord renders a native progress bar from start/endTimestamp, omit redundant textual timer.
       if (isPaused) {
         const timeStr = durSec > 0 ? ` · ${formatDiscordDuration(posSec)}/${formatDiscordDuration(durSec)}` : '';
         displayDetail = `Pausado · ${base}${timeStr}`;
@@ -7425,14 +7539,12 @@
     const verb = isVideo ? 'Assistindo' : kind === 'manga' || kind === 'novel' ? 'Lendo' : 'Navegando';
     const coverCandidate =
       resolvePublicDiscordCover(extra.coverUrl) ||
-      (kind !== 'nav'
-        ? resolvePublicDiscordCover(selectedWork?.originalCoverUrl) ||
-          resolvePublicDiscordCover(selectedWork?.poster) ||
-          resolvePublicDiscordCover(selectedWork?.thumbnailUrl) ||
-          resolvePublicDiscordCover(selectedWork?.coverUrl) ||
-          resolvePublicDiscordCover(playerCoverUrl)
-        : null);
-    invoke('discord_update_presence', {
+      (isVideo
+        ? resolvePublicDiscordCover(playerCoverUrl) || pickPublicDiscordCover(selectedWork)
+        : kind !== 'nav'
+          ? pickPublicDiscordCover(selectedWork)
+          : null);
+    invoke<{ ipcConnected?: boolean; ipcAck?: boolean; ipcStatus?: string }>('discord_update_presence', {
       appId: effectiveAppId,
       payload: {
         state: kind === 'nav' ? (navLabel || discordIdleText) : displayDetail,
@@ -7462,14 +7574,35 @@
         showTitle: discordShowTitle,
         chapterTitle: displayDetail || null,
       },
-    }).catch(() => {});
+    })
+      .then((res) => {
+        discordIpcAlive = Boolean(res?.ipcConnected);
+        const reconnecting = !discordIpcAlive && discordEnabled;
+        window.dispatchEvent(new CustomEvent('nox-discord-status', {
+          detail: {
+            connected: discordIpcAlive,
+            ack: Boolean(res?.ipcAck),
+            reconnecting,
+          },
+        }));
+        if (reconnecting) {
+          scheduleDiscordReconnect();
+        }
+      })
+      .catch(() => {
+        discordIpcAlive = false;
+        const reconnecting = discordEnabled;
+        window.dispatchEvent(new CustomEvent('nox-discord-status', {
+          detail: { connected: false, ack: false, reconnecting },
+        }));
+        if (reconnecting) scheduleDiscordReconnect();
+      });
   }
 
-  function autoPushTrackers(sourceId: string, workRef: string, mediaType: 'manga' | 'anime' | 'novel', chapterName: string) {
+  function autoPushTrackers(sourceId: string, workRef: string, mediaType: 'manga' | 'anime' | 'novel' | 'streaming', chapterName: string) {
     if (!autoTrackSync || incognitoMode || !workRef) return;
-    const match = String(chapterName || '').match(/(\d+(?:\.\d+)?)/);
-    if (!match) return;
-    const num = Math.floor(Number(match[1]));
+    const { season, number: rawNum } = parseProgressAndSeason(chapterName);
+    const num = Math.floor(rawNum);
     if (!Number.isFinite(num) || num <= 0) return;
     const workKey = `${sourceId || 'local'}:${workRef}`;
     invoke<any[]>('list_work_trackers', { workKey })
@@ -7478,18 +7611,49 @@
           if (!tr?.remoteId || !tr?.serviceId) continue;
           const prev = Number(tr.progress) || 0;
           if (num <= prev) continue;
+          const status = String(tr.status || 'reading').toLowerCase();
+          const scoreVal = typeof tr.score === 'number' && tr.score > 0 ? tr.score : null;
           invoke('tracker_push_progress', {
             serviceId: tr.serviceId,
             remoteId: String(tr.remoteId),
             mediaType,
-            status: tr.status || 'READING',
+            status,
             progress: num,
-            score: typeof tr.score === 'number' && tr.score > 0 ? tr.score : null,
-          }).catch(() => {});
+            score: scoreVal,
+          })
+            .then(() => {
+              invoke('upsert_work_tracker', {
+                item: {
+                  ...tr,
+                  progress: num,
+                  status: status === 'plan_to_read' ? 'reading' : status,
+                },
+              }).catch(() => {});
+            })
+            .catch(() => {
+              enqueuePendingTrackerPush({
+                workKey,
+                serviceId: tr.serviceId,
+                remoteId: String(tr.remoteId),
+                mediaType,
+                status,
+                progress: num,
+                score: scoreVal,
+                season,
+                episode: num,
+              });
+            });
         }
       })
       .catch(() => {});
   }
+
+  onMount(() => {
+    flushPendingTrackerQueue().catch(() => {});
+    const onOnline = () => { flushPendingTrackerQueue().catch(() => {}); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  });
 
   const pageTitle = $derived.by(() => {
     if (showWorkDetail && selectedWork) {
@@ -9926,6 +10090,7 @@
         playerOpenTitle = '';
         playerEpisodeName = '';
         playerEpisodeUrl = '';
+        playerCoverUrl = '';
         syncDiscordPresence('nav');
       }}
       onPlaybackStarted={(durSec) => {
@@ -9954,9 +10119,12 @@
               readAt: new Date().toISOString(),
             },
           }).catch(() => {});
-          if (!playerIsStreaming) {
-            autoPushTrackers(playerSourceId, playerWorkUrl || playerOpenTitle, 'anime', playerEpisodeName);
-          }
+          autoPushTrackers(
+            playerSourceId,
+            playerWorkUrl || playerOpenTitle,
+            playerIsStreaming ? 'streaming' : 'anime',
+            playerEpisodeName,
+          );
         }
       }}
       onProgress={(posSec, durSec) => {
@@ -9986,6 +10154,15 @@
           { coverUrl: playerCoverUrl, isPaused: paused, posSec, durSec, sourceName: activeSourceName || '', forceImmediate: true },
         );
       }}
+      onSeek={(posSec, durSec, paused) => {
+        syncDiscordPresence(
+          playerIsStreaming ? 'streaming' : 'anime',
+          playerOpenTitle,
+          playerEpisodeName || (playerIsStreaming ? 'Streaming' : ''),
+          false,
+          { coverUrl: playerCoverUrl, isPaused: paused, posSec, durSec, sourceName: activeSourceName || '', forceImmediate: true },
+        );
+      }}
       onClose={() => {
         cancelActiveChapterOpen('anime_videos');
         if (activeTorrentInfoHash) {
@@ -10000,6 +10177,7 @@
         playerIsStreaming = false;
         playerOpenUrl = '';
         playerOpenTitle = '';
+        playerCoverUrl = '';
         syncDiscordPresence('nav');
         playerEpisodeName = '';
         playerEpisodeUrl = '';
@@ -10104,7 +10282,7 @@
           selectedWork?.title || activeSourceName,
           `${novelChapterTitle || 'Capítulo'} · ${pct}%`,
           false,
-          { coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '', sourceName: activeSourceName || '' },
+          { coverUrl: pickPublicDiscordCover(selectedWork) || '', sourceName: activeSourceName || '' },
         );
         const saveChapterUrl = novelParentChapterUrl || novelChapterUrl;
         if (!incognitoMode && selectedWork?.url && saveChapterUrl) {
@@ -10172,7 +10350,7 @@
             selectedWork?.title || activeSourceName,
             `${activeChapter?.name || 'Capítulo'} · Pág. ${i + 1}/${readerPages.length || 1}`,
             Boolean(installed.find((e) => e.pkgName === activeExtPkg)?.isNsfw),
-            { coverUrl: selectedWork?.thumbnailUrl || selectedWork?.coverUrl || '', sourceName: activeSourceName || '' },
+            { coverUrl: pickPublicDiscordCover(selectedWork) || '', sourceName: activeSourceName || '' },
           );
           if (!incognitoMode && selectedWork?.url && activeChapter?.url) {
             invoke('upsert_chapter_progress', {
