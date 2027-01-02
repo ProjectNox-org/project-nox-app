@@ -180,7 +180,10 @@ class UpdatesViewModel(
                     prefs.filterStarted,
                     prefs.filterBookmarked,
                 )
-                    .any { it != TriState.DISABLED }
+                    .any { it != TriState.DISABLED } ||
+                    prefs.filterExcludedScanlators ||
+                    prefs.filterIncludedCategories.isNotEmpty() ||
+                    prefs.filterExcludedCategories.isNotEmpty()
             }
             .distinctUntilChanged()
             .onEach {
@@ -348,7 +351,7 @@ class UpdatesViewModel(
         return runCatching { sourceManager.getOrStub(sourceId).name.trim() }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: "Fonte #$sourceId"
+            ?: "#$sourceId"
     }
 
     fun updateLibrary(): Boolean {
@@ -648,11 +651,17 @@ class UpdatesViewModel(
         }
     }
 
-    fun toggleAllSelection(selected: Boolean) {
+    fun toggleAllSelection(selected: Boolean, targetChapterIds: Set<Long>? = null) {
         mutableState.update { state ->
             val newItems = state.items.map {
-                selectedChapterIds.addOrRemove(it.update.chapterId, selected)
-                it.copy(selected = selected)
+                val shouldChange = if (selected && targetChapterIds != null) {
+                    it.update.chapterId in targetChapterIds
+                } else {
+                    true
+                }
+                val nextSelected = if (shouldChange) selected else it.selected
+                selectedChapterIds.addOrRemove(it.update.chapterId, nextSelected)
+                it.copy(selected = nextSelected)
             }
             state.copy(items = newItems)
         }
@@ -661,11 +670,13 @@ class UpdatesViewModel(
         selectedPositions[1] = -1
     }
 
-    fun invertSelection() {
+    fun invertSelection(targetChapterIds: Set<Long>? = null) {
         mutableState.update { state ->
             val newItems = state.items.map {
-                selectedChapterIds.addOrRemove(it.update.chapterId, !it.selected)
-                it.copy(selected = !it.selected)
+                val shouldToggle = targetChapterIds == null || it.update.chapterId in targetChapterIds
+                val nextSelected = if (shouldToggle) !it.selected else it.selected
+                selectedChapterIds.addOrRemove(it.update.chapterId, nextSelected)
+                it.copy(selected = nextSelected)
             }
             state.copy(items = newItems)
         }

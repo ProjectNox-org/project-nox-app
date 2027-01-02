@@ -32,9 +32,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import tachiyomi.i18n.updates_summary_series
+import tachiyomi.i18n.updates_summary_series_plural
 import tachiyomi.i18n.updates_summary_chapters
+import tachiyomi.i18n.updates_summary_chapters_plural
 import tachiyomi.i18n.updates_group_episodes_count
+import tachiyomi.i18n.updates_group_episodes_plural
 import tachiyomi.i18n.updates_group_chapters_count
+import tachiyomi.i18n.updates_group_chapters_plural
+import tachiyomi.i18n.label_new
 import tachiyomi.i18n.unread
 import tachiyomi.i18n.chapter_progress
 import tachiyomi.i18n.aniyomi.episode_progress_no_total
@@ -76,6 +81,7 @@ import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.ListGroupHeader
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.selectedBackground
 import uy.kohesive.injekt.Injekt
@@ -105,11 +111,16 @@ internal fun LazyListScope.updatesSummaryItem(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(MR.strings.updates_summary_chapters, chapterCount),
+                        text = pluralStringResource(MR.plurals.updates_summary_chapters_plural, chapterCount, chapterCount),
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
-                        text = stringResource(MR.strings.updates_summary_series, seriesCount, relativeTimeSpanString(lastUpdated)),
+                        text = pluralStringResource(
+                            MR.plurals.updates_summary_series_plural,
+                            seriesCount,
+                            seriesCount,
+                            relativeTimeSpanString(lastUpdated),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -127,10 +138,12 @@ internal fun LazyListScope.updatesSummaryItem(
 internal fun LazyListScope.updatesUiItems(
     uiModels: List<UpdatesUiModel>,
     selectionMode: Boolean,
+    entryMediaTypes: Map<Long, tachiyomi.domain.merge.model.ContentType> = emptyMap(),
     onUpdateSelected: (UpdatesItem, Boolean, Boolean) -> Unit,
     onClickCover: (UpdatesItem) -> Unit,
     onClickUpdate: (UpdatesItem) -> Unit,
     onDownloadChapter: (List<UpdatesItem>, ChapterDownloadAction) -> Unit,
+    onDeleteChapter: ((List<UpdatesItem>) -> Unit)? = null,
     onToggleRead: ((UpdatesItem) -> Unit)? = null,
     onToggleGroupRead: ((List<UpdatesItem>) -> Unit)? = null,
     onToggleExpand: ((String) -> Unit)? = null,
@@ -162,18 +175,13 @@ internal fun LazyListScope.updatesUiItems(
             is UpdatesUiModel.GroupHeader -> {
                 val firstItem = item.firstItem
                 val sourceManager = remember { Injekt.get<SourceManager>() }
-                val isAnime = remember(firstItem.update.sourceId) {
-                    try {
-                        val fastBucket = sourceManager.getFastSourceBucket(firstItem.update.sourceId)
-                        if (fastBucket != null) {
-                            fastBucket == "Anime"
-                        } else {
-                            val source = sourceManager.get(firstItem.update.sourceId)
-                            source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
-                        }
-                    } catch (e: Throwable) {
-                        false
-                    }
+                val isAnime = remember(firstItem.update.sourceId, entryMediaTypes[firstItem.update.mangaId]) {
+                    val key = eu.kanade.domain.ui.MediaVisibility.resolveContentTypeFilterKey(
+                        sourceId = firstItem.update.sourceId,
+                        storedContentType = entryMediaTypes[firstItem.update.mangaId],
+                        sourceManager = sourceManager,
+                    )
+                    key == "ANIME" || key == "STREAMING"
                 }
                 UpdatesGroupHeaderItem(
                     modifier = Modifier.animateItem(),
@@ -198,7 +206,7 @@ internal fun LazyListScope.updatesUiItems(
                         val shouldSelect = item.items.any { !it.selected }
                         item.items.forEach { child ->
                             if (child.selected != shouldSelect) {
-                                onUpdateSelected(child, shouldSelect, true)
+                                onUpdateSelected(child, shouldSelect, false)
                             }
                         }
                     },
@@ -212,18 +220,13 @@ internal fun LazyListScope.updatesUiItems(
             is UpdatesUiModel.Item -> {
                 val updatesItem = item.item
                 val sourceManager = remember { Injekt.get<SourceManager>() }
-                val isAnime = remember(updatesItem.update.sourceId) {
-                    try {
-                        val fastBucket = sourceManager.getFastSourceBucket(updatesItem.update.sourceId)
-                        if (fastBucket != null) {
-                            fastBucket == "Anime"
-                        } else {
-                            val source = sourceManager.get(updatesItem.update.sourceId)
-                            source is AnimeSource || source?.javaClass?.name?.contains("anime", ignoreCase = true) == true
-                        }
-                    } catch (e: Throwable) {
-                        false
-                    }
+                val isAnime = remember(updatesItem.update.sourceId, entryMediaTypes[updatesItem.update.mangaId]) {
+                    val key = eu.kanade.domain.ui.MediaVisibility.resolveContentTypeFilterKey(
+                        sourceId = updatesItem.update.sourceId,
+                        storedContentType = entryMediaTypes[updatesItem.update.mangaId],
+                        sourceManager = sourceManager,
+                    )
+                    key == "ANIME" || key == "STREAMING"
                 }
                 val sourceName = remember(updatesItem.update.sourceId) {
                     runCatching {
@@ -265,6 +268,11 @@ internal fun LazyListScope.updatesUiItems(
                     onDownloadChapter = { action: ChapterDownloadAction ->
                         onDownloadChapter(listOf(updatesItem), action)
                     }.takeIf { !selectionMode },
+                    onDeleteChapter = if (!selectionMode && onDeleteChapter != null) {
+                        { onDeleteChapter(listOf(updatesItem)) }
+                    } else {
+                        null
+                    },
                     onToggleRead = if (!selectionMode && onToggleRead != null) {
                         { onToggleRead(updatesItem) }
                     } else {
@@ -344,9 +352,9 @@ private fun UpdatesGroupHeaderItem(
                 }
                 Text(
                     text = if (isAnime) {
-                        stringResource(MR.strings.updates_group_episodes_count, group.items.size)
+                        pluralStringResource(MR.plurals.updates_group_episodes_plural, group.items.size, group.items.size)
                     } else {
-                        stringResource(MR.strings.updates_group_chapters_count, group.items.size)
+                        pluralStringResource(MR.plurals.updates_group_chapters_plural, group.items.size, group.items.size)
                     },
                     maxLines = 1,
                     style = MaterialTheme.typography.bodySmall,
@@ -408,6 +416,7 @@ private fun UpdatesUiItem(
     onLongClick: () -> Unit,
     onClickCover: (() -> Unit)?,
     onDownloadChapter: ((ChapterDownloadAction) -> Unit)?,
+    onDeleteChapter: (() -> Unit)? = null,
     onToggleRead: (() -> Unit)? = null,
     // Download Indicator
     downloadStateProvider: () -> Download.State,
@@ -456,26 +465,48 @@ private fun UpdatesUiItem(
         emptyList()
     }
     val endSwipeActions = if (onDownloadChapter != null) {
-        val isDownloaded = downloadStateProvider() == Download.State.DOWNLOADED
-        listOf(
-            SwipeAction(
-                icon = {
-                    Icon(
-                        imageVector = if (isDownloaded) Icons.Outlined.Delete else Icons.Outlined.Download,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                },
-                background = MaterialTheme.colorScheme.secondaryContainer,
-                onSwipe = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onDownloadChapter(
-                        if (isDownloaded) ChapterDownloadAction.DELETE else ChapterDownloadAction.START,
-                    )
-                },
-            ),
-        )
+        val currentState = downloadStateProvider()
+        val isDownloaded = currentState == Download.State.DOWNLOADED
+        val isQueuedOrActive = currentState == Download.State.QUEUE || currentState == Download.State.DOWNLOADING
+        if (isDownloaded && onDeleteChapter != null) {
+            listOf(
+                SwipeAction(
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    },
+                    background = MaterialTheme.colorScheme.secondaryContainer,
+                    onSwipe = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDeleteChapter()
+                    },
+                ),
+            )
+        } else if (!isDownloaded && !isQueuedOrActive) {
+            listOf(
+                SwipeAction(
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    },
+                    background = MaterialTheme.colorScheme.secondaryContainer,
+                    onSwipe = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDownloadChapter(ChapterDownloadAction.START)
+                    },
+                ),
+            )
+        } else {
+            emptyList()
+        }
     } else {
         emptyList()
     }
@@ -536,7 +567,7 @@ private fun UpdatesUiItem(
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Text(
-                                text = "NOVO",
+                                text = stringResource(MR.strings.label_new),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
@@ -563,7 +594,13 @@ private fun UpdatesUiItem(
                         imageVector = Icons.Filled.Bookmark,
                         contentDescription = stringResource(MR.strings.action_filter_bookmarked),
                         modifier = Modifier
-                            .sizeIn(maxHeight = with(LocalDensity.current) { textHeight.toDp() - 2.dp }),
+                            .sizeIn(
+                                maxHeight = if (textHeight > 0) {
+                                    with(LocalDensity.current) { (textHeight.toDp() - 2.dp).coerceAtLeast(8.dp) }
+                                } else {
+                                    14.dp
+                                },
+                            ),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(modifier = Modifier.width(2.dp))

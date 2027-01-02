@@ -125,11 +125,11 @@ fun MigrationConfigScreenSheet(
                     subtitle = null,
                     checked = removeDownloads,
                     onClick = {
-                        preferences.migrationFlags.getAndSet {
-                            if (removeDownloads) {
-                                it - MigrationFlag.REMOVE_DOWNLOAD
+                        preferences.migrationFlags.getAndSet { currentFlags ->
+                            if (MigrationFlag.REMOVE_DOWNLOAD in currentFlags) {
+                                currentFlags - MigrationFlag.REMOVE_DOWNLOAD
                             } else {
-                                it + MigrationFlag.REMOVE_DOWNLOAD
+                                currentFlags + MigrationFlag.REMOVE_DOWNLOAD
                             }
                         }
                     },
@@ -241,7 +241,7 @@ private fun MigrationSheetWarningItem(
             Icon(
                 imageVector = Icons.Outlined.Warning,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.active,
+                tint = MaterialTheme.colorScheme.error,
             )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

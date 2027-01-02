@@ -95,7 +95,11 @@ data object MoreTab : Tab {
             onClickHistory = { navigator.push(HistoryRouteScreen) },
             onClickDownloadQueue = { navigator.push(DownloadQueueScreen) },
             onClickTranslationQueue = { navigator.push(eu.kanade.tachiyomi.ui.translation.TranslationQueueScreen) },
-            translationQueueSubtitle = if (translationQueueSize > 0) "$translationQueueSize pendente(s)" else null,
+            translationQueueSubtitle = if (translationQueueSize > 0) {
+                translationQueueSize.toString()
+            } else {
+                null
+            },
             onClickAnimeDownloadQueue = { navigator.push(AnimeDownloadQueueScreen) },
             onClickCategories = { navigator.push(CategoryScreen()) },
             onClickStats = { navigator.push(StatsScreen()) },

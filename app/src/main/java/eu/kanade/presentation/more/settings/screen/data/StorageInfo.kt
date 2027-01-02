@@ -64,7 +64,13 @@ private fun StorageInfo(
                 .clip(MaterialTheme.shapes.small)
                 .fillMaxWidth()
                 .height(12.dp),
-            progress = { (1 - (available / total.toFloat())) },
+            progress = {
+                if (total > 0L) {
+                    (1f - (available.coerceIn(0L, total).toFloat() / total.toFloat())).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            },
         )
 
         Text(

@@ -28,6 +28,7 @@ import tachiyomi.i18n.all
 import tachiyomi.i18n.browse_media_anime
 import tachiyomi.i18n.browse_media_manga
 import tachiyomi.i18n.browse_media_novel
+import tachiyomi.i18n.media_type_streaming
 import tachiyomi.presentation.core.i18n.stringResource
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -45,6 +46,7 @@ fun MediaFilterChips(
     val mangaLabel = stringResource(MR.strings.browse_media_manga)
     val animeLabel = stringResource(MR.strings.browse_media_anime)
     val novelLabel = stringResource(MR.strings.browse_media_novel)
+    val streamingLabel = stringResource(MR.strings.media_type_streaming)
     val fontScale = LocalDensity.current.fontScale
 
     val filters = buildList {
@@ -52,7 +54,7 @@ fun MediaFilterChips(
         if (visibility.showMangas) add("MANGA" to mangaLabel)
         if (visibility.showAnimes) add("ANIME" to animeLabel)
         if (visibility.showNovels) add("NOVEL" to novelLabel)
-        if (visibility.showStreaming) add("STREAMING" to "Streaming")
+        if (visibility.showStreaming) add("STREAMING" to streamingLabel)
     }
 
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f

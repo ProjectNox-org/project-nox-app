@@ -89,11 +89,17 @@ class NewUpdateScreenModel(
 
     fun installUpdate() {
         val apkFile = AppUpdateDownloadJob.updateApk(context)
+        if (!apkFile.exists()) {
+            mutableState.update { it.copy(stage = Stage.Failed) }
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkFile.getUriCompat(context), ExtensionInstaller.APK_MIME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }.onFailure {
+            mutableState.update { it.copy(stage = Stage.Failed) }
+        }
     }
 
     @Immutable

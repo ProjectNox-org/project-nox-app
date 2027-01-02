@@ -35,10 +35,11 @@ class CategoryViewModel(
         viewModelScope.launch {
             getCategories.subscribe()
                 .collectLatest { categories ->
-                    mutableState.update {
+                    mutableState.update { current ->
                         CategoryScreenState.Success(
                             categories = categories
                                 .filterNot(Category::isSystemCategory),
+                            dialog = (current as? CategoryScreenState.Success)?.dialog,
                         )
                     }
                 }

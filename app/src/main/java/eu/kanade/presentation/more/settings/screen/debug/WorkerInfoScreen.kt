@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.theme.background.LocalNoxBackgroundActive
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.lang.toDateTimestampString
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -65,7 +67,9 @@ class WorkerInfoScreen : Screen() {
         val finished by viewModel.finished.collectAsState()
         val running by viewModel.running.collectAsState()
 
+        val bgActive = LocalNoxBackgroundActive.current
         Scaffold(
+            containerColor = if (bgActive) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = {
                 AppBar(
                     title = TITLE,
@@ -77,13 +81,22 @@ class WorkerInfoScreen : Screen() {
                                     title = stringResource(MR.strings.action_copy_to_clipboard),
                                     icon = Icons.Default.ContentCopy,
                                     onClick = {
-                                        context.copyToClipboard(TITLE, enqueued + finished + running)
+                                        val report = buildString {
+                                            appendLine("Enqueued:")
+                                            appendLine(enqueued)
+                                            appendLine("Finished:")
+                                            appendLine(finished)
+                                            appendLine("Running:")
+                                            appendLine(running)
+                                        }
+                                        context.copyToClipboard(TITLE, report)
                                     },
                                 ),
                             ),
                         )
                     },
                     scrollBehavior = it,
+                    backgroundColor = if (bgActive) Color.Transparent else null,
                 )
             },
         ) { contentPadding ->
@@ -166,14 +179,16 @@ class WorkerInfoScreen : Screen() {
                     }
                     appendLine("State: ${workInfo.state}")
                     if (workInfo.state == WorkInfo.State.ENQUEUED) {
-                        val timestamp = Instant.fromEpochMilliseconds(workInfo.nextScheduleTimeMillis)
-                            .toLocalDateTime(TimeZone.currentSystemDefault())
-                            .toDateTimestampString(
-                                UiPreferences.dateFormat(
-                                    Injekt.get<UiPreferences>().dateFormat.get(),
-                                ),
-                            )
-                        appendLine("Next scheduled run: $timestamp")
+                        if (workInfo.nextScheduleTimeMillis in 1 until Long.MAX_VALUE) {
+                            val timestamp = Instant.fromEpochMilliseconds(workInfo.nextScheduleTimeMillis)
+                                .toLocalDateTime(TimeZone.currentSystemDefault())
+                                .toDateTimestampString(
+                                    UiPreferences.dateFormat(
+                                        Injekt.get<UiPreferences>().dateFormat.get(),
+                                    ),
+                                )
+                            appendLine("Next scheduled run: $timestamp")
+                        }
                         appendLine("Attempt #${workInfo.runAttemptCount + 1}")
                     }
                     appendLine()
